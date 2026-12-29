@@ -32,6 +32,7 @@ inbox_get
 inbox_mark
 room_read
 room_send
+room_confirm
 decision_get
 decision_complete
 decision_request

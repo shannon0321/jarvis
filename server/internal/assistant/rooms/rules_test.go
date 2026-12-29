@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"reflect"
@@ -61,7 +62,7 @@ func TestWhoWakesTheAssistant(t *testing.T) {
 		{"bAAAAAA" + "a", 7, true}, // a person always does
 		{"bAAAAAA" + "B" + "b", 7, true},
 	} {
-		if got := wakes(talk(c.talk), us, c.heard); got != c.want {
+		if got := wakes(talk(c.talk), nil, assistantwire.RoomPerson{Side: us}, false, c.heard); got != c.want {
 			t.Errorf("wakes(%q after %d) = %v", c.talk, c.heard, got)
 		}
 	}
@@ -80,7 +81,7 @@ func TestWhenTheAssistantsStop(t *testing.T) {
 		{"bsaAAAAAA", true}, // a person's line starts anew
 		{"AAAAAAb", false},
 	} {
-		if got := stops(talk(c.talk), us); got != c.want {
+		if got := stops(talk(c.talk), us, stopAfter); got != c.want {
 			t.Errorf("stops(%q) = %v", c.talk, got)
 		}
 	}
@@ -179,13 +180,14 @@ func TestWhatMayCross(t *testing.T) {
 		{ID: "line_4", Seq: 4, Side: them, Kind: "said", Body: body(assistantwire.RoomSaidBody{Text: "their secret is theirs"})},
 		{ID: "line_5", Seq: 5, Side: us, Kind: "event", Body: json.RawMessage(`{"what":"stopped"}`)},
 	}
-	out := compose(half{mine: us, room: "room_1", have: 3, now: "dancing", lines: lines, agreed: true,
-		me: &assistantwire.RoomProfile{Name: "my secret name", Assistant: "Friday", Hue: "teal", Look: "../etc", Photo: "data:text/plain,x"}}, guard)
+	out := compose(half{mine: us, frames: []frame{{room: "room_1", have: 3, now: "dancing", lines: lines}}, agreed: true,
+		me: &assistantwire.RoomProfile{Name: "my secret name", Assistant: "Friday", Hue: "teal", Look: "../etc", Photo: "data:text/plain,x",
+			Team: "my secret team"}}, guard)
 	raw, err := json.Marshal(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, word := range []string{"local", "todo_x", "private", "secret title", "my secret", "dancing", "etc", "data:text"} {
+	for _, word := range []string{"local", "todo_x", "private", "secret title", "my secret", "secret team", "dancing", "etc", "data:text"} {
 		if bytes.Contains(raw, []byte(word)) {
 			t.Errorf("%q crossed: %s", word, raw)
 		}
@@ -202,15 +204,18 @@ func TestWhatMayCross(t *testing.T) {
 	for i := range 150 {
 		many = append(many, roomstore.Line{ID: "line_x", Seq: int64(i), Side: us, Kind: "said", Body: body(assistantwire.RoomSaidBody{Text: "x"})})
 	}
-	if got := len(compose(half{mine: us, room: "room_1", lines: many}, guard).Rooms[0].Lines); got != assistantwire.RoomCallLines {
+	call := func(lines ...roomstore.Line) half {
+		return half{mine: us, frames: []frame{{room: "room_1", lines: lines}}}
+	}
+	if got := len(compose(call(many...), guard).Rooms[0].Lines); got != assistantwire.RoomCallLines {
 		t.Errorf("lines in a call: %d", got)
 	}
 	big := roomstore.Line{ID: "line_b", Side: us, Kind: "poll", Body: body(map[string]string{"x": strings.Repeat("y", 100<<10)})}
-	if got := len(compose(half{mine: us, room: "room_1", lines: []roomstore.Line{big, big, big}}, guard).Rooms[0].Lines); got != 2 {
+	if got := len(compose(call(big, big, big), guard).Rooms[0].Lines); got != 2 {
 		t.Errorf("bytes in a call: %d lines", got)
 	}
 	huge := roomstore.Line{ID: "line_h", Side: us, Kind: "poll", Body: body(map[string]string{"x": strings.Repeat("y", 300<<10)})}
-	if got := len(compose(half{mine: us, room: "room_1", lines: []roomstore.Line{huge}}, guard).Rooms[0].Lines); got != 1 {
+	if got := len(compose(call(huge), guard).Rooms[0].Lines); got != 1 {
 		t.Errorf("one line always goes: %d", got)
 	}
 	if empty := compose(half{mine: us, key: "k"}, guard); empty.Rooms != nil || empty.Key != "k" {
@@ -231,8 +236,9 @@ func photo(t *testing.T, side int) string {
 func TestTheMergeOfAHalf(t *testing.T) {
 	small := photo(t, 16)
 	got := theirProfile(assistantwire.RoomProfile{Name: " Al\u202eice\n\tB ", Assistant: strings.Repeat("k", 60), Hue: "teal",
-		Look: "persona-robot", Photo: small})
-	if got.Name != "Alice  B" || len(got.Assistant) != nameRunes || got.Hue != "teal" || got.Look != "persona-robot" || got.Photo != small {
+		Look: "persona-robot", Photo: small, Team: "Bill\u202eing\n" + strings.Repeat("s", 60)})
+	if got.Name != "Alice  B" || len(got.Assistant) != nameRunes || got.Hue != "teal" || got.Look != "persona-robot" || got.Photo != small ||
+		got.Team != "Billing "+strings.Repeat("s", nameRunes-8) {
 		t.Errorf("profile: %+v", got)
 	}
 	got = theirProfile(assistantwire.RoomProfile{Name: "B", Hue: "pinkish", Look: "A look", Photo: photo(t, photoSide+1)})
@@ -370,5 +376,47 @@ func TestABudgetFillsAgain(t *testing.T) {
 	}
 	if got := a.take(now.Add(time.Hour), 7, 5, 2); got != 5 {
 		t.Fatalf("never over the burst: %d", got)
+	}
+}
+
+// The largest half a side can compose: a full budget of lines and of group facts and pictures, our own picture, and
+// every group two sides may share with everybody in it at work. The route takes it, or the caller would send it again
+// and again.
+func TestTheLargestHalfFitsTheRoute(t *testing.T) {
+	// A small JPEG padded to the most a picture may weigh: only its header is read.
+	small, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(photo(t, 16), photoURLHead))
+	if err != nil {
+		t.Fatal(err)
+	}
+	picture := photoURLHead + base64.StdEncoding.EncodeToString(append(small, make([]byte, photoBytes-len(small))...))
+	name := strings.Repeat("\U0001F642", nameRunes)
+	me := assistantwire.RoomProfile{Name: name, Assistant: name, Team: name, Hue: "purple", Look: "persona-glasses", Photo: picture}
+	text, _ := json.Marshal(assistantwire.RoomSaidBody{Text: strings.Repeat("x", assistantwire.RoomCallBytes/assistantwire.RoomCallLines-20)})
+	side := func(i int) string { return fmt.Sprintf("side_%024x", i) }
+	var lines []roomstore.Line
+	for i := range assistantwire.RoomCallLines {
+		lines = append(lines, roomstore.Line{ID: fmt.Sprintf("line_%024x", i), Seq: int64(i + 1), Side: side(i % 20), Kind: "said",
+			Assistant: true, Body: text, At: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)})
+	}
+	h := half{mine: side(0), key: strings.Repeat("a", 64), me: &me, agreed: true,
+		frames: []frame{{room: fmt.Sprintf("room_%024x", 0), have: 1 << 40, now: "checking", lines: lines}}}
+	others := make([]assistantwire.RoomNow, assistantwire.RoomGroupMax-1)
+	for i := range others {
+		others[i] = assistantwire.RoomNow{Side: side(i + 1), Doing: assistantwire.RoomThinking}
+	}
+	for g := range assistantwire.RoomGroupsMax {
+		h.frames = append(h.frames, frame{room: fmt.Sprintf("room_%024x", g+1), have: 1 << 40, now: "checking", others: others})
+	}
+	news := &assistantwire.RoomGroup{Name: name, Sides: []string{side(0), side(1)}}
+	for i := range assistantwire.RoomProfileBytes / len(profileJSON(me)) {
+		news.People = append(news.People, assistantwire.RoomMember{Side: side(i), RoomProfile: me})
+	}
+	h.frames[1].group = news
+	raw, err := json.Marshal(compose(h, func(string) string { return "" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > syncBody {
+		t.Fatalf("a half of %d bytes; the route takes %d", len(raw), syncBody)
 	}
 }

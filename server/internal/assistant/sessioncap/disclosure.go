@@ -33,7 +33,7 @@ var upFront = map[Kind][]string{
 		"schedule_state_set", "knowledge_search", "knowledge_read"},
 	KindSupervisor: {"agent_read", "agent_send", "todo_get", "knowledge_search", "knowledge_read"},
 	// A shared chat's: what it reads and says there with, and what it needs to check something for a colleague.
-	KindRoom: {"room_read", "room_send", "task_plan", "task_review", "agent_send", "agent_read", "todo_get", "todo_list",
+	KindRoom: {"room_read", "room_send", "room_confirm", "task_plan", "task_review", "agent_send", "agent_read", "todo_get",
 		"knowledge_search", "knowledge_read", "decision_request", "machines_list"},
 	KindWorker: {"knowledge_search", "knowledge_read"},
 }

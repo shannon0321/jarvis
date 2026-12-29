@@ -1,0 +1,7 @@
+<persona-envelope>{"v":1,"id":"room:room_x:6-7","channel":"system","kind":"room","title":"SG rollout","state":"room"}</persona-envelope>
+Your questions that are over:
+- line_d: your question, over:
+  > Anyone on call?
+  No answer from you, Bob and Carol.
+
+Only room_send and room_confirm reach the group. What you write here only Alice reads. Alice sees the chat's lines and your steps anyway: write here only what Alice should know beyond that, and otherwise end your turn without a word.

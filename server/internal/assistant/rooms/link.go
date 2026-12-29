@@ -130,38 +130,39 @@ func (d *Domain) speak(ctx context.Context, room string, ls *loops) {
 			return
 		}
 		last = d.now()
-		if done, _ := d.Exchange(ctx, room, 0); done {
+		done, err := d.Exchange(ctx, room, 0)
+		if done {
 			ls.cancel()
 			return
+		}
+		if err == nil {
+			d.send(room) // what did not fit, and what the answer asked of us, follows
 		}
 	}
 }
 
 // unsaid reports that a link that goes through has something of ours the host was not sent.
 func (d *Domain) unsaid(ctx context.Context, room string) bool {
-	var told sent
-	var now string
 	failing := false
-	d.with(room, func(l *live) { told, now, failing = l.sent, l.mine, !l.failing.IsZero() })
+	d.with(room, func(l *live) { failing = !l.failing.IsZero() })
 	me, err := d.self(ctx)
 	if failing || err != nil {
 		return false
 	}
-	st := d.store()
-	r, found, err := st.Room(ctx, room)
+	r, found, err := d.store().Room(ctx, room)
 	if err != nil || !found {
 		return false
 	}
-	mine, _ := person(r, me)
-	if r.Closed != nil || mine.Agreed != nil && !told.agreed || now != told.now {
+	if r.Closed != nil {
 		return true
 	}
-	unsent, err := st.Unsent(ctx, room, me, 1)
-	return err == nil && len(unsent) > 0
+	out, err := d.outgoing(ctx, r, me, nil)
+	return err == nil && out.news
 }
 
-// Exchange makes one call on the link of a room this side joined and takes the host's answer; wait is how long the
-// answer may wait for news. done: there is no link to keep. The link's loops call it.
+// Exchange makes one call on the link of a chat of two this side joined, which carries its groups too, and takes the
+// host's answer; wait is how long the answer may wait for news. done: there is no link to keep. The link's loops call
+// it.
 func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool, err error) {
 	st := d.store()
 	if st == nil {
@@ -176,7 +177,7 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 		return false, err
 	}
 	host, ok := partner(r, me)
-	if !found || r.Host == me || !ok || host.Link == "" {
+	if !found || r.Name != "" || r.Host == me || !ok || host.Link == "" {
 		return true, nil
 	}
 	link, err := d.openLink(host.Link)
@@ -188,7 +189,7 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 			d.ended(ctx, r, host.Side)
 			return true, nil
 		} else if err != nil {
-			d.failed(room, err)
+			d.failed(room, host.Side, err)
 			return false, err
 		}
 	}
@@ -199,24 +200,27 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 		return true, nil
 	}
 	if !closing {
-		if h, err = d.outgoing(ctx, r, me, 0); err != nil {
+		ours, err := d.outgoing(ctx, r, me, nil)
+		if err != nil {
 			return false, err
 		}
+		h = ours.half
 		h.wait = wait
 	}
 	h.key = link.Key
-	out, err := d.call(ctx, link.to(room), compose(h, d.deps.Guard))
+	sent := compose(h, d.deps.Guard)
+	out, err := d.call(ctx, link.to(room), sent)
 	if err != nil {
 		if slices.Contains(ends, CodeOf(err)) {
 			d.ended(ctx, r, host.Side)
 			return true, nil
 		}
 		if ctx.Err() == nil {
-			d.failed(room, err)
+			d.failed(room, host.Side, err)
 		}
 		return false, err
 	}
-	d.reached(room, h)
+	d.reached(room, host.Side, h, sent)
 	if closing {
 		d.unlink(ctx, room, host.Side)
 		d.poke() // a removed room goes now that the host was told
@@ -243,7 +247,7 @@ func (d *Domain) call(ctx context.Context, link Link, in assistantwire.RoomSync)
 
 // failed notes that the host could not be reached. A host that says it is called too often is there: the link waits,
 // and it is not away.
-func (d *Domain) failed(room string, err error) {
+func (d *Domain) failed(room, host string, err error) {
 	if CodeOf(err) == assistantwire.CodeRoomBusy {
 		return
 	}
@@ -252,23 +256,23 @@ func (d *Domain) failed(room string, err error) {
 		if first = l.failing.IsZero(); first {
 			l.failing = d.now()
 		}
-		l.sent.me = "" // sent again with the next call, which asks for theirs
+		l.peer(host).told.me = "" // sent again with the next call, which asks for theirs
 	})
 	if first {
-		d.touched(room)
+		d.touched()
 	}
 }
 
-// reached notes that a call went through with h.
-func (d *Domain) reached(room string, h half) {
+// reached notes that a call of the link went through with h, which left as sent.
+func (d *Domain) reached(room, host string, h half, sent assistantwire.RoomSync) {
 	back := false
 	d.with(room, func(l *live) {
 		back = !l.failing.IsZero()
 		l.failing = time.Time{}
 	})
-	d.delivered(room, h)
+	d.delivered(room, host, h, sent)
 	if back {
-		d.touched(room)
+		d.touched()
 	}
 }
 
@@ -383,7 +387,7 @@ func (d *Domain) join(ctx context.Context, invitation string) (string, error) {
 	}
 	created, err := st.Create(ctx, roomstore.Room{ID: inv.Room, Host: them, Created: d.now(), People: []roomstore.Person{
 		{Side: me, Profile: profileJSON(profile)},
-		{Side: them, Profile: profileJSON(theirs), Link: sealed},
+		{Side: them, Profile: profileJSON(theirs), Link: sealed, Groups: out.Groups},
 	}})
 	if err != nil || !created {
 		return "", cmpErr(err, Fail(assistantwire.CodeRoomConnected, errors.New("in this chat already")))
@@ -398,7 +402,7 @@ func (d *Domain) join(ctx context.Context, invitation string) (string, error) {
 		return "", err
 	}
 	d.keep(inv.Room)
-	d.touched(inv.Room)
+	d.touched()
 	d.poke()
 	return inv.Room, nil
 }

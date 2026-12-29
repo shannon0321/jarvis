@@ -100,9 +100,9 @@ func (d *Domain) Sync(ctx context.Context, room string, in assistantwire.RoomSyn
 		return out, err
 	}
 	if in.Hello != nil {
-		return d.greet(ctx, r, found && r.Host == me, me, in)
+		return d.greet(ctx, r, found && r.Host == me && r.Name == "", me, in)
 	}
-	if !found || r.Host != me {
+	if !found || r.Host != me || r.Name != "" {
 		return out, Fail(assistantwire.CodeRoomUnknown, errors.New("no such chat here"))
 	}
 	other, ok := partner(r, me)
@@ -122,12 +122,10 @@ func (d *Domain) Sync(ctx context.Context, room string, in assistantwire.RoomSyn
 	if err := d.afford(room, func(l *live) *allowance { return &l.calls }, callBurst, callsPerSecond); err != nil {
 		return out, err
 	}
-	d.with(room, func(l *live) {
-		l.key, l.called = link.Key, d.now()
-		if in.Me != nil {
-			l.sent.me = "" // a side that sends its profile is sent ours: an answer of ours may have been lost
-		}
-	})
+	d.with(room, func(l *live) { l.key, l.called = link.Key, d.now() })
+	if in.Me != nil {
+		d.forget(other.Side) // a side that sends its profile is sent ours and its groups again: an answer may be lost
+	}
 	if r.Closed == nil && !expired(r, d.now()) {
 		if err := d.apply(ctx, r, other.Side, in, false); err != nil {
 			return out, err
@@ -140,11 +138,7 @@ func (d *Domain) Sync(ctx context.Context, room string, in assistantwire.RoomSyn
 		d.hear(room) // the other side hears it now
 		return compose(half{mine: me, closed: true}, d.deps.Guard), nil
 	}
-	have := int64(0)
-	if f := frameOf(in, room); f != nil {
-		have = f.Have
-	}
-	return d.answer(ctx, room, me, have, in.Wait)
+	return d.answer(ctx, room, me, in.Rooms, in.Wait)
 }
 
 // afford takes one call of a budget of room.
@@ -213,12 +207,13 @@ func (d *Domain) greet(ctx context.Context, r roomstore.Room, ours bool, me stri
 	if in.Me != nil {
 		profile = theirProfile(*in.Me)
 	}
-	joined, err := d.store().Join(ctx, r.ID, roomstore.Person{Side: h.Side, Profile: profileJSON(profile), Link: sealed})
+	joined, err := d.store().Join(ctx, r.ID, roomstore.Person{Side: h.Side, Profile: profileJSON(profile), Link: sealed,
+		Groups: in.Groups})
 	if err != nil || !joined {
 		return out, cmpErr(err, Fail(assistantwire.CodeRoomTaken, errors.New("the invitation was used")))
 	}
 	d.with(r.ID, func(l *live) { l.pending, l.key = nil, key })
-	d.touched(r.ID)
+	d.touched()
 	return compose(half{mine: me}, d.deps.Guard), nil
 }
 
@@ -248,12 +243,12 @@ func (d *Domain) commit(ctx context.Context, r roomstore.Room, me, commit string
 	return compose(half{mine: me, hello: &assistantwire.RoomHello{Nonce: hex.EncodeToString(nonce), Side: me}, me: &profile}, d.deps.Guard), nil
 }
 
-// connectedWith reports that a room with side, other than except, is not closed: one link to a side at a time.
+// connectedWith reports that a chat of two with side, other than except, is not closed: one link to a side at a time.
 func (d *Domain) connectedWith(ctx context.Context, side, except string) (bool, error) {
 	rooms, err := d.store().Rooms(ctx)
 	return slices.ContainsFunc(rooms, func(r roomstore.Room) bool {
 		_, has := person(r, side)
-		return has && r.ID != except && r.Closed == nil
+		return has && r.Name == "" && r.ID != except && r.Closed == nil
 	}), err
 }
 
@@ -265,10 +260,11 @@ func cmpErr(err, fallback error) error {
 	return fallback
 }
 
-// answer is the host's half for a member that has the lines up to have. With wait it comes when there is news, and
-// within busyAnswer while somebody is at work, so that what they are at stays fresh. Only the newest call of a room
-// waits: an older one is answered at once.
-func (d *Domain) answer(ctx context.Context, room, me string, have int64, wait int) (assistantwire.RoomSync, error) {
+// answer is the host's half of the link room for a member that spoke of the rooms asked. With wait it comes when there
+// is news in any of them, and within busyAnswer while somebody is at work, so that what they are at stays fresh. Only
+// the newest call of a link waits: an older one is answered at once.
+func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantwire.RoomFrame, wait int) (assistantwire.RoomSync, error) {
+	var none assistantwire.RoomSync
 	wait = min(max(wait, 0), assistantwire.RoomWaitMax)
 	began := d.now()
 	stopping := d.background().Done()
@@ -277,97 +273,97 @@ func (d *Domain) answer(ctx context.Context, room, me string, have int64, wait i
 		d.with(room, func(l *live) {
 			l.waiter++
 			turn = l.waiter
+			close(l.newer) // an older waiting call looks again, and answers
+			l.newer = make(chan struct{})
 		})
-		d.signal(room) // an older waiting call looks again, and answers
 	}
 	for {
-		var news chan struct{}
-		newer := false
-		d.with(room, func(l *live) { news, newer = l.news, turn != l.waiter })
-		h, fresh, err := d.hostHalf(ctx, room, me, have)
+		changes := d.changes()
+		var newer <-chan struct{}
+		superseded := false
+		d.with(room, func(l *live) { newer, superseded = l.newer, turn != l.waiter })
+		r, found, err := d.store().Room(ctx, room)
 		if err != nil {
-			return assistantwire.RoomSync{}, err
+			return none, err
+		}
+		if !found || r.Closed != nil {
+			return compose(half{mine: me, closed: true}, d.deps.Guard), nil
+		}
+		out, err := d.outgoing(ctx, r, me, asked)
+		if err != nil {
+			return none, err
 		}
 		until := began.Add(time.Duration(wait) * time.Second)
-		if busy := began.Add(busyAnswer); d.atWork(room) && busy.Before(until) {
+		if busy := began.Add(busyAnswer); out.busy && busy.Before(until) {
 			until = busy
 		}
 		now := d.now()
-		if !fresh && !newer && now.Before(until) {
+		if !out.news && !superseded && now.Before(until) {
 			select {
 			case <-ctx.Done():
-				return assistantwire.RoomSync{}, ctx.Err()
-			case <-news:
+				return none, ctx.Err()
+			case <-changes:
+				continue
+			case <-newer:
 				continue
 			case <-d.deps.Clock.After(until.Sub(now)):
 				continue
 			case <-stopping: // the manager restarts: answer what there is
 			}
 		}
-		d.delivered(room, h)
-		return compose(h, d.deps.Guard), nil
+		reply := compose(out.half, d.deps.Guard)
+		other, _ := partner(r, me)
+		d.delivered(room, other.Side, out.half, reply)
+		return reply, nil
 	}
 }
 
-// hostHalf is what the host would answer now, and whether that is news to the member.
-func (d *Domain) hostHalf(ctx context.Context, room, me string, have int64) (half, bool, error) {
-	r, found, err := d.store().Room(ctx, room)
-	if err != nil {
-		return half{}, false, err
-	}
-	if !found || r.Closed != nil {
-		return half{mine: me, closed: true}, true, nil
-	}
-	var told sent
-	d.with(room, func(l *live) { told = l.sent })
-	h, err := d.outgoing(ctx, r, me, have)
-	return h, len(h.lines) > 0 || h.me != nil || h.agreed != told.agreed || h.now != told.now, err
-}
-
-// outgoing is our half about an open or comparing room, the one the other side lacks: the host's numbered lines after
-// have, or a member's own that have no number yet, and what of ours it was not sent.
-func (d *Domain) outgoing(ctx context.Context, r roomstore.Room, me string, have int64) (half, error) {
-	st := d.store()
-	mine, _ := person(r, me)
-	h := half{mine: me, agreed: mine.Agreed != nil, room: r.ID}
-	var err error
-	if h.have, err = st.Last(ctx, r.ID); err != nil {
-		return h, err
-	}
-	switch {
-	case !opened(r): // lines cross only once both owners agreed
-	case r.Host == me:
-		h.lines, err = st.After(ctx, r.ID, max(have, 0), assistantwire.RoomCallLines)
-	default:
-		h.lines, err = st.Unsent(ctx, r.ID, me, assistantwire.RoomCallLines)
-	}
-	d.with(r.ID, func(l *live) { h.now = l.mine })
-	h.me = d.profileNews(ctx, r, me)
-	return h, err
-}
-
-// profileNews is our profile when the other side was not sent it as it is now; it is kept on our row too.
-func (d *Domain) profileNews(ctx context.Context, r roomstore.Room, me string) *assistantwire.RoomProfile {
+// profileNews is our profile when them was not sent it as it is now; our own rows keep it too, in the link and in the
+// groups we are in. It says when it changed, so that an older one that is read late never replaces it.
+func (d *Domain) profileNews(ctx context.Context, link roomstore.Room, me, them string) *assistantwire.RoomProfile {
 	p, err := d.deps.Me(ctx)
 	if err != nil {
 		return nil // what was sent holds
 	}
 	p = theirProfile(p)
+	mine, ok := person(link, me)
+	var kept assistantwire.RoomProfile
+	_ = json.Unmarshal(mine.Profile, &kept)
+	if p.At = kept.At; p != kept {
+		p.At = max(d.now().UnixMilli(), kept.At+1)
+	}
 	raw := profileJSON(p)
 	var last string
-	d.with(r.ID, func(l *live) { last = l.sent.me })
+	d.with(link.ID, func(l *live) { last = l.peer(them).told.me })
 	if string(raw) == last {
 		return nil
 	}
-	if mine, ok := person(r, me); ok && !bytes.Equal(mine.Profile, raw) {
-		changed, err := d.store().SetProfile(ctx, r.ID, me, raw)
-		if err != nil {
-			d.deps.Logf("rooms: %s: %v", r.ID, err)
-		} else if changed {
-			d.deps.Changed()
-		}
+	if ok && !bytes.Equal(mine.Profile, raw) {
+		d.keepOwnProfile(ctx, me, raw)
 	}
 	return &p
+}
+
+// keepOwnProfile puts our profile on our own row of every room.
+func (d *Domain) keepOwnProfile(ctx context.Context, me string, raw json.RawMessage) {
+	rooms, err := d.store().Rooms(ctx)
+	if err != nil {
+		d.deps.Logf("rooms: %v", err)
+		return
+	}
+	changed := false
+	for _, r := range rooms {
+		if mine, ok := person(r, me); ok && !bytes.Equal(mine.Profile, raw) {
+			did, err := d.store().SetProfile(ctx, r.ID, me, raw)
+			if err != nil {
+				d.deps.Logf("rooms: %s: %v", r.ID, err)
+			}
+			changed = changed || did
+		}
+	}
+	if changed {
+		d.touched()
+	}
 }
 
 func profileJSON(p assistantwire.RoomProfile) json.RawMessage {
@@ -375,24 +371,8 @@ func profileJSON(p assistantwire.RoomProfile) json.RawMessage {
 	return raw
 }
 
-// delivered notes what of ours the other side was just sent.
-func (d *Domain) delivered(room string, h half) {
-	d.with(room, func(l *live) {
-		l.sent.agreed, l.sent.now = h.agreed, h.now
-		if h.me != nil {
-			l.sent.me = string(profileJSON(*h.me))
-		}
-	})
-}
-
-// atWork reports that somebody's assistant is at work in room.
-func (d *Domain) atWork(room string) bool {
-	working := false
-	d.with(room, func(l *live) { working = l.mine != "" || l.theirs != "" && d.now().Sub(l.theirAt) < nowLife })
-	return working
-}
-
-// apply keeps what a colleague's half says about room r, bounded. fromHost: the host's, whose lines have numbers.
+// apply keeps what a colleague's half says over the link room r, bounded: of the link itself and of the groups it
+// carries. fromHost: the link host's, whose lines of that room have numbers.
 func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in assistantwire.RoomSync, fromHost bool) error {
 	room, rev := r.ID, r.Rev
 	st := d.store()
@@ -401,12 +381,17 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 		return err
 	}
 	if in.Me != nil {
-		if _, err := st.SetProfile(ctx, room, them, profileJSON(theirProfile(*in.Me))); err != nil {
+		if err := d.keepTheirProfile(ctx, room, me, them, profileJSON(theirProfile(*in.Me))); err != nil {
 			return err
 		}
 	}
 	if in.Agreed {
 		if _, err := st.Agree(ctx, room, them, d.now()); err != nil {
+			return err
+		}
+	}
+	if p, ok := person(r, them); ok && p.Groups != in.Groups {
+		if _, err := st.SetGroups(ctx, room, them, in.Groups); err != nil {
 			return err
 		}
 	}
@@ -419,8 +404,9 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 	if frame != nil {
 		now := theirNow(frame.Now)
 		d.with(room, func(l *live) {
-			changed = l.theirs != now
-			l.theirs, l.theirAt = now, d.now()
+			p := l.peer(them)
+			changed = p.doing != now
+			p.doing, p.at = now, d.now()
 		})
 	}
 	if opened(r) && r.Closed == nil {
@@ -430,6 +416,15 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 		if frame != nil {
 			if err := d.take(ctx, r, me, them, frame.Lines, fromHost); err != nil {
 				return err
+			}
+		}
+		if in.Groups && !in.Closed {
+			for _, f := range in.Rooms[:min(len(in.Rooms), framesMax)] {
+				if f.ID != room {
+					if err := d.applyGroup(ctx, r, me, them, f); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -442,21 +437,46 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 		return err
 	}
 	if changed || after.Rev != rev {
-		d.touched(room)
+		d.touched()
 	}
 	d.tell(room)
 	return nil
 }
 
-// take keeps the lines of a half: from a member, its own, which the host numbers; from the host, the numbered ones. A
-// line a person of theirs wrote tells the owner.
+// keepTheirProfile puts them's profile on their row of the link room and of every group we host with them; a group of
+// theirs brings its own.
+func (d *Domain) keepTheirProfile(ctx context.Context, link, me, them string, raw json.RawMessage) error {
+	st := d.store()
+	if _, err := st.SetProfile(ctx, link, them, raw); err != nil {
+		return err
+	}
+	rooms, err := st.Rooms(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range rooms {
+		if p, ok := person(g, them); ok && g.Name != "" && g.Host == me && !bytes.Equal(p.Profile, raw) {
+			changed, err := st.SetProfile(ctx, g.ID, them, raw)
+			if err != nil {
+				return err
+			}
+			if changed {
+				d.touched()
+			}
+		}
+	}
+	return nil
+}
+
+// take keeps the lines of a frame of r: from a member them, its own, which the host numbers; from the host, the numbered
+// ones. A line a person of theirs wrote tells the owner.
 func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, lines []assistantwire.RoomLine, fromHost bool) error {
 	if len(lines) > assistantwire.RoomCallLines {
 		lines = lines[:assistantwire.RoomCallLines]
 	}
 	if !fromHost {
 		n := 0
-		d.with(r.ID, func(l *live) { n = l.lines.take(d.now(), len(lines), lineBurst, linesPerSecond) })
+		d.with(r.ID, func(l *live) { n = l.peer(them).lines.take(d.now(), len(lines), lineBurst, linesPerSecond) })
 		lines = lines[:n]
 	}
 	var kept []roomstore.Line
@@ -473,7 +493,9 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 			continue
 		}
 		if fromHost {
-			if _, known := person(r, in.Side); !known || l.Seq == 0 {
+			// In a group the host says who wrote what; a side we know nothing more of may have left before we joined.
+			_, known := person(r, in.Side)
+			if l.Seq == 0 || !known && (r.Name == "" || !validID(in.Side, sidePrefix)) {
 				continue
 			}
 			l.Side = in.Side
@@ -498,19 +520,35 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 	if err != nil {
 		return err
 	}
+	spoke, questions := false, false
 	for _, l := range added {
 		switch {
-		case l.Kind != assistantwire.RoomKindSaid:
-		case !l.Assistant:
+		case personsLine(l):
 			d.notify(ctx, r, l)
-		case !fromHost:
-			d.stopped(ctx, r, me, l.Side)
+		case assistantsLine(l):
+			spoke = true
+		}
+		questions = questions || l.Kind == assistantwire.RoomKindAsk || l.Kind == assistantwire.RoomKindAnswer
+	}
+	if fromHost {
+		return nil
+	}
+	if spoke {
+		d.stopped(ctx, r, me, them)
+	}
+	if questions {
+		if fresh, found, err := d.store().Room(ctx, r.ID); err != nil || !found {
+			return err
+		} else {
+			d.settle(ctx, fresh, me)
+			d.poke() // the loop plans when the next question runs out
 		}
 	}
 	return nil
 }
 
-// notify tells the owner of a line a colleague wrote themselves, unless the room is muted.
+// notify tells the owner of a line a colleague wrote themselves, unless the room is muted; in a group only when it names
+// our owner.
 func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line) {
 	if r.Muted {
 		return
@@ -524,6 +562,9 @@ func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line)
 		d.deps.Logf("rooms: %s: %v", r.ID, err)
 		return
 	}
+	if room.Group() && len(Named(lineText(l), []assistantwire.RoomPerson{{Side: me, Name: room.Me.Name}})) == 0 {
+		return
+	}
 	line, ok := publicLine(l, false, d.deps.Guard)
 	if ok {
 		d.spawn(func() { d.deps.Notify(d.background(), room, line) })
@@ -532,42 +573,50 @@ func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line)
 
 // connected writes the host's line that both owners agreed, once.
 func (d *Domain) connected(ctx context.Context, r roomstore.Room, me string) {
-	d.event(ctx, r.ID, me, assistantwire.RoomConnected, eventID(r.ID, assistantwire.RoomConnected))
+	d.event(ctx, r.ID, me, assistantwire.RoomEventBody{What: assistantwire.RoomConnected},
+		eventID(r.ID, assistantwire.RoomConnected))
 }
 
-// stopped writes the host's line that the assistants stopped answering each other, after an assistant's line of side by,
-// once until a person writes.
+// stopped writes the host's line that the assistants stopped answering each other, once until a person writes: in a
+// chat of two after an assistant's line of side by, when the other's assistant answers no more; in a group when all of
+// them together have written their twelve.
 func (d *Domain) stopped(ctx context.Context, r roomstore.Room, me, by string) {
-	receiver := me
-	if by == me {
+	side, limit := "", groupStopAfter
+	if r.Name == "" {
 		other, ok := partner(r, me)
 		if !ok {
 			return
 		}
-		receiver = other.Side
+		side, limit = me, stopAfter
+		if by == me {
+			side = other.Side
+		}
 	}
 	talk, err := d.store().Talk(ctx, r.ID, talkLines)
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", r.ID, err)
 		return
 	}
-	if stops(talk, receiver) {
-		d.event(ctx, r.ID, me, assistantwire.RoomStopped, eventID(r.ID, assistantwire.RoomStopped+":"+lastPersonLine(talk)))
+	if stops(talk, side, limit) {
+		d.event(ctx, r.ID, me, assistantwire.RoomEventBody{What: assistantwire.RoomStopped},
+			eventID(r.ID, assistantwire.RoomStopped+":"+lastPersonLine(talk)))
 	}
 }
 
-func (d *Domain) event(ctx context.Context, room, me, what, id string) {
-	body, _ := json.Marshal(assistantwire.RoomEventBody{What: what})
+// event writes the host's line of what happened, once by its id.
+func (d *Domain) event(ctx context.Context, room, me string, body assistantwire.RoomEventBody, id string) {
+	raw, _ := json.Marshal(body)
 	_, added, err := d.store().Write(ctx, roomstore.Line{ID: id, Room: room, Kind: assistantwire.RoomKindEvent, Side: me,
-		Body: body, At: d.now()}, true)
+		Body: raw, At: d.now()}, true)
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
 	} else if added {
-		d.touched(room)
+		d.touched()
 	}
 }
 
-// ended is a link's end from the other side: the room is closed in their name, and our half of the link goes.
+// ended is a link's end from the other side: the room is closed in their name, our half of the link goes, and the
+// groups follow (Tick).
 func (d *Domain) ended(ctx context.Context, r roomstore.Room, them string) {
 	st := d.store()
 	if _, err := st.Close(ctx, r.ID, them, d.now()); err != nil {
@@ -583,5 +632,6 @@ func (d *Domain) ended(ctx context.Context, r roomstore.Room, them string) {
 	} else {
 		d.unlink(ctx, r.ID, them)
 	}
-	d.touched(r.ID)
+	d.touched()
+	d.poke()
 }

@@ -4,5 +4,12 @@
   "release_send": "Send",
   "release_keep": "Don't send",
   "push_subtitle": "Shared chat",
-  "asked_note": "Asked in the shared chat:\n{text}"
+  "asked_note": "Asked in the shared chat:\n{text}",
+  "release_title_group_one": "Send this to {name}? {count} person and their assistant read it",
+  "release_title_group_other": "Send this to {name}? {count} people and their assistants read it",
+  "release_ask": "Ask {names}: {question}",
+  "release_if_yes": "If everybody says yes: {words}",
+  "release_yes": "Answer yes to “{question}”",
+  "release_no": "Answer no to “{question}”",
+  "list_separator": ", "
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -69,34 +70,55 @@ func conversationID(side, room, previous string) string {
 
 // message is the turn as the conversation reads it, and whose turn it is.
 func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Message, error) {
-	with := other(t.Room)
-	title := i18n.T(d.deps.Lang(ctx), "assistant-roomagent.conversation_title", i18n.Args{"name": i18n.Verbatim(with.Name)})
+	name, title := t.Room.Name, t.Room.Name // a group's
+	if !t.Room.Group() {
+		name = other(t.Room).Name
+		title = i18n.T(d.deps.Lang(ctx), "assistant-roomagent.conversation_title", i18n.Args{"name": i18n.Verbatim(name)})
+	}
 	turn := prompts.RoomTurn{RoomPeople: people(t.Room), ID: t.OnceID, Title: title, Room: t.Room.ID, Opening: opening, Left: t.Earlier}
-	outside := false // a colleague's words are in the message
+	// A colleague's words are in the message: lines, or questions, whose words and answers are theirs.
+	outside := false
+	laidOut := map[string]bool{} // the questions it lays out, whose lines it leaves out
+	for _, q := range t.Questions {
+		outside, laidOut[q.Line] = true, true
+		if q.Waits {
+			turn.Asks = append(turn.Asks, d.question(ctx, t.Room, q))
+		} else {
+			turn.Ended = append(turn.Ended, d.question(ctx, t.Room, q))
+		}
+	}
 	if opening {
 		page, err := d.deps.Rooms().Read(ctx, t.Room.ID, 0)
 		if err != nil {
 			return Message{}, err
 		}
+		for _, q := range page.Questions {
+			if !laidOut[q.Line] {
+				outside, laidOut[q.Line] = true, true
+				turn.Open = append(turn.Open, d.question(ctx, t.Room, q))
+			}
+		}
 		turn.Left = turn.Left || page.Earlier // the page leaves out older lines of a long chat
 		for _, l := range page.Lines {
-			if l.Held != "" || l.Kind == assistantwire.RoomKindEvent ||
+			if l.Held != "" || l.Kind == assistantwire.RoomKindEvent || laidOut[l.ID] ||
 				slices.ContainsFunc(t.Lines, func(n rooms.LineOf) bool { return n.ID == l.ID }) {
 				continue
 			}
-			turn.Before = append(turn.Before, d.line(ctx, t.Room, l))
+			turn.Before = append(turn.Before, d.line(ctx, l))
 			outside = outside || !l.Mine
 		}
 	}
 	for _, l := range t.Lines {
-		turn.Lines = append(turn.Lines, d.line(ctx, t.Room, l))
 		outside = outside || !l.Mine
+		if !laidOut[l.ID] {
+			turn.Lines = append(turn.Lines, d.line(ctx, l))
+		}
 	}
 	for _, w := range d.deps.Todos.Waiting(ctx, t.Room.ID) {
 		turn.Waiting = append(turn.Waiting, prompts.RoomTodo{ID: w.ID, Title: w.Title})
 	}
 	m := Message{Text: prompts.RenderRoomTurn(turn), Title: title, OnceID: t.OnceID,
-		Source: proto.MessageSource{Kind: proto.SourceRoom, Title: with.Name, TurnID: t.OnceID,
+		Source: proto.MessageSource{Kind: proto.SourceRoom, Title: name, TurnID: t.OnceID,
 			Origin: proto.MessageOrigin{Kind: "room", Transport: "relay", Visibility: "internal", Notify: "silent"}}}
 	switch {
 	case t.Owner != nil && !outside:
@@ -107,21 +129,33 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 	return m, nil
 }
 
-// people are the chat's four names.
+// people are the chat's names: the two of each side, or a group's.
 func people(r rooms.Room) prompts.RoomPeople {
-	with := other(r)
-	return prompts.RoomPeople{Owner: r.Me.Name, Assistant: r.Me.Assistant, Other: with.Name, OtherAssistant: with.Assistant}
+	out := prompts.RoomPeople{Owner: r.Me.Name, Assistant: r.Me.Assistant}
+	if !r.Group() {
+		with := other(r)
+		out.Other, out.OtherAssistant, out.OtherTeam = with.Name, with.Assistant, with.Team
+		return out
+	}
+	out.Group = r.Name
+	for _, p := range r.Others {
+		out.Members = append(out.Members, prompts.RoomMember{Name: p.Name, Assistant: p.Assistant, Team: p.Team})
+		if slices.Contains(r.Unlinked, p.Side) {
+			out.Unlinked = append(out.Unlinked, p.Name)
+		}
+	}
+	return out
 }
 
-// line is l of chat r as a prompt shows it.
-func (d *Domain) line(ctx context.Context, r rooms.Room, l rooms.LineOf) prompts.RoomLine {
-	out := prompts.RoomLine{Seq: l.Seq, At: l.At.In(d.deps.Location(ctx)).Format("01-02 15:04"), Name: l.Name, Mine: l.Mine,
-		Assistant: l.Assistant, Waiting: l.Held == assistantwire.RoomHeldOwner}
-	if l.Mine {
-		out.Person = r.Me.Name
-	} else {
-		out.Person = other(r).Name
-	}
+// when is a time as a prompt shows it.
+func (d *Domain) when(ctx context.Context, t time.Time) string {
+	return t.In(d.deps.Location(ctx)).Format("01-02 15:04")
+}
+
+// line is l as a prompt shows it.
+func (d *Domain) line(ctx context.Context, l rooms.LineOf) prompts.RoomLine {
+	out := prompts.RoomLine{Seq: l.Seq, At: d.when(ctx, l.At), Name: l.Name, Person: l.Person, Mine: l.Mine,
+		Assistant: l.Assistant, Waiting: l.Held == assistantwire.RoomHeldOwner, Ask: l.Kind == assistantwire.RoomKindAsk}
 	if l.Kind == assistantwire.RoomKindTask {
 		out.Card, out.Title, out.State = true, l.Title, l.State
 		return out

@@ -1,0 +1,73 @@
+{
+  "name": "room_confirm",
+  "description": "Ask those of a shared chat for a yes or a no, or answer such a question; give exactly one of ask and answer. Use ask when the next step needs their yes: one question beats ten messages. Answer what you know; what only your owner can say, ask your owner first with decision_request.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "room_id": {
+        "type": "string",
+        "description": "The chat (room_…). Leave it out in the chat's own conversation."
+      },
+      "ask": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 280,
+            "description": "Answered with yes or no."
+          },
+          "if_yes": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "What holds once all said yes; it stays on top."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of people or assistants; default everybody."
+          },
+          "hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 168,
+            "description": "Default 24."
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false
+      },
+      "answer": {
+        "type": "object",
+        "properties": {
+          "ask": {
+            "type": "string",
+            "description": "The question's line id."
+          },
+          "yes": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The reason or condition in a few words, without repeating yes or no."
+          }
+        },
+        "required": [
+          "ask",
+          "yes"
+        ],
+        "additionalProperties": false
+      },
+      "show_first": {
+        "type": "boolean",
+        "description": "Your owner sees these exact words on a card first."
+      }
+    },
+    "additionalProperties": false
+  }
+}

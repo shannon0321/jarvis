@@ -21,7 +21,9 @@ import (
 const (
 	smallBody = 8 << 10
 	lineBody  = 64 << 10
-	syncBody  = assistantwire.RoomCallBytes + 256<<10 // the lines, the profile and the JSON around them
+	// As much as the caller takes of an answer (assistant/roomlink). The largest half a side composes is about 700 kB:
+	// its lines, its groups' facts and pictures, its own picture and what everybody in its groups is at.
+	syncBody = 1 << 20
 )
 
 var errBadRequest = errors.New("bad request")
@@ -46,6 +48,8 @@ var failures = map[string]struct {
 	assistantwire.CodeRoomLineSecret:  {http.StatusConflict, "assistant-rooms.line_secret"},
 	assistantwire.CodeRoomBusy:        {http.StatusTooManyRequests, "assistant-rooms.busy"},
 	assistantwire.CodeRoomNames:       {http.StatusConflict, "assistant-rooms.names"},
+	assistantwire.CodeRoomName:        {http.StatusBadRequest, "assistant-rooms.group_name"},
+	assistantwire.CodeRoomPeople:      {http.StatusConflict, "assistant-rooms.group_people"},
 }
 
 // Register adds the rooms' routes to handle; owner guards those that only the owner's devices may call.
@@ -63,6 +67,7 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), owner func(http
 		{assistantwire.RoomLineRoute, d.lineRoute},
 		{assistantwire.RoomPatchRoute, d.patchRoute},
 		{assistantwire.RoomPhotoRoute, d.photoRoute},
+		{assistantwire.RoomGroupsRoute, d.groupRoute},
 	} {
 		handle(r.route, owner(r.fn))
 	}
@@ -167,7 +172,7 @@ func (d *Domain) invite(r *http.Request, in assistantwire.RoomCreate) (string, e
 		if err != nil || !created {
 			return "", cmpErr(err, taken)
 		}
-		d.touched(in.ID)
+		d.touched()
 		d.poke()
 	}
 	return writeInvitation(assistantwire.RoomInvitation{V: assistantwire.RoomVersion, Addresses: addresses, Pin: in.Pin,

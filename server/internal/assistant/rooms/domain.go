@@ -1,6 +1,7 @@
-// Package rooms is a chat shared with a colleague: two people and their two assistants, each on an installation of
-// their own. It keeps the lines, exchanges them with the colleague's hub, decides when the assistant is told of them
-// and makes the rows of the pages.
+// Package rooms is a chat shared with colleagues: people and their assistants, each on an installation of their own.
+// Two of them are a chat of two, which is also the link between their installations; more are a group, which travels
+// over its host's links. It keeps the lines, exchanges them with the colleagues' hubs, decides when the assistant is
+// told of them and makes the rows of the pages.
 package rooms
 
 import (
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,7 +28,8 @@ type Domain struct {
 	run     context.Context // Run's; nil before it
 	ending  bool            // Run is ending: nothing more starts
 	wg      sync.WaitGroup
-	started time.Time // the host counts a member away from then on
+	started time.Time     // the host counts a member away from then on
+	news    chan struct{} // closed, and made anew, when something reads differently: a waiting answer looks again
 	side    string
 	joining map[string]bool // invitations being taken now
 	rooms   map[string]*live
@@ -34,23 +37,20 @@ type Domain struct {
 
 // live is what a room has only while the manager runs.
 type live struct {
-	mine    string        // what our assistant is at
-	theirs  string        // what theirs is at,
-	theirAt time.Time     // as heard then
-	news    chan struct{} // closed when a waiting answer has a reason to look again
-	sent    sent          // what the other side was last sent of ours
-	called  time.Time     // the host: the member's last call
-	failing time.Time     // the member: the first failed call since one went through
-	pending *pending      // the host: the handshake between its two calls
-	calls   allowance     // the host: the member's calls,
-	lines   allowance     // and the lines it may still send
-	telling bool          // a turn is being told,
-	again   bool          // and more came meanwhile
-	busy    bool          // the conversation was busy: Free tells
-	freed   int           // counts Free, so that a turn that ends while Tell answers ErrBusy is not lost
-	retryAt time.Time     // a failed turn is told again then,
-	tries   int           // after this many failed
-	gaveUp  int64         // no more retries until a line after this one
+	mine    string           // what our assistant is at
+	peers   map[string]*peer // the other sides, by id
+	newer   chan struct{}    // the host: closed when a newer call of the member waits, so that the older one is answered
+	called  time.Time        // the host: the member's last call
+	failing time.Time        // the member: the first failed call since one went through
+	pending *pending         // the host: the handshake between its two calls
+	calls   allowance        // the host: the member's calls
+	telling bool             // a turn is being told,
+	again   bool             // and more came meanwhile
+	busy    bool             // the conversation was busy: Free tells
+	freed   int              // counts Free, so that a turn that ends while Tell answers ErrBusy is not lost
+	retryAt time.Time        // a failed turn is told again then,
+	tries   int              // after this many failed
+	gaveUp  int64            // no more retries until a line after this one
 	looked  map[string]bool
 	link    *loops // the member's
 
@@ -62,13 +62,42 @@ type live struct {
 	revoking bool      // the host: the credential is being ended,
 	revokeAt time.Time // and after a failure again then,
 	revokes  int       // after this many failed
+
+	settled int64     // a room we host: the rev its questions were last looked at,
+	runsOut time.Time // and when the next of them runs out
 }
 
-// sent is what of our own a link's other side was last sent.
-type sent struct {
-	me     string
-	agreed bool
-	now    string
+// peer is another side of a room while the manager runs: what its assistant is at, what it was last told, and for a
+// group's host what it has.
+type peer struct {
+	doing string
+	at    time.Time // when doing was heard
+	told  told
+	have  int64     // a group's host: their last numbered line as they said it, -1 before they did
+	top   int64     // and the last number it sent them
+	lines allowance // a host: what it still takes of their lines
+	knows bool      // a group member: the host knows that we left
+}
+
+// told is what a side was last sent of ours.
+type told struct {
+	me     string            // a link: our profile
+	agreed bool              // a link: that our owner agreed
+	now    string            // what our assistant is at
+	others string            // a group's host: what the other members' assistants are at,
+	group  string            // the group's name and sides,
+	people map[string]string // and its profiles, by side
+	left   bool              // a group: that the member is out, or that we left
+}
+
+// peer is side's state in the room. The caller holds Domain.mu.
+func (l *live) peer(side string) *peer {
+	p := l.peers[side]
+	if p == nil {
+		p = &peer{have: -1}
+		l.peers[side] = p
+	}
+	return p
 }
 
 var errNoStore = errors.New("rooms: no database")
@@ -105,7 +134,7 @@ func New(d Dependencies) *Domain {
 		d.Where = func(context.Context, string) string { return "" }
 	}
 	return &Domain{deps: d, wake: make(chan struct{}, 1), joining: map[string]bool{}, rooms: map[string]*live{},
-		started: d.Clock.Now()}
+		news: make(chan struct{}), started: d.Clock.Now()}
 }
 
 // Run keeps the links with the colleagues and the timers until ctx ends.
@@ -132,8 +161,8 @@ func (d *Domain) Run(ctx context.Context) {
 }
 
 // Tick does what has become due: lines leave after their five seconds, rooms that never opened are deleted, links that
-// ended are told to the hub, failed turns are told again, and the loops of the links are started. It answers when
-// something else is due (zero: nothing is). Run calls it.
+// ended are told to the hub, groups follow their links, questions close, failed turns are told again, and the loops of
+// the links are started. It answers when something else is due (zero: nothing is). Run calls it.
 func (d *Domain) Tick(ctx context.Context) (next time.Time) {
 	st := d.store()
 	if st == nil {
@@ -168,23 +197,33 @@ func (d *Domain) Tick(ctx context.Context) (next time.Time) {
 			d.deps.Logf("rooms: line %s: %v", l.ID, err)
 		}
 	}
+	links := openLinks(rooms, me)
 	for _, r := range rooms {
 		now := d.now()
-		if expired(r, now) {
-			d.expire(ctx, r, me, due)
-			continue
-		}
-		if !opened(r) {
-			due(r.Created.Add(inviteLife))
-		}
-		if r.Closed != nil {
-			d.finish(ctx, r, me, due)
-			continue
+		if r.Name != "" {
+			if !d.tickGroup(ctx, r, me, links, rooms) {
+				continue
+			}
+		} else {
+			if expired(r, now) {
+				d.expire(ctx, r, me, due)
+				continue
+			}
+			if !opened(r) {
+				due(r.Created.Add(inviteLife))
+			}
+			if r.Closed != nil {
+				d.finish(ctx, r, me, due)
+				continue
+			}
+			if r.Host == me {
+				d.learnKey(r, me)
+			} else {
+				d.keep(r.ID)
+			}
 		}
 		if r.Host == me {
-			d.learnKey(r, me)
-		} else {
-			d.keep(r.ID)
+			d.settleDue(ctx, r, me, due)
 		}
 		d.mu.Lock()
 		retry := d.live(r.ID).retryAt
@@ -326,6 +365,52 @@ func (d *Domain) learnKey(r roomstore.Room, me string) {
 	d.with(r.ID, func(l *live) { l.key = link.Key })
 }
 
+// openLinks are the open chats of two, by the other side.
+func openLinks(rooms []roomstore.Room, me string) map[string]roomstore.Room {
+	out := map[string]roomstore.Room{}
+	for _, r := range rooms {
+		if other, ok := partner(r, me); ok && r.Name == "" && r.Closed == nil && opened(r) {
+			out[other.Side] = r
+		}
+	}
+	return out
+}
+
+// tickGroup holds a group to the links: its host drops a member whose link with it ended, a member's group ends with
+// its link to the host, and a removed group goes once no open link could still speak of it. It reports that the group
+// is open.
+func (d *Domain) tickGroup(ctx context.Context, r roomstore.Room, me string, links map[string]roomstore.Room, rooms []roomstore.Room) bool {
+	linked := func(p roomstore.Person) bool { _, ok := links[p.Side]; return ok }
+	if r.Removed != nil {
+		if !slices.ContainsFunc(r.People, func(p roomstore.Person) bool { return (r.Host == me || p.Side == r.Host) && linked(p) }) {
+			d.delete(ctx, r.ID)
+		}
+		return false
+	}
+	if r.Closed != nil {
+		return false
+	}
+	if r.Host == me {
+		for _, p := range r.People {
+			if p.Side != me && p.Left == nil && !linked(p) {
+				d.removeMember(ctx, r.ID, me, p.Side)
+			}
+		}
+		return true
+	}
+	if _, ok := links[r.Host]; ok {
+		return true
+	}
+	by := r.Host
+	for _, l := range rooms {
+		if _, ok := person(l, r.Host); ok && l.Name == "" && l.ClosedBy != "" {
+			by = l.ClosedBy
+		}
+	}
+	d.endGroup(ctx, r.ID, by)
+	return false
+}
+
 func (d *Domain) unlink(ctx context.Context, room, side string) {
 	if err := d.store().SetLink(ctx, room, side, ""); err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
@@ -337,21 +422,20 @@ func (d *Domain) delete(ctx context.Context, room string) {
 		d.deps.Logf("rooms: delete %s: %v", room, err)
 		return
 	}
-	d.signal(room)
 	d.mu.Lock()
 	if l := d.rooms[room]; l != nil && l.link != nil {
 		l.link.cancel()
 	}
 	delete(d.rooms, room)
 	d.mu.Unlock()
-	d.deps.Changed()
+	d.touched()
 }
 
 // live is room's state in memory. The caller holds mu.
 func (d *Domain) live(room string) *live {
 	l := d.rooms[room]
 	if l == nil {
-		l = &live{news: make(chan struct{}), looked: map[string]bool{}}
+		l = &live{newer: make(chan struct{}), looked: map[string]bool{}, peers: map[string]*peer{}}
 		d.rooms[room] = l
 	}
 	return l
@@ -364,18 +448,29 @@ func (d *Domain) with(room string, fn func(l *live)) {
 	fn(d.live(room))
 }
 
-// signal makes the waiting answer of room look again.
-func (d *Domain) signal(room string) {
-	d.with(room, func(l *live) {
-		close(l.news)
-		l.news = make(chan struct{})
-	})
+// touched says that something reads differently: to the pages, to the waiting answers and to the loops of the links.
+// Each of those sees for itself whether it has something to say: a group's line concerns every link of it.
+func (d *Domain) touched() {
+	d.mu.Lock()
+	close(d.news)
+	d.news = make(chan struct{})
+	for _, l := range d.rooms {
+		if l.link != nil {
+			select {
+			case l.link.send <- struct{}{}:
+			default:
+			}
+		}
+	}
+	d.mu.Unlock()
+	d.deps.Changed()
 }
 
-// touched says that room reads differently: to the pages and to a waiting answer.
-func (d *Domain) touched(room string) {
-	d.signal(room)
-	d.deps.Changed()
+// changes is closed at the next touched.
+func (d *Domain) changes() <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.news
 }
 
 // poke makes Run look at the deadlines again.

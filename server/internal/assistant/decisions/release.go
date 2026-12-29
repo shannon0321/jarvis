@@ -28,6 +28,9 @@ type Release struct {
 	Room string `json:"room"`
 	Line string `json:"line"`
 	Text string `json:"text"`
+	// Slot is what the words are: "" a line, "ask" a question, "answer/<ask line>" the answer to one. A new card of a
+	// chat takes the place of the waiting one of its slot only.
+	Slot string `json:"slot,omitempty"`
 }
 
 // ReleaseCard is a held line with its card's words, in the owner's language, and who reads the chat now.

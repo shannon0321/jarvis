@@ -689,12 +689,13 @@ func (m lookModel) Complete(ctx context.Context, system, user string, maxTokens 
 	return client.Complete(ctx, system, user, maxTokens)
 }
 
-// roomProfile is this side as a colleague in a shared chat sees it: the owner and the assistant by name, the colour
-// and the photo of the two, and the assistant's face.
+// roomProfile is this side as a colleague in a shared chat sees it: the owner and the assistant by name, the owner's
+// team, the colour and the photo of the two, and the assistant's face.
 func (s *Service) roomProfile(ctx context.Context) (assistantwire.RoomProfile, error) {
 	o, err := s.owner.Now(ctx)
 	h := s.hello(ctx)
-	return assistantwire.RoomProfile{Name: o.Name, Assistant: h.AssistantName, Hue: o.Hue, Look: h.AssistantLook, Photo: o.Photo}, err
+	return assistantwire.RoomProfile{Name: o.Name, Assistant: h.AssistantName, Hue: o.Hue, Look: h.AssistantLook, Photo: o.Photo,
+		Team: o.Team}, err
 }
 
 // endRoomCredential has the hub end the credential of the link of a room this side hosts.

@@ -426,6 +426,7 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/managers/{id}/machines
 notify               POST /api/v1/notify
 -                    POST /api/v1/rooms
+-                    POST /api/v1/rooms/groups
 -                    POST /api/v1/rooms/join
 -                    POST /api/v1/rooms/{id}/agree
 -                    POST /api/v1/rooms/{id}/leave

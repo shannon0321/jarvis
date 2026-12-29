@@ -1782,19 +1782,19 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 		{Side: bob, Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses", Photo: strings.Repeat("ab", 32)},
 	}
 	add("rooms", "room_row_invited", "An invitation nobody has taken yet.", "room_row",
-		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateInvited, Me: alice, People: people[:1], ExpiresAt: &later, At: at}),
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateInvited, Me: alice, Host: alice, People: people[:1], ExpiresAt: &later, At: at}),
 		map[string]any{"/state": "invited", "/expires_at": "2026-01-03T03:04:05Z"}, types)
 	add("rooms", "room_row_comparing", "Both owners compare four words before anything crosses.", "room_row",
-		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateComparing, Me: alice, People: people,
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateComparing, Me: alice, Host: alice, People: people,
 			Words: []string{"acorn", "maple", "otter", "pepper"}, Agreed: []string{bob}, Rev: 2, At: at}),
 		map[string]any{"/state": "comparing", "/words/0": "acorn", "/agreed/0": bob}, types)
 	add("rooms", "room_row_open", "An open chat: unread lines, an assistant at work, the other side unreachable.", "room_row",
-		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, People: people, Agreed: []string{alice, bob},
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
 			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
-			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking}}, AwaySince: &at, Muted: true}),
-		map[string]any{"/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true}, types)
+			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking}}, AwaySince: &at, Muted: true, Groups: true}),
+		map[string]any{"/host": bob, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
 	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
-		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
+		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, Host: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
 		map[string]any{"/state": "closed", "/closed_by": "them"}, types)
 	add("rooms", "room_lines_page", "A page of lines as the owner reads it: numbered ones, then ours that have not left.", "room_lines",
 		httpJSON(assistantwire.RoomLines{More: true, Lines: []assistantwire.RoomLineView{
@@ -1817,7 +1817,7 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 	add("rooms", "room_invitation_text", "The text to send in any messenger; the invitation in it is read out of the whole message.", "room_invitation",
 		httpJSON(assistantwire.RoomInvitationText{Invitation: "Paste this whole message into your Persona to connect our assistants:\npersona-connect:eyJ2IjoxfQ"}),
 		map[string]any{}, types, shape)
-	profile := assistantwire.RoomProfile{Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses"}
+	profile := assistantwire.RoomProfile{Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses", At: 1784650000000}
 	add("rooms", "room_sync_handshake", "The second call of a handshake shows the caller's nonce, side and profile.", "room_sync",
 		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Hello: &assistantwire.RoomHello{Nonce: strings.Repeat("2a", 32), Side: bob}, Me: &profile}),
 		map[string]any{"/v": 1, "/hello/side": bob}, types, shape)
@@ -1835,6 +1835,67 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 		json.RawMessage(`{"v":1,"reactions":[],"rooms":[{"id":"`+room+`","have":0,"lines":[{"id":"line_000000000000000000000007","seq":7,`+
 			`"kind":"poll_v2","side":"`+alice+`","at":"2026-01-02T03:04:05Z","body":{"question":"Lunch?"}}]}]}`),
 		map[string]any{"/rooms/0/lines/0/kind": "poll_v2"}, types, shape)
+	groupWireSamples(add, httpJSON)
+}
+
+// groupWireSamples are the shared chats of more than two: their rows, pages and frames.
+func groupWireSamples(add func(file, name, description, decoder string, input json.RawMessage, fields map[string]any, sources ...string),
+	httpJSON func(any) json.RawMessage) {
+	const (
+		link  = "room_000000000000000000000001"
+		group = "room_000000000000000000000002"
+		alice = "side_0000000000000000000000a1"
+		bob   = "side_0000000000000000000000b1"
+		carol = "side_0000000000000000000000c1"
+		card  = "card_000000000000000000000001"
+		ask   = "line_000000000000000000000011"
+		types = "server/internal/assistantwire/rooms.go"
+		shape = "server/internal/assistant/rooms"
+	)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	body := func(v any) json.RawMessage {
+		raw, _ := json.Marshal(v)
+		return raw
+	}
+	question := body(assistantwire.RoomAskBody{Question: "Can the change start at 22:00?", IfYes: "Start at 22:00",
+		People: []string{bob, carol}, Until: at.Add(24 * time.Hour)})
+	add("rooms", "room_row_group", "A group: its name, the side that keeps it, and somebody who left it.", "room_row",
+		httpJSON(assistantwire.RoomRow{ID: group, Name: "Rollout tonight", State: assistantwire.RoomStateOpen, Me: alice, Host: alice,
+			People: []assistantwire.RoomPerson{{Side: alice, Name: "Alice", Assistant: "Friday", Hue: "teal", Team: "Order storage"},
+				{Side: bob, Name: "Bob", Assistant: "Kira", Hue: "orange", Team: "Billing"}, {Side: carol, Name: "Carol", Assistant: "Otto", Hue: "green", Left: true}},
+			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomAsking}}, Rev: 14, At: at, Unread: 1}),
+		map[string]any{"/name": "Rollout tonight", "/host": alice, "/people/1/team": "Billing", "/people/2/left": true, "/now/0/doing": "asking"}, types)
+	add("rooms", "room_lines_group", "A group's newest page: a question with its answers, and what was agreed with its cards.", "room_lines",
+		httpJSON(assistantwire.RoomLines{Lines: []assistantwire.RoomLineView{
+			{ID: "line_000000000000000000000010", Seq: 1, Kind: assistantwire.RoomKindEvent, Side: alice, At: at,
+				Body: body(assistantwire.RoomEventBody{What: assistantwire.RoomStarted})},
+			{ID: ask, Seq: 2, Kind: assistantwire.RoomKindAsk, Side: alice, Assistant: true, At: at, Body: question,
+				Ask: &assistantwire.RoomAskState{Answers: []assistantwire.RoomAskAnswer{
+					{Side: bob, Yes: true, At: at}, {Side: carol, Yes: true, Note: "After the backup.", Person: true, At: at}},
+					Missing: []string{}, Over: true, Agreed: true}},
+			{ID: "line_000000000000000000000012", Seq: 5, Kind: assistantwire.RoomKindEvent, Side: alice, At: at,
+				Body: body(assistantwire.RoomEventBody{What: assistantwire.RoomAskClosed, Ask: ask})},
+			{ID: "line_000000000000000000000013", Seq: 6, Kind: assistantwire.RoomKindEvent, Side: alice, At: at,
+				Body: body(assistantwire.RoomEventBody{What: assistantwire.RoomLeft, Side: carol})},
+		}, Top: &assistantwire.RoomTop{Ask: ask, Text: "Start at 22:00", At: at, Done: 1, All: 2,
+			Cards: []assistantwire.RoomTopCard{{Card: card, Title: "Run the checks at 22:30", State: assistantwire.RoomCardWaiting, Side: bob}}}}),
+		map[string]any{"/lines/1/ask/agreed": true, "/lines/1/ask/answers/1/person": true, "/lines/1/body/people/0": bob,
+			"/lines/2/body/ask": ask, "/lines/3/body/side": carol, "/top/text": "Start at 22:00", "/top/cards/0/side": bob}, types, shape)
+	add("rooms", "room_sync_group", "A member's call: its link, a group its owner is in with an answer for the host, and one they left.", "room_sync",
+		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: strings.Repeat("9c", 32), Groups: true, Agreed: true, Wait: assistantwire.RoomWaitMax,
+			Rooms: []assistantwire.RoomFrame{{ID: link, Have: 6}, {ID: group, Have: 2, Now: assistantwire.RoomThinking, Lines: []assistantwire.RoomLine{
+				{ID: "line_000000000000000000000014", Kind: assistantwire.RoomKindAnswer, Side: bob, Assistant: true, At: at,
+					Body: body(assistantwire.RoomAnswerBody{Ask: ask, Yes: true})}}}, {ID: "room_000000000000000000000003", Have: 9, Left: true}}}),
+		map[string]any{"/groups": true, "/rooms/1/lines/0/kind": "answer", "/rooms/2/left": true}, types, shape)
+	add("rooms", "room_sync_group_answer", "The host's answer about a group the member is new to: who is in it, what the others are at, and its lines.", "room_sync",
+		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Groups: true, Agreed: true, Rooms: []assistantwire.RoomFrame{{ID: link, Have: 6},
+			{ID: group, Have: 2, Others: []assistantwire.RoomNow{{Side: carol, Doing: assistantwire.RoomAsking}},
+				Group: &assistantwire.RoomGroup{Name: "Rollout tonight", Sides: []string{alice, bob, carol},
+					People: []assistantwire.RoomMember{{Side: carol, RoomProfile: assistantwire.RoomProfile{Name: "Carol", Assistant: "Otto", Hue: "green", Team: "Billing", At: 1784650000000}}}},
+				Lines: []assistantwire.RoomLine{{ID: ask, Seq: 2, Kind: assistantwire.RoomKindAsk, Side: alice, Assistant: true, At: at, Body: question}}}}}),
+		map[string]any{"/rooms/1/group/sides/0": alice, "/rooms/1/group/people/0/name": "Carol", "/rooms/1/group/people/0/team": "Billing",
+			"/rooms/1/others/0/doing":      "asking",
+			"/rooms/1/lines/0/body/if_yes": "Start at 22:00"}, types, shape)
 }
 
 // addReleaseCardSample is the card of words a shared chat's conversation held for the owner, as the decisions route lists

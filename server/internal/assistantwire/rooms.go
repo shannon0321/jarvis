@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// Chats shared with a colleague (assistant/rooms). A chat is a room: two installations each keep a copy of its lines,
-// and one of them, the host, gives every line its number.
+// Chats shared with colleagues (assistant/rooms). A chat is a room: every installation in it keeps a copy of its lines,
+// and one of them, the host, gives every line its number. A chat of two is also the link between its installations; a
+// group, a room with a name and more people, has no link of its own and travels over its host's links with each member.
 
 // The owner's routes of the shared chats.
 const (
@@ -19,6 +20,7 @@ const (
 	RoomLineRoute   = "POST /api/v1/rooms/{id}/lines/{line}"
 	RoomPatchRoute  = "PATCH /api/v1/rooms/{id}"
 	RoomPhotoRoute  = "GET /api/v1/rooms/{id}/photos/{hash}"
+	RoomGroupsRoute = "POST /api/v1/rooms/groups" // RoomGroupCreate, answered by RoomJoined
 )
 
 // RoomSyncRoute is the colleague's hub's call to the host's (RoomSync in, RoomSync out), opened only by a scoped
@@ -27,7 +29,7 @@ const RoomSyncRoute = "POST /api/v1/a2a/rooms/{room_id}/sync"
 
 func init() {
 	Routes = append(Routes, RoomCreateRoute, RoomJoinRoute, RoomAgreeRoute, RoomLeaveRoute, RoomLinesRoute, RoomSayRoute,
-		RoomLineRoute, RoomPatchRoute, RoomPhotoRoute, RoomSyncRoute)
+		RoomLineRoute, RoomPatchRoute, RoomPhotoRoute, RoomGroupsRoute, RoomSyncRoute)
 }
 
 // The codes of a shared chat's refusals, from this side's routes and from a colleague's hub.
@@ -45,6 +47,8 @@ const (
 	CodeRoomLineSecret  = "room_line_secret" // a password, a key or a private path never leaves
 	CodeRoomBusy        = "room_busy"        // the other side is called too often: later, and it is not away
 	CodeRoomNames       = "room_names"       // the owner or the assistant has no name yet
+	CodeRoomName        = "room_name"        // a group's name is empty or too long
+	CodeRoomPeople      = "room_people"      // not 2 to 19 others connected with this side whose versions know groups
 )
 
 // RoomVersion is the version of the exchange and of the invitation.
@@ -57,13 +61,24 @@ const (
 	RoomCallLines = 100       // lines each way in one call
 	RoomCallBytes = 256 << 10 // bytes of line bodies each way in one call
 	RoomWaitMax   = 25        // seconds an answer may wait for news
+
+	RoomNameMax      = 80 // characters of a group's name
+	RoomGroupMin     = 3  // people of a group, its host included
+	RoomGroupMax     = 20
+	RoomGroupsMax    = 100       // groups two sides take part in together
+	RoomProfileBytes = 256 << 10 // bytes of profiles in one call
+	RoomQuestionMax  = 280       // characters of a question,
+	RoomIfYesMax     = 160       // of what holds when everybody says yes,
+	RoomNoteMax      = 200       // and of an answer's note
 )
 
 // Line kinds. A side keeps a kind it does not know, which a newer version wrote.
 const (
-	RoomKindSaid  = "said"
-	RoomKindTask  = "task"
-	RoomKindEvent = "event"
+	RoomKindSaid   = "said"
+	RoomKindTask   = "task"
+	RoomKindEvent  = "event"
+	RoomKindAsk    = "ask"    // a question an assistant asks for a yes or a no from some
+	RoomKindAnswer = "answer" // one side's answer to it
 )
 
 // The states of a task card.
@@ -79,6 +94,9 @@ const (
 const (
 	RoomConnected = "connected" // both owners agreed
 	RoomStopped   = "stopped"   // the assistants stopped answering each other
+	RoomStarted   = "started"   // a group's first line
+	RoomLeft      = "left"      // a side is out of a group
+	RoomAskClosed = "closed"    // a question is over
 )
 
 // What a side's assistant is at.
@@ -116,9 +134,12 @@ type RoomSync struct {
 	Hello *RoomHello `json:"hello,omitempty"`
 	// Me is the side's profile: when it changed, and in the first exchange after a start.
 	Me     *RoomProfile `json:"me,omitempty"`
+	Groups bool         `json:"groups,omitempty"` // in every half: this side takes part in groups
 	Agreed bool         `json:"agreed,omitempty"` // this side's owner said that the words are the same
 	Closed bool         `json:"closed,omitempty"` // this side ended the connection: the last word
-	Rooms  []RoomFrame  `json:"rooms,omitempty"`
+	// Rooms are the link's own room and, between sides that know groups, each group that one of them hosts and both
+	// are in.
+	Rooms []RoomFrame `json:"rooms,omitempty"`
 	// Wait (the caller's) is how many seconds the answer may wait for news, 0 to RoomWaitMax.
 	Wait int `json:"wait,omitempty"`
 }
@@ -138,6 +159,9 @@ type RoomProfile struct {
 	Hue       string `json:"hue"`
 	Look      string `json:"look,omitempty"`  // one of the eight faces; "" is the butler
 	Photo     string `json:"photo,omitempty"` // a JPEG data URL
+	Team      string `json:"team,omitempty"`  // the person's
+	// At is when its side changed it, Unix milliseconds of that side's clock: an older one never replaces a newer one.
+	At int64 `json:"at,omitempty"`
 }
 
 // RoomFrame is one room's part of an exchange.
@@ -147,6 +171,25 @@ type RoomFrame struct {
 	// Lines are, from the host, the numbered lines the other lacks and, from a member, its own that have no number yet.
 	Lines []RoomLine `json:"lines,omitempty"`
 	Now   string     `json:"now,omitempty"` // RoomThinking…: what this side's assistant is at
+	// Group (a group host's) is what of the group the member was not told yet.
+	Group *RoomGroup `json:"group,omitempty"`
+	// Others (a group host's) are what the other members' assistants are at.
+	Others []RoomNow `json:"others,omitempty"`
+	// Left, from a member: its owner left the group. From the host: the member is out, or the group is over.
+	Left bool `json:"left,omitempty"`
+}
+
+// RoomGroup is what a group's host tells a member about it: all of it when it is new to them, after that what changed.
+type RoomGroup struct {
+	Name   string       `json:"name"`
+	Sides  []string     `json:"sides"`            // everybody in it now, the host first: always the complete list
+	People []RoomMember `json:"people,omitempty"` // the profiles the member was not told as they are now
+}
+
+// RoomMember is one side of a group with its profile.
+type RoomMember struct {
+	Side string `json:"side"`
+	RoomProfile
 }
 
 // RoomLine is one entry of a room. Its writer gives it its id, so a line that comes twice is the same line.
@@ -157,7 +200,7 @@ type RoomLine struct {
 	Side      string          `json:"side"`
 	Assistant bool            `json:"assistant,omitempty"` // the side's assistant wrote it
 	At        time.Time       `json:"at"`
-	Body      json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody or RoomEventBody, by Kind
+	Body      json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
 }
 
 // RoomSaidBody is the body of a said line.
@@ -175,7 +218,25 @@ type RoomTaskBody struct {
 
 // RoomEventBody is the body of an event line, written by the host.
 type RoomEventBody struct {
-	What string `json:"what"` // RoomConnected, RoomStopped
+	What string `json:"what"`           // RoomConnected, RoomStopped, RoomStarted, RoomLeft, RoomAskClosed
+	Side string `json:"side,omitempty"` // RoomLeft: who
+	Ask  string `json:"ask,omitempty"`  // RoomAskClosed: the ask line
+}
+
+// RoomAskBody is the body of an ask line.
+type RoomAskBody struct {
+	Question string    `json:"question"`
+	IfYes    string    `json:"if_yes,omitempty"` // what holds when everybody says yes
+	People   []string  `json:"people"`           // the sides asked, never the asker's
+	Until    time.Time `json:"until"`
+}
+
+// RoomAnswerBody is the body of an answer line: one side's answer to an ask line.
+type RoomAnswerBody struct {
+	Ask    string `json:"ask"` // the ask line
+	Yes    bool   `json:"yes"`
+	Note   string `json:"note,omitempty"`
+	Person bool   `json:"person,omitempty"` // the side's owner said so
 }
 
 // RoomInvitation is what an invitation's text carries: how to reach the host, and the credential that opens the room.
@@ -191,9 +252,11 @@ type RoomInvitation struct {
 // RoomRow is a shared chat on a page: the row of kind proto.RowsRoom.
 type RoomRow struct {
 	ID    string `json:"id"`
-	State string `json:"state"` // RoomState…
-	Me    string `json:"me"`    // my side
-	// People are the room's sides, me first.
+	Name  string `json:"name,omitempty"` // a group's; a chat of two has none
+	State string `json:"state"`          // RoomState…
+	Me    string `json:"me"`             // my side
+	Host  string `json:"host"`           // the side that keeps the room
+	// People are the room's sides, me first and then in the host's order; who left a group stays.
 	People []RoomPerson `json:"people"`
 	Words  []string     `json:"words,omitempty"`  // while comparing
 	Agreed []string     `json:"agreed,omitempty"` // the sides whose owner said that the words are the same
@@ -207,6 +270,7 @@ type RoomRow struct {
 	Now       []RoomNow   `json:"now,omitempty"`
 	AwaySince *time.Time  `json:"away_since,omitempty"` // the other side cannot be reached
 	Muted     bool        `json:"muted,omitempty"`
+	Groups    bool        `json:"groups,omitempty"` // a chat of two: the other side's version knows groups
 }
 
 // RoomPerson is one side as a page shows it. Photo is the hash of the picture, read at RoomPhotoRoute.
@@ -217,6 +281,8 @@ type RoomPerson struct {
 	Hue       string `json:"hue"`
 	Look      string `json:"look,omitempty"`
 	Photo     string `json:"photo,omitempty"`
+	Team      string `json:"team,omitempty"`
+	Left      bool   `json:"left,omitempty"` // out of the group
 }
 
 // RoomNow is what one side's assistant is at.
@@ -237,12 +303,58 @@ type RoomLineView struct {
 	Held      string          `json:"held,omitempty"`      // RoomHeld…
 	LeavesAt  *time.Time      `json:"leaves_at,omitempty"` // in its five seconds
 	TodoID    string          `json:"todo_id,omitempty"`   // my own card
+	Ask       *RoomAskState   `json:"ask,omitempty"`       // on an ask line: what holds of its question
+}
+
+// RoomAskState is what holds of a question. The page gets no answer lines: the answers come here.
+type RoomAskState struct {
+	Answers []RoomAskAnswer `json:"answers"` // the newest of each side asked that has answered
+	Missing []string        `json:"missing"` // the sides asked that have not
+	Over    bool            `json:"over"`
+	Agreed  bool            `json:"agreed"` // over, with something that holds if yes, and everybody asked said yes
+}
+
+// RoomAskAnswer is one side's answer to a question.
+type RoomAskAnswer struct {
+	Side   string    `json:"side"`
+	Yes    bool      `json:"yes"`
+	Note   string    `json:"note,omitempty"`
+	Person bool      `json:"person,omitempty"` // its owner said so
+	At     time.Time `json:"at"`
 }
 
 // RoomLines answers RoomLinesRoute: oldest first, my own lines that have not left last.
 type RoomLines struct {
 	Lines []RoomLineView `json:"lines"`
 	More  bool           `json:"more"` // there are older ones
+	// Top, on the newest page of a group, is what was agreed last: there while one of its cards is open or it was
+	// agreed in the last 24 hours.
+	Top *RoomTop `json:"top,omitempty"`
+}
+
+// RoomTop is what was agreed last, with the cards that came of it.
+type RoomTop struct {
+	Ask   string        `json:"ask"`   // the ask line
+	Text  string        `json:"text"`  // what holds
+	At    time.Time     `json:"at"`    // when it was agreed
+	Cards []RoomTopCard `json:"cards"` // open now, oldest first: begun after the question, or still open
+	Done  int           `json:"done"`
+	All   int           `json:"all"`
+}
+
+// RoomTopCard is a card under what was agreed.
+type RoomTopCard struct {
+	Card  string `json:"card"`
+	Title string `json:"title"`
+	State string `json:"state"` // RoomCard…
+	Side  string `json:"side"`
+}
+
+// RoomGroupCreate is RoomGroupsRoute's body: the page made the group's id, so a repeat is the same group.
+type RoomGroupCreate struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	People []string `json:"people"` // the sides of the others
 }
 
 // RoomCreate is RoomCreateRoute's body: the page made the room's id, minted the credential for it at the hub, and
@@ -260,7 +372,7 @@ type RoomInvitationText struct {
 	Invitation string `json:"invitation"`
 }
 
-// RoomJoined answers RoomJoinRoute.
+// RoomJoined answers RoomJoinRoute and RoomGroupsRoute.
 type RoomJoined struct {
 	ID string `json:"id"`
 }

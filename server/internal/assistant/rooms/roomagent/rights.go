@@ -31,7 +31,7 @@ func (d *Domain) Rights(session string, cause hookwire.CausalContext, tool strin
 	}
 	room, chat := d.RoomOf(session)
 	switch tool {
-	case assistantwire.RoomSendTool:
+	case assistantwire.RoomSendTool, assistantwire.RoomConfirmTool:
 		var a struct {
 			RoomID string `json:"room_id"`
 		}
@@ -130,7 +130,7 @@ func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []s
 	room, chat := chats.OfSession(session)
 	switch {
 	case chat && named != "" && named != room.ID:
-		return "", fmt.Errorf("room_id: this conversation is the chat with %s; leave room_id out", other(room).Name)
+		return "", fmt.Errorf("room_id: this conversation is %s; leave room_id out", called(room))
 	case chat:
 	case named != "":
 		var err error
@@ -143,13 +143,16 @@ func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []s
 		}
 		return "", nil
 	}
-	with := other(room)
 	if room.State != assistantwire.RoomStateOpen {
 		titled := slices.ContainsFunc(titles, func(t string) bool { return strings.TrimSpace(t) != "" })
 		if chat && !titled {
 			return "", nil // the owner still asks in private here: an ordinary task of theirs
 		}
-		return "", fmt.Errorf("room_id: the chat with %s is %s, so it gets no task cards; leave room_id and public_title out", with.Name, room.State)
+		return "", fmt.Errorf("room_id: %s is %s, so it gets no task cards; leave room_id and public_title out", called(room), room.State)
+	}
+	who := "the others" // who reads the task's title
+	if !room.Group() {
+		who = other(room).Name + " and " + other(room).Assistant
 	}
 	var problems []error
 	for i, t := range titles {
@@ -157,8 +160,8 @@ func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []s
 		var err error
 		switch {
 		case t == "":
-			err = fmt.Errorf("a task of the chat with %s needs public_title: what %s and %s read about it, at most %d characters, "+
-				"without private names, paths or ids; add it and call task_plan again", with.Name, with.Name, with.Assistant, assistantwire.RoomTitleMax)
+			err = fmt.Errorf("a task of %s needs public_title: what %s read about it, at most %d characters, "+
+				"without private names, paths or ids; add it and call task_plan again", called(room), who, assistantwire.RoomTitleMax)
 		case utf8.RuneCountInString(t) > assistantwire.RoomTitleMax:
 			err = fmt.Errorf("public_title has at most %d characters", assistantwire.RoomTitleMax)
 		case d.deps.Guard(t) != "":

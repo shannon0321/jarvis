@@ -249,6 +249,10 @@ func TestARefusedChangeSaysWhyAndChangesNothing(t *testing.T) {
 		"over 512 px":       {body(t, map[string]any{"photo": photo(t, 513, 513)}), "bad_photo"},
 		"over 32 KB":        {body(t, map[string]any{"photo": sized(t, photoMost+1)}), "bad_photo"},
 		"good name and bad": {body(t, map[string]any{"name": "Bob", "photo": photoPrefix}), "bad_photo"},
+		"a long team":       {body(t, map[string]any{"team": strings.Repeat("a", 41)}), "bad_team"},
+		"a team of lines":   {`{"team":"Billing\nand more"}`, "bad_team"},
+		"a reversed team":   {`{"team":"a\u202eb"}`, "bad_team"},
+		"good name, team":   {`{"name":"Bob","team":"\u0007"}`, "bad_team"},
 		"bad name and good": {body(t, map[string]any{"name": "Persona", "photo": good}), "reserved_name"},
 	} {
 		code, out := h.put("", c.body)
@@ -269,6 +273,36 @@ func TestARefusedChangeSaysWhyAndChangesNothing(t *testing.T) {
 	// The same bounds are fine just inside.
 	h.saves(body(t, map[string]any{"photo": photo(t, 512, 512)}))
 	h.saves(body(t, map[string]any{"photo": sized(t, photoMost)}))
+}
+
+// A team is trimmed and kept through other changes; no word is reserved, and "" takes it away.
+func TestTheTeam(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.configured = "Alice"
+	want := wire.Owner{Name: "Alice", Team: "Order storage", Hue: hueOf("Alice")}
+	if got := h.saves(`{"team":"  Order storage "}`); got != want || h.now() != want || len(h.told) != 1 {
+		t.Fatalf("saved: %+v, read: %+v, told: %+v", got, h.now(), h.told)
+	}
+	h.saves(`{"team":"Order storage"}`)
+	if len(h.told) != 1 {
+		t.Fatalf("told of no change: %+v", h.told)
+	}
+	if got := h.saves(`{"name":"Bob"}`); got.Team != "Order storage" {
+		t.Fatalf("renamed: %+v", got)
+	}
+	for _, team := range []string{"Persona", strings.Repeat("é", 40)} {
+		if got := h.saves(body(t, map[string]any{"team": team})); got.Team != team {
+			t.Fatalf("%q: %+v", team, got)
+		}
+	}
+	if got := h.saves(`{"team":""}`); got.Team != "" || got.Name != "Bob" || h.now().Team != "" {
+		t.Fatalf("removed: %+v", got)
+	}
+	// none is said as "", never left out: a page offers the field only to a manager that sends it
+	if _, out := h.put("", `{}`); out["team"] != "" {
+		t.Fatalf("no team: %v", out["team"])
+	}
 }
 
 func TestOnlyAFullDeviceChangesTheOwner(t *testing.T) {

@@ -24,7 +24,7 @@ func (d *Domain) Judge(ctx context.Context, draft rooms.Draft) rooms.Slip {
 	defer cancel()
 	before := make([]prompts.RoomLine, 0, len(draft.Before))
 	for _, l := range draft.Before {
-		before = append(before, d.line(ctx, draft.Room, l))
+		before = append(before, d.line(ctx, l))
 	}
 	who := people(draft.Room)
 	answer, err := d.deps.Model().Complete(ctx, prompts.RenderRoomLook(who), prompts.RenderRoomDraft(who.Owner, before, draft.Text), lookTokens)

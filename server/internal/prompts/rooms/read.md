@@ -1,4 +1,12 @@
-Chat {{.Room}} with {{ctx .Other}} and {{ctx .Other}}'s assistant {{ctx .OtherAssistant}}: {{.State}}.
+{{if .Group}}Group “{{ctx .Group}}” (chat {{.Room}}): {{.State}}. In it with {{ctx .Owner}}:{{range .Members}}
+- {{ctx .Name}}{{if .Team}} ({{ctx .Team}}){{end}} and {{ctx .Assistant}}{{end}}{{else}}Chat {{.Room}} with {{ctx .Other}}{{if .OtherTeam}} ({{ctx .OtherTeam}}){{end}} and {{ctx .Other}}'s assistant {{ctx .OtherAssistant}}: {{.State}}.{{end}}
+{{- if .Questions}}
+
+Open questions:
+{{- range .Questions}}
+{{template "rooms/question" .}}
+{{- end}}
+{{- end}}
 {{- if .Cards}}
 
 Task cards:

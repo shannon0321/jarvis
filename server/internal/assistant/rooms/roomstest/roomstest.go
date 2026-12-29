@@ -32,7 +32,7 @@ import (
 // Net is the installations and what crossed between them.
 type Net struct {
 	Clock *Clock
-	// Wire is every message that crossed, requests and answers, as they were encoded.
+	// Wire is every message that crossed, requests and answers, as they were encoded; Messages picks a link's.
 	Wire []string
 	// Lose, when set, says which calls lose their request or their answer.
 	Lose func() (request, answer bool)
@@ -42,6 +42,8 @@ type Net struct {
 	t     testing.TB
 	mu    sync.Mutex
 	sides map[string]*Side // by address
+	order []*Side          // as they were added
+	links []string         // the link of each message of Wire
 }
 
 // New makes a Net whose clock starts at a fixed time.
@@ -71,6 +73,8 @@ type Side struct {
 	// RevokeCalls counts the endings asked for, and RevokeWithin is how long the last one was given.
 	RevokeCalls  int
 	RevokeWithin time.Duration
+	// Off makes the installation unreachable: it calls nobody, and nothing of its own becomes due.
+	Off bool
 
 	net         *Net
 	db          *db.DB
@@ -103,6 +107,7 @@ func (n *Net) Side(name, assistant string) *Side {
 		sealer: secretkey.New(""), credentials: map[string]string{},
 		Profile: assistantwire.RoomProfile{Name: name, Assistant: assistant, Hue: "teal"}}
 	n.sides[s.Address] = s
+	n.order = append(n.order, s)
 	s.Start()
 	return s
 }
@@ -168,13 +173,13 @@ func (n *Net) call(ctx context.Context, link rooms.Link, in assistantwire.RoomSy
 	if err != nil {
 		return none, err
 	}
-	n.record(strings.Join(link.Addresses, " ") + " " + link.Pin + " " + link.Room + " " + link.Credential + " " + link.Manager + " " + string(raw))
+	n.record(link.Room, strings.Join(link.Addresses, " ")+" "+link.Pin+" "+link.Room+" "+link.Credential+" "+link.Manager+" "+string(raw))
 	var loseRequest, loseAnswer bool
 	if n.Lose != nil {
 		loseRequest, loseAnswer = n.Lose()
 	}
 	host := n.sides[link.Addresses[0]]
-	if host == nil || loseRequest {
+	if host == nil || host.Off || loseRequest {
 		return none, rooms.Fail(assistantwire.CodeRoomUnreachable, errLost)
 	}
 	var credential string
@@ -192,7 +197,7 @@ func (n *Net) call(ctx context.Context, link rooms.Link, in assistantwire.RoomSy
 			return none, err
 		}
 	}
-	n.record(string(body))
+	n.record(link.Room, string(body))
 	if loseAnswer {
 		return none, rooms.Fail(assistantwire.CodeRoomUnreachable, errLost)
 	}
@@ -240,10 +245,22 @@ func (s *Side) Call(room, body string) (int, string, []byte) {
 	return status, refusal.Code, out
 }
 
-func (n *Net) record(message string) {
+func (n *Net) record(link, message string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.Wire = append(n.Wire, message)
+	n.Wire, n.links = append(n.Wire, message), append(n.links, link)
+}
+
+// Messages are the requests and answers that crossed on the link room.
+func (n *Net) Messages(room string) (out []string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, link := range n.links {
+		if link == room {
+			out = append(out, n.Wire[i])
+		}
+	}
+	return out
 }
 
 // Route calls one of the owner's routes and answers the status, the error code and the body.
@@ -336,12 +353,10 @@ func (s *Side) Say(room, text string) string {
 	return line
 }
 
-// Lines is the newest page of a room as its owner reads it.
+// Lines are the lines of the newest page.
 func (s *Side) Lines(room string) []assistantwire.RoomLineView {
 	s.net.t.Helper()
-	var out assistantwire.RoomLines
-	s.ok(&out, http.MethodGet, "/api/v1/rooms/"+room+"/lines?limit=100", nil)
-	return out.Lines
+	return s.Page(room).Lines
 }
 
 // Row is a room's row; false when there is none.
@@ -371,9 +386,120 @@ func (s *Side) Exchange(room string) (done bool, err error) {
 // Advance moves the clock on and lets every side do what has become due.
 func (n *Net) Advance(d time.Duration) {
 	n.Clock.Advance(d)
-	for _, s := range n.sides {
-		s.Domain.Tick(context.Background())
+	for _, s := range n.order {
+		if !s.Off {
+			s.Domain.Tick(context.Background())
+		}
 	}
+}
+
+// Sync makes the calls of every link, round after round, until nothing reads differently anywhere: what was said, asked
+// and decided has crossed. Each round moves the clock a little, so that the budgets of the calls hold.
+func (n *Net) Sync() {
+	n.t.Helper()
+	quiet := 0
+	// Two quiet rounds: a host that learns what a member has in one sends the lines in the next.
+	for round := 0; quiet < 2; round++ {
+		if round == 100 {
+			n.t.Fatal("the sides never settle")
+		}
+		before := n.changes()
+		for _, s := range n.order {
+			if s.Off {
+				continue
+			}
+			for _, room := range s.joined() {
+				_, _ = s.Exchange(room) // a call that is lost is made again next round
+			}
+		}
+		n.Advance(100 * time.Millisecond)
+		if n.changes() == before {
+			quiet++
+		} else {
+			quiet = 0
+		}
+	}
+}
+
+func (n *Net) changes() (sum int) {
+	for _, s := range n.order {
+		s.locked(func() { sum += s.Changes })
+	}
+	return sum
+}
+
+// joined are the chats of two this side joined by an invitation: the links whose calls are its to make.
+func (s *Side) joined() (out []string) {
+	s.net.t.Helper()
+	rooms, err := s.Store.Rooms(context.Background())
+	if err != nil {
+		s.net.t.Fatal(err)
+	}
+	for _, r := range rooms {
+		if r.Name != "" {
+			continue
+		}
+		for _, p := range r.People {
+			var profile assistantwire.RoomProfile
+			_ = json.Unmarshal(p.Profile, &profile)
+			if profile.Name == s.Name && p.Side != r.Host {
+				out = append(out, r.ID)
+			}
+		}
+	}
+	return out
+}
+
+// SideOf is other's side id, as s knows it from their chat of two.
+func (s *Side) SideOf(other *Side) string {
+	s.net.t.Helper()
+	rows, _, err := s.Domain.Rows(context.Background())
+	if err != nil {
+		s.net.t.Fatal(err)
+	}
+	for _, r := range rows {
+		var row assistantwire.RoomRow
+		if err := json.Unmarshal(r.Row, &row); err != nil {
+			s.net.t.Fatal(err)
+		}
+		if row.Name == "" && len(row.People) == 2 && row.People[1].Name == other.Name {
+			return row.People[1].Side
+		}
+	}
+	s.net.t.Fatalf("%s has no chat with %s", s.Name, other.Name)
+	return ""
+}
+
+// Group starts a group of s, which hosts it, with members, and answers its id.
+func (s *Side) Group(name string, members ...*Side) string {
+	s.net.t.Helper()
+	people := []string{}
+	for _, m := range members {
+		people = append(people, s.SideOf(m))
+	}
+	id := ID("room_")
+	s.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: id, Name: name, People: people})
+	return id
+}
+
+// Page is the newest page of a room as its owner reads it.
+func (s *Side) Page(room string) assistantwire.RoomLines {
+	s.net.t.Helper()
+	var out assistantwire.RoomLines
+	s.ok(&out, http.MethodGet, "/api/v1/rooms/"+room+"/lines?limit=100", nil)
+	return out
+}
+
+// Turns are the turns s was told for room.
+func (s *Side) Turns(room string) (out []rooms.Turn) {
+	s.locked(func() {
+		for _, t := range s.Told {
+			if t.Room.ID == room {
+				out = append(out, t)
+			}
+		}
+	})
+	return out
 }
 
 // Connect opens a room between host and member: the invitation, the handshake, both owners agreeing, and the exchanges

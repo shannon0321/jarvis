@@ -1,4 +1,4 @@
-Chat room_x with Bob and Bob's assistant Kira: open.
+Chat room_x with Bob (Billing) and Bob's assistant Kira: open.
 
 Task cards:
 - [#6 05-06 14:30] Kira, Bob's assistant, task “Checking the export”: working
@@ -15,12 +15,12 @@ Lines, oldest first:
 
 More lines follow: call room_read with after 4.
 ---
-Chat room_x with Bob and Bob's assistant Kira: open.
+Chat room_x with Bob (Billing) and Bob's assistant Kira: open.
 
 No lines after #9.
 ---
 Shared chats:
-- room_x: Bob and Kira, open, 2 unread by Alice
+- room_x: Bob (Billing) and Kira, open, 2 unread by Alice
 
 room_read with room_id reads one; room_send with room_id writes into it.
 ---

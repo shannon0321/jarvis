@@ -1,6 +1,6 @@
-// Package owner keeps what the person the assistant serves says of themselves: their name, their photo and the colour
-// the two of them share. GET /api/v1/assistant says them as owner and PUT /api/v1/assistant/owner changes them. They
-// are a setting of their own: the `assistant` setting is read all the time and has no room for a photo.
+// Package owner keeps what the person the assistant serves says of themselves: their name, their team, their photo and
+// the colour the two of them share. GET /api/v1/assistant says them as owner and PUT /api/v1/assistant/owner changes
+// them. They are a setting of their own: the `assistant` setting is read all the time and has no room for a photo.
 package owner
 
 import (
@@ -40,7 +40,9 @@ var hues = [...]string{"red", "orange", "amber", "green", "teal", "blue", "purpl
 var (
 	// ErrBadPhoto refuses what is not a photo as the apps upload one.
 	ErrBadPhoto = errors.New("the photo is not a square JPEG of 64 to 512 px in at most 32 KB, as a data URL")
-	errNoStore  = errors.New("the owner's name and photo need a database")
+	// ErrBadTeam refuses a team that could not be shown beside a name.
+	ErrBadTeam = errors.New("the team has more than 40 characters, or a control or text-direction character")
+	errNoStore = errors.New("the owner's name, team and photo need a database")
 )
 
 // Store is the manager's settings table.
@@ -70,6 +72,7 @@ type Domain struct {
 // saved is the setting. Name and Hue stay "" until a name is saved; the hue a name then gets stays through renames.
 type saved struct {
 	Name  string `json:"name,omitempty"`
+	Team  string `json:"team,omitempty"`
 	Photo string `json:"photo,omitempty"`
 	Hue   string `json:"hue,omitempty"`
 }
@@ -103,14 +106,22 @@ func (d *Domain) Now(ctx context.Context) (wire.Owner, error) {
 	return d.view(ctx, s), nil
 }
 
-// Set makes change and says who the owner is then. A name is refused with an *identity.NameError and a photo with
-// ErrBadPhoto, and a refused change changes nothing; a change that changes nothing tells nobody.
+// Set makes change and says who the owner is then. A name is refused with an *identity.NameError, a team with
+// ErrBadTeam and a photo with ErrBadPhoto, and a refused change changes nothing; a change that changes nothing tells
+// nobody.
 func (d *Domain) Set(ctx context.Context, change wire.OwnerPut) (wire.Owner, error) {
 	var name string
 	if change.Name != nil {
 		var err error
 		if name, err = identity.Name(*change.Name); err != nil {
 			return wire.Owner{}, err
+		}
+	}
+	var team string
+	if change.Team != nil {
+		var err error
+		if team, err = identity.Label(*change.Team); err != nil {
+			return wire.Owner{}, ErrBadTeam
 		}
 	}
 	if change.Photo != nil {
@@ -131,6 +142,9 @@ func (d *Domain) Set(ctx context.Context, change wire.OwnerPut) (wire.Owner, err
 	next := was
 	if change.Name != nil {
 		next.Name, next.Hue = name, cmp.Or(was.Hue, hueOf(name))
+	}
+	if change.Team != nil {
+		next.Team = team
 	}
 	if change.Photo != nil {
 		next.Photo = *change.Photo
@@ -161,7 +175,7 @@ func (d *Domain) view(ctx context.Context, s saved) wire.Owner {
 	if name == "" {
 		name = d.deps.Configured(ctx)
 	}
-	return wire.Owner{Name: name, Photo: s.Photo, Hue: cmp.Or(s.Hue, hueOf(name)), Chosen: s.Name != ""}
+	return wire.Owner{Name: name, Team: s.Team, Photo: s.Photo, Hue: cmp.Or(s.Hue, hueOf(name)), Chosen: s.Name != ""}
 }
 
 // hueOf is the colour a name gets: the same for a name everywhere.
@@ -194,7 +208,7 @@ func checkPhoto(url string) error {
 
 func (d *Domain) put(w http.ResponseWriter, r *http.Request) {
 	if !d.deps.Full(r) {
-		apierr.Write(w, http.StatusForbidden, errors.New("only a device with full access may change the owner's name and photo"))
+		apierr.Write(w, http.StatusForbidden, errors.New("only a device with full access may change the owner's name, team and photo"))
 		return
 	}
 	var body wire.OwnerPut
@@ -213,6 +227,8 @@ func (d *Domain) put(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteCode(w, http.StatusBadRequest, name.Code, refusal)
 	case errors.Is(err, ErrBadPhoto):
 		apierr.WriteCode(w, http.StatusBadRequest, wire.CodeBadPhoto, i18n.Err("assistant-owner.bad_photo"))
+	case errors.Is(err, ErrBadTeam):
+		apierr.WriteCode(w, http.StatusBadRequest, wire.CodeBadTeam, i18n.Err("assistant-owner.bad_team"))
 	case err != nil:
 		apierr.Write(w, http.StatusServiceUnavailable, err)
 	default:

@@ -566,17 +566,17 @@ func (c roomCards) Held(ctx context.Context) ([]roomagent.Held, error) {
 	}
 	out := make([]roomagent.Held, len(held))
 	for i, r := range held {
-		out[i] = roomagent.Held{Room: r.Room, Line: r.Line, Text: r.Text}
+		out[i] = roomagent.Held{Room: r.Room, Line: r.Line, Text: r.Text, Slot: r.Slot}
 	}
 	return out, nil
 }
 
 func (c roomCards) Withdraw(ctx context.Context, h roomagent.Held) error {
-	return c.s.decisions.WithdrawRelease(ctx, decisions.Release{Room: h.Room, Line: h.Line, Text: h.Text})
+	return c.s.decisions.WithdrawRelease(ctx, releaseCard(h).Release)
 }
 
 func releaseCard(h roomagent.Held) decisions.ReleaseCard {
-	return decisions.ReleaseCard{Release: decisions.Release{Room: h.Room, Line: h.Line, Text: h.Text},
+	return decisions.ReleaseCard{Release: decisions.Release{Room: h.Room, Line: h.Line, Text: h.Text, Slot: h.Slot},
 		Title: h.Title, Send: h.Send, Keep: h.Keep, Readers: h.Readers}
 }
 
@@ -584,7 +584,7 @@ func releaseCard(h roomagent.Held) decisions.ReleaseCard {
 type roomWords struct{ s *Service }
 
 func (w roomWords) Card(ctx context.Context, held decisions.Release) (decisions.ReleaseCard, bool, error) {
-	h, there, err := w.s.roomAgent.Card(ctx, held.Room, held.Line, held.Text)
+	h, there, err := w.s.roomAgent.Card(ctx, roomagent.Held{Room: held.Room, Line: held.Line, Text: held.Text, Slot: held.Slot})
 	return releaseCard(h), there, err
 }
 

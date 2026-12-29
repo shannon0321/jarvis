@@ -258,7 +258,7 @@ func TestAColleaguesLineWakesTheChatsConversationOnce(t *testing.T) {
 	r.tick()
 	opened := r.f.lastSend(t)
 	if opened["origin"] != OriginRoom || opened["new_session_id"] == nil || opened["session_id"] != nil ||
-		!strings.Contains(roomText(opened), "Only room_send puts something into the shared chat") ||
+		!strings.Contains(roomText(opened), "Only room_send and room_confirm put something into the shared chat") ||
 		!strings.Contains(roomText(opened), "You are Friday, Alice's assistant") || !strings.Contains(roomText(opened), `"kind":"room"`) {
 		t.Fatalf("opening: %v", opened)
 	}
@@ -490,7 +490,7 @@ func TestAChatsConversationDeclaresItsTools(t *testing.T) {
 	}
 	eager, _ := up(session)
 	want := []string{"agent_read", "agent_send", "decision_request", "knowledge_read", "knowledge_search", "machines_list",
-		"room_read", "room_send", "task_plan", "task_review", "todo_get", "todo_list", "tool_info"}
+		"room_confirm", "room_read", "room_send", "task_plan", "task_review", "todo_get", "tool_info"}
 	if got := slices.Sorted(slices.Values(eager)); !slices.Equal(got, want) {
 		t.Fatalf("a chat's up front:\n%v\nwant\n%v", got, want)
 	}
@@ -1483,7 +1483,7 @@ func TestTheOwnersOutgoingRulesHoldForAChat(t *testing.T) {
 
 // The text a model reads about a shared chat.
 func TestGoldenRoomPrompts(t *testing.T) {
-	people := prompts.RoomPeople{Owner: "Alice", Assistant: "Friday", Other: "Bob", OtherAssistant: "Kira"}
+	people := prompts.RoomPeople{Owner: "Alice", Assistant: "Friday", Other: "Bob", OtherAssistant: "Kira", OtherTeam: "Billing"}
 	bob := prompts.RoomLine{Seq: 3, At: "05-06 14:27", Name: "Bob", Person: "Bob", Text: prompts.RoomText("Can we move it?\nTo 21:30.")}
 	kira := prompts.RoomLine{Seq: 4, At: "05-06 14:28", Name: "Kira", Person: "Bob", Assistant: true, Text: prompts.RoomText("I asked.")}
 	alice := prompts.RoomLine{Seq: 5, At: "05-06 14:29", Name: "Alice", Person: "Alice", Mine: true, Text: prompts.RoomText("Friday, check.")}
@@ -1499,12 +1499,58 @@ func TestGoldenRoomPrompts(t *testing.T) {
 	golden(t, "room_read", prompts.RenderRoomRead(prompts.RoomRead{RoomPeople: people, Room: "room_x", State: "open",
 		Cards: []prompts.RoomLine{card}, Lines: []prompts.RoomLine{bob, kira, mine}, Left: true, More: true, Next: 4})+
 		"\n---\n"+prompts.RenderRoomRead(prompts.RoomRead{RoomPeople: people, Room: "room_x", State: "open", After: 9})+
-		"\n---\n"+prompts.RenderRoomList("Alice", []prompts.RoomListed{{ID: "room_x", Other: "Bob", OtherAssistant: "Kira", State: "open", Unread: 2}})+
+		"\n---\n"+prompts.RenderRoomList("Alice", []prompts.RoomListed{{ID: "room_x", Other: "Bob", OtherAssistant: "Kira", OtherTeam: "Billing", State: "open", Unread: 2}})+
 		"\n---\n"+prompts.RenderRoomList("", nil))
 	golden(t, "room_sent", prompts.RenderRoomSent(prompts.RoomSent{Other: "Bob", OtherAssistant: "Kira", Seq: 7, Away: true, Todo: "todo_x"})+
 		"\n---\n"+prompts.RenderRoomSent(prompts.RoomSent{Held: true, Replaced: true})+
 		"\n---\n"+prompts.RenderRoomSent(prompts.RoomSent{Other: "Bob", OtherAssistant: "Kira", TrackError: "the to-dos are unavailable"}))
 	golden(t, "room_look", prompts.RenderRoomLook(people)+"\n---\n"+prompts.RenderRoomDraft("Alice", []prompts.RoomLine{bob}, "Friday, remind me."))
+}
+
+// What a model reads about a group and its questions.
+func TestGoldenRoomGroupPrompts(t *testing.T) {
+	people := prompts.RoomPeople{Owner: "Alice", Assistant: "Friday", Group: "SG rollout", Members: []prompts.RoomMember{
+		{Name: "Bob", Assistant: "Kira", Team: "Billing"}, {Name: "Carol", Assistant: "Otto"}, {Name: "Dan", Assistant: "Echo"},
+	}, Unlinked: []string{"Carol", "Dan"}}
+	bob := prompts.RoomLine{Seq: 3, At: "05-06 14:27", Name: "Bob", Person: "Bob", Text: prompts.RoomText("Friday, can we move it?")}
+	echo := prompts.RoomLine{Seq: 4, At: "05-06 14:28", Name: "Echo", Person: "Dan", Assistant: true, Ask: true, Text: prompts.RoomText("Is Tuesday fine?")}
+	mine := prompts.RoomLine{Seq: 5, At: "05-06 14:29", Name: "Friday", Person: "Alice", Mine: true, Assistant: true, Ask: true, Text: prompts.RoomText("Start at 22:00?")}
+	asks := prompts.RoomQuestion{ID: "line_a", By: "Bob", ByAssistant: "Kira", Waits: true, Until: "05-07 14:00",
+		Text: prompts.RoomText("Can the change start at 22:00?"), IfYes: prompts.RoomText("Start at 22:00"),
+		Answers: []prompts.RoomReply{{Name: "Carol", Assistant: "Otto", Yes: true}}, Missing: []string{"Dan"}}
+	ended := prompts.RoomQuestion{ID: "line_b", Mine: true, Over: true, Agreed: true, Until: "05-07 09:00",
+		Text: prompts.RoomText("Keep the old column until Tuesday?"), IfYes: prompts.RoomText("Drop it on Tuesday"), Answers: []prompts.RoomReply{
+			{Name: "Bob", Assistant: "Kira", Yes: true, Person: true, Note: prompts.RoomText("Fine.")}, {Name: "Carol", Assistant: "Otto", Yes: true}}}
+	open := prompts.RoomQuestion{ID: "line_c", By: "Dan", ByAssistant: "Echo", Until: "05-08 10:00", Text: prompts.RoomText("Is Tuesday fine?"),
+		Answers: []prompts.RoomReply{{Name: "Alice", Assistant: "Friday", Mine: true, Yes: false, Note: prompts.RoomText("Wednesday.\nAt ten.")}},
+		Missing: []string{"Bob"}}
+	lapsed := prompts.RoomQuestion{ID: "line_d", Mine: true, Over: true, Until: "05-06 10:00", Text: prompts.RoomText("Anyone on call?"),
+		MissesMe: true, Missing: []string{"Bob", "Carol"}}
+	golden(t, "room_turn.group_opening", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:0-0", Title: "SG rollout",
+		Room: "room_x", Opening: true}))
+	golden(t, "room_turn.group", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:2-6", Title: "SG rollout",
+		Room: "room_x", Before: []prompts.RoomLine{bob}, Lines: []prompts.RoomLine{echo}, Asks: []prompts.RoomQuestion{asks},
+		Ended: []prompts.RoomQuestion{ended}, Open: []prompts.RoomQuestion{open}}))
+	golden(t, "room_turn.questions", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:6-7", Title: "SG rollout",
+		Room: "room_x", Ended: []prompts.RoomQuestion{lapsed}}))
+	golden(t, "room_read.group", prompts.RenderRoomRead(prompts.RoomRead{RoomPeople: people, Room: "room_x", State: "open",
+		Questions: []prompts.RoomQuestion{asks, open}, Lines: []prompts.RoomLine{bob, echo, mine}})+
+		"\n---\n"+prompts.RenderRoomList("Alice", []prompts.RoomListed{{ID: "room_x", Group: "SG rollout",
+		Members: []string{"Bob", "Carol", "Dan"}, State: "open"}, {ID: "room_y", Other: "Bob", OtherAssistant: "Kira", State: "open"}}))
+	sent := func(d prompts.RoomSent) string {
+		d.Group, d.Seq = true, 8
+		return prompts.RenderRoomSent(d)
+	}
+	golden(t, "room_sent.group", sent(prompts.RoomSent{Wakes: []string{"Kira"}})+"\n---\n"+
+		sent(prompts.RoomSent{Wakes: []string{"Bob", "Otto"}, Away: true})+"\n---\n"+
+		sent(prompts.RoomSent{Wakes: []string{"Bob", "Otto", "Echo"}})+"\n---\n"+sent(prompts.RoomSent{})+"\n---\n"+
+		sent(prompts.RoomSent{Stopped: true}))
+	golden(t, "room_confirmed", prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Asked: true, Away: true, Question: ended})+"\n---\n"+
+		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Asked: true, Stopped: true, Question: asks})+"\n---\n"+
+		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Question: open})+"\n---\n"+
+		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Closed: true, Question: lapsed})+"\n---\n"+
+		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Held: true, Replaced: true, Question: asks}))
+	golden(t, "room_look.group", prompts.RenderRoomLook(people))
 }
 
 // The end of a turn that was brought the chat's lines is not pushed, its words go to the chat; the owner's private turn

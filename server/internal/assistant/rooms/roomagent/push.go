@@ -39,8 +39,12 @@ func (d *Domain) Notify(ctx context.Context, room rooms.Room, line assistantwire
 		if i := slices.IndexFunc(room.Others, func(p assistantwire.RoomPerson) bool { return p.Side == line.Side }); i >= 0 {
 			name = room.Others[i].Name
 		}
-		n := assistantwire.Notification{Title: name, Subtitle: i18n.T(d.deps.Lang(ctx), "assistant-roomagent.push_subtitle"),
-			Body: textfmt.Clip(textfmt.OneLine(body.Text), pushRunes), Attention: assistantwire.AttentionFYI}
+		title, subtitle := name, i18n.T(d.deps.Lang(ctx), "assistant-roomagent.push_subtitle")
+		if room.Group() {
+			title, subtitle = room.Name, name
+		}
+		n := assistantwire.Notification{Title: title, Subtitle: subtitle, Body: textfmt.Clip(textfmt.OneLine(body.Text), pushRunes),
+			Attention: assistantwire.AttentionFYI}
 		if room.Session != "" {
 			n.SessionID, n.DeviceID = room.Session, d.deps.Machine(ctx, room.Session)
 		}

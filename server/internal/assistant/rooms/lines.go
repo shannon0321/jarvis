@@ -84,7 +84,7 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 		}
 		return kept, nil // the same line again
 	}
-	d.touched(r.ID)
+	d.touched()
 	if kept.Held == assistantwire.RoomHeldFiveSeconds {
 		d.look(kept)
 		d.poke()
@@ -120,7 +120,7 @@ func (d *Domain) look(l roomstore.Line) {
 			d.deps.Logf("rooms: hold %s: %v", l.ID, err)
 		} else if held {
 			d.looked(l.Room, l.ID)
-			d.touched(l.Room)
+			d.touched()
 		}
 	})
 }
@@ -144,7 +144,8 @@ func (d *Domain) draft(ctx context.Context, l roomstore.Line) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	talk = slices.DeleteFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID })
+	// Words only, said or asked: an event would read as somebody who said nothing.
+	talk = slices.DeleteFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID || t.Kind == assistantwire.RoomKindEvent })
 	talk = talk[max(0, len(talk)-judgeLines):]
 	return Draft{Room: room, Text: saidBody(l).Text, Before: linesOf(talk, r, me)}, nil
 }
@@ -168,15 +169,18 @@ func (d *Domain) release(ctx context.Context, id string, decided bool, from ...s
 	return err
 }
 
-// left is what follows a line of ours that is let go: the host has numbered it, a member's loop brings it.
+// left is what follows a line of ours that is let go: the host has numbered it, a member's loops bring it.
 func (d *Domain) left(ctx context.Context, r roomstore.Room, me string, l roomstore.Line) {
-	d.touched(r.ID)
+	d.touched()
 	if r.Host != me {
-		d.send(r.ID)
 		return
 	}
-	if l.Kind == assistantwire.RoomKindSaid && l.Assistant {
+	if assistantsLine(l) {
 		d.stopped(ctx, r, me, me)
+	}
+	if l.Kind == assistantwire.RoomKindAsk || l.Kind == assistantwire.RoomKindAnswer {
+		d.settle(ctx, r, me)
+		d.poke() // the loop plans when the next question runs out
 	}
 	d.tell(r.ID) // the owner's own line wakes its assistant
 }
@@ -192,7 +196,8 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 	if err != nil {
 		return err
 	}
-	if !found || l.Room != room || l.Side != me || l.Kind != assistantwire.RoomKindSaid || l.Held == roomstore.HeldTaken {
+	said := l.Kind == assistantwire.RoomKindSaid || l.Kind == assistantwire.RoomKindAsk
+	if !found || l.Room != room || l.Side != me || !said || l.Held == roomstore.HeldTaken {
 		return Fail(assistantwire.CodeRoomUnknown, errors.New("no such line of ours"))
 	}
 	sentAlready := Fail(assistantwire.CodeRoomLineSent, errors.New("it has left"))
@@ -203,7 +208,7 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 			return cmpErr(err, sentAlready)
 		}
 		d.looked(room, id)
-		d.touched(room)
+		d.touched()
 		return nil
 	case assistantwire.RoomSendNow:
 		switch {
@@ -239,21 +244,64 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	}
 	line := saidLine(id, r.ID, me, text, in.Decided)
 	line.At, line.Assistant = d.now(), true
-	if in.ShowFirst {
+	return d.utter(ctx, r, me, line, in.ShowFirst)
+}
+
+// utter writes a line of our assistant, or keeps it for the owner's card with showFirst, and says what came of it.
+func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line roomstore.Line, showFirst bool) (Said, error) {
+	if showFirst {
 		line.Held = assistantwire.RoomHeldOwner
 	}
 	kept, _, err := d.store().Write(ctx, line, r.Host == me)
 	if err != nil {
 		return Said{}, err
 	}
-	if in.ShowFirst {
-		d.touched(r.ID)
+	out := Said{Line: kept.ID, Seq: kept.Seq, Held: kept.Held}
+	if r.Name != "" {
+		if out.Wakes, out.Stopped, err = d.reach(ctx, r, me, kept); err != nil {
+			return Said{}, err
+		}
+	}
+	if showFirst {
+		d.touched()
 	} else {
 		d.left(ctx, r, me, kept)
 	}
-	away := false
-	d.with(r.ID, func(l *live) { away = d.awaySince(l, r, me) != nil })
-	return Said{Line: kept.ID, Seq: kept.Seq, Held: kept.Held, Away: away}, nil
+	rooms, err := d.store().Rooms(ctx)
+	if err != nil {
+		return Said{}, err
+	}
+	out.Away = d.away(r, me, openLinks(rooms, me)) != nil
+	return out, nil
+}
+
+// reach is whom a group's line of ours wakes by naming them, or that the assistants have stopped: it wakes nobody. An
+// answer wakes nobody by itself.
+func (d *Domain) reach(ctx context.Context, r roomstore.Room, me string, l roomstore.Line) ([]Mention, bool, error) {
+	if !assistantsLine(l) {
+		return nil, false, nil
+	}
+	talk, err := d.store().Talk(ctx, r.ID, talkLines)
+	if err != nil {
+		return nil, false, err
+	}
+	i := slices.IndexFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID })
+	if i < 0 { // held back: as if it had left now
+		talk, i = append(talk, l), len(talk)
+	}
+	if silenced(talk, me, true)[i] {
+		return nil, true, nil
+	}
+	if l.Kind != assistantwire.RoomKindSaid {
+		return nil, false, nil
+	}
+	var others []assistantwire.RoomPerson
+	for _, p := range r.People {
+		if p.Side != me && p.Left == nil {
+			others = append(others, personOf(p))
+		}
+	}
+	return Named(saidBody(l).Text, others), false, nil
 }
 
 // Release sends the words the owner released, marked as decided. Releasing a line again does nothing.
@@ -295,7 +343,7 @@ func (d *Domain) Drop(ctx context.Context, line string) error {
 	if _, err := st.TakeBack(ctx, line, false); err != nil {
 		return err
 	}
-	d.touched(l.Room)
+	d.touched()
 	return nil
 }
 
@@ -357,14 +405,14 @@ func (d *Domain) agree(ctx context.Context, room string) error {
 	if r.Host == me && opened(r) {
 		d.connected(ctx, r, me)
 	}
-	d.touched(room)
-	d.send(room)
+	d.touched()
 	d.tell(room)
 	return nil
 }
 
-// leave ends our side of a room: the words differ, an invitation is taken back, a link is cut, or a closed chat is
-// removed. A room that never opened goes; an open one stays readable until it is left again.
+// leave ends our side of a room: the words differ, an invitation is taken back, a link is cut, a group is left (and
+// ended for everybody by its host), or a closed chat is removed. A room that never opened goes; an open one stays
+// readable until it is left again.
 func (d *Domain) leave(ctx context.Context, room string) error {
 	r, me, err := d.find(ctx, room)
 	if err != nil {
@@ -381,8 +429,7 @@ func (d *Domain) leave(ctx context.Context, room string) error {
 			return err
 		}
 	}
-	d.touched(room) // a waiting answer says closed
-	d.send(room)    // a member tells the host
-	d.poke()        // Tick ends the link and deletes what goes
+	d.touched() // a waiting answer says closed, a member tells the host
+	d.poke()    // Tick ends the link and its groups' part, and deletes what goes
 	return nil
 }

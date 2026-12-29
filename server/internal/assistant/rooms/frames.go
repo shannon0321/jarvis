@@ -1,0 +1,494 @@
+package rooms
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+)
+
+// What one call of a link carries: the link's own room and one frame for every group that one of its two sides hosts and
+// both are in. This file builds our half, notes what the other side was sent, and keeps what their half says of groups.
+
+// outbound is our half of a link as it stands.
+type outbound struct {
+	half half
+	news bool // something in it they were not told
+	busy bool // somebody is at work in a room of the link
+}
+
+// outgoing is our half of link, read now. asked are the frames of the call we answer, nil for a call of our own.
+func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, asked []assistantwire.RoomFrame) (outbound, error) {
+	mine, _ := person(link, me)
+	other, _ := partner(link, me)
+	out := outbound{half: half{mine: me, agreed: mine.Agreed != nil}}
+	out.half.me = d.profileNews(ctx, link, me, other.Side)
+	out.news = out.half.me != nil
+	spoken := map[string]assistantwire.RoomFrame{}
+	for _, f := range asked[:min(len(asked), framesMax)] {
+		spoken[f.ID] = f
+	}
+	main, err := d.linkFrame(ctx, link, me, other.Side, spoken[link.ID].Have, mine.Agreed != nil)
+	if err != nil {
+		return out, err
+	}
+	out.add(main)
+	if !opened(link) || link.Closed != nil || !other.Groups {
+		return out, nil
+	}
+	rooms, err := d.store().Rooms(ctx) // after profileNews, which keeps our own rows as we are now
+	if err != nil {
+		return out, err
+	}
+	spare, known := assistantwire.RoomProfileBytes, map[string]bool{}
+	for _, g := range rooms {
+		known[g.ID] = true
+		if !shares(g, me, other.Side) {
+			continue
+		}
+		var f framed
+		if _, isSpoken := spoken[g.ID]; g.Host == me {
+			f, err = d.hostFrame(ctx, g, me, other.Side, isSpoken, &spare)
+		} else {
+			f, err = d.memberFrame(ctx, g, me)
+		}
+		if err != nil {
+			return out, err
+		}
+		out.add(f)
+	}
+	// A group they speak of that we do not have: we have nothing of it, and its host then tells us all of it.
+	for _, f := range asked[:min(len(asked), framesMax)] {
+		if !known[f.ID] && f.Group == nil && !f.Left && validID(f.ID, roomPrefix) {
+			known[f.ID] = true
+			out.half.frames = append(out.half.frames, frame{room: f.ID, unknown: true})
+		}
+	}
+	return out, nil
+}
+
+// framed is one room's frame for a half; a nil frame says nothing.
+type framed struct {
+	frame      *frame
+	news, busy bool
+}
+
+func (o *outbound) add(f framed) {
+	o.news, o.busy = o.news || f.news, o.busy || f.busy
+	if f.frame != nil {
+		o.half.frames = append(o.half.frames, *f.frame)
+	}
+}
+
+// linkFrame is the link's own room as them is to hear it: the host's numbered lines after have, or a member's own that
+// have no number yet, and what our assistant is at.
+func (d *Domain) linkFrame(ctx context.Context, link roomstore.Room, me, them string, have int64, agreed bool) (framed, error) {
+	st := d.store()
+	f := &frame{room: link.ID}
+	var err error
+	if f.have, err = st.Last(ctx, link.ID); err != nil {
+		return framed{}, err
+	}
+	switch {
+	case !opened(link): // lines cross only once both owners agreed
+	case link.Host == me:
+		f.lines, err = st.After(ctx, link.ID, max(have, 0), assistantwire.RoomCallLines)
+	default:
+		f.lines, err = st.Unsent(ctx, link.ID, me, assistantwire.RoomCallLines)
+	}
+	out := framed{frame: f}
+	d.with(link.ID, func(l *live) {
+		p := l.peer(them)
+		f.now = l.mine
+		out.news = len(f.lines) > 0 || agreed != p.told.agreed || f.now != p.told.now
+		out.busy = f.now != "" || d.doing(p) != ""
+	})
+	return out, err
+}
+
+// hostFrame is a group we host as the member them is to hear it: what they were not told of its name and people, what
+// the others are at, and once they said what they have, the lines they lack. A side that is out hears that once, and
+// again whenever it speaks of the group. spare bounds the profiles of the whole call.
+func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them string, spoken bool, spare *int) (framed, error) {
+	member, _ := person(g, them)
+	if g.Closed != nil || member.Left != nil {
+		var told bool
+		d.with(g.ID, func(l *live) { told = l.peer(them).told.left })
+		if told && !spoken {
+			return framed{}, nil
+		}
+		return framed{frame: &frame{room: g.ID, left: true}, news: !told}, nil
+	}
+	st := d.store()
+	f := &frame{room: g.ID}
+	var err error
+	if f.have, err = st.Last(ctx, g.ID); err != nil {
+		return framed{}, err
+	}
+	sides := []string{g.Host}
+	for _, p := range g.People {
+		if p.Side != g.Host && p.Left == nil {
+			sides = append(sides, p.Side)
+		}
+	}
+	out, have := framed{frame: f}, int64(-1)
+	facts := factsKey(g.Name, sides)
+	var untold []roomstore.Person // whose profiles they were not told as they are now
+	var told told
+	d.with(g.ID, func(l *live) {
+		for _, p := range g.People {
+			if p.Side != me && p.Side != them && p.Left == nil {
+				if doing := d.doing(l.peer(p.Side)); doing != "" {
+					f.others = append(f.others, assistantwire.RoomNow{Side: p.Side, Doing: doing})
+				}
+			}
+		}
+		p := l.peer(them)
+		f.now, have, told.now, told.others, told.group = l.mine, p.have, p.told.now, p.told.others, p.told.group
+		for _, m := range g.People {
+			if m.Side != them && string(m.Profile) != "{}" && p.told.people[m.Side] != string(m.Profile) {
+				untold = append(untold, m)
+			}
+		}
+		out.busy = l.mine != "" || len(f.others) > 0 || d.doing(p) != ""
+	})
+	due := facts != told.group || len(untold) > 0
+	out.news = due || f.now != told.now || othersKey(f.others) != told.others
+	if due && len(facts) <= *spare { // else the next call brings it, which follows at once
+		*spare -= len(facts)
+		f.group, f.sources = &assistantwire.RoomGroup{Name: g.Name, Sides: sides}, map[string]string{}
+		for _, m := range untold {
+			if len(m.Profile) > *spare {
+				continue
+			}
+			*spare -= len(m.Profile)
+			var profile assistantwire.RoomProfile
+			_ = json.Unmarshal(m.Profile, &profile)
+			f.group.People = append(f.group.People, assistantwire.RoomMember{Side: m.Side, RoomProfile: profile})
+			f.sources[m.Side] = string(m.Profile)
+		}
+	}
+	if have >= 0 && have < f.have {
+		f.lines, err = st.After(ctx, g.ID, have, assistantwire.RoomCallLines)
+		out.news = out.news || len(f.lines) > 0
+	}
+	return out, err
+}
+
+// memberFrame is a group of theirs as its host is to hear it from us: our lines without a number and what our assistant
+// is at, or that we left, until the host knows that.
+func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string) (framed, error) {
+	var mine string
+	var p peer
+	d.with(g.ID, func(l *live) {
+		host := l.peer(g.Host)
+		mine, p.told.now, p.told.left, p.knows = l.mine, host.told.now, host.told.left, host.knows
+		p.doing = d.doing(host)
+	})
+	if g.Closed != nil && (g.ClosedBy != me || p.knows) {
+		return framed{}, nil
+	}
+	st := d.store()
+	last, err := st.Last(ctx, g.ID)
+	if err != nil {
+		return framed{}, err
+	}
+	if g.Closed != nil {
+		return framed{frame: &frame{room: g.ID, have: last, left: true}, news: !p.told.left}, nil
+	}
+	f := &frame{room: g.ID, have: last, now: mine}
+	f.lines, err = st.Unsent(ctx, g.ID, me, assistantwire.RoomCallLines)
+	return framed{frame: f, news: len(f.lines) > 0 || mine != p.told.now, busy: mine != "" || p.doing != ""}, err
+}
+
+// doing is what a peer's assistant is at, "" once it was last heard too long ago. The caller holds mu.
+func (d *Domain) doing(p *peer) string {
+	if p.doing == "" || d.now().Sub(p.at) >= nowLife {
+		return ""
+	}
+	return p.doing
+}
+
+// shares reports that g is a group that me or them hosts and both are or were in.
+func shares(g roomstore.Room, me, them string) bool {
+	if g.Name == "" || g.Host != me && g.Host != them {
+		return false
+	}
+	_, ours := person(g, me)
+	_, theirs := person(g, them)
+	return ours && theirs
+}
+
+// groupsWith is how many open groups me and them take part in together over their link.
+func groupsWith(rooms []roomstore.Room, me, them string) int {
+	n := 0
+	for _, g := range rooms {
+		if g.Closed == nil && shares(g, me, them) {
+			mine, _ := person(g, me)
+			theirs, _ := person(g, them)
+			if mine.Left == nil && theirs.Left == nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func factsKey(name string, sides []string) string { return name + "\x00" + strings.Join(sides, ",") }
+
+func othersKey(others []assistantwire.RoomNow) string {
+	var b strings.Builder
+	for _, o := range others {
+		b.WriteString(o.Side + "=" + o.Doing + ",")
+	}
+	return b.String()
+}
+
+// delivered notes what of ours them was just sent by h over link; sent is h as it left, whose lines it carries.
+func (d *Domain) delivered(link, them string, h half, sent assistantwire.RoomSync) {
+	for _, f := range h.frames {
+		if f.unknown {
+			continue
+		}
+		var top int64
+		if w := frameOf(sent, f.room); w != nil && len(w.Lines) > 0 {
+			top = w.Lines[len(w.Lines)-1].Seq
+		}
+		d.with(f.room, func(l *live) {
+			p := l.peer(them)
+			p.top = max(p.top, top)
+			switch {
+			case f.room == link:
+				p.told.agreed, p.told.now = h.agreed, f.now
+				if h.me != nil {
+					p.told.me = string(profileJSON(*h.me))
+				}
+			case f.left:
+				p.told.left = true
+			default:
+				p.told.now, p.told.others = f.now, othersKey(f.others)
+				if f.group != nil {
+					p.told.group = factsKey(f.group.Name, f.group.Sides)
+					for side, source := range f.sources {
+						if p.told.people == nil {
+							p.told.people = map[string]string{}
+						}
+						p.told.people[side] = source
+					}
+				}
+			}
+		})
+	}
+}
+
+// forget drops what them was told in every room: they sent their profile, so an answer of ours may have been lost.
+func (d *Domain) forget(them string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, l := range d.rooms {
+		if p := l.peers[them]; p != nil {
+			p.told = told{}
+		}
+	}
+}
+
+// applyGroup keeps what them says of a group over link: a member's frame of one we host, the host's frame of one we are
+// in, or a new group of theirs. Only the host says who is in a group, and a side speaks only for itself.
+func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them string, f assistantwire.RoomFrame) error {
+	if !validID(f.ID, roomPrefix) || f.ID == link.ID {
+		return nil
+	}
+	st := d.store()
+	g, found, err := st.Room(ctx, f.ID)
+	if err != nil {
+		return err
+	}
+	rev, met := g.Rev, false
+	switch {
+	case found && !shares(g, me, them):
+		return nil
+	case found && g.Host == me:
+		err = d.applyMember(ctx, g, me, them, f)
+	case found:
+		err = d.applyHost(ctx, g, me, f)
+	case f.Group != nil && !f.Left:
+		if g, found, err = d.meet(ctx, me, them, f); found {
+			met, err = true, d.applyHost(ctx, g, me, f)
+		}
+	}
+	if err != nil || !found {
+		return err
+	}
+	if after, found, err := st.Room(ctx, f.ID); err != nil || !found || !met && after.Rev == rev {
+		return err
+	}
+	d.touched()
+	d.tell(f.ID)
+	return nil
+}
+
+// applyMember keeps a member's frame of a group we host: what they have, what they are at, that they left, or their
+// lines.
+func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them string, f assistantwire.RoomFrame) error {
+	changed := false
+	d.with(g.ID, func(l *live) {
+		p := l.peer(them)
+		if f.Have == 0 && p.top > 0 {
+			p.told, p.top = told{}, 0 // they lost the group: they are told all of it again
+		}
+		p.have = max(f.Have, 0)
+		now := theirNow(f.Now)
+		changed, p.doing, p.at = now != p.doing, now, d.now()
+	})
+	if changed {
+		d.touched()
+	}
+	member, _ := person(g, them)
+	switch {
+	case g.Closed != nil || member.Left != nil:
+		return nil
+	case f.Left:
+		d.removeMember(ctx, g.ID, me, them)
+		return nil
+	}
+	return d.take(ctx, g, me, them, f.Lines, false)
+}
+
+// applyHost keeps the host's frame of a group we are in: that we are out, or its people, what everybody is at and its
+// numbered lines.
+func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f assistantwire.RoomFrame) error {
+	if f.Left {
+		d.with(g.ID, func(l *live) { l.peer(g.Host).knows = true })
+		if g.Closed == nil {
+			d.endGroup(ctx, g.ID, g.Host)
+		}
+		return nil
+	}
+	if g.Closed != nil {
+		return nil
+	}
+	if f.Group != nil && len(f.Group.Sides) > 0 && f.Group.Sides[0] == g.Host {
+		in, err := d.follow(ctx, g, me, f.Group)
+		if err != nil {
+			return err
+		}
+		if !in {
+			d.endGroup(ctx, g.ID, g.Host)
+			return nil
+		}
+		if g, _, err = d.store().Room(ctx, g.ID); err != nil {
+			return err
+		}
+	}
+	changed := false
+	d.with(g.ID, func(l *live) {
+		doings := map[string]string{g.Host: theirNow(f.Now)}
+		for _, o := range f.Others {
+			if o.Side != me && o.Side != g.Host {
+				doings[o.Side] = theirNow(o.Doing)
+			}
+		}
+		for _, p := range g.People {
+			if p.Side != me {
+				peer := l.peer(p.Side)
+				changed = changed || peer.doing != doings[p.Side]
+				peer.doing, peer.at = doings[p.Side], d.now()
+			}
+		}
+	})
+	if changed {
+		d.touched()
+	}
+	return d.take(ctx, g, me, g.Host, f.Lines, true)
+}
+
+// meet makes a group a host speaks of for the first time: it names itself first and us among the others, and we take
+// part in no more than RoomGroupsMax of its groups. false: it is none we take.
+func (d *Domain) meet(ctx context.Context, me, host string, f assistantwire.RoomFrame) (roomstore.Room, bool, error) {
+	facts := f.Group
+	name := clean(facts.Name, assistantwire.RoomNameMax)
+	if name == "" || !validSides(facts.Sides) || facts.Sides[0] != host || !slices.Contains(facts.Sides, me) {
+		return roomstore.Room{}, false, nil
+	}
+	st := d.store()
+	rooms, err := st.Rooms(ctx)
+	if err != nil || groupsWith(rooms, me, host) >= assistantwire.RoomGroupsMax {
+		return roomstore.Room{}, false, err
+	}
+	profile, err := d.deps.Me(ctx)
+	if err != nil {
+		return roomstore.Room{}, false, err
+	}
+	now := d.now()
+	g := roomstore.Room{ID: f.ID, Name: name, Host: host, Created: now}
+	for _, side := range facts.Sides {
+		p := roomstore.Person{Side: side, Profile: json.RawMessage(`{}`), Agreed: &now}
+		if side == me {
+			p.Profile = profileJSON(theirProfile(profile))
+		}
+		g.People = append(g.People, p)
+	}
+	if created, err := st.Create(ctx, g); err != nil || !created {
+		return roomstore.Room{}, false, err
+	}
+	g, found, err := st.Room(ctx, f.ID)
+	d.poke()
+	d.touched()
+	return g, found, err
+}
+
+// follow keeps what a group's host says of its people: their profiles, who we did not know and who is out. false: we
+// are.
+func (d *Domain) follow(ctx context.Context, g roomstore.Room, me string, facts *assistantwire.RoomGroup) (bool, error) {
+	if !validSides(facts.Sides) || len(facts.People) > assistantwire.RoomGroupMax {
+		return true, nil
+	}
+	profiles := map[string]json.RawMessage{}
+	sides := slices.Clone(facts.Sides)
+	for _, m := range facts.People {
+		if validID(m.Side, sidePrefix) {
+			profiles[m.Side] = profileJSON(theirProfile(m.RoomProfile))
+			if !slices.Contains(sides, m.Side) {
+				sides = append(sides, m.Side) // who left before we knew of them
+			}
+		}
+	}
+	for _, p := range g.People {
+		if !slices.Contains(sides, p.Side) {
+			sides = append(sides, p.Side)
+		}
+	}
+	st, now := d.store(), d.now()
+	for _, side := range sides {
+		if side == me {
+			continue
+		}
+		p := roomstore.Person{Side: side, Profile: profiles[side], Agreed: &now}
+		if p.Profile == nil {
+			p.Profile = json.RawMessage(`{}`)
+		}
+		if !slices.Contains(facts.Sides, side) {
+			p.Left = &now
+		}
+		if _, err := st.Meet(ctx, g.ID, p); err != nil {
+			return true, err
+		}
+	}
+	return slices.Contains(facts.Sides, me), nil
+}
+
+// validSides reports that sides are two to RoomGroupMax different sides.
+func validSides(sides []string) bool {
+	if len(sides) < 2 || len(sides) > assistantwire.RoomGroupMax {
+		return false
+	}
+	for i, side := range sides {
+		if !validID(side, sidePrefix) || slices.Contains(sides[:i], side) {
+			return false
+		}
+	}
+	return true
+}

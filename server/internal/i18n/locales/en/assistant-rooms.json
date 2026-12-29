@@ -13,5 +13,7 @@
   "line_secret": "A message with a password, a key or a private path is not sent.",
   "busy": "This chat gets too many requests. Try again in a moment.",
   "names": "Give yourself and your assistant a name first.",
+  "group_name": "Give the group a name of at most 80 characters.",
+  "group_people": "Choose 2 to 19 people you are connected with whose Persona has groups.",
   "failed": "Something went wrong with the shared chat. Try again."
 }

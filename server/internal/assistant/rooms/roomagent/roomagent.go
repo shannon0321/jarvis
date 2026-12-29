@@ -27,6 +27,10 @@ type Rooms interface {
 	List(ctx context.Context) ([]rooms.Room, error)
 	Read(ctx context.Context, room string, after int64) (rooms.Page, error)
 	Send(ctx context.Context, in rooms.Say) (rooms.Said, error)
+	Ask(ctx context.Context, in rooms.Asking) (rooms.Confirm, error)
+	Answer(ctx context.Context, in rooms.Answering) (rooms.Confirm, error)
+	// Pending reports that the words of line still wait for the owner and would count when sent.
+	Pending(ctx context.Context, line string) (bool, error)
 	Free(session string)
 	Doing(session, doing string)
 	Task(ctx context.Context, c rooms.Card) error
@@ -87,6 +91,7 @@ type Todos interface {
 // Held is the owner's card for words the assistant held back.
 type Held struct {
 	Room, Line, Text  string
+	Slot              string   // what the words are: a new card takes the place of the chat's waiting one of its slot
 	Title, Send, Keep string   // the card's words, in the owner's language
 	Readers           []string // who reads the chat
 }
@@ -320,6 +325,14 @@ func (d *Domain) justOpened(session string) bool {
 	defer d.mu.Unlock()
 	c, ok := d.opened[session]
 	return ok && d.deps.Clock.Now().Sub(c.at) < settles
+}
+
+// called is how a tool's answer names a chat.
+func called(r rooms.Room) string {
+	if r.Group() {
+		return "the group “" + r.Name + "”"
+	}
+	return "the chat with " + other(r).Name
 }
 
 // other is the colleague of a chat of two, a zero value before there is one.

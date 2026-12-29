@@ -11,6 +11,7 @@
       "id": "room_000000000000000000000001",
       "state": "invited",
       "me": "side_0000000000000000000000a1",
+      "host": "side_0000000000000000000000a1",
       "people": [
         {
           "side": "side_0000000000000000000000a1",
@@ -44,6 +45,7 @@
       "id": "room_000000000000000000000001",
       "state": "comparing",
       "me": "side_0000000000000000000000a1",
+      "host": "side_0000000000000000000000a1",
       "people": [
         {
           "side": "side_0000000000000000000000a1",
@@ -94,6 +96,7 @@
       "id": "room_000000000000000000000001",
       "state": "open",
       "me": "side_0000000000000000000000a1",
+      "host": "side_0000000000000000000000b1",
       "people": [
         {
           "side": "side_0000000000000000000000a1",
@@ -128,11 +131,14 @@
         }
       ],
       "away_since": "2026-01-02T03:04:05Z",
-      "muted": true
+      "muted": true,
+      "groups": true
     },
     "expected": {
       "accepted": true,
       "fields": {
+        "/groups": true,
+        "/host": "side_0000000000000000000000b1",
         "/muted": true,
         "/now/0/doing": "checking",
         "/session/machine_id": "m_example",
@@ -152,6 +158,7 @@
       "id": "room_000000000000000000000001",
       "state": "closed",
       "me": "side_0000000000000000000000a1",
+      "host": "side_0000000000000000000000a1",
       "people": [
         {
           "side": "side_0000000000000000000000a1",
@@ -352,7 +359,8 @@
         "name": "Bob",
         "assistant": "Kira",
         "hue": "orange",
-        "look": "persona-glasses"
+        "look": "persona-glasses",
+        "at": 1784650000000
       }
     },
     "expected": {
@@ -478,6 +486,306 @@
       "accepted": true,
       "fields": {
         "/rooms/0/lines/0/kind": "poll_v2"
+      }
+    }
+  },
+  {
+    "name": "room_row_group",
+    "description": "A group: its name, the side that keeps it, and somebody who left it.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_row",
+    "input": {
+      "id": "room_000000000000000000000002",
+      "name": "Rollout tonight",
+      "state": "open",
+      "me": "side_0000000000000000000000a1",
+      "host": "side_0000000000000000000000a1",
+      "people": [
+        {
+          "side": "side_0000000000000000000000a1",
+          "name": "Alice",
+          "assistant": "Friday",
+          "hue": "teal",
+          "team": "Order storage"
+        },
+        {
+          "side": "side_0000000000000000000000b1",
+          "name": "Bob",
+          "assistant": "Kira",
+          "hue": "orange",
+          "team": "Billing"
+        },
+        {
+          "side": "side_0000000000000000000000c1",
+          "name": "Carol",
+          "assistant": "Otto",
+          "hue": "green",
+          "left": true
+        }
+      ],
+      "rev": 14,
+      "at": "2026-01-02T03:04:05Z",
+      "unread": 1,
+      "now": [
+        {
+          "side": "side_0000000000000000000000b1",
+          "doing": "asking"
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/host": "side_0000000000000000000000a1",
+        "/name": "Rollout tonight",
+        "/now/0/doing": "asking",
+        "/people/1/team": "Billing",
+        "/people/2/left": true
+      }
+    }
+  },
+  {
+    "name": "room_lines_group",
+    "description": "A group's newest page: a question with its answers, and what was agreed with its cards.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_lines",
+    "input": {
+      "lines": [
+        {
+          "id": "line_000000000000000000000010",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_0000000000000000000000a1",
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "id": "line_000000000000000000000011",
+          "seq": 2,
+          "kind": "ask",
+          "side": "side_0000000000000000000000a1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "question": "Can the change start at 22:00?",
+            "if_yes": "Start at 22:00",
+            "people": [
+              "side_0000000000000000000000b1",
+              "side_0000000000000000000000c1"
+            ],
+            "until": "2026-01-03T03:04:05Z"
+          },
+          "ask": {
+            "answers": [
+              {
+                "side": "side_0000000000000000000000b1",
+                "yes": true,
+                "at": "2026-01-02T03:04:05Z"
+              },
+              {
+                "side": "side_0000000000000000000000c1",
+                "yes": true,
+                "note": "After the backup.",
+                "person": true,
+                "at": "2026-01-02T03:04:05Z"
+              }
+            ],
+            "missing": [],
+            "over": true,
+            "agreed": true
+          }
+        },
+        {
+          "id": "line_000000000000000000000012",
+          "seq": 5,
+          "kind": "event",
+          "side": "side_0000000000000000000000a1",
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "what": "closed",
+            "ask": "line_000000000000000000000011"
+          }
+        },
+        {
+          "id": "line_000000000000000000000013",
+          "seq": 6,
+          "kind": "event",
+          "side": "side_0000000000000000000000a1",
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "what": "left",
+            "side": "side_0000000000000000000000c1"
+          }
+        }
+      ],
+      "more": false,
+      "top": {
+        "ask": "line_000000000000000000000011",
+        "text": "Start at 22:00",
+        "at": "2026-01-02T03:04:05Z",
+        "cards": [
+          {
+            "card": "card_000000000000000000000001",
+            "title": "Run the checks at 22:30",
+            "state": "waiting",
+            "side": "side_0000000000000000000000b1"
+          }
+        ],
+        "done": 1,
+        "all": 2
+      }
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/lines/1/ask/agreed": true,
+        "/lines/1/ask/answers/1/person": true,
+        "/lines/1/body/people/0": "side_0000000000000000000000b1",
+        "/lines/2/body/ask": "line_000000000000000000000011",
+        "/lines/3/body/side": "side_0000000000000000000000c1",
+        "/top/cards/0/side": "side_0000000000000000000000b1",
+        "/top/text": "Start at 22:00"
+      }
+    }
+  },
+  {
+    "name": "room_sync_group",
+    "description": "A member's call: its link, a group its owner is in with an answer for the host, and one they left.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "key": "9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+      "groups": true,
+      "agreed": true,
+      "rooms": [
+        {
+          "id": "room_000000000000000000000001",
+          "have": 6
+        },
+        {
+          "id": "room_000000000000000000000002",
+          "have": 2,
+          "lines": [
+            {
+              "id": "line_000000000000000000000014",
+              "kind": "answer",
+              "side": "side_0000000000000000000000b1",
+              "assistant": true,
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "ask": "line_000000000000000000000011",
+                "yes": true
+              }
+            }
+          ],
+          "now": "thinking"
+        },
+        {
+          "id": "room_000000000000000000000003",
+          "have": 9,
+          "left": true
+        }
+      ],
+      "wait": 25
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/groups": true,
+        "/rooms/1/lines/0/kind": "answer",
+        "/rooms/2/left": true
+      }
+    }
+  },
+  {
+    "name": "room_sync_group_answer",
+    "description": "The host's answer about a group the member is new to: who is in it, what the others are at, and its lines.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "groups": true,
+      "agreed": true,
+      "rooms": [
+        {
+          "id": "room_000000000000000000000001",
+          "have": 6
+        },
+        {
+          "id": "room_000000000000000000000002",
+          "have": 2,
+          "lines": [
+            {
+              "id": "line_000000000000000000000011",
+              "seq": 2,
+              "kind": "ask",
+              "side": "side_0000000000000000000000a1",
+              "assistant": true,
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "question": "Can the change start at 22:00?",
+                "if_yes": "Start at 22:00",
+                "people": [
+                  "side_0000000000000000000000b1",
+                  "side_0000000000000000000000c1"
+                ],
+                "until": "2026-01-03T03:04:05Z"
+              }
+            }
+          ],
+          "group": {
+            "name": "Rollout tonight",
+            "sides": [
+              "side_0000000000000000000000a1",
+              "side_0000000000000000000000b1",
+              "side_0000000000000000000000c1"
+            ],
+            "people": [
+              {
+                "side": "side_0000000000000000000000c1",
+                "name": "Carol",
+                "assistant": "Otto",
+                "hue": "green",
+                "team": "Billing",
+                "at": 1784650000000
+              }
+            ]
+          },
+          "others": [
+            {
+              "side": "side_0000000000000000000000c1",
+              "doing": "asking"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/rooms/1/group/people/0/name": "Carol",
+        "/rooms/1/group/people/0/team": "Billing",
+        "/rooms/1/group/sides/0": "side_0000000000000000000000a1",
+        "/rooms/1/lines/0/body/if_yes": "Start at 22:00",
+        "/rooms/1/others/0/doing": "asking"
       }
     }
   }

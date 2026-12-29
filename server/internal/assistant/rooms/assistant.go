@@ -23,7 +23,8 @@ var retries = [...]time.Duration{10 * time.Second, time.Minute, 5 * time.Minute,
 func personOf(p roomstore.Person) assistantwire.RoomPerson {
 	var profile assistantwire.RoomProfile
 	_ = json.Unmarshal(p.Profile, &profile)
-	out := assistantwire.RoomPerson{Side: p.Side, Name: profile.Name, Assistant: profile.Assistant, Hue: profile.Hue, Look: profile.Look}
+	out := assistantwire.RoomPerson{Side: p.Side, Name: profile.Name, Assistant: profile.Assistant, Hue: profile.Hue, Look: profile.Look,
+		Team: profile.Team, Left: p.Left != nil}
 	if data, ok := photoData(profile.Photo); ok {
 		out.Photo = photoHash(data)
 	}
@@ -38,31 +39,54 @@ func photoHash(data []byte) string {
 // view is r as this side knows it.
 func (d *Domain) view(ctx context.Context, r roomstore.Room, me string) (Room, error) {
 	mine, _ := person(r, me)
-	out := Room{ID: r.ID, State: state(r), Me: personOf(mine), Session: r.Session, At: r.Created}
+	out := Room{ID: r.ID, Name: r.Name, State: state(r), Me: personOf(mine), Session: r.Session, At: r.Created}
+	other, ok := partner(r, me)
+	out.CanAsk = r.Name != "" || ok && other.Groups
 	for _, p := range r.People {
-		if p.Side != me {
+		if p.Side != me && p.Left == nil {
 			out.Others = append(out.Others, personOf(p))
 		}
 	}
 	unread, last, err := d.store().Unread(ctx, r.ID, me, r.Seen)
+	if err != nil {
+		return out, err
+	}
 	if !last.IsZero() {
 		out.At = last
 	}
 	out.Unread = unread
-	return out, err
+	if r.Name != "" {
+		rooms, err := d.store().Rooms(ctx)
+		if err != nil {
+			return out, err
+		}
+		links := openLinks(rooms, me)
+		for _, p := range out.Others {
+			if _, ok := links[p.Side]; !ok {
+				out.Unlinked = append(out.Unlinked, p.Side)
+			}
+		}
+	}
+	return out, nil
 }
 
-// linesOf are lines with who wrote them.
-func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
+// peopleOf are a room's sides as a page shows them.
+func peopleOf(r roomstore.Room) map[string]assistantwire.RoomPerson {
 	people := map[string]assistantwire.RoomPerson{}
 	for _, p := range r.People {
 		people[p.Side] = personOf(p)
 	}
+	return people
+}
+
+// linesOf are lines with who wrote them; an event of somebody who left names them.
+func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
+	people := peopleOf(r)
 	out := make([]LineOf, 0, len(lines))
 	for _, l := range lines {
 		who := people[l.Side]
-		v := LineOf{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Assistant: l.Assistant, Mine: l.Side == me,
-			At: l.At, Held: l.Held}
+		v := LineOf{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Person: who.Name, Assistant: l.Assistant,
+			Mine: l.Side == me, At: l.At, Held: l.Held}
 		if l.Assistant {
 			v.Name = who.Assistant
 		}
@@ -73,8 +97,13 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 		case assistantwire.RoomKindTask:
 			b := taskBody(l)
 			v.Card, v.Title, v.State = b.Card, b.Title, b.State
+		case assistantwire.RoomKindAsk:
+			v.Text = askBody(l).Question
 		case assistantwire.RoomKindEvent:
-			v.What = eventBody(l).What
+			b := eventBody(l)
+			if v.What = b.What; b.What == assistantwire.RoomLeft {
+				v.Side, v.Name, v.Person, v.Mine = b.Side, people[b.Side].Name, people[b.Side].Name, b.Side == me
+			}
 		}
 		out = append(out, v)
 	}
@@ -162,8 +191,8 @@ func (d *Domain) List(ctx context.Context) ([]Room, error) {
 	return out, nil
 }
 
-// Read is who is in room, its cards, and its lines: those after a number, or the newest ones without one, our own that
-// have not left last. At most 50 lines or 16 KB.
+// Read is who is in room, its cards, its open questions and its lines: those after a number, or the newest ones without
+// one, our own that have not left last. At most 50 lines or 16 KB.
 func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, error) {
 	r, me, err := d.find(ctx, room)
 	if err != nil {
@@ -192,7 +221,7 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 	page := Page{Room: view}
 	var lines []roomstore.Line
 	if after > 0 {
-		if numbered, err = st.After(ctx, room, after, readLines+1); err != nil {
+		if numbered, err = st.PageAfter(ctx, room, after, readLines+1); err != nil {
 			return Page{}, err
 		}
 		lines = fit(append(numbered, unsent...))
@@ -210,6 +239,16 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 	}
 	cards = slices.DeleteFunc(cards, func(c roomstore.Line) bool { return taskBody(c).State == assistantwire.RoomCardGone })
 	page.Lines, page.Cards = linesOf(lines, r, me), linesOf(cards, r, me)
+	asked, err := st.Questions(ctx, room)
+	if err != nil {
+		return Page{}, err
+	}
+	people := peopleOf(r)
+	for _, q := range questions(asked, r.People) {
+		if q.closed == nil {
+			page.Questions = append(page.Questions, q.view(me, people))
+		}
+	}
 	return page, nil
 }
 
@@ -238,8 +277,7 @@ func (d *Domain) Free(session string) {
 		changed, l.mine = l.mine != "", ""
 	})
 	if changed {
-		d.touched(r.ID)
-		d.send(r.ID)
+		d.touched()
 	}
 	d.tell(r.ID)
 }
@@ -256,8 +294,7 @@ func (d *Domain) Doing(session, doing string) {
 	changed := false
 	d.with(r.ID, func(l *live) { changed, l.mine = l.mine != doing, doing })
 	if changed {
-		d.touched(r.ID)
-		d.send(r.ID)
+		d.touched()
 	}
 }
 
@@ -304,7 +341,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	var waiting bool
 	d.with(room, func(l *live) { waiting = l.busy || d.now().Before(l.retryAt) || l.gaveUp > 0 && last <= l.gaveUp })
-	if waiting {
+	if waiting || r.Session != "" && last <= r.Heard {
 		return
 	}
 	talk, err := st.Talk(ctx, room, talkLines)
@@ -312,7 +349,14 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
 	}
-	if r.Session != "" && !wakes(talk, me, r.Heard) {
+	asked, err := st.Questions(ctx, room)
+	if err != nil {
+		d.deps.Logf("rooms: %s: %v", room, err)
+		return
+	}
+	qs := questions(asked, r.People)
+	mine, _ := person(r, me)
+	if r.Session != "" && !wakes(talk, qs, personOf(mine), r.Name != "", r.Heard) {
 		return
 	}
 	newest, more, err := st.Page(ctx, room, 0, talkLines)
@@ -335,7 +379,14 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	turn := Turn{Room: view, Session: r.Session, OnceID: fmt.Sprintf("room:%s:%d-%d", room, r.Heard, last),
 		Lines: linesOf(told, r, me), Earlier: earlier}
-	if !earlier { // what was left out may be a colleague's words
+	people := peopleOf(r)
+	for _, q := range qs {
+		if q.waits(me) || q.line.Side == me && q.closed != nil && q.closed.Seq > r.Heard && q.closed.Seq <= last {
+			turn.Questions = append(turn.Questions, q.view(me, people))
+		}
+	}
+	// What was left out, and what a question says, may be a colleague's words.
+	if !earlier && len(turn.Questions) == 0 {
 		turn.Owner = ownersTurn(told, me)
 	}
 	var freed int
@@ -361,7 +412,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		if err := st.SetSession(ctx, room, session); err != nil {
 			d.deps.Logf("rooms: %s: %v", room, err)
 		}
-		d.touched(room)
+		d.touched()
 	}
 }
 

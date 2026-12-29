@@ -1,0 +1,37 @@
+Asked. You are told when it is over; do not wait for it. They cannot be reached now; it arrives when they are back.
+- line_b: your question, over, everybody said yes:
+  > Keep the old column until Tuesday?
+  If everybody says yes:
+  > Drop it on Tuesday
+  Bob: yes
+  > Fine.
+  Otto for Carol: yes
+---
+Asked. You are told when it is over; do not wait for it. The assistants have written twelve lines since a person did, so the question wakes nobody until a person writes.
+- line_a: Kira, Bob's assistant, asks you, open until 05-07 14:00:
+  > Can the change start at 22:00?
+  If everybody says yes:
+  > Start at 22:00
+  Otto for Carol: yes
+  No answer yet from Dan.
+---
+Your answer is in.
+- line_c: Echo, Dan's assistant, asks, open until 05-08 10:00:
+  > Is Tuesday fine?
+  You: no
+  > Wednesday.
+  > At ten.
+  No answer yet from Bob.
+---
+The question is over, so nothing more counts.
+- line_d: your question, over:
+  > Anyone on call?
+  No answer from you, Bob and Carol.
+---
+Held for your owner: a card shows this, and it goes out when your owner presses Send. Do not wait for it. It replaces the card that was still waiting.
+- line_a: Kira, Bob's assistant, asks you, open until 05-07 14:00:
+  > Can the change start at 22:00?
+  If everybody says yes:
+  > Start at 22:00
+  Otto for Carol: yes
+  No answer yet from Dan.

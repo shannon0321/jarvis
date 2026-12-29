@@ -26,12 +26,13 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 	if err != nil {
 		return nil, next, err
 	}
+	links := openLinks(rooms, me)
 	var rows []proto.Row
 	for _, r := range rooms {
 		if r.Removed != nil {
 			continue
 		}
-		row, at, err := d.row(ctx, r, me)
+		row, at, err := d.row(ctx, r, me, links)
 		if err != nil {
 			return nil, next, err
 		}
@@ -47,8 +48,9 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 	return rows, next, nil
 }
 
-// row is a room's row, rendered from the store and the memory, and when it changes by itself.
-func (d *Domain) row(ctx context.Context, r roomstore.Room, me string) (assistantwire.RoomRow, time.Time, error) {
+// row is a room's row, rendered from the store and the memory, and when it changes by itself. links are the open
+// chats of two, by the other side.
+func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map[string]roomstore.Room) (assistantwire.RoomRow, time.Time, error) {
 	var next time.Time
 	due := func(at time.Time) {
 		if next.IsZero() || at.Before(next) {
@@ -56,12 +58,13 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string) (assistan
 		}
 	}
 	mine, _ := person(r, me)
-	row := assistantwire.RoomRow{ID: r.ID, State: state(r), Me: me, Rev: r.Rev, Muted: r.Muted, People: []assistantwire.RoomPerson{personOf(mine)}}
+	row := assistantwire.RoomRow{ID: r.ID, Name: r.Name, State: state(r), Me: me, Host: r.Host, Rev: r.Rev, Muted: r.Muted,
+		People: []assistantwire.RoomPerson{personOf(mine)}}
 	for _, p := range r.People {
 		if p.Side != me {
 			row.People = append(row.People, personOf(p))
 		}
-		if p.Agreed != nil {
+		if p.Agreed != nil && r.Name == "" {
 			row.Agreed = append(row.Agreed, p.Side)
 		}
 	}
@@ -72,6 +75,8 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string) (assistan
 		}
 	}
 	other, linked := partner(r, me)
+	linked = linked && r.Name == ""
+	row.Groups = linked && other.Groups
 	switch row.State {
 	case assistantwire.RoomStateInvited:
 		ends := r.Created.Add(inviteLife)
@@ -102,21 +107,46 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string) (assistan
 	if row.State != assistantwire.RoomStateOpen && row.State != assistantwire.RoomStateComparing {
 		return row, next, nil
 	}
-	now := d.now()
 	d.with(r.ID, func(l *live) {
 		if l.mine != "" {
 			row.Now = append(row.Now, assistantwire.RoomNow{Side: me, Doing: l.mine})
 		}
-		if ends := l.theirAt.Add(nowLife); l.theirs != "" && linked && now.Before(ends) {
-			row.Now = append(row.Now, assistantwire.RoomNow{Side: other.Side, Doing: l.theirs})
-			due(ends)
+		for _, p := range r.People {
+			peer := l.peers[p.Side]
+			if p.Side == me || p.Left != nil || peer == nil {
+				continue
+			}
+			if doing := d.doing(peer); doing != "" {
+				row.Now = append(row.Now, assistantwire.RoomNow{Side: p.Side, Doing: doing})
+				due(peer.at.Add(nowLife))
+			}
 		}
-		row.AwaySince = d.awaySince(l, r, me)
-		if r.Host == me && row.AwaySince == nil {
-			due(d.lastCall(l).Add(awayAfter))
+		if linked {
+			row.AwaySince = d.awaySince(l, r, me)
+			if r.Host == me && row.AwaySince == nil {
+				due(d.lastCall(l).Add(awayAfter))
+			}
 		}
 	})
+	if r.Name != "" && r.Host != me {
+		row.AwaySince = d.away(r, me, links)
+	}
 	return row, next, nil
+}
+
+// away is since when the side that keeps room r moving cannot be reached, nil while it can: the other side of a chat of
+// two, or a group's host when we are not it.
+func (d *Domain) away(r roomstore.Room, me string, links map[string]roomstore.Room) *time.Time {
+	link := r
+	if r.Name != "" {
+		var ok bool
+		if link, ok = links[r.Host]; !ok || r.Host == me {
+			return nil
+		}
+	}
+	var since *time.Time
+	d.with(link.ID, func(l *live) { since = d.awaySince(l, link, me) })
+	return since
 }
 
 // lastCall is when the member called last, or when the rooms started. The caller holds mu.
@@ -127,8 +157,8 @@ func (d *Domain) lastCall(l *live) time.Time {
 	return d.started
 }
 
-// awaySince is since when the other side cannot be reached, nil while it can: the host counts calls that did not come,
-// a member calls that failed. The caller holds mu.
+// awaySince is since when the other side of a chat of two cannot be reached, nil while it can: the host counts calls
+// that did not come, a member calls that failed. The caller holds mu.
 func (d *Domain) awaySince(l *live, r roomstore.Room, me string) *time.Time {
 	if r.Host != me {
 		if l.failing.IsZero() {
@@ -170,22 +200,48 @@ func (d *Domain) seen(ctx context.Context, room string, patch assistantwire.Room
 	return nil
 }
 
-// lines is a page of a room's lines as the owner reads them.
+// lines is a page of a room's lines as the owner reads them: a question with how it stands, and on a group's newest
+// page what was agreed last.
 func (d *Domain) lines(ctx context.Context, room string, before int64, limit int) (assistantwire.RoomLines, error) {
 	out := assistantwire.RoomLines{Lines: []assistantwire.RoomLineView{}}
-	if _, _, err := d.find(ctx, room); err != nil {
+	r, _, err := d.find(ctx, room)
+	if err != nil {
 		return out, err
 	}
 	if limit <= 0 {
 		limit = pageLines
 	}
-	lines, more, err := d.store().Page(ctx, room, max(before, 0), min(limit, pageAtMost))
+	st := d.store()
+	lines, more, err := st.Page(ctx, room, max(before, 0), min(limit, pageAtMost))
 	if err != nil {
 		return out, err
 	}
 	out.More = more
+	newest := r.Name != "" && before <= 0
+	var asked []roomstore.Line
+	if newest || slices.ContainsFunc(lines, func(l roomstore.Line) bool { return l.Kind == assistantwire.RoomKindAsk }) {
+		if asked, err = st.Questions(ctx, room); err != nil {
+			return out, err
+		}
+	}
+	qs := questions(asked, r.People)
 	for _, l := range lines {
-		out.Lines = append(out.Lines, ownerView(l))
+		v := ownerView(l)
+		if l.Kind == assistantwire.RoomKindAsk {
+			q := find(qs, l.ID)
+			if q == nil { // one the owner holds back
+				q = find(questions(append(slices.Clone(asked), l), r.People), l.ID)
+			}
+			v.Ask = q.state()
+		}
+		out.Lines = append(out.Lines, v)
+	}
+	if newest {
+		tasks, err := st.Tasks(ctx, room)
+		if err != nil {
+			return out, err
+		}
+		out.Top = top(qs, tasks, d.now())
 	}
 	return out, nil
 }

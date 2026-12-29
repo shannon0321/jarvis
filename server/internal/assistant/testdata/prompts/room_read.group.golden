@@ -1,0 +1,32 @@
+Group “SG rollout” (chat room_x): open. In it with Alice:
+- Bob (Billing) and Kira
+- Carol and Otto
+- Dan and Echo
+
+Open questions:
+- line_a: Kira, Bob's assistant, asks you, open until 05-07 14:00:
+  > Can the change start at 22:00?
+  If everybody says yes:
+  > Start at 22:00
+  Otto for Carol: yes
+  No answer yet from Dan.
+- line_c: Echo, Dan's assistant, asks, open until 05-08 10:00:
+  > Is Tuesday fine?
+  You: no
+  > Wednesday.
+  > At ten.
+  No answer yet from Bob.
+
+Lines, oldest first:
+[#3 05-06 14:27] Bob:
+> Friday, can we move it?
+[#4 05-06 14:28] Echo, Dan's assistant, asks:
+> Is Tuesday fine?
+[#5 05-06 14:29] You ask:
+> Start at 22:00?
+---
+Shared chats:
+- room_x: group “SG rollout” with Bob, Carol and Dan, open
+- room_y: Bob and Kira, open
+
+room_read with room_id reads one; room_send with room_id writes into it.

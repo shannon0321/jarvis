@@ -78,7 +78,7 @@ func builtins() []ToolManifest {
 	// The chats shared with a colleague: the assistant's own (its profile includes "rooms"), never an Agent's.
 	for _, name := range assistantwire.RoomTools {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "rooms", CapabilitiesTag: []string{"rooms"},
-			MutatesExternal: name == assistantwire.RoomSendTool})
+			MutatesExternal: name != assistantwire.RoomReadTool})
 	}
 	for _, name := range assistantwire.DecisionTools {
 		out = append(out, ToolManifest{Name: name, SchemaName: name, Domain: "decisions", CapabilitiesTag: []string{"decisions"},

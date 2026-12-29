@@ -52,6 +52,28 @@ func TestAKeptNameIsTrimmedAndHeldToTheRule(t *testing.T) {
 	}
 }
 
+// A label, as a team, is held to a name's rule, but nothing is reserved and none is fine.
+func TestALabelIsHeldToANamesRule(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                      "",
+		"  ":                    "",
+		" Order storage ":       "Order storage",
+		"persona":               "persona",
+		formerName:              formerName,
+		strings.Repeat("é", 40): strings.Repeat("é", 40),
+	} {
+		if got, err := Label(in); err != nil || got != want {
+			t.Errorf("Label(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{strings.Repeat("a", 41), "a\nb", "a\tb", "a\u0085b", "a\u202eb", "a\u200fb"} {
+		if got, err := Label(in); err == nil || got != "" {
+			t.Errorf("Label(%q) = %q, %v; want a refusal", in, got, err)
+		}
+	}
+}
+
 func TestPlaceholdersAreNobodysName(t *testing.T) {
 	t.Parallel()
 	for name, named := range map[string]bool{

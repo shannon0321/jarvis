@@ -11,7 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/owner"
 )
 
-// wireOwner pins the owner's name, photo and colour: PUT /api/v1/assistant/owner's answer and the assistant_owner event
+// wireOwner pins the owner's name, team, photo and colour: PUT /api/v1/assistant/owner's answer and the assistant_owner event
 // as the hub passes it on for another manager than the assistant it starts, each from its producer.
 func wireOwner(t *testing.T, add wireAdder) {
 	t.Helper()
@@ -33,9 +33,9 @@ func wireOwner(t *testing.T, add wireAdder) {
 	// A 64 px square JPEG's header is all the server reads of a photo.
 	const photo = "data:image/jpeg;base64,/9j/2wCEABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6QBHB4eKCMoTisrTqRuXW6kpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpP/AAAsIAEAAQAEBEQD/xADSAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAAgBAQAAPwDmaKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK/9k="
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/assistant/owner", strings.NewReader(`{"name":"Alice","photo":"`+photo+`"}`)))
-	add("owner", "assistant_owner_saved", "The owner as saved: the name in effect, the photo, the colour the person and the assistant share, and that a name was chosen.", "owner",
-		wireBody(t, w, http.StatusOK), map[string]any{"/name": "Alice", "/chosen": true, "/photo": photo},
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/assistant/owner", strings.NewReader(`{"name":"Alice","team":"Order storage","photo":"`+photo+`"}`)))
+	add("owner", "assistant_owner_saved", "The owner as saved: the name in effect, the team, the photo, the colour the person and the assistant share, and that a name was chosen.", "owner",
+		wireBody(t, w, http.StatusOK), map[string]any{"/name": "Alice", "/team": "Order storage", "/chosen": true, "/photo": photo},
 		"server/internal/assistant/owner/domain.go: Domain.put", "server/internal/assistantwire/owner.go: Owner")
 	if len(events) != 1 {
 		t.Fatalf("assistant_owner events: %d", len(events))
@@ -44,6 +44,6 @@ func wireOwner(t *testing.T, add wireAdder) {
 		t.Fatal(err)
 	}
 	add("owner", "assistant_owner_event", "The owner changed: the whole owner, so that the page reads nothing again, with the manager it is about.", "event",
-		wireReceive(t, app), map[string]any{"/type": "assistant_owner", "/owner/name": "Alice", "/manager": "m-abc123"},
+		wireReceive(t, app), map[string]any{"/type": "assistant_owner", "/owner/name": "Alice", "/owner/team": "Order storage", "/manager": "m-abc123"},
 		"server/internal/assistant/owner/domain.go: Domain.Set", "server/internal/hub/bus_broadcast.go: relayBroadcastFrom")
 }

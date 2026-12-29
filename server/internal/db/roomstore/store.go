@@ -54,7 +54,7 @@ func (s Store) Side(ctx context.Context, propose string) (string, error) {
 
 // ---- rooms and people ----
 
-const roomColumns = `id, host, session_id, rev, heard_seq, seen_seq, muted, created_at, closed_at, closed_by, removed_at`
+const roomColumns = `id, name, host, session_id, rev, heard_seq, seen_seq, muted, created_at, closed_at, closed_by, removed_at`
 
 // Rooms is every room with its people, the oldest first.
 func (s Store) Rooms(ctx context.Context) ([]Room, error) { return s.rooms(ctx, "") }
@@ -82,8 +82,8 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 		for i, r := range out {
 			at[r.ID] = i
 		}
-		people, err := tx.Query(ctx, `SELECT room_id, side_id, profile, agreed_at, link_sealed FROM room_people
-			WHERE room_id IN (SELECT id FROM rooms`+where+`) ORDER BY room_id, side_id`, args...)
+		people, err := tx.Query(ctx, `SELECT room_id, side_id, profile, agreed_at, link_sealed, left_at, groups FROM room_people
+			WHERE room_id IN (SELECT id FROM rooms`+where+`) ORDER BY room_id, rowid`, args...)
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 		for people.Next() {
 			var room string
 			var p Person
-			if err := people.Scan(&room, &p.Side, &p.Profile, &p.Agreed, &p.Link); err != nil {
+			if err := people.Scan(&room, &p.Side, &p.Profile, &p.Agreed, &p.Link, &p.Left, &p.Groups); err != nil {
 				return err
 			}
 			if i, ok := at[room]; ok {
@@ -105,7 +105,7 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 
 func scanRoom(row db.CollectableRow) (Room, error) {
 	var r Room
-	err := row.Scan(&r.ID, &r.Host, &r.Session, &r.Rev, &r.Heard, &r.Seen, &r.Muted, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
+	err := row.Scan(&r.ID, &r.Name, &r.Host, &r.Session, &r.Rev, &r.Heard, &r.Seen, &r.Muted, &r.Created, &r.Closed, &r.ClosedBy, &r.Removed)
 	return r, err
 }
 
@@ -113,14 +113,14 @@ func scanRoom(row db.CollectableRow) (Room, error) {
 func (s Store) Create(ctx context.Context, r Room) (bool, error) {
 	created := false
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
-		res, err := tx.Exec(ctx, `INSERT INTO rooms (id, host, created_at) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
-			r.ID, r.Host, r.Created)
+		res, err := tx.Exec(ctx, `INSERT INTO rooms (id, name, host, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
+			r.ID, r.Name, r.Host, r.Created)
 		if err != nil || res.RowsAffected() == 0 {
 			return err
 		}
 		for _, p := range r.People {
-			if _, err := tx.Exec(ctx, `INSERT INTO room_people (room_id, side_id, profile, agreed_at, link_sealed)
-				VALUES ($1, $2, $3, $4, $5)`, r.ID, p.Side, p.Profile, p.Agreed, p.Link); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO room_people (room_id, side_id, profile, agreed_at, link_sealed, left_at, groups)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)`, r.ID, p.Side, p.Profile, p.Agreed, p.Link, p.Left, p.Groups); err != nil {
 				return err
 			}
 		}
@@ -132,15 +132,17 @@ func (s Store) Create(ctx context.Context, r Room) (bool, error) {
 
 // Join adds p to an open room that has no other side than its host yet; false when it has one, is closed or is gone.
 func (s Store) Join(ctx context.Context, room string, p Person) (bool, error) {
-	return s.change(ctx, room, `INSERT INTO room_people (room_id, side_id, profile, link_sealed)
-		SELECT $1, $2, $3, $4 FROM rooms r WHERE r.id = $1 AND r.closed_at IS NULL
+	return s.change(ctx, room, `INSERT INTO room_people (room_id, side_id, profile, link_sealed, groups)
+		SELECT $1, $2, $3, $4, $5 FROM rooms r WHERE r.id = $1 AND r.closed_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM room_people p WHERE p.room_id = r.id AND p.side_id <> r.host)`,
-		room, p.Side, p.Profile, p.Link)
+		room, p.Side, p.Profile, p.Link, p.Groups)
 }
 
-// SetProfile keeps what a side shows of itself; false when it shows that already.
+// SetProfile keeps what a side shows of itself; false when it shows that already, or something newer: a profile says
+// when it changed (at), and one that says nothing is older than any that does.
 func (s Store) SetProfile(ctx context.Context, room, side string, profile json.RawMessage) (bool, error) {
-	return s.change(ctx, room, `UPDATE room_people SET profile = $3 WHERE room_id = $1 AND side_id = $2 AND profile <> $3`,
+	return s.change(ctx, room, `UPDATE room_people SET profile = $3 WHERE room_id = $1 AND side_id = $2 AND profile <> $3
+		AND coalesce(json_extract($3, '$.at'), 0) >= coalesce(json_extract(profile, '$.at'), 0)`,
 		room, side, profile)
 }
 
@@ -148,6 +150,33 @@ func (s Store) SetProfile(ctx context.Context, room, side string, profile json.R
 func (s Store) Agree(ctx context.Context, room, side string, at time.Time) (bool, error) {
 	return s.change(ctx, room, `UPDATE room_people SET agreed_at = $3 WHERE room_id = $1 AND side_id = $2 AND agreed_at IS NULL`,
 		room, side, at)
+}
+
+// SetGroups notes whether the side of a link takes part in groups; false when it was noted so.
+func (s Store) SetGroups(ctx context.Context, room, side string, groups bool) (bool, error) {
+	return s.change(ctx, room, `UPDATE room_people SET groups = $3 WHERE room_id = $1 AND side_id = $2 AND groups <> $3`,
+		room, side, groups)
+}
+
+// Leave marks side as out of a group; false when it was.
+func (s Store) Leave(ctx context.Context, room, side string, at time.Time) (bool, error) {
+	return s.change(ctx, room, `UPDATE room_people SET left_at = $3 WHERE room_id = $1 AND side_id = $2 AND left_at IS NULL`,
+		room, side, at)
+}
+
+// Meet keeps a side of a group as its host told of it: a new row, or a new profile and that it left. An empty profile
+// ({}) or an older one changes none, and who left stays left. false: nothing is new.
+func (s Store) Meet(ctx context.Context, room string, p Person) (bool, error) {
+	return s.change(ctx, room, `INSERT INTO room_people (room_id, side_id, profile, agreed_at, left_at) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (room_id, side_id) DO UPDATE SET
+			profile = CASE WHEN excluded.profile = '{}'
+				OR coalesce(json_extract(excluded.profile, '$.at'), 0) < coalesce(json_extract(room_people.profile, '$.at'), 0)
+				THEN room_people.profile ELSE excluded.profile END,
+			left_at = coalesce(room_people.left_at, excluded.left_at)
+		WHERE excluded.profile <> '{}' AND room_people.profile <> excluded.profile
+				AND coalesce(json_extract(excluded.profile, '$.at'), 0) >= coalesce(json_extract(room_people.profile, '$.at'), 0)
+			OR room_people.left_at IS NULL AND excluded.left_at IS NOT NULL`,
+		room, p.Side, p.Profile, p.Agreed, p.Left)
 }
 
 // Close ends a room that was not ended yet, naming the side that did.
@@ -368,8 +397,9 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 	return added, err
 }
 
-// Release lets a line held for one of from go: numbered when number, its body marked as decided when decided. It
-// answers the line as it is now and whether this call released it.
+// Release lets a line held for one of from go: numbered when number, and when decided its body says that the owner
+// decided it: decided of a said line, person of an answer. It answers the line as it is now and whether this call
+// released it.
 func (s Store) Release(ctx context.Context, id string, number, decided bool, from ...string) (Line, bool, error) {
 	var out Line
 	released := false
@@ -384,7 +414,8 @@ func (s Store) Release(ctx context.Context, id string, number, decided bool, fro
 			set += `, seq = ` + next
 		}
 		if decided {
-			set += `, body = json_set(body, '$.decided', json('true'))`
+			set += `, body = CASE kind WHEN 'said' THEN json_set(body, '$.decided', json('true'))
+				WHEN 'answer' THEN json_set(body, '$.person', json('true')) ELSE body END`
 		}
 		if _, err := tx.Exec(ctx, `UPDATE room_lines SET `+set+` WHERE id = $1 AND room_id = $2`, id, l.Room); err != nil {
 			return err
@@ -453,6 +484,12 @@ func (s Store) After(ctx context.Context, room string, seq int64, limit int) ([]
 		room, seq, limit)
 }
 
+// PageAfter is up to limit numbered lines after seq that a page shows, the oldest first: no answers.
+func (s Store) PageAfter(ctx context.Context, room string, seq int64, limit int) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq > $2 AND kind <> 'answer'
+		ORDER BY seq LIMIT $3`, room, seq, limit)
+}
+
 // Unsent is side's lines that have no number and are not held, in the order they were written.
 func (s Store) Unsent(ctx context.Context, room, side string, limit int) ([]Line, error) {
 	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND side_id = $2
@@ -460,10 +497,11 @@ func (s Store) Unsent(ctx context.Context, room, side string, limit int) ([]Line
 }
 
 // Page is up to limit numbered lines before a number (0: the newest ones) and, when before is 0, the lines without a
-// number, at most limit of those; all the oldest first. more says there are older ones.
+// number, at most limit of those; all the oldest first. more says there are older ones. Answers are no lines of a page:
+// their question has them.
 func (s Store) Page(ctx context.Context, room string, before int64, limit int) ([]Line, bool, error) {
 	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NOT NULL
-		AND ($2 = 0 OR seq < $2) ORDER BY seq DESC LIMIT $3`, room, before, limit+1)
+		AND ($2 = 0 OR seq < $2) AND kind <> 'answer' ORDER BY seq DESC LIMIT $3`, room, before, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -474,7 +512,7 @@ func (s Store) Page(ctx context.Context, room string, before int64, limit int) (
 		return lines, more, nil
 	}
 	here, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND held <> $2
-		ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
+		AND kind <> 'answer' ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
 	if err != nil {
 		return nil, false, err
 	}
@@ -482,13 +520,29 @@ func (s Store) Page(ctx context.Context, room string, before int64, limit int) (
 	return append(lines, here...), more, nil
 }
 
-// Talk is the newest n said and event lines that are in the room for good (numbered, or ours and let go), the oldest
-// first.
+// Talk is the newest n said, ask and event lines that are in the room for good (numbered, or ours and let go), the
+// oldest first.
 func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
-	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND kind IN ('said', 'event')
+	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND kind IN ('said', 'ask', 'event')
 		AND held = '' ORDER BY seq IS NULL DESC, seq DESC, rowid DESC LIMIT $2`, room, n)
 	slices.Reverse(lines)
 	return lines, err
+}
+
+// Questions are what says how a room's questions stand: its ask and answer lines and the host's closed and left events
+// that are in the room for good, the numbered ones first in their order, then ours that have no number yet.
+func (s Store) Questions(ctx context.Context, room string) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM (
+		SELECT rowid AS n, * FROM room_lines WHERE room_id = $1 AND kind IN ('ask', 'answer') AND held = ''
+		UNION ALL SELECT rowid AS n, * FROM room_lines WHERE room_id = $1 AND kind = 'event' AND held = ''
+			AND json_extract(body, '$.what') IN ('closed', 'left')
+		) ORDER BY seq IS NULL, seq, n`, room)
+}
+
+// Tasks are the task lines that are in the room for good, in their order: each card's first and newest are among them.
+func (s Store) Tasks(ctx context.Context, room string) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND kind = 'task' AND held = ''
+		ORDER BY seq IS NULL, seq, rowid`, room)
 }
 
 // Waiting are the lines of every room that are in their five seconds.
@@ -550,12 +604,12 @@ func (s Store) WriteCard(ctx context.Context, l Line, number bool) (Line, bool, 
 	return out, written, err
 }
 
-// Unread is how many said lines after seen side's owner did not write, and when the room's newest line was written
-// (zero: it has none).
+// Unread is how many said and ask lines after seen side's owner did not write, and when the room's newest line was
+// written (zero: it has none).
 func (s Store) Unread(ctx context.Context, room, side string, seen int64) (int, time.Time, error) {
 	var unread int
 	var last *time.Time
-	err := s.db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind = 'said' AND seq > $3 AND NOT (side_id = $2 AND by_assistant = 0)),
+	err := s.db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind IN ('said', 'ask') AND seq > $3 AND NOT (side_id = $2 AND by_assistant = 0)),
 		max(at) FILTER (WHERE held <> $4) FROM room_lines WHERE room_id = $1`, room, side, seen, HeldTaken).Scan(&unread, &last)
 	if err != nil || last == nil {
 		return unread, time.Time{}, err

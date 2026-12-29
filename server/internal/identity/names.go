@@ -34,24 +34,42 @@ func (e *NameError) Error() string { return e.why }
 func Name(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	refuse := func(code, why string) (string, error) { return "", &NameError{Code: code, Name: s, why: why} }
-	switch {
-	case s == "":
+	if s == "" {
 		return refuse(CodeBadName, "name is required")
-	case utf8.RuneCountInString(s) > nameRunes:
-		return refuse(CodeBadName, "name is longer than 40 characters")
 	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return refuse(CodeBadName, "name has a control character")
-		}
-		if bidiFormat(r) {
-			return refuse(CodeBadName, "name has a bidirectional formatting character")
-		}
+	if why := unfit(s); why != "" {
+		return refuse(CodeBadName, "name "+why)
 	}
 	if appName(s) {
 		return refuse(CodeReservedName, "the name is the app's own")
 	}
 	return s, nil
+}
+
+// Label is s as a few words about somebody are kept, a team for one: held to a name's rule, but nothing is reserved and
+// "" is none.
+func Label(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if why := unfit(s); why != "" {
+		return "", &NameError{Code: CodeBadName, Name: s, why: "label " + why}
+	}
+	return s, nil
+}
+
+// unfit is why the trimmed s cannot be shown as a name is, "" when it can.
+func unfit(s string) string {
+	if utf8.RuneCountInString(s) > nameRunes {
+		return "is longer than 40 characters"
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return "has a control character"
+		}
+		if bidiFormat(r) {
+			return "has a bidirectional formatting character"
+		}
+	}
+	return ""
 }
 
 // Named reports whether name is a name of somebody's own. The hub's placeholder, the app's name and none are not: an

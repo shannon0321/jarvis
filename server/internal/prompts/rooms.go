@@ -12,11 +12,18 @@ import (
 // is Persona's, so that nothing reads it as the owner's words.
 const roomEnvelope = "room"
 
-// RoomPeople are who a chat is between, by name.
+// RoomPeople are who a chat is between, by name: two, or a group's.
 type RoomPeople struct {
 	Owner, Assistant      string
-	Other, OtherAssistant string
+	Other, OtherAssistant string // a chat of two
+	OtherTeam             string // "" when they said none
+	Group                 string // a group's name, "" for a chat of two
+	Members               []RoomMember
+	Unlinked              []string // the members' people Owner has no chat of their own with
 }
+
+// RoomMember is one of a group besides the owner's side.
+type RoomMember struct{ Name, Assistant, Team string }
 
 // RoomLine is one line of a chat: who wrote it, and what, or a task card. Text is the words split into lines, which
 // are quoted, so that nobody can fake a line of Persona's.
@@ -28,6 +35,7 @@ type RoomLine struct {
 	Mine      bool   // our side's
 	Assistant bool   // an assistant wrote it
 	Waiting   bool   // ours, held for the owner
+	Ask       bool   // a question
 	Text      []string
 	Card      bool
 	Title     string
@@ -37,6 +45,27 @@ type RoomLine struct {
 // RoomText splits a line's words for RoomLine.Text.
 func RoomText(words string) []string {
 	return strings.Split(strings.ReplaceAll(words, "\r\n", "\n"), "\n")
+}
+
+// RoomQuestion is a question of a chat with what holds of it now. By, ByAssistant and every reply name who.
+type RoomQuestion struct {
+	ID              string // its line, which room_confirm answers
+	By, ByAssistant string
+	Mine            bool // our side asked
+	Waits           bool // it asks our side, which has not answered
+	Over, Agreed    bool
+	Until           string
+	Text, IfYes     []string // split as RoomLine.Text
+	Answers         []RoomReply
+	Missing         []string // whom it asked and who has not answered
+	MissesMe        bool     // our side is among them, when it was not asked in this turn
+}
+
+// RoomReply is one side's answer: its person's own, or their assistant's.
+type RoomReply struct {
+	Name, Assistant   string
+	Mine, Person, Yes bool
+	Note              []string
 }
 
 // RoomTodo is an open to-do of a chat that waits for an answer there.
@@ -50,10 +79,13 @@ type RoomTurn struct {
 	Room    string
 	Opening bool
 	// Before are lines the conversation has read before, given to one that starts anew.
-	Before  []RoomLine
-	Lines   []RoomLine
-	Left    bool // older new lines, or the end of a long one, were left out
-	Waiting []RoomTodo
+	Before []RoomLine
+	Lines  []RoomLine
+	Left   bool // older new lines, or the end of a long one, were left out
+	// Asks are the questions that wait for our side, Ended our own that are over, Open the other open ones, given to a
+	// conversation that starts.
+	Asks, Ended, Open []RoomQuestion
+	Waiting           []RoomTodo
 }
 
 // RenderRoomTurn is that message.
@@ -65,14 +97,15 @@ func RenderRoomTurn(d RoomTurn) string {
 // RoomRead is what room_read answers about one chat.
 type RoomRead struct {
 	RoomPeople
-	Room  string
-	State string
-	Cards []RoomLine
-	Lines []RoomLine
-	After int64 // what was asked for
-	Left  bool  // older lines were left out
-	More  bool  // newer ones were left out
-	Next  int64 // read on after this
+	Room      string
+	State     string
+	Questions []RoomQuestion // the open ones
+	Cards     []RoomLine
+	Lines     []RoomLine
+	After     int64 // what was asked for
+	Left      bool  // older lines were left out
+	More      bool  // newer ones were left out
+	Next      int64 // read on after this
 }
 
 // RenderRoomRead is that answer.
@@ -81,6 +114,9 @@ func RenderRoomRead(d RoomRead) string { return render("rooms/read", d) }
 // RoomListed is one chat of room_read's list.
 type RoomListed struct {
 	ID, Other, OtherAssistant, State string
+	OtherTeam                        string
+	Group                            string   // a group's name
+	Members                          []string // its people besides the owner
 	Unread                           int
 }
 
@@ -99,10 +135,25 @@ type RoomSent struct {
 	Away                  bool
 	Held, Replaced        bool
 	Todo, TrackError      string
+	Group                 bool
+	Wakes                 []string // in a group, whose assistants read it now, by the names it used
+	Stopped               bool     // the assistants have written as much as they may, so it wakes nobody
 }
 
 // RenderRoomSent is that answer.
 func RenderRoomSent(d RoomSent) string { return render("rooms/sent", d) }
+
+// RoomConfirmed is room_confirm's answer: what holds now of the question.
+type RoomConfirmed struct {
+	Asked          bool // this call asked it
+	Held, Replaced bool
+	Closed         bool // it was over before the answer
+	Away, Stopped  bool
+	Question       RoomQuestion
+}
+
+// RenderRoomConfirmed is that answer.
+func RenderRoomConfirmed(d RoomConfirmed) string { return render("rooms/confirmed", d) }
 
 // RenderRoomLook asks a small model whether the owner's line on its way out was meant for the chat.
 func RenderRoomLook(d RoomPeople) string { return render("rooms/look", d) }

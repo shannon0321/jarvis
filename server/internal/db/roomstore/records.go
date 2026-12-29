@@ -14,6 +14,7 @@ const HeldTaken = "taken"
 // Room is a shared chat with its people.
 type Room struct {
 	ID       string
+	Name     string // a group's; "" for a chat of two
 	Host     string // the side that numbers the lines
 	Session  string // our assistant's conversation for this chat, "" before there is one
 	Rev      int64  // grows with every change of a line or of a person
@@ -33,6 +34,8 @@ type Person struct {
 	Profile json.RawMessage // assistantwire.RoomProfile
 	Agreed  *time.Time      // when its owner said that the words are the same
 	Link    string          // our link to them, sealed; "" on our own row
+	Left    *time.Time      // out of a group; the row stays, because old lines show who wrote them
+	Groups  bool            // on a link: their version takes part in groups
 }
 
 // Line is one entry of a room.

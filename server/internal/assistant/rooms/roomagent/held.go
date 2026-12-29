@@ -2,41 +2,43 @@ package roomagent
 
 import (
 	"context"
-	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
-// The words the assistant held for the owner: a chat has at most one card waiting, and the press on it releases that
-// line and no other.
+// The words the assistant held for the owner: a chat has at most one card waiting per slot, and the press on it
+// releases that line and no other.
 
 // card is the owner's card for line of chat room, in the owner's language.
-func (d *Domain) card(ctx context.Context, room rooms.Room, line, text string) Held {
+func (d *Domain) card(ctx context.Context, room rooms.Room, line, text, slot string) Held {
 	lang := d.deps.Lang(ctx)
-	name := i18n.Args{"name": i18n.Verbatim(other(room).Name)}
-	return Held{Room: room.ID, Line: line, Text: text, Readers: readers(room),
-		Title: i18n.T(lang, "assistant-roomagent.release_title", name),
-		Send:  i18n.T(lang, "assistant-roomagent.release_send"),
-		Keep:  i18n.T(lang, "assistant-roomagent.release_keep")}
+	title := i18n.T(lang, "assistant-roomagent.release_title", i18n.Args{"name": i18n.Verbatim(other(room).Name)})
+	if room.Group() {
+		title = i18n.T(lang, "assistant-roomagent.release_title_group",
+			i18n.Args{"name": i18n.Verbatim(room.Name), "count": len(room.Others)})
+	}
+	return Held{Room: room.ID, Line: line, Text: text, Slot: slot, Readers: readers(room), Title: title,
+		Send: i18n.T(lang, "assistant-roomagent.release_send"),
+		Keep: i18n.T(lang, "assistant-roomagent.release_keep")}
 }
 
-// Card is the card of held words as it reads now; false when their chat is gone.
-func (d *Domain) Card(ctx context.Context, room, line, text string) (Held, bool, error) {
-	page, err := d.deps.Rooms().Read(ctx, room, 0)
+// Card is h's card as it reads now; false when its chat is gone.
+func (d *Domain) Card(ctx context.Context, h Held) (Held, bool, error) {
+	page, err := d.deps.Rooms().Read(ctx, h.Room, 0)
 	switch {
 	case rooms.CodeOf(err) == assistantwire.CodeRoomUnknown:
 		return Held{}, false, nil
 	case err != nil:
 		return Held{}, false, err
 	}
-	return d.card(ctx, page.Room, line, text), true, nil
+	return d.card(ctx, page.Room, h.Line, h.Text, h.Slot), true, nil
 }
 
 // ask raises the owner's card for line of chat room.
-func (d *Domain) ask(ctx context.Context, room rooms.Room, line, text string) error {
-	err := d.deps.Decisions.Ask(ctx, d.card(ctx, room, line, text))
+func (d *Domain) ask(ctx context.Context, room rooms.Room, line, text, slot string) error {
+	err := d.deps.Decisions.Ask(ctx, d.card(ctx, room, line, text, slot))
 	d.mu.Lock()
 	d.asked++
 	d.quiet = false
@@ -44,15 +46,15 @@ func (d *Domain) ask(ctx context.Context, room rooms.Room, line, text string) er
 	return err
 }
 
-// takeBack withdraws the chat's card that still waits, with its words: a new draft replaces it.
-func (d *Domain) takeBack(ctx context.Context, room string) (replaced bool) {
+// takeBack withdraws the chat's card of slot that still waits, with its words: a new draft replaces it.
+func (d *Domain) takeBack(ctx context.Context, room, slot string) (replaced bool) {
 	held, err := d.deps.Decisions.Held(ctx)
 	if err != nil {
 		d.deps.Logf("rooms: cards: %v", err)
 		return false
 	}
 	for _, h := range held {
-		if h.Room != room {
+		if h.Room != room || h.Slot != slot {
 			continue
 		}
 		d.withdraw(ctx, h)
@@ -70,8 +72,8 @@ func (d *Domain) withdraw(ctx context.Context, h Held) {
 	}
 }
 
-// Changed is told that the chats read differently: a card whose words have left, were taken back, or whose chat ended
-// goes.
+// Changed is told that the chats read differently: a card whose words have left, were taken back, whose chat ended or
+// whose question is over goes.
 func (d *Domain) Changed() {
 	d.mu.Lock()
 	d.changes++
@@ -99,18 +101,13 @@ func (d *Domain) reconcile(ctx context.Context) {
 		return
 	}
 	for _, h := range held {
-		page, err := d.deps.Rooms().Read(ctx, h.Room, 0)
+		waits, err := d.deps.Rooms().Pending(ctx, h.Line)
 		switch {
-		case rooms.CodeOf(err) == assistantwire.CodeRoomUnknown:
 		case err != nil:
 			d.deps.Logf("rooms: %s: %v", h.Room, err)
-			continue
-		case page.Room.State == assistantwire.RoomStateOpen && slices.ContainsFunc(page.Lines, func(l rooms.LineOf) bool {
-			return l.ID == h.Line && l.Held == assistantwire.RoomHeldOwner
-		}):
-			continue
+		case !waits:
+			d.withdraw(ctx, h)
 		}
-		d.withdraw(ctx, h)
 	}
 }
 

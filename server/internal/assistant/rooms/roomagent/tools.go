@@ -2,6 +2,7 @@ package roomagent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,13 +20,15 @@ import (
 // trackMax is the longest title a to-do that waits for an answer takes.
 const trackMax = 200
 
-// Tool runs room_read or room_send for conversation session.
+// Tool runs room_read, room_send or room_confirm for conversation session.
 func (d *Domain) Tool(ctx context.Context, session, name string, args json.RawMessage) (string, error) {
 	switch name {
 	case assistantwire.RoomReadTool:
 		return d.read(ctx, session, args)
 	case assistantwire.RoomSendTool:
 		return d.send(ctx, session, args)
+	case assistantwire.RoomConfirmTool:
+		return d.confirm(ctx, session, args)
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
 }
@@ -91,14 +94,17 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 	}
 	out := prompts.RoomRead{RoomPeople: people(page.Room), Room: room.ID, State: page.Room.State, After: in.After,
 		Left: page.Earlier, More: page.More}
+	for _, q := range page.Questions {
+		out.Questions = append(out.Questions, d.question(ctx, page.Room, q))
+	}
 	for _, c := range page.Cards {
-		out.Cards = append(out.Cards, d.line(ctx, page.Room, c))
+		out.Cards = append(out.Cards, d.line(ctx, c))
 	}
 	for _, l := range page.Lines {
 		if l.Kind == assistantwire.RoomKindEvent {
 			continue
 		}
-		out.Lines = append(out.Lines, d.line(ctx, page.Room, l))
+		out.Lines = append(out.Lines, d.line(ctx, l))
 		out.Next = max(out.Next, l.Seq)
 	}
 	return prompts.RenderRoomRead(out), nil
@@ -113,8 +119,16 @@ func (d *Domain) list(ctx context.Context) (string, error) {
 	out := make([]prompts.RoomListed, 0, len(list))
 	for _, r := range list {
 		owner = r.Me.Name
-		with := other(r)
-		out = append(out, prompts.RoomListed{ID: r.ID, Other: with.Name, OtherAssistant: with.Assistant, State: r.State, Unread: r.Unread})
+		row := prompts.RoomListed{ID: r.ID, State: r.State, Unread: r.Unread, Group: r.Name}
+		if r.Group() {
+			for _, p := range r.Others {
+				row.Members = append(row.Members, p.Name)
+			}
+		} else {
+			with := other(r)
+			row.Other, row.OtherAssistant, row.OtherTeam = with.Name, with.Assistant, with.Team
+		}
+		out = append(out, row)
 	}
 	return prompts.RenderRoomList(owner, out), nil
 }
@@ -135,7 +149,7 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	}
 	with := other(room)
 	if room.State != assistantwire.RoomStateOpen {
-		return "", fmt.Errorf("room_send: the chat with %s is %s, so nothing can be sent there", with.Name, room.State)
+		return "", fmt.Errorf("room_send: %s is %s, so nothing can be sent there", called(room), room.State)
 	}
 	text := strings.TrimSpace(in.Text)
 	track := strings.TrimSpace(in.Track)
@@ -157,15 +171,19 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	case assistantwire.CodeRoomLineSecret:
 		return "", errors.New("room_send: these words hold a password, a key or a private path, which never leave; send them without it")
 	case assistantwire.CodeRoomClosed:
-		return "", fmt.Errorf("room_send: the chat with %s is not open any more", with.Name)
+		return "", fmt.Errorf("room_send: %s is not open any more", called(room))
 	}
 	if err != nil {
 		return "", fmt.Errorf("room_send: %w", err)
 	}
-	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away, Held: in.ShowFirst}
+	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away, Held: in.ShowFirst,
+		Group: room.Group(), Stopped: said.Stopped}
+	for _, m := range said.Wakes {
+		out.Wakes = append(out.Wakes, m.Name)
+	}
 	if in.ShowFirst {
-		out.Replaced = d.takeBack(ctx, room.ID)
-		if err := d.ask(ctx, room, said.Line, text); err != nil {
+		out.Replaced = d.takeBack(ctx, room.ID, "")
+		if err := d.ask(ctx, room, said.Line, text, ""); err != nil {
 			if drop := chats.Drop(ctx, said.Line); drop != nil {
 				d.deps.Logf("rooms: drop %s: %v", said.Line, drop)
 			}
@@ -173,7 +191,11 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 		}
 	}
 	if track != "" {
-		id, err := d.deps.Todos.Track(ctx, Tracked{Room: room.ID, Title: track, Assistant: with.Assistant, Chat: room.Session,
+		answers := with.Assistant // who is to answer
+		if room.Group() {
+			answers = cmp.Or(strings.Join(out.Wakes, ", "), room.Name)
+		}
+		id, err := d.deps.Todos.Track(ctx, Tracked{Room: room.ID, Title: track, Assistant: answers, Chat: room.Session,
 			Caller: session, Asked: text})
 		if err != nil {
 			out.TrackError = i18n.English(err) // the line has left: it is not undone

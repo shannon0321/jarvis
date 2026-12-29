@@ -97,7 +97,7 @@ func TestAForgedMember(t *testing.T) {
 	if status, code := call(bad); status != http.StatusBadRequest || code != "room_invitation" {
 		t.Fatalf("another version: %d %s", status, code)
 	}
-	if status, _, _ := alice.Call(room, `{"v":1,"key":"`+key+`","pad":"`+strings.Repeat("x", 600<<10)+`"}`); status != http.StatusRequestEntityTooLarge {
+	if status, _, _ := alice.Call(room, `{"v":1,"key":"`+key+`","pad":"`+strings.Repeat("x", 1100<<10)+`"}`); status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized: %d", status)
 	}
 	if len(alice.Lines(room)) != 4 {

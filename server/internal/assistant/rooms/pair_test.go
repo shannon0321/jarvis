@@ -49,7 +49,7 @@ func said(t *testing.T, s *roomstest.Side, room string) []string {
 	t.Helper()
 	var out []string
 	for _, l := range s.Lines(room) {
-		var body struct{ Text, Title, State, What string }
+		var body struct{ Text, Title, State, What, Question string }
 		if err := json.Unmarshal(l.Body, &body); err != nil {
 			t.Fatal(err)
 		}
@@ -64,7 +64,7 @@ func said(t *testing.T, s *roomstest.Side, room string) []string {
 				}
 			}
 		}
-		text := body.Text + body.Title
+		text := body.Text + body.Title + body.Question
 		if body.State != "" {
 			text += " (" + body.State + ")"
 		}

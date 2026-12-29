@@ -30,6 +30,17 @@ type Store interface {
 	// Remove marks a closed room as the owner removed it and drops its lines.
 	Remove(ctx context.Context, room string, at time.Time) error
 	Delete(ctx context.Context, room string) error
+	// SetGroups notes whether the side of a link takes part in groups.
+	SetGroups(ctx context.Context, room, side string, groups bool) (bool, error)
+	// Leave marks side as out of a group.
+	Leave(ctx context.Context, room, side string, at time.Time) (bool, error)
+	// Meet keeps a side of a group as its host told of it; an empty profile changes none.
+	Meet(ctx context.Context, room string, p roomstore.Person) (bool, error)
+	// Questions are a room's ask and answer lines and closed and left events, numbered ones first, then ours without a
+	// number.
+	Questions(ctx context.Context, room string) ([]roomstore.Line, error)
+	// Tasks are the task lines that are in the room for good, in their order.
+	Tasks(ctx context.Context, room string) ([]roomstore.Line, error)
 	SetLink(ctx context.Context, room, side, sealed string) error
 	SetSession(ctx context.Context, room, session string) error
 	SetHeard(ctx context.Context, room string, seq int64) error
@@ -44,7 +55,7 @@ type Store interface {
 	// Follow keeps the numbered lines the host sent (a member): of side's own lines only the number, of the others'
 	// the whole line. It answers those it did not have.
 	Follow(ctx context.Context, room, side string, lines []roomstore.Line) ([]roomstore.Line, error)
-	// Release lets a line held for one of from go, numbering it when number; decided marks the body.
+	// Release lets a line held for one of from go, numbering it when number; decided marks its body as the owner's.
 	Release(ctx context.Context, id string, number, decided bool, from ...string) (roomstore.Line, bool, error)
 	// Hold keeps back a line in its five seconds for held.
 	Hold(ctx context.Context, id, held string) (bool, error)
@@ -55,13 +66,15 @@ type Store interface {
 	Last(ctx context.Context, room string) (int64, error)
 	// After is up to limit numbered lines after seq, oldest first.
 	After(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
+	// PageAfter is After without answers, which are no lines of a page.
+	PageAfter(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
 	// Unsent is side's lines that have no number and are not held, in the order they were written.
 	Unsent(ctx context.Context, room, side string, limit int) ([]roomstore.Line, error)
 	// Page is up to limit numbered lines before a number (0: the newest) and, when before is 0, the unnumbered ones, oldest
-	// first; more says there are older ones.
+	// first, answers left out; more says there are older ones.
 	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)
-	// Talk is the newest n said and event lines that are in the room for good (numbered, or ours and not held), oldest
-	// first.
+	// Talk is the newest n said, ask and event lines that are in the room for good (numbered, or ours and not held),
+	// oldest first.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
 	// Waiting are the lines of every room that are in their five seconds.
 	Waiting(ctx context.Context) ([]roomstore.Line, error)
@@ -69,7 +82,7 @@ type Store interface {
 	Cards(ctx context.Context, room string) ([]roomstore.Line, error)
 	// WriteCard writes our to-do's card line when its title or state differ from what the card says.
 	WriteCard(ctx context.Context, l roomstore.Line, number bool) (roomstore.Line, bool, error)
-	// Unread is how many said lines side's owner did not write after seen, and when the room's newest line was written.
+	// Unread is how many said and ask lines side's owner did not write after seen, and when the newest line was written.
 	Unread(ctx context.Context, room, side string, seen int64) (int, time.Time, error)
 }
 
@@ -163,14 +176,24 @@ func CodeOf(err error) string {
 
 // Room is a shared chat as this side knows it.
 type Room struct {
-	ID      string
-	State   string // assistantwire.RoomState…
-	Me      assistantwire.RoomPerson
-	Others  []assistantwire.RoomPerson // the colleague; none while the invitation waits
-	Session string                     // our assistant's conversation, "" before there is one
+	ID    string
+	Name  string // a group's; "" for a chat of two
+	State string // assistantwire.RoomState…
+	Me    assistantwire.RoomPerson
+	// Others are the colleagues in it now, in the host's order; none while an invitation waits.
+	Others []assistantwire.RoomPerson
+	// Unlinked are the sides of a group that our owner has no open chat of their own with.
+	Unlinked []string
+	// CanAsk: a question can be asked here. In a chat of two the other side's version takes questions; a group is made
+	// only of sides whose versions do.
+	CanAsk  bool
+	Session string // our assistant's conversation, "" before there is one
 	Unread  int
 	At      time.Time // the last line, else when it opened
 }
+
+// Group reports that the room is a group.
+func (r Room) Group() bool { return r.Name != "" }
 
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
@@ -179,11 +202,12 @@ type LineOf struct {
 	Kind      string
 	Side      string
 	Name      string // the writer's: the person's, or their assistant's
+	Person    string // the name of the person whose side it is
 	Assistant bool   // an assistant wrote it
 	Mine      bool   // our side's
 	At        time.Time
 	Held      string // why it has not left (assistantwire.RoomHeld…)
-	Text      string // a said line
+	Text      string // a said line, or the question of an ask line
 	Decided   bool   // a said line the owner's press released or caused
 	Card      string // a task line, with Title and State
 	Title     string
@@ -196,9 +220,13 @@ type Turn struct {
 	Room    Room
 	Session string // our conversation for this chat; "": make one
 	OnceID  string // the same turn keeps it, so that a retry is not typed twice
-	// Lines are the lines it has not read but its own, oldest first; none only when the conversation is being made.
+	// Lines are the lines it has not read but its own, oldest first; none only when the conversation is being made or
+	// Questions has something. Answers are no lines: their question has them.
 	Lines   []LineOf
 	Earlier bool // older unread lines, or the end of a long one, were left out: Read has them
+	// Questions are those that wait for our side and our own that have ended since the last turn, the oldest first.
+	// Their words are colleagues', so a turn that has one is not the owner's.
+	Questions []Question
 	// Owner is set when every one of Lines is the owner's own words: then the turn is the owner's. Otherwise a
 	// colleague's words caused it.
 	Owner *OwnerLine
@@ -228,11 +256,12 @@ const (
 
 // Page is what room_read answers: who is there, the cards and the lines.
 type Page struct {
-	Room    Room
-	Lines   []LineOf // oldest first; our own that have not left last
-	Cards   []LineOf // the newest line of every card that is not gone
-	Earlier bool     // without a number asked for: there are older lines than these
-	More    bool     // with one: newer lines were left out; read again after the last Seq
+	Room      Room
+	Lines     []LineOf   // oldest first; our own that have not left last
+	Cards     []LineOf   // the newest line of every card that is not gone
+	Questions []Question // the open ones, oldest first
+	Earlier   bool       // without a number asked for: there are older lines than these
+	More      bool       // with one: newer lines were left out; read again after the last Seq
 }
 
 // Say is the assistant's line.
@@ -248,6 +277,72 @@ type Said struct {
 	Seq  int64  // 0 until the host numbered it
 	Held string // assistantwire.RoomHeldOwner while it waits for the owner
 	Away bool   // the other side cannot be reached now: it goes when they are back
+	// Wakes, in a group, are the others whose assistants read the line now because its words name them; the rest see
+	// it. Stopped: the assistants have written as much as they may since a person did, so this line wakes nobody.
+	Wakes   []Mention
+	Stopped bool
+}
+
+// Mention is a side that a text names.
+type Mention struct {
+	Side string
+	Name string // whose name it used, in full: the person's or their assistant's
+}
+
+// Question is a question of a room, an ask line, with what holds of it now.
+type Question struct {
+	Line  string // its ask line, which Answering names
+	By    assistantwire.RoomPerson
+	Mine  bool // our side asked
+	Text  string
+	IfYes string // what holds when everybody says yes, "" for none
+	At    time.Time
+	Until time.Time
+	Waits bool // it asks our side, which has not answered
+	// Answers are the newest of each side asked that has answered, Missing the others asked. Who left is in neither.
+	Answers []Reply
+	Missing []assistantwire.RoomPerson
+	Over    bool // the host closed it: nothing more counts
+	Agreed  bool // over, with an IfYes, and everybody asked said yes
+}
+
+// Reply is one side's answer to a question.
+type Reply struct {
+	By     assistantwire.RoomPerson
+	Yes    bool
+	Note   string
+	Person bool // its owner said so
+	At     time.Time
+}
+
+// How long a question waits for answers, in hours.
+const AskHours, AskHoursMax = 24, 168
+
+// Asking is our assistant's question to people of a room, or with ShowFirst to the owner's card first.
+type Asking struct {
+	Room      string
+	Question  string
+	IfYes     string
+	People    []string // the sides asked; none: everybody else
+	Hours     int      // 1 to AskHoursMax; 0: AskHours
+	ShowFirst bool
+}
+
+// Answering is our side's yes or no to a question that asks us.
+type Answering struct {
+	Room      string
+	Ask       string // the question's ask line
+	Yes       bool
+	Note      string
+	Person    bool // the owner said so: their pick began this turn
+	ShowFirst bool
+}
+
+// Confirm is what came of Ask or Answer: our line, as Said, and the question with what holds now. A question that is
+// over takes no answer: then Line is "".
+type Confirm struct {
+	Said
+	Question Question
 }
 
 // Card is a to-do of a room, as everybody may see it.

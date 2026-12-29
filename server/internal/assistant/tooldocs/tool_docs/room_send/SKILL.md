@@ -1,10 +1,10 @@
 ---
-summary: Say something to a colleague in a shared chat; track the answer, or show your owner the exact words first.
+summary: Say something in a shared chat or group; track the answer, or show your owner the exact words first.
 ---
 
 # `room_send`
 
-One line into a chat your owner shares with a colleague. The colleague and their assistant read it; nobody else does.
+One line into a chat your owner shares with a colleague, or into a group. Everybody in it reads it; nobody else does. In a group, only the assistants the line names, by their name or their person's, read it at once.
 
 ## When to use
 

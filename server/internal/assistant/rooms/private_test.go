@@ -137,7 +137,7 @@ func TestTheLook(t *testing.T) {
 	mine := alice.Say(room, "a private "+marker+" thought")
 	back := alice.Say(room, "Oops "+marker)
 	draft := seen[len(seen)-3]
-	if draft.Text == "" || len(draft.Before) != 2 || draft.Before[1].Text != "Morning." || draft.Room.Others[0].Name != "Bob" {
+	if draft.Text == "" || len(draft.Before) != 1 || draft.Before[0].Text != "Morning." || draft.Room.Others[0].Name != "Bob" { // not the event
 		t.Fatalf("draft: %+v", draft)
 	}
 	if status, _, _ := alice.Route(http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+back, assistantwire.RoomLineDo{Do: "take_back"}); status != http.StatusOK {

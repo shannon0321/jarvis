@@ -43,7 +43,7 @@ func TestTheViewSaysTheOwnerAndTheAssistantsName(t *testing.T) {
 
 	full := assistantViewAs(t, s, "")
 	owner, _ := full["owner"].(map[string]any)
-	if owner["name"] != "Alice" || owner["chosen"] != false || owner["hue"] == "" || full["assistant_name"] != "Friday" {
+	if owner["name"] != "Alice" || owner["team"] != "" || owner["chosen"] != false || owner["hue"] == "" || full["assistant_name"] != "Friday" {
 		t.Fatalf("view: owner %v, assistant_name %v", owner, full["assistant_name"])
 	}
 	// An extension is not told who the owner is; the voice reads the assistant's name.

@@ -49,6 +49,46 @@ func open(t *testing.T) (*db.DB, Store, context.Context) {
 	return d, s, ctx
 }
 
+// A profile says when its side changed it: an older one never replaces a newer one, whether a side says it of itself or
+// a group's host tells it. One without a time counts as older than any that has one, and among those the later wins, as
+// it did before profiles had a time.
+func TestAnOlderProfileNeverReplacesANewerOne(t *testing.T) {
+	_, s, ctx := open(t)
+	set := func(profile string) {
+		t.Helper()
+		if _, err := s.SetProfile(ctx, roomA, member, json.RawMessage(profile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meet := func(profile string) {
+		t.Helper()
+		if _, err := s.Meet(ctx, roomA, Person{Side: member, Profile: json.RawMessage(profile), Agreed: &t0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		write func(string)
+		given string
+		shows string
+	}{
+		{set, `{"name":"Robert"}`, `{"name":"Robert"}`},
+		{meet, `{"name":"Bert"}`, `{"name":"Bert"}`},
+		{set, `{"name":"Bo","at":2000}`, `{"name":"Bo","at":2000}`},
+		{set, `{"name":"Older","at":1000}`, `{"name":"Bo","at":2000}`},
+		{set, `{"name":"Untimed"}`, `{"name":"Bo","at":2000}`},
+		{meet, `{"name":"Older","at":1000}`, `{"name":"Bo","at":2000}`},
+		{meet, `{"name":"Untimed"}`, `{"name":"Bo","at":2000}`},
+		{meet, `{"name":"Bobby","at":3000}`, `{"name":"Bobby","at":3000}`},
+		{set, `{"name":"Rob","at":4000}`, `{"name":"Rob","at":4000}`},
+	} {
+		step.write(step.given)
+		r := room(t, s, ctx, roomA)
+		if got := string(r.People[1].Profile); got != step.shows {
+			t.Fatalf("after %s the room shows %s, want %s", step.given, got, step.shows)
+		}
+	}
+}
+
 func said(id, room, side, text string, at time.Time) Line {
 	return Line{ID: id, Room: room, Kind: "said", Side: side, Body: json.RawMessage(`{"text":"` + text + `"}`), At: at}
 }
@@ -465,5 +505,91 @@ func TestReading(t *testing.T) {
 	}
 	if unread, at, err := s.Unread(ctx, roomB, host, 0); err != nil || unread != 0 || !at.IsZero() {
 		t.Fatalf("an empty room: %d %v %v", unread, at, err)
+	}
+}
+
+// A group's people as a member keeps them, and what says how its questions stand.
+func TestGroups(t *testing.T) {
+	_, s, ctx := open(t)
+	const group, other = "room_g", "side_other"
+	at := t0
+	if created, err := s.Create(ctx, Room{ID: group, Name: "Plans", Host: host, Created: at,
+		People: []Person{{Side: host, Profile: json.RawMessage(`{"name":"Alice"}`), Agreed: &at}}}); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	meet := func(p Person, want bool) {
+		t.Helper()
+		if changed, err := s.Meet(ctx, group, p); err != nil || changed != want {
+			t.Fatalf("meet %+v: %v %v", p, changed, err)
+		}
+	}
+	bob := func(profile string, left *time.Time) Person {
+		return Person{Side: member, Profile: json.RawMessage(profile), Agreed: &at, Left: left}
+	}
+	meet(bob(`{}`, nil), true)
+	meet(bob(`{"name":"Bob"}`, nil), true)
+	meet(bob(`{}`, nil), false) // an empty profile changes none
+	meet(bob(`{"name":"Bob"}`, nil), false)
+	meet(bob(`{}`, &at), true)
+	meet(bob(`{}`, nil), false) // who left stays left
+	meet(Person{Side: other, Profile: json.RawMessage(`{}`)}, true)
+	if ok, err := s.Leave(ctx, group, other, at); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := s.Leave(ctx, group, other, at); err != nil || ok {
+		t.Fatal("left twice", err)
+	}
+	r := room(t, s, ctx, group)
+	if r.Name != "Plans" || len(r.People) != 3 || r.People[1].Side != member || string(r.People[1].Profile) != `{"name":"Bob"}` ||
+		r.People[1].Left == nil || r.People[2].Left == nil {
+		t.Fatalf("people: %+v", r.People)
+	}
+	for _, want := range []bool{true, false} {
+		if changed, err := s.SetGroups(ctx, roomA, member, true); err != nil || changed != want {
+			t.Fatal("groups", changed, err)
+		}
+	}
+	if !room(t, s, ctx, roomA).People[1].Groups {
+		t.Fatal("the flag is not kept")
+	}
+
+	line := func(id, kind, body string, seq int64) {
+		t.Helper()
+		l := Line{ID: id, Room: group, Kind: kind, Side: host, Body: json.RawMessage(body), At: at}
+		if _, _, err := s.Write(ctx, l, seq != 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line("line_ask", "ask", `{}`, 1)
+	line("line_said", "said", `{"text":"hi"}`, 2)
+	line("line_left", "event", `{"what":"left"}`, 3)
+	line("line_mine", "answer", `{}`, 0)
+	line("line_stopped", "event", `{"what":"stopped"}`, 4)
+	line("line_answer", "answer", `{}`, 5)
+	line("line_closed", "event", `{"what":"closed"}`, 6)
+	line("line_card", "task", `{"card":"c"}`, 7)
+	ids := func(lines []Line, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, l := range lines {
+			out = append(out, l.ID)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := ids(s.Questions(ctx, group)); got != "line_ask line_left line_answer line_closed line_mine" {
+		t.Fatalf("questions: %s", got)
+	}
+	if got := ids(s.Tasks(ctx, group)); got != "line_card" {
+		t.Fatalf("tasks: %s", got)
+	}
+	page, _, err := s.Page(ctx, group, 0, 10)
+	if got := ids(page, err); strings.Contains(got, "answer") || strings.Contains(got, "mine") {
+		t.Fatalf("a page holds answers: %s", got)
+	}
+	if got := ids(s.PageAfter(ctx, group, 3, 10)); got != "line_stopped line_closed line_card" {
+		t.Fatalf("after: %s", got)
 	}
 }

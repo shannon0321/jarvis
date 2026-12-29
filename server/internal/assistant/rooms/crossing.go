@@ -25,6 +25,7 @@ const (
 	photoSide    = 1024
 	bodyBytes    = 64 << 10 // the longest body of a line the exchange takes
 	futureSkew   = 5 * time.Minute
+	longestAsk   = AskHoursMax * time.Hour // no question of theirs waits longer
 	photoURLHead = "data:image/jpeg;base64,"
 )
 
@@ -64,7 +65,8 @@ func cleanText(s string) string {
 
 // theirProfile bounds what a side says of itself: only what a profile has, in its shape, gets in.
 func theirProfile(p assistantwire.RoomProfile) assistantwire.RoomProfile {
-	out := assistantwire.RoomProfile{Name: clean(p.Name, nameRunes), Assistant: clean(p.Assistant, nameRunes)}
+	out := assistantwire.RoomProfile{Name: clean(p.Name, nameRunes), Assistant: clean(p.Assistant, nameRunes),
+		Team: clean(p.Team, nameRunes), At: max(p.At, 0)}
 	if slices.Contains(hues, p.Hue) {
 		out.Hue = p.Hue
 	}
@@ -113,6 +115,14 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 	if at.IsZero() || at.After(now.Add(futureSkew)) {
 		at = now
 	}
+	if l.Kind == assistantwire.RoomKindAsk {
+		var ask assistantwire.RoomAskBody
+		_ = json.Unmarshal(body, &ask)
+		if latest := now.Add(longestAsk); ask.Until.After(latest) {
+			ask.Until = latest.UTC()
+			body, _ = json.Marshal(ask)
+		}
+	}
 	return roomstore.Line{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}, true
 }
 
@@ -142,7 +152,32 @@ func theirBody(kind string, raw json.RawMessage) (json.RawMessage, bool) {
 		body = b
 	case assistantwire.RoomKindEvent:
 		var b assistantwire.RoomEventBody
-		if json.Unmarshal(raw, &b) != nil || !wordPattern.MatchString(b.What) {
+		if json.Unmarshal(raw, &b) != nil || !wordPattern.MatchString(b.What) ||
+			b.Side != "" && !validID(b.Side, sidePrefix) || b.Ask != "" && !validID(b.Ask, linePrefix) {
+			return nil, false
+		}
+		body = b
+	case assistantwire.RoomKindAsk:
+		var b assistantwire.RoomAskBody
+		if json.Unmarshal(raw, &b) != nil || b.Until.IsZero() || len(b.People) > assistantwire.RoomGroupMax ||
+			slices.ContainsFunc(b.People, func(side string) bool { return !validID(side, sidePrefix) }) {
+			return nil, false
+		}
+		var ok bool
+		if b.Question, ok = bounded(b.Question, assistantwire.RoomQuestionMax); !ok || b.Question == "" {
+			return nil, false
+		}
+		if b.IfYes, ok = bounded(b.IfYes, assistantwire.RoomIfYesMax); !ok {
+			return nil, false
+		}
+		body = b
+	case assistantwire.RoomKindAnswer:
+		var b assistantwire.RoomAnswerBody
+		if json.Unmarshal(raw, &b) != nil || !validID(b.Ask, linePrefix) {
+			return nil, false
+		}
+		var ok bool
+		if b.Note, ok = bounded(b.Note, assistantwire.RoomNoteMax); !ok {
 			return nil, false
 		}
 		body = b
@@ -151,6 +186,12 @@ func theirBody(kind string, raw json.RawMessage) (json.RawMessage, bool) {
 	}
 	kept, err := json.Marshal(body)
 	return kept, err == nil
+}
+
+// bounded is a text of at most limit characters without control characters but line ends; false for a longer one.
+func bounded(text string, limit int) (string, bool) {
+	text = cleanText(text)
+	return text, utf8.RuneCountInString(text) <= limit
 }
 
 // publicLine is what of a stored line crosses: its public fields. A text of ours the guard refuses keeps it here.
@@ -166,6 +207,12 @@ func publicLine(l roomstore.Line, ours bool, guard func(string) string) (assista
 		body, text = b, b.Title
 	case assistantwire.RoomKindEvent:
 		body = eventBody(l)
+	case assistantwire.RoomKindAsk:
+		b := askBody(l)
+		body, text = b, b.Question+"\n"+b.IfYes
+	case assistantwire.RoomKindAnswer:
+		b := answerBody(l)
+		body, text = b, b.Note
 	default:
 		body, text = l.Body, string(l.Body)
 	}
@@ -185,43 +232,73 @@ type half struct {
 	agreed bool
 	closed bool
 	wait   int
-	room   string // "": no frame
-	have   int64
-	now    string
-	lines  []roomstore.Line
+	frames []frame
 }
 
-// compose is the one way anything of this side leaves it.
+// frame is one room's part of a half.
+type frame struct {
+	room   string
+	have   int64
+	now    string
+	left   bool
+	lines  []roomstore.Line
+	group  *assistantwire.RoomGroup // a group's host's: what of the group the member was not told
+	others []assistantwire.RoomNow  // and what the other members' assistants are at
+
+	// What delivered notes of it, and never leaves: the stored profiles group carries, by side, and whether the room
+	// is one we do not have.
+	sources map[string]string
+	unknown bool
+}
+
+// compose is the one way anything of this side leaves it: only public fields, our texts and names past the guard, and
+// at most RoomCallLines lines of RoomCallBytes in all, a frame's lines in their order.
 func compose(h half, guard func(string) string) assistantwire.RoomSync {
-	out := assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: h.key, Hello: h.hello, Agreed: h.agreed, Closed: h.closed, Wait: h.wait}
+	out := assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: h.key, Hello: h.hello, Groups: true, Agreed: h.agreed,
+		Closed: h.closed, Wait: h.wait}
 	if h.me != nil {
-		p := *h.me
-		if guard(p.Name) != "" {
-			p.Name = ""
-		}
-		if guard(p.Assistant) != "" {
-			p.Assistant = ""
-		}
-		p = theirProfile(p)
+		p := ownProfile(*h.me, guard)
 		out.Me = &p
 	}
-	if h.room == "" {
-		return out
-	}
-	frame := assistantwire.RoomFrame{ID: h.room, Have: h.have, Now: theirNow(h.now)}
-	size := 0
-	for _, l := range h.lines {
-		line, ok := publicLine(l, l.Side == h.mine, guard)
-		if !ok {
-			continue
+	lines, size := 0, 0
+	for _, f := range h.frames {
+		frame := assistantwire.RoomFrame{ID: f.room, Have: f.have, Now: theirNow(f.now), Left: f.left}
+		for _, l := range f.lines {
+			line, ok := publicLine(l, l.Side == h.mine, guard)
+			if !ok {
+				continue
+			}
+			if lines == assistantwire.RoomCallLines || lines > 0 && size+len(line.Body) > assistantwire.RoomCallBytes {
+				break
+			}
+			lines, size = lines+1, size+len(line.Body)
+			frame.Lines = append(frame.Lines, line)
 		}
-		if size += len(line.Body); len(frame.Lines) == assistantwire.RoomCallLines || len(frame.Lines) > 0 && size > assistantwire.RoomCallBytes {
-			break
+		if g := f.group; g != nil {
+			frame.Group = &assistantwire.RoomGroup{Name: clean(g.Name, assistantwire.RoomNameMax), Sides: g.Sides}
+			for _, m := range g.People {
+				m.RoomProfile = ownProfile(m.RoomProfile, guard)
+				frame.Group.People = append(frame.Group.People, m)
+			}
 		}
-		frame.Lines = append(frame.Lines, line)
+		for _, o := range f.others {
+			if theirNow(o.Doing) != "" {
+				frame.Others = append(frame.Others, o)
+			}
+		}
+		out.Rooms = append(out.Rooms, frame)
 	}
-	out.Rooms = []assistantwire.RoomFrame{frame}
 	return out
+}
+
+// ownProfile is a profile as it leaves: in a profile's shape, without a name or a team the guard refuses.
+func ownProfile(p assistantwire.RoomProfile, guard func(string) string) assistantwire.RoomProfile {
+	for _, text := range []*string{&p.Name, &p.Assistant, &p.Team} {
+		if guard(*text) != "" {
+			*text = ""
+		}
+	}
+	return theirProfile(p)
 }
 
 // frameOf is the part of an exchange about room.
