@@ -74,9 +74,11 @@ func TestTodoUpdateScopeRestoresMainSupervision(t *testing.T) {
 			s.taskTurnEnded(ctx, agent.MachineID, agent.SessionID)
 		}
 	}
+	f.mu.Lock()
 	f.pageTurns = true
 	f.judge = `{"verdict":"done","reason":"Investigation complete"}`
-	f.setItems(text("assistant", "The investigation report is complete"))
+	f.items = []proto.Item{text("assistant", "The investigation report is complete")}
+	f.mu.Unlock()
 	turn(proto.StatusWorking, "")
 	turn(proto.StatusDone, "The investigation report is complete")
 	waitFor(t, "the original review message", func() bool { return len(f.noticesTo("conv1")) == 1 })
@@ -103,8 +105,10 @@ func TestTodoUpdateScopeRestoresMainSupervision(t *testing.T) {
 	if v := todoNow(s, todo.ID).Supervision; v.State != "" || len(v.Reviews) != 1 {
 		t.Fatalf("todo_update retained the old terminal state or discarded history: %+v", v)
 	}
+	f.mu.Lock()
 	f.judge = `{"verdict":"not_done","reason":"The new regression test is pending"}`
-	f.setItems(text("user", "Implement the follow-up"), text("assistant", "The regression test is still pending"))
+	f.items = []proto.Item{text("user", "Implement the follow-up"), text("assistant", "The regression test is still pending")}
+	f.mu.Unlock()
 	turn(proto.StatusWorking, "")
 	turn(proto.StatusDone, "The regression test is still pending")
 	waitFor(t, "the new main supervision message", func() bool { return len(f.noticesTo("conv1")) == 2 })

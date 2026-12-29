@@ -110,7 +110,7 @@ describe("answering it", () => {
     getState().launches = { [launch.id]: launch, other: { ...launch, id: "other", shellWaiting: undefined } };
     const fetcher = vi.fn(async () => response({ ok: true }));
     vi.stubGlobal("fetch", fetcher);
-    resendRefused("mac", SID);
+    await resendRefused("mac", SID);
     await vi.waitFor(() => expect(posts(fetcher)).toHaveLength(2));
     const sent = posts(fetcher);
     expect(sent.every((p) => p.url === `/api/v1/sessions/mac/${SID}/messages`)).toBe(true);
