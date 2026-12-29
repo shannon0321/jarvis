@@ -66,7 +66,19 @@ Two kinds of configuration exist, and neither is in the repository:
 `AGENTS/operations/config.md` is the field reference for both. A `PERSONA_*` environment variable overrides the
 matching `hub.json` field without being written back.
 
+## Operator source installations
+
+For a self-hosted single-binary hub use `python3 scripts/source.py install`, then `upgrade` after a fast-forward
+pull, or `rollback` to restore the verified predecessor. See the [quick start](../README.md#quick-start).
+The builder pins the checkout's commit, builds one local program with the embedded client in a disposable clone
+and delegates first installation to `personad hub setup`. Local switches share the publication lock, snapshot SQLite,
+keep the previous executable, use the existing edge and verify the serving version. A rollback checks the digests
+of both programs and leaves database contents in place. The operator workflow has no Git publication, release record
+or developer test dependency. Never use it to publish the project, replace a split installation or update a fleet.
+
 ## The command
+
+Maintainers publish the project and update the configured machines through this command only.
 
 ```bash
 sh scripts/test/release-gate.sh          # on the commit to release: its pass is recorded (09)

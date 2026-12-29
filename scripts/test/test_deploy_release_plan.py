@@ -219,7 +219,7 @@ class HubSays(unittest.TestCase):
                     code = report.main()
                 except SystemExit as stopped:
                     code = 1 if isinstance(stopped.code, str) else stopped.code
-        return code, out.getvalue(), err.getvalue()
+        return code, out.getvalue().replace(temporary, '<home>'), err.getvalue()
 
     def test_the_report_waits_for_the_manager_and_the_controllers_then_prints_each(self):
         old, new = ({"managers": [{"name": "other", "version": "v0"}, {"builtin": True, "online": True, "version": v}]} for v in ("v1", "v2"))
@@ -246,7 +246,7 @@ class HubSays(unittest.TestCase):
                               ({"assistant": {"external": True}}, ["hub <home>/db/hub.sqlite"])):
             with self.subTest(config=config):
                 code, out, _ = self.run_report("127.0.0.1:9", "databases", **config)
-                self.assertEqual((code, re.sub(r" /\S*/db/", " <home>/db/", out).splitlines()), (0, files))
+                self.assertEqual((code, out.splitlines()), (0, files))
 
     def test_the_commit_and_the_page_come_from_the_hub_that_answers(self):
         answers = {"/api/v1/health": [{"commit": "c0ffee"}], "/": [b"<page>"]}

@@ -1,3 +1,4 @@
+import "../i18n/test-setup";
 import { describe, expect, it } from "vitest";
 import { logText, mergeLines, metricsCharts, msText, rateText, rateTone, stepLabel } from "./logic";
 import { mockLogs, mockMetrics, mockOverview } from "./mock-metrics";

@@ -169,11 +169,6 @@ function checkSubtree(node: Node) {
   const text = node.textContent ?? "";
   if (text) for (const words of FORBIDDEN_TEXT) if (text.includes(words)) wrong.push(words);
 }
-function note() {
-  for (const el of host.querySelectorAll("[data-supervision], [data-injected]")) wrong.push(el.textContent ?? "");
-  const text = host.textContent ?? "";
-  for (const words of FORBIDDEN_TEXT) if (text.includes(words)) wrong.push(words);
-}
 function noteMutations(records: MutationRecord[]) {
   for (const r of records) {
     for (const node of r.addedNodes) checkSubtree(node);
@@ -182,7 +177,7 @@ function noteMutations(records: MutationRecord[]) {
 
 async function settle(ms = 0) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms + 34); });
-  note();
+  checkSubtree(host);
 }
 
 type Arrival = "loaded" | "assistant last" | "cached";
@@ -230,7 +225,8 @@ const workLine = () => host.querySelector("[data-work-pending] [data-turn-phase-
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-chat-content] [data-line]")].map((el) => el.textContent ?? "").filter(Boolean);
 
 /** What `/` draws, read once for each running round. */
-const front = new Map<string, string[]>();
+const rounds = ["relay", "schedule", "supervision"] as const;
+const front = new Map<keyof typeof LIVE, string[]>();
 async function frontPage(round: keyof typeof LIVE): Promise<string[]> {
   if (!front.has(round)) {
     await open("/", [...HISTORY, ...LIVE[round]]);
@@ -242,29 +238,19 @@ async function frontPage(round: keyof typeof LIVE): Promise<string[]> {
 }
 
 describe("Main opened from every address", () => {
-  it.each(WAYS_IN.flatMap((path) => (["relay", "schedule", "supervision"] as const).map((round) => [path, round] as const)))(
+  it.each(rounds)("shows the history and the active %s round on /", async (round) => {
+    const text = (await frontPage(round)).join("\n");
+    for (const words of ["The report is ready.", "I will check the build.", "Nothing new today.", "The release needs your approval.", "Verify the release", "Review the patch"]) expect(text).toContain(words);
+    expect(text.includes("Watch the running build")).toBe(round === "supervision");
+  });
+
+  it.each(WAYS_IN.filter((path) => path !== "/").flatMap((path) => rounds.map((round) => [path, round] as const)))(
     "%s draws a running %s round as / does", async (path, round) => {
-      if (path === "/" && !front.has(round)) {
-        await open("/", [...HISTORY, ...LIVE[round]]);
-        expect(wrong).toEqual([]);
-        const got = rows();
-        front.set(round, got);
-        expect(got).toEqual(front.get(round));
-        return;
-      }
       const expected = await frontPage(round);
       await open(path, [...HISTORY, ...LIVE[round]]);
       expect(rows()).toEqual(expected);
       expect(wrong).toEqual([]);
     });
-
-  it("shows every round, a supervision one as its report card", async () => {
-    for (const round of ["relay", "schedule", "supervision"] as const) {
-      const text = (await frontPage(round)).join("\n");
-      for (const words of ["The report is ready.", "I will check the build.", "Nothing new today.", "The release needs your approval.", "Verify the release", "Review the patch"]) expect(text).toContain(words);
-      expect(text.includes("Watch the running build")).toBe(round === "supervision");
-    }
-  });
 
   it("says once that it is working, in a supervision round as in any other", async () => {
     for (const round of ["supervision", "relay"] as const) {
@@ -272,7 +258,13 @@ describe("Main opened from every address", () => {
       expect(host.querySelectorAll("[data-work-group='live'], [data-message-feedback]")).toHaveLength(1);
       await close();
     }
+  });
+
+  it("clears the working mark when the hub confirms the session is idle", async () => {
     await open("/", HISTORY);
+    await act(async () => store.upsertSession({ ...store.getSession(MACHINE, MAIN)!, status: "idle", state: "idle" }));
+    await settle(200);
+    expect(host.querySelectorAll("[data-work-group='live'], [data-message-feedback]")).toHaveLength(0);
   });
 
   it.each(WAYS_IN.flatMap((path) => (["assistant last", "cached"] as const).map((arrival) => [path, arrival] as const)))(
@@ -318,7 +310,7 @@ describe("a supervision wake in Main", () => {
       expect(opened[i].text).toContain(t("chat-supervisionreport.label"));
       for (const part of words) expect(opened[i].text).toContain(part);
     }
-    note();
+    checkSubtree(host);
     expect(wrong).toEqual([]);
   });
 

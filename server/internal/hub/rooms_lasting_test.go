@@ -52,8 +52,21 @@ func TestAnHourAwayLosesNothing(t *testing.T) {
 	bob.say(room, "three")
 	bob.say(room, "four")
 	n.clock.Advance(time.Hour)
-	n.until("Bob sees Alice away", func() bool { row, _ := bob.row(room); return row.AwaySince != nil })
+	// The failed call and the release of the two held lines run independently.
+	// Reconnect only once both lines are ready for Bob's next exchange.
+	n.until("Bob sees Alice away with both lines ready", func() bool {
+		row, ok := bob.row(room)
+		if !ok || row.AwaySince == nil {
+			return false
+		}
+		three, _, first := bob.line(room, "three")
+		four, _, second := bob.line(room, "four")
+		return first && second && three.Held == "" && four.Held == ""
+	})
 	alice.on()
+	// The listener backs off for up to a minute. Advance its clock past that
+	// deadline instead of spending hundreds of HTTP requests ticking by 100 ms.
+	n.clock.Advance(time.Minute)
 	n.bothHave(room, alice, bob, "2 one", "3 two", "4 three", "5 four")
 	n.until("nobody is away", func() bool {
 		a, _ := alice.row(room)

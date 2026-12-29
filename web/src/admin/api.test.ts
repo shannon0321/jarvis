@@ -1,3 +1,4 @@
+import "../i18n/test-setup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addUsageSource, editUsageSource, getUsageSources, removeUsageSource, saveUsageSettings, testUsageSource, addLinkMachine, addServiceMachine, adminApi, AdminError, errorText, followExtensionLogs, handleLoginRequired, getExtensions, getMarkets, installExtension, linkPair, previewExtension, repairConnector, setCenter, setCsrf, setTransport, uninstallExtension, uploadExtension } from "./api";
 

@@ -248,7 +248,8 @@ npm run build         # app types only (tsconfig.app.json), the first-screen bud
 - The architecture check runs in lint, build and the Vitest suite. ESLint itself covers a short file list with six rules.
   Also run `tsc`, the build, and only the source-scan tests relevant to what you changed (catalog, contrast, motion or
   lazy-boundary regressions).
-- Tests run with the Simplified Chinese catalog, so assertions on visible text are in Chinese. Component tests use
+- Node tests load the real Simplified Chinese catalog on first import of i18n. Node tests of admin copy import
+  `src/i18n/test-setup.ts` first for the admin namespaces. DOM tests preload both catalogs. Component tests use
   `createRoot` and `act` directly and mock `../lib/store` with `vi.mock`; a DOM test starts with
   `// @vitest-environment jsdom`.
 - Look at the change in a browser against made-up data, in light and dark, at 390 and 1440 pixels wide:

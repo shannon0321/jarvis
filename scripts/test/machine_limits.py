@@ -2,7 +2,7 @@
 """How much of this machine a test run may use: web vitest shards and workers per shard, go test -p, and how many
 processes a package that go_test_partitioned.py splits runs at once.
 
-    python3 scripts/test/machine_limits.py web-shards|web-workers|go-p|go-jobs|small
+    python3 scripts/test/machine_limits.py web-shards|web-workers|go-p|go-jobs|small|overlap-workers
 
 WEB_TEST_SHARDS, WEB_TEST_WORKERS, GO_TEST_P and GO_TEST_JOBS (0: no bound) override. `small` prints 1 on a
 laptop-class machine (at most 12 CPUs and 16 GB), where tier1.sh hands a large web selection to the build machine
@@ -12,6 +12,8 @@ machine.
 import argparse
 import os
 import sys
+
+import go_partitions
 
 GIB = 1 << 30
 
@@ -67,12 +69,28 @@ def limits(environ=None, cpus=None, memory=None):
     return found
 
 
+def overlap_workers(cpus, memory, plan):
+    """Workers per Web shard beside Go and unittest, or zero for serial suites."""
+    if memory < 48 * GIB or cpus < 24:
+        return 0
+    # Each split package occupies one -p slot but runs several test processes.
+    jobs = plan["go-jobs"]
+    extra = sorted((min(jobs or n, n) - 1 for n in go_partitions.PACKAGES.values()), reverse=True)
+    go = plan["go-p"] + sum(extra[:plan["go-p"]])
+    available = cpus - go - 1  # one script suite at a time
+    return max(0, min(plan["web-workers"], available // plan["web-shards"]))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("name", choices=("web-shards", "web-workers", "go-p", "go-jobs", "small"))
+    parser.add_argument("name", choices=("web-shards", "web-workers", "go-p", "go-jobs", "small", "overlap-workers"))
     args = parser.parse_args(argv)
     try:
-        print(limits()[args.name])
+        plan = limits()
+        if args.name == "overlap-workers":
+            print(overlap_workers(cpu_count(), memory_bytes(), plan))
+        else:
+            print(plan[args.name])
     except ValueError as err:
         print("machine_limits: %s" % err, file=sys.stderr)
         return 2

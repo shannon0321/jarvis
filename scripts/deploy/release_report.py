@@ -76,6 +76,13 @@ def report(config, manager_seconds, controller_seconds):
         print(f"{m.get('name') or m.get('id')}: {m.get('summary', '')}")
 
 
+def databases(root, config):
+    """The local databases that need a verified copy before a switch."""
+    folder = Path(config.get("database_dir") or root / "db")
+    for part in ("hub",) if (config.get("assistant") or {}).get("external") else ("hub", "manager"):
+        yield part, folder / f"{part}.sqlite"
+
+
 def main():
     path = Path(sys.argv[1])
     question, *rest = sys.argv[2:]
@@ -84,9 +91,8 @@ def main():
     with open(path) as f:
         config = json.load(f)
     if question == "databases":
-        folder = Path(config.get("database_dir") or Path(sys.argv[1]).parent / "db")
-        for part in ("hub",) if (config.get("assistant") or {}).get("external") else ("hub", "manager"):
-            print(part, folder / f"{part}.sqlite")
+        for part, database in databases(path.parent, config):
+            print(part, database)
         return 0
     if question == "report":
         try:

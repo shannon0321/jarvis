@@ -38,7 +38,7 @@ import race_packages  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 # Web files every test depends on: a change to one runs the whole suite.
 WEB_SHARED = {"package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "tsconfig.app.json",
-              "tsconfig.test.json", "src/i18n/test-setup.ts", "scripts/installed-deps.mjs"}
+              "tsconfig.test.json", "src/i18n/test-setup.ts", "src/test-support/setup.ts", "scripts/installed-deps.mjs"}
 WEB_OUTSIDE = ("e2e/", "dist/", "node_modules/", "public/", "vendor/")
 # A changed Go line with one of these (outside comments and strings) is a change to concurrency: the release that holds
 # it races every package, not only the concurrent ones (release-gate.sh).
@@ -279,9 +279,9 @@ def script_tests(files, scripts):
     by_dir = {}
     for name in files:
         path = PurePosixPath(name)
-        if path.parts[:1] != ("scripts",) or len(path.parts) != 3 or path.suffix != ".py":
+        if path.parts[:1] != ("scripts",) or len(path.parts) not in (2, 3) or path.suffix != ".py":
             continue
-        directory, stem = path.parts[1], path.stem
+        directory, stem = ("test" if len(path.parts) == 2 else path.parts[1]), path.stem
         module = stem if stem.startswith("test_") else "test_" + stem
         if Path(scripts, directory, module + ".py").is_file():
             by_dir.setdefault(directory, set()).add(module)

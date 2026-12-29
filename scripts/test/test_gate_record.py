@@ -16,11 +16,22 @@ PUBLIC_ROOT = "4aafe82d92435bf2756f73f43196d13c24a00fb7"  # the only root commit
 # Every suite is "python3 <script>": this one passes, unless FAIL names the script, and runs MEANWHILE while the web suite
 # would.
 PYTHON = """#!/bin/sh
+[ -z "$TRACE" ] || echo "$*" >>"$TRACE"
+case "$*" in
+  *overlap-workers*) echo "$WORKERS"; exit 0 ;;
+  *release-race*) echo "$REASON"; exit 0 ;;
+  *race_packages.py*) echo ./busy; exit 0 ;;
+esac
 case "$*" in *web_shards.py*) eval "${MEANWHILE:-:}" ;; esac
 case "$*" in *"${FAIL:-no such script}"*) exit 1 ;; esac
 echo 1
 """
-GO = "#!/bin/sh\necho example.com/module\n"
+GO = """#!/bin/sh
+case "$*" in
+  'list -m') echo example.com/module ;;
+  'list ./...') printf '%s\\n' example.com/module/busy example.com/module/pure ;;
+esac
+"""
 
 
 class Repository(unittest.TestCase):
@@ -37,12 +48,14 @@ class Repository(unittest.TestCase):
             (programs / name).write_text(body)
             (programs / name).chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(PATH=f"{programs}:{self.env['PATH']}", PERSONA_TEST_GATE_HELD="here", HOME=str(self.root),
+        self.env.update(WORKERS="2", REASON="concurrency", TRACE="", PATH=f"{programs}:{self.env['PATH']}", PERSONA_TEST_GATE_HELD="here", HOME=str(self.root),
                         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_AUTHOR_NAME="Test User", GIT_AUTHOR_EMAIL="test@example.com",
                         GIT_COMMITTER_NAME="Test User", GIT_COMMITTER_EMAIL="test@example.com")
         for name in ("ci", "deploy", "diag", "mock", "test"):
             (self.repo / "scripts" / name).mkdir(parents=True)
+        for name in ("test_wire_schema.py", "test_other.py"):
+            (self.repo / "scripts/test" / name).touch()
         (self.repo / "server").mkdir()
         (self.repo / "server/code.txt").write_text("one\n")
         (self.repo / "scripts/test/tier0.sh").write_text("exit 0\n")
@@ -93,11 +106,34 @@ class GateRecordTests(Repository):
         self.assertEqual(self.check(cwd=other).returncode, 1)
         self.assertEqual(self.check("main", cwd=other).returncode, 0)
 
-    def test_a_failed_run_leaves_no_record(self):
-        for suite in ("web_shards.py", "go_test_partitioned.py", "unittest"):
-            with self.subTest(suite=suite):
-                self.assertEqual(self.gate(FAIL=suite).returncode, 1)
-                self.assertEqual(self.records(), [])
+    def test_failed_lanes_leave_no_record_and_run_the_remaining_suites(self):
+        trace = self.root / "calls"
+        for workers in ("0", "2"):
+            for suite in ("web_shards.py", "go_test_partitioned.py", "unittest"):
+                with self.subTest(workers=workers, suite=suite):
+                    trace.write_text("")
+                    done = self.gate(FAIL=suite, TRACE=str(trace), WORKERS=workers)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertEqual(self.records(), [])
+                    calls = trace.read_text()
+                    self.assertIn("-race ./busy ./pure", calls)
+                    self.assertIn("-m unittest test_other", calls)
+                    self.assertNotIn("test_wire_schema", calls)
+                    self.assertIn("web_shards.py", calls)
+                    if workers == "0":
+                        self.assertLess(calls.index("go_test_partitioned"), calls.index("web_shards"))
+                        self.assertLess(calls.index("web_shards"), calls.index("unittest"))
+                    else:
+                        self.assertIn("web_shards.py --workers 2", calls)
+
+    def test_concurrency_classification_partitions_the_whole_list_once(self):
+        trace = self.root / "calls"
+        done = self.gate(TRACE=str(trace), REASON="")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        calls = trace.read_text().splitlines()
+        self.assertEqual(sum("race_packages.py" in call for call in calls), 1)
+        self.assertEqual([call.split("30m ")[1] for call in calls if "go_test_partitioned" in call],
+                         ["-race ./busy", "./pure"])
 
     def test_uncommitted_changes_are_tested_and_never_recorded(self):
         code, new = self.repo / "server/code.txt", self.repo / "server/new.txt"

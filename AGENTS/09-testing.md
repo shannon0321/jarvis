@@ -90,7 +90,8 @@ their test binaries: allow it two minutes more. A targeted `go test` of them wit
 
 **A release** passes `sh scripts/test/release-gate.sh [last release]` on the build machine: Tier 0, every Go package
 through `go_test_partitioned.py`, the whole `vitest` suite in shards and every script unittest; each suite runs even
-after another fails. `-race` runs on the concurrent packages every time, and on every package when the release changes
+after another fails. Tier 0 owns the wire-schema unittest. The script lane runs it again only if Tier 0 failed.
+Keep the release-tagged contract checks and the default-tag Go tests distinct. `-race` runs on the concurrent packages every time, and on every package when the release changes
 concurrency: a changed Go line with a `go` statement, a channel operation, `sync`, `atomic`, `errgroup`, a lock call or
 `t.Parallel()`, or a change of `go.mod` or `go.sum` (`changed_scope.py release-race` prints why).
 
@@ -106,7 +107,8 @@ build. Each names the command to run.
 | --- | --- |
 | Tier 1 web tests | Those importing a changed module, those of the same name, those naming a changed file or locale key, the whole suite of a changed state machine (sync, outbox, store, feed, transcript) and 8 guard files; not all that `vitest related` reaches, so a release still runs everything. A laptop-class machine leaves more than 100 files, or the whole suite, to the build machine (`tier1.sh` exits 3; `TIER1_WEB_LIMIT=0` runs them) |
 | One gate at a time | `gate_lock.py` holds a per-user lock while a gate runs; a second gate waits (`--no-wait` exits 75). Wrap a hand-run gate the same way: `python3 scripts/test/gate_lock.py -- <command>` |
-| Web shards | `web_shards.py` runs the suite as parallel vitest processes and prints the totals of all shards, with the failed and skipped tests: 3 shards x 16 workers on the 64-core build machine, 1 x 3 on a 16 GB Mac |
+| Release lanes | After Tier 0, `machine_limits.py overlap-workers` budgets parallel Go, Web and script suites. It accounts for split Go test processes and reserves one script worker. Zero means serial suites, including on small machines. Every lane must finish successfully before recording a pass. |
+| Web shards | `web_shards.py` runs the suite as parallel vitest processes and prints the totals of all shards, with the failed and skipped tests: 3 shards x 16 workers on the 64-core build machine when running Web alone, 1 x 3 on a 16 GB Mac |
 | Machine sizes | `machine_limits.py` gives the shards, the workers, `go test -p` (2 on a 16 GB Mac, 16 elsewhere) and how many processes of a split package run at once (2 there, else all); `WEB_TEST_SHARDS`, `WEB_TEST_WORKERS`, `GO_TEST_P` and `GO_TEST_JOBS` override |
 
 ```bash

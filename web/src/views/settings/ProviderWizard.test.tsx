@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { forgetProviderNames, loadProviderNames } from "../../lib/provider-names";
 import type { ProviderAPI, ProviderView } from "../../lib/providers";
 import { type Readiness, resetReadiness } from "../../lib/readiness";
@@ -13,49 +13,35 @@ import type { EditDraft, FoundAlias } from "../../lib/provider-paste";
 import { isolateBlock } from "../../test-support/shared-suite";
 import { pressClose, pressEscape, pressOutside } from "../../test-support/stray-close";
 
-const mediaStub = await vi.hoisted(async () => (await import("../../test-support/shared-suite")).installMediaStub());
-const basicsStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  basicsStubs.matchMedia = ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
-});
-const authStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.hoisted(() => {
-  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  authStubs.matchMedia = ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
-});
-const headersStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.hoisted(() => {
-  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  headersStubs.matchMedia = ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
-});
-const pasteStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.hoisted(() => {
-  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  pasteStubs.matchMedia = ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
-});
-const requestsStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.hoisted(() => {
-  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  requestsStubs.matchMedia = ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
-});
-const tiersStubs = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.hoisted(() => {
-  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  tiersStubs.matchMedia = ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }));
+  window.matchMedia = ((media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+const text = () => document.body.textContent ?? "";
+const flush = async () => { await act(async () => { await Promise.resolve(); }); };
+
+beforeEach(() => {
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 // Settings › Model providers › Add provider starts from the hub's presets (docs/assistant/onboarding.md 4.3 "Three paths" B): the built-in ones listed
 // first, the gateway typed by hand last; a preset takes only the key, tests it by itself with the preset, saves it with
 // assign and says what was assigned and what was kept.
 describe("basics", () => {
   isolateBlock();
-
-  beforeAll(() => {
-    mediaStub.use = basicsStubs.matchMedia as typeof mediaStub.use;
-    return () => { mediaStub.use = mediaStub.none; };
-  });
 
   const presets = [
     { id: "builtin/glm", plugin: "builtin", name: "Zhipu GLM", display_name: "智谱 GLM", description: "国内直接开通", kind: "launcher", base_url: "https://open.example.cn/api/anthropic", auth: "bearer", model: "glm-x", signup_url: "https://open.example.cn/keys" },
@@ -85,8 +71,6 @@ describe("basics", () => {
     version: 1, mode, ready: mode === "full", next: null, machine: { id: "mbp", name: "小林的 MacBook" }, launcher: "claude", steps, dismissed: false, checked_at: "2026-11-06T09:00:00Z",
   });
 
-  const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
-
   function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const path = String(input).split("?")[0]!;
     const method = init?.method ?? "GET";
@@ -104,16 +88,6 @@ describe("basics", () => {
       return Promise.resolve(json({ launcher: { name: "glm", display_name: "智谱 GLM", has_key: true }, assigned: ["assistant"], kept: [{ purpose: "agent.new", reason: "customized" }] }));
     return Promise.resolve(json({}));
   }
-
-  let host: HTMLDivElement;
-
-  let root: Root;
-
-  const flush = async () => {
-    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
-  };
-
-  const text = () => document.body.textContent ?? "";
 
   const button = (label: string) => {
     const buttons = [...document.body.querySelectorAll("button")];
@@ -156,16 +130,6 @@ describe("basics", () => {
     readinessGate = null;
     resetReadiness();
     vi.stubGlobal("fetch", vi.fn(hub));
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   async function open() {
@@ -998,11 +962,6 @@ describe("basics", () => {
 describe("auth", () => {
   isolateBlock();
 
-  beforeAll(() => {
-    mediaStub.use = authStubs.matchMedia as typeof mediaStub.use;
-    return () => { mediaStub.use = mediaStub.none; };
-  });
-
   type Call = { method: string; path: string; body?: Record<string, unknown> };
 
   const NEW_HUB = ["builtin_presets", "launcher_auto_name", "launcher_auth_auto"];
@@ -1015,16 +974,6 @@ describe("auth", () => {
 
   // what "Test connection" answers for a body
   let answer: (body: Record<string, unknown>) => Record<string, unknown>;
-
-  let host: HTMLDivElement;
-
-  let root: Root;
-
-  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-
-  const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
-
-  const text = () => document.body.textContent ?? "";
 
   const buttons = (key: string) => [...document.body.querySelectorAll("button")].filter((el) => el.textContent?.trim().startsWith(t(key)));
 
@@ -1125,16 +1074,6 @@ describe("auth", () => {
       if (call.method === "PUT") return Promise.resolve(json({ launcher: { name: "gw", display_name: "Team gateway" } }));
       return Promise.resolve(json({ error: "not found" }, 404));
     }));
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   describe("a new gateway on a hub that finds the sign-in method", () => {
@@ -1367,11 +1306,6 @@ describe("auth", () => {
 describe("headers", () => {
   isolateBlock();
 
-  beforeAll(() => {
-    mediaStub.use = headersStubs.matchMedia as typeof mediaStub.use;
-    return () => { mediaStub.use = mediaStub.none; };
-  });
-
   type Call = { method: string; path: string; body?: Record<string, unknown> };
 
   type Pending = Call & { resolve: (value: unknown, status?: number) => void; reject: (error: Error) => void };
@@ -1409,17 +1343,7 @@ describe("headers", () => {
 
   let pending: Pending[];
 
-  let host: HTMLDivElement;
-
-  let root: Root;
-
   let saved: Mock<() => void>;
-
-  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-
-  const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
-
-  const text = () => document.body.textContent ?? "";
 
   function button(key: string) {
     const found = [...document.body.querySelectorAll("button")].find((el) => el.textContent?.trim().startsWith(t(key)));
@@ -1563,16 +1487,6 @@ describe("headers", () => {
       if (call.method === "PUT") return Promise.resolve(json({ launcher: { name: call.path.split("/").at(-1) } }));
       return Promise.resolve(json({}));
     }));
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   describe("request headers on Connect (#11075)", () => {
@@ -1744,11 +1658,6 @@ describe("headers", () => {
 describe("paste", () => {
   isolateBlock();
 
-  beforeAll(() => {
-    mediaStub.use = pasteStubs.matchMedia as typeof mediaStub.use;
-    return () => { mediaStub.use = mediaStub.none; };
-  });
-
   type Call = { method: string; path: string; body?: Record<string, unknown> };
 
   const FOUND: FoundAlias[] = [
@@ -1759,16 +1668,6 @@ describe("paste", () => {
   const STORED: ProviderView = { name: "gw_full", display_name: "Team gateway", base_url: "https://gw.example.com", auth: "bearer", has_key: true, model: "example-5", models: [{ id: "example-5" }] };
 
   let calls: Call[];
-
-  let host: HTMLDivElement;
-
-  let root: Root;
-
-  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-
-  const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
-
-  const text = () => document.body.textContent ?? "";
 
   const button = (label: string) => {
     const found = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
@@ -1800,16 +1699,6 @@ describe("paste", () => {
       if (call.method === "PUT") return Promise.resolve(json({ launcher: STORED }));
       return Promise.resolve(json({}));
     }));
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   describe("found on your computers", () => {
@@ -1880,11 +1769,6 @@ describe("paste", () => {
 describe("requests", () => {
   isolateBlock();
 
-  beforeAll(() => {
-    mediaStub.use = requestsStubs.matchMedia as typeof mediaStub.use;
-    return () => { mediaStub.use = mediaStub.none; };
-  });
-
   type Editor = ProviderView | "new" | null;
 
   type Call = { method: string; path: string; body?: Record<string, unknown> };
@@ -1901,17 +1785,7 @@ describe("requests", () => {
 
   let deferSave: boolean;
 
-  let host: HTMLDivElement;
-
-  let root: Root;
-
   let saved: () => void;
-
-  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-
-  const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
-
-  const text = () => document.body.textContent ?? "";
 
   function button(key: string) {
     const found = [...document.body.querySelectorAll("button")].find((el) => el.textContent?.trim().startsWith(t(key)));
@@ -2033,16 +1907,6 @@ describe("requests", () => {
       }
       return Promise.resolve(json(call.path.endsWith("/presets") ? { presets: [{ id: "example/preset", plugin: "example", name: "Synthetic provider", kind: "launcher", base_url: "https://preset.example.com", model: "preset-model" }] } : {}));
     }));
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   describe("provider discovery ownership", () => {
@@ -2638,11 +2502,6 @@ describe("requests", () => {
 describe("tiers", () => {
   isolateBlock();
 
-  beforeAll(() => {
-    mediaStub.use = tiersStubs.matchMedia as typeof mediaStub.use;
-    return () => { mediaStub.use = mediaStub.none; };
-  });
-
   const OPUS = "claude-opus-5-5";
 
   const SONNET = "claude-sonnet-5-5";
@@ -2657,16 +2516,6 @@ describe("tiers", () => {
 
   // set: the catalog answers only when this is resolved
   let catalogGate: Promise<void> | null;
-
-  let host: HTMLDivElement;
-
-  let root: Root;
-
-  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-
-  const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
-
-  const text = () => document.body.textContent ?? "";
 
   function button(label: string) {
     const found = [...document.body.querySelectorAll("button")].find((el) => el.textContent?.trim().startsWith(label));
@@ -2751,16 +2600,6 @@ describe("tiers", () => {
       if (call.path.endsWith("/launchers") && call.method === "POST") return Promise.resolve(json({ launcher: { name: "gw" } }));
       return Promise.resolve(json({}));
     }));
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
   });
 
   describe("Claude Code tiers on Choose models", () => {

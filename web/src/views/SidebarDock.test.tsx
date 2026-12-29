@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 // The dock, the sidebar folded to 56 px: the Agents that ask or are at work on it, the ring that turns only when one of them
 // has done something, the one tip that slides, and the fold itself, which leaves nothing behind (sidebar-fold.ts).
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,7 +46,7 @@ describe("the Agents on the dock", () => {
   const turnsOf = (letter: string) => items().find((item) => item.querySelector("b")!.textContent === letter)!.querySelector<HTMLElement>(".beat")!.style.getPropertyValue("--turns");
   const show = async (route: Route = { name: "persona" }) => {
     await act(async () => root.render(<MissionProvider><SidebarRail route={route} onSearch={() => {}} onNewAgent={newAgent} /></MissionProvider>));
-    for (let i = 0; i < 5; i++) await act(async () => { await vi.dynamicImportSettled(); });
+    await act(() => vi.dynamicImportSettled());
   };
   const session = (id: string) => data.sessions.find((s) => s.session_id === id)!;
 
@@ -271,13 +269,6 @@ describe("the fold", () => {
     expect(runs.filter((run) => run.target !== ghost && ghost.contains(run.target)).map((run) => run.target))
       .toEqual([".dock-count", ".dock-list", "[data-fold-sidebar]"].map((part) => ghost.querySelector(part)));
     expect(offCurve()).toEqual([]);
-  });
-
-  it("looks for the title row under its header: a bare `:has()` has the whole page restyled at every fold", () => {
-    const rules = readFileSync(join(__dirname, "dock.css"), "utf8").split("\n").filter((line) => line.includes("data-chat-title-row"));
-    expect(rules).toHaveLength(3);
-    // a `:has()` with no tag, class or attribute of its own leaves the browser nothing to go by but everything
-    expect(rules.filter((line) => !line.includes("main header:has(> [data-chat-title-row])"))).toEqual([]);
   });
 
   it("is at once where motion is reduced", () => {

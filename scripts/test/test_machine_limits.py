@@ -25,6 +25,18 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(ml.layout(4, 0), (1, 3, 16))  # memory unknown: not taken for a small machine
         self.assertFalse(ml.is_small(10, 0))
 
+    def test_release_lanes_share_the_budget_including_split_go_packages(self):
+        def workers(cpus, memory, **env):
+            return ml.overlap_workers(cpus, memory, ml.limits(env, cpus, memory))
+
+        self.assertEqual(workers(8, 8 * GB), 0)
+        self.assertEqual(workers(64, 16 * GB), 0)
+        self.assertEqual(workers(64, 0), 0)
+        self.assertEqual(workers(64, 128 * GB, GO_TEST_P="64"), 0)
+        self.assertEqual(workers(64, 128 * GB, WEB_TEST_WORKERS="2"), 2)
+        self.assertEqual(workers(32, 64 * GB, GO_TEST_JOBS="1"), 7)
+        self.assertGreater(workers(64, 128 * GB), 0)
+
     def test_the_environment_overrides_each_size(self):
         found = ml.limits({"WEB_TEST_SHARDS": "4", "WEB_TEST_WORKERS": "6", "GO_TEST_P": "1"}, cpus=10, memory=16 * GB)
         self.assertEqual(found, {"web-shards": 4, "web-workers": 6, "go-p": 1, "go-jobs": 2, "small": 1})

@@ -1,3 +1,4 @@
+import "../i18n/test-setup";
 import { describe, expect, it } from "vitest";
 import {
   canChoose,

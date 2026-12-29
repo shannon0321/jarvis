@@ -25,28 +25,35 @@ State is SQLite, kept beside each program. The design is described in
 
 ## Quick start
 
-You need Go 1.27, Node.js 22.13 or later and Python 3, on Linux or macOS, and the agent CLIs you want to run.
+For a local hub on Linux or macOS, install Git, Go 1.27, Node.js 22.13 or later with npm, Python 3 and the
+agent CLIs you want to run. Use a normal user account with systemd user services or launchd.
 
 ```sh
 git clone https://github.com/shannon0321/jarvis.git
 cd jarvis
-
-# The web app, embedded into the server
-(cd web && npm ci && npm run build)
-cp -R web/dist/. server/internal/hub/webdist/
-(cd server && go run ./internal/webasset/precompress internal/hub/webdist)
-
-# The programs
-(cd server && go build -tags "$(cat build-tags.txt)" -o bin/personad ./cmd/personad)
-
-# Make this computer the hub
-server/bin/personad hub setup
+python3 scripts/source.py install
 ```
 
-`hub setup` writes the configuration under `~/.persona`, installs the services and pairs a first device; its
-options are in `server/bin/personad hub setup --help`. Serve the hub over HTTPS before reaching it from anywhere but
-the computer itself. [Configuration](AGENTS/operations/config.md) describes every setting, and
-[AGENTS/README.md](AGENTS/README.md) the rest of the reference.
+This builds the checked-out commit for this computer with the web app embedded in `personad`. It runs
+`personad hub setup` to install the services, check the hub and pair a first device. Serve the hub over HTTPS
+before reaching it from another computer. See [Configuration](AGENTS/operations/config.md).
+
+### Upgrade a source installation
+
+From the same checkout, pull the version you trust and run the local upgrade.
+
+```sh
+git pull --ff-only
+python3 scripts/source.py upgrade
+```
+
+The command snapshots the local databases, asks the running hub to switch and checks the serving version.
+To return to the preceding program and embedded web app, run `python3 scripts/source.py rollback`.
+Database contents stay in place. Verified SQLite snapshots are under `db-backups/` in the state directory.
+
+These commands build committed files only. They never run developer test suites, publish code or push to Git.
+They manage a local single-binary installation. The [maintainer release](AGENTS/10-deployment.md) command
+`scripts/deploy/deploy.sh` publishes `main` and updates the configured fleet.
 
 ## Custom app-server CLIs
 

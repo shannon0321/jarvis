@@ -58,16 +58,17 @@ class ScopeTests(unittest.TestCase):
         files = ["web/src/a.ts", "web/src/b.test.tsx", "web/src/styles.css", "web/e2e/smoke.mjs", "web/src/notes.md",
                  "web/src/deleted.ts", "server/internal/x/x.go"]
         self.assertEqual(cs.web_files(files, self.root / "web"), ["src/a.ts", "src/b.test.tsx", "src/styles.css"])
-        for shared in ("package.json", "vite.config.ts", "src/i18n/test-setup.ts"):
+        for shared in ("package.json", "vite.config.ts", "src/i18n/test-setup.ts", "src/test-support/setup.ts"):
             self.assertEqual(cs.web_files(files + ["web/" + shared], self.root / "web"), ["--all"])
         self.assertEqual(cs.web_files(["server/go.mod"], self.root / "web"), [])
 
     def test_script_tests_are_the_changed_tests_and_those_beside_changed_scripts(self):
         for relative in ("test/test_alpha.py", "test/test_beta.py", "ci/test_gofmt.py"):
             self.write("scripts/" + relative, "")
-        files = ["scripts/test/alpha.py", "scripts/test/test_beta.py", "scripts/test/gamma.py", "scripts/ci/gofmt.py",
+        self.write("scripts/test/test_source.py", "")
+        files = ["scripts/source.py", "scripts/test/alpha.py", "scripts/test/test_beta.py", "scripts/test/gamma.py", "scripts/ci/gofmt.py",
                  "scripts/test/tier1.sh", "scripts/privacy_check.py", "scripts/test/test_deleted.py"]
-        self.assertEqual(cs.script_tests(files, self.root / "scripts"), ["ci test_gofmt", "test test_alpha test_beta"])
+        self.assertEqual(cs.script_tests(files, self.root / "scripts"), ["ci test_gofmt", "test test_alpha test_beta test_source"])
 
     def test_main_prints_the_asked_kind(self):
         self.write("server/internal/busy/busy.go", "package busy\n\nfunc f() { go f() }\n")
