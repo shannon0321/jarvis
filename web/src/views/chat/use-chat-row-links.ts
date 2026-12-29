@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { t } from "../../i18n";
 import { sessionAgentName } from "../../lib/agent-kind";
-import { childCall, childCardKey, childOfCall, childPlaces, exchangeStarts, placeChildren, type ChildPlace } from "../../lib/child-cards";
+import { childCall, childCardKey, childOfCall, childPlaces, childTarget, exchangeStarts, placeChildren, type ChildPlacement } from "../../lib/child-cards";
 import { untilStill } from "../../lib/chat-search";
 import { externalOpening, openerOf } from "../../lib/conversation-origins";
 import { isAgentRole, type ConversationRole } from "../../lib/conversation-role";
-import { stableValue } from "../../lib/stable-lines";
+import { useStableValue } from "../../lib/stable-lines";
 import { doneSubagentLink } from "../../lib/subagent-link";
 import { subagentCall, subagentCardKey } from "../../lib/tasks";
 import { isRoundLine } from "../../lib/timeline-types";
@@ -28,7 +28,7 @@ import type { Transcript } from "./useTranscript";
 /** How many earlier pages a link to a child loads looking for the exchange its card is in. */
 const CHILD_LINK_PAGES = 10;
 // no child sessions: no cards, and the exchanges are not walked for where they would go
-const NO_PLACES = new Map<string, ChildPlace[]>();
+const NO_PLACES = new Map<string, ChildPlacement>();
 // one array, so the chat context does not change with every render
 const NO_SUBAGENTS: Subagent[] = [];
 type LinksOptions = {
@@ -55,13 +55,11 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
   locateItem, cards: { linkedAgent, linkedChild, childRows, childrenLoaded }, terminal: { viewNow, setView },
   subagents, localSendTimes }: LinksOptions) {
   const isMain = role === "main";
-  const seenAt = useRef(new Map<string, string>());
-  const lastPlaces = useRef<Map<string, ChildPlace[]> | undefined>(undefined);
-  const places = useMemo(
-    () => stableValue(lastPlaces.current, childRows.length ? placeChildren(exchangeStarts(lines), childPlaces(childRows, seenAt.current), !tr.hasMore) : NO_PLACES),
-    [lines, childRows, tr.hasMore],
-  );
-  lastPlaces.current = places;
+  const seenAt = useMemo(() => new Map<string, string>(), [mid, sid]);
+  const places = useStableValue(useMemo(
+    () => childRows.length ? placeChildren(exchangeStarts(lines), childPlaces(childRows, seenAt), !tr.hasMore) : NO_PLACES,
+    [lines, childRows, seenAt, tr.hasMore],
+  ));
   const placesNow = useRef(places);
   placesNow.current = places;
   const linesNow = useRef(lines);
@@ -70,12 +68,15 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
   // exchange can be out of the window or folded, and its card's code can be on its way.
   const expandFold = tr.expandFold;
   const jumpToCall = useCallback(
-    async (call: string) => {
+    async (requested: string) => {
       if (viewNow.current === "term") setView("chat");
       const scope = `${mid}/${sid}:`;
+      const target = childTarget(placesNow.current, requested);
+      const call = target ? childCall(target.sid) : requested;
+      if (target) openExpanded([childCardKey(scope, target.sid)]);
       const child = childOfCall(call);
       /** The row of the chat it is in. The rows follow the records a frame or two later. */
-      const line = () => child ? [...placesNow.current].find(([, ps]) => ps.some((p) => p.sid === child))?.[0]
+      const line = () => child ? childTarget(placesNow.current, call)?.line
         : step() && locateItem(items.current, step()!);
       const step = () => child ? call : items.current.find((i) => i.kind === "tool_use" && i.tool_use_id === call)?.id;
       // a child's card is there once it has a place; a subagent's own subagent has no step: only the exchange that draws it knows it
@@ -122,11 +123,14 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
     if (!linkedAgent || childOfCall(linkedAgent) || !session || tr.loading || detailLoading) return;
     doneSubagentLink(mid, sid);
     const agent = subagents?.find((a) => a.id === linkedAgent);
-    const call = agent ? subagentCall(agent) : workflowAgentFor(session, `${sid}@${linkedAgent}`)?.run.tool_use_id;
+    const address = `${sid}@${linkedAgent}`;
+    const child = childCall(agent?.session_id || address);
+    if (childTarget(places, child)) return jump(child);
+    const call = agent ? subagentCall(agent) : workflowAgentFor(session, address)?.run.tool_use_id;
     if (!call) return;
     if (agent) openExpanded([subagentCardKey(`${mid}/${sid}:`, call)]);
     jump(call);
-  }, [linkedAgent, session, tr.loading, detailLoading, subagents, mid, sid, jump]);
+  }, [linkedAgent, session, tr.loading, detailLoading, subagents, places, mid, sid, jump]);
   // its workflow runs by the Workflow call that launched each: rebuilt only when a run starts or goes, not with
   // each push of a run's progress (the cards read that themselves), so the exchanges do not all render again
   const runs = session?.workflows;
@@ -154,7 +158,7 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
       if (childrenLoaded) doneSubagentLink(mid, sid);
       return;
     }
-    if (![...places.values()].some((ps) => ps.some((p) => p.sid === linkedChild))) {
+    if (!childTarget(places, childCall(linkedChild))) {
       const pages = childLinkPages.current;
       if (pages.child !== linkedChild) Object.assign(pages, { child: linkedChild, pages: 0 });
       if (tr.hasMore && pages.pages++ < CHILD_LINK_PAGES) void tr.loadEarlier();
@@ -162,7 +166,6 @@ export function useChatRowLinks({ mid, sid, role, embedded, session, handedOn, d
       return;
     }
     doneSubagentLink(mid, sid);
-    openExpanded([childCardKey(`${mid}/${sid}:`, linkedChild)]);
     jump(childCall(linkedChild));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedChild, session, tr.loading, tr.loadingEarlier, tr.hasMore, detailLoading, childrenLoaded, childRows, places, mid, sid, jump]);

@@ -5,7 +5,7 @@ import { mergeInto } from "./feed";
 import { displayLines } from "./feed-lines";
 import type { FeedItem, TaskPlan } from "./feed";
 import { transcriptItems } from "./item-upserts";
-import { projectTasks } from "./tasks";
+import { projectTasks, subagentFor } from "./tasks";
 import { chatLines, presentChat, presentSegments } from "./chat-lines";
 import { mergeItems } from "./transcript-items";
 import { segments } from "./turn-segments";
@@ -195,6 +195,42 @@ describe("timeline receipts", () => {
     const full = projectTasks(items);
     expect(projectTasks(items, projectTasks(before)).index).toEqual(full.index);
     expect(full.index.reports.get("child")).toEqual([done]);
+  });
+
+  it("associates reports by the paired public address and keeps ambiguous native reports separate", () => {
+    const spawn = (seq: number, id: string): Item => ({ ...call(seq, id, "Agent"),
+      facets: { subagent: { id: "shared", relation: "spawn", session_id: id } } });
+    const receipt = { ...result(3, "initial"), facets: { subagent: { id: "shared", relation: "result", session_id: "confirmed" } } };
+    const before = [input(1), spawn(2, "initial"), receipt, spawn(4, "other"), answer(5), input(6)];
+    const done = { ...notice(7, "task_update", "Done"), id: "segment:next:report",
+      facets: { subagent: { id: "different", relation: "result", session_id: "confirmed" } } };
+    const ambiguous = { ...notice(8, "task_update", "Finished"), facets: { subagent: { id: "shared", relation: "result" } } };
+    const items = [...before, done, ambiguous];
+    const opts = { role: "agent" as const };
+    const full = chatLines(items, opts);
+    expect(presentChat(items, opts, presentChat(before, opts)).lines).toEqual(full);
+    const associated = steps(full);
+    expect(associated).toMatchObject([
+      { id: "use-initial", childSession: "confirmed", result: done },
+      { id: "use-other", childSession: "other", result: undefined },
+      { id: ambiguous.id, result: ambiguous },
+    ]);
+    const [first] = associated;
+    const children = [{ id: "shared", session_id: "other" }, { id: "different", session_id: "confirmed" }];
+    expect(first.kind === "tool" && subagentFor(children, first)).toBe(children[1]);
+    const index = projectTasks(items).index;
+    expect(index.calls.get(done.id)).toBe("initial");
+    expect(index.calls.has(ambiguous.id)).toBe(false);
+  });
+
+  it("joins a typed report to a legacy launch receipt within its segment", () => {
+    const launch = call(2, "agent", "Agent");
+    const receipt = result(3, "agent", "Async agent launched.\nagentId: helper");
+    const report: Item = { ...notice(4, "task_update"), task: { kind: "agent", status: "completed", detail: "Done" },
+      facets: { subagent: { id: "helper", relation: "result", summary: "Done" } } };
+    const items = [input(1), launch, receipt, report];
+    expect(projectTasks(items).index.reports.get("agent")).toEqual([report]);
+    expect(steps(chatLines(items, { role: "agent" }))).toMatchObject([{ id: launch.id, result: report }]);
   });
 
   it("keeps a late typed subagent result on its launch after a cached exchange", () => {

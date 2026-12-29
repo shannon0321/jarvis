@@ -182,7 +182,8 @@ const leavesWords = (round: ChatLine[]) => round.at(-1)?.kind === "notice" ||
   round.some((line) => line.kind === "segment" && line.seg.answer && !isTransparentAnswer(line.seg.answer));
 
 function renderChatLines(items: Item[], opts: ChatLinesOptions, prefix?: ChatCheckpoint): ChatLine[] {
-  const attached = attachedAgentNotices(items);
+  const links = toolAssociations(items);
+  const attached = attachedAgentNotices(items, links);
   let restartShown = false;
   const feed = items.filter((i) => {
     if (attached.has(i.id)) return false;
@@ -203,7 +204,6 @@ function renderChatLines(items: Item[], opts: ChatLinesOptions, prefix?: ChatChe
   const liveId = active && active.kind === "turn" ? active.turn.id : undefined;
   const out: ChatLine[] = [];
   // A result can land after another segment or user input; associate it with its original call, not its position.
-  const links = toolAssociations(items);
   const plans = planSnapshots(items, prefix?.from, links);
   // A recap or compaction can split one round into several blocks. Supervision or rollover housekeeping lasts until the
   // next actual input, not merely until one Turn closes; orphan continuation segments and live prose still belong to it.
@@ -431,7 +431,7 @@ function lineUsage(lines: ChatLine[], items: Item[], links: ToolAssociations, ma
       }
       own(s.answer?.id, k);
     });
-    const calls = taskCalls(items);
+    const calls = taskCalls(items, links);
     const reports = new Map<string, { u: TokenUsage; k: number; launched?: boolean }>();
     let here = 0; // the exchange the walk is in: an item none draws (a result, a notice on a card) lands in the one before
     for (const it of items) {

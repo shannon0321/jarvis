@@ -9,7 +9,7 @@ import type { TurnUsage } from "./turn-usage";
 import type { Injected, Item, MessageOrigin, MessageSource } from "./types";
 
 export type Step =
-  | { kind: "tool"; id: string; use: Item; result?: Item; images: Item[]; plan?: { snapshot?: PlanSnapshot }; workFeed?: FeedItem }
+  | { kind: "tool"; id: string; use: Item; result?: Item; childSession?: string; images: Item[]; plan?: { snapshot?: PlanSnapshot }; workFeed?: FeedItem }
   | { kind: "tool_result"; id: string; item: Item }
   | { kind: "work_feed"; id: string; seq: number; ts?: string; feed: FeedItem }
   | { kind: "child_session"; id: string; sid: string; seq: number; ts?: string; prompt?: string }

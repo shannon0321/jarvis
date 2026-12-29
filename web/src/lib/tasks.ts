@@ -5,7 +5,7 @@ import { formatDate, t } from "../i18n";
 import type { BackgroundTask, Item, LoopInfo, Subagent, TaskNote } from "./types";
 import { stepPosition, type Step } from "./timeline-types";
 import { transcriptAppended } from "./transcript-items";
-import type { AgentStatus } from "./work-groups";
+import type { AgentStatus, ToolStep } from "./work-groups";
 import { taskCalls, taskIdentity } from "./task-association";
 import { toolReference } from "./tool-association";
 import { workToolFailed } from "./tool-outcome";
@@ -322,10 +322,10 @@ const LAUNCH_RECEIPT = /^\s*(?:Async agent launched|This is an internal ID for y
 /** The "agentId: …" line Claude Code appends to a subagent's report. */
 const AGENT_ID_LINE = /^\s*agentId:.*$/gm;
 
-/** The subagent an Agent / Task call launched, by the call's tool_use_id (a nested subagent's card: `subagentCall`). */
-export function subagentFor(all: Subagent[], use: Item): Subagent | undefined {
-  const facet = use.facets?.subagent;
-  return all.find((a) => facet?.id === a.id || Boolean(facet?.session_id && facet.session_id === a.session_id) ||
+/** A confirmed address wins over provisional native ids and reused calls. */
+export function subagentFor(all: Subagent[], { use, childSession }: ToolStep): Subagent | undefined {
+  if (childSession) return all.find((a) => a.session_id === childSession);
+  return all.find((a) => use.facets?.subagent?.id === a.id ||
     Boolean(use.tool_use_id && subagentCall(a) === use.tool_use_id));
 }
 
@@ -453,7 +453,7 @@ export function withNestedSubagents(steps: Step[], all: Subagent[]): Step[] {
   const seen = new Set<string>();
   for (const s of steps) {
     if (s.kind !== "tool" || (s.use.tool_name !== "Agent" && s.use.tool_name !== "Task")) continue;
-    const root = subagentFor(all, s.use);
+    const root = subagentFor(all, s);
     if (!root) continue;
     seen.add(root.id);
     const from = out.indexOf(s);

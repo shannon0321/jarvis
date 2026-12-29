@@ -14,7 +14,7 @@ import { isChildSessionStep } from "./child-cards";
 import { wakeSummary } from "./tasks";
 import { exchangeSteps, isGenericTaskUpdateLiteral, isGenericTaskUpdateText } from "./turn-segments";
 import { stepPosition, type Segment, type Step } from "./timeline-types";
-import { codexTaskName, codexTaskText, commandText, itemFacets } from "./turn-upcast";
+import { codexTaskName, codexTaskText, commandText, itemFacets, launchesChild } from "./turn-upcast";
 import type { PlanEntry } from "./turn-model-wire";
 import { isPlanEntry, type PlanSnapshot } from "./agent-plan";
 import { describeTool } from "./tool-registry";
@@ -493,9 +493,7 @@ function collectGroupSteps(g: WorkGroupNode): Step[] {
 
 /** A call that launched a subagent, and not a later word to one (wait, send, close). */
 export function isSubagentCall(step: Step): step is ToolStep {
-  if (step.kind !== "tool") return false;
-  const relation = step.use.facets?.subagent?.relation;
-  return relation ? relation === "spawn" : itemFacets(step.use).tool?.kind === "agent";
+  return step.kind === "tool" && launchesChild(step.use, step.result);
 }
 
 function subagentName(step: ToolStep): string | undefined {
@@ -507,7 +505,7 @@ function subagentName(step: ToolStep): string | undefined {
 /** The exchange's subagent calls that failed, by step id. */
 export function failedSubagentSteps(steps: readonly Step[], all: Subagent[], notes: ReadonlyMap<string, TaskNote[]>): string[] {
   return steps.filter(isSubagentCall).filter((step) => {
-    const meta = subagentFor(all, step.use);
+    const meta = subagentFor(all, step);
     const status = isNestedSubagentStep(step) ? nestedSubagentStatus(meta)
       : agentStatus(step.result, meta, false, notes.get(step.use.tool_use_id ?? ""));
     return status === "failed";
@@ -661,7 +659,7 @@ export function groupSummary(g: WorkGroupNode, outcomes: WorkCallOutcomes = reco
   const { kinds: work, dispatched, verbs, lead: tried } = groupWork(g, healedIds);
   const calls = callsPhrase(g);
   // a kind that can name its subject says it first, after a dispatch that was not sent; the rest follow as one phrase
-  const agents = [...new Map(steps.filter(isSubagentCall).map((step) => [step.use.facets?.subagent?.id ?? step.use.tool_use_id ?? step.id, step])).values()];
+  const agents = [...new Map(steps.filter(isSubagentCall).map((step) => [step.childSession ?? step.use.facets?.subagent?.id ?? step.use.tool_use_id ?? step.id, step])).values()];
   const agentFailures = agents.filter((step) => failedAgents.includes(step.id)).length;
   const children = g.children.filter((child) => child.kind === "step" && isChildSessionStep(child.step)).length;
   const named = new Map<LineKind, string | undefined>([

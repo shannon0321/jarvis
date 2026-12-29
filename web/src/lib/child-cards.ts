@@ -1,13 +1,10 @@
-// A child session (a Codex subagent; #5120, after cindy) as a card in its parent's chat:
-// never a conversation of its own. Its parent's transcript names no call for it, so the card is built from the child's
-// own row and placed by when the child started: in the exchange that was going on then, after the last step that started
-// before it, inside that exchange's folded work (super rule 2), the way `withNestedSubagents` places a nested subagent.
-// What a card says is views/chat/ChildSessionCard.tsx's (loaded with the card); this is what the chat needs to place it.
+// Child rows are scoped to one machine and parent by foldedChildren. Plan each card once across
+// the loaded exchanges so the work groups and links to them agree, even as child rows arrive.
 import { stateOf } from "./format";
 import type { AgentStatus } from "./work-groups";
 import { codexChildThread } from "./agent-kind";
-import { codexActivity as upcastCodexActivity, codexTaskName } from "./turn-upcast";
-import { exchangeSteps } from "./turn-segments";
+import { childActivity, codexTaskName } from "./turn-upcast";
+import { segmentRef } from "./tool-association";
 import { isRoundLine, stepPosition, type ChatLine, type Step } from "./timeline-types";
 import type { Session } from "./types";
 
@@ -64,23 +61,22 @@ export function childPlaces(rows: readonly Session[], seen: Map<string, string>)
   });
 }
 
-/** An exchange a chat draws, and when it started (its message, else its first step). */
-export interface ExchangeStart {
+interface ExchangeStart {
   id: string;
+  line?: string;
   start?: string;
-  spawned?: string[];
+  steps?: Step[];
 }
 
-/** The exchanges a chat draws, in order. */
+/** A folded round and an optimistic input can have a different visible row id from their exchange. */
 export function exchangeStarts(lines: readonly ChatLine[]): ExchangeStart[] {
   const out: ExchangeStart[] = [];
-  const walk = (ls: readonly ChatLine[]) => {
+  const walk = (ls: readonly ChatLine[], round?: string) => {
     for (const l of ls) {
       if (l.kind === "segment") {
-        const spawned = exchangeSteps(l.seg).flatMap((s) => codexSpawn(s)?.thread || []);
-        out.push({ id: l.seg.id, start: l.seg.user?.ts ?? l.seg.start, ...(spawned.length ? { spawned } : {}) });
-      }
-      else if (isRoundLine(l)) walk(l.lines);
+        const { id, user, start, steps } = l.seg;
+        out.push({ id, line: round ?? l.id, start: user?.ts ?? start, steps });
+      } else if (isRoundLine(l)) walk(l.lines, round ?? l.id);
     }
   };
   walk(lines);
@@ -92,85 +88,120 @@ const ms = (ts: string | undefined) => {
   return Number.isFinite(v) ? v : undefined;
 };
 
-/** Each child's exchange: the last one that started before it. One that started after the last exchange started is in
- *  that one; one that started before the first exchange loaded is drawn only once the history is `complete` (then in the
- *  first exchange), since its own is still to be loaded. A child without a time goes to the latest exchange. */
-export function placeChildren(exchanges: readonly ExchangeStart[], children: readonly ChildPlace[], complete: boolean): Map<string, ChildPlace[]> {
-  const by = new Map<string, ChildPlace[]>();
-  if (!exchanges.length) return by;
+interface Card extends ChildPlace {
+  launch?: string;
+  call?: string;
+  prompt?: string;
+}
+
+export interface ChildPlacement {
+  line: string;
+  cards: Card[];
+  folded: Set<string>;
+}
+
+/** A second candidate makes the key unusable, independent of arrival order. */
+function unique<T>(rows: readonly T[], key: (row: T) => string | undefined) {
+  const by = new Map<string, T | undefined>();
+  for (const row of rows) {
+    const id = key(row);
+    if (id) by.set(id, by.has(id) ? undefined : row);
+  }
+  return by;
+}
+
+/** A row without a launch waits for earlier history if it predates the loaded window. */
+function byTime(exchanges: readonly ExchangeStart[], child: ChildPlace, complete: boolean) {
+  const at = ms(child.at);
+  if (at === undefined) return exchanges.at(-1);
+  return exchanges.findLast((e) => (ms(e.start) ?? Infinity) <= at) ?? (complete ? exchanges[0] : undefined);
+}
+
+export function placeChildren(exchanges: readonly ExchangeStart[], children: readonly ChildPlace[], complete: boolean) {
+  const by = new Map<string, ChildPlacement>();
+  const placement = (exchange: ExchangeStart) => {
+    let plan = by.get(exchange.id);
+    if (!plan) {
+      plan = { line: exchange.line ?? exchange.id, cards: [], folded: new Set() };
+      by.set(exchange.id, plan);
+    }
+    return plan;
+  };
+  const events = exchanges.flatMap((exchange) => (exchange.steps ?? []).flatMap((step) => {
+    if (step.kind !== "tool") return [];
+    const activity = childActivity(step.use, step.result);
+    return activity ? [{ ...activity, exchange, step }] : [];
+  }));
+  const launches = events.filter((e) => e.event === "started");
+  const sessions = new Map(launches.map((e) => [e.step.childSession, e]));
+  const threads = unique(launches, (e) => e.thread);
+  const names = unique(launches, (e) => e.taskName);
+  const rowsByThread = unique(children, (c) => c.thread);
+  const rowsByName = unique(children, (c) => c.taskName);
+  const placed = new Set<string>();
   for (const c of children) {
-    const at = ms(c.at);
-    let home = c.thread ? exchanges.find((e) => e.spawned?.includes(c.thread!))?.id : undefined;
-    if (home !== undefined) {
-      by.set(home, [...(by.get(home) ?? []), c]);
-      continue;
+    let launch = sessions.get(c.sid);
+    if (!launch && c.thread && rowsByThread.get(c.thread) === c) {
+      const native = threads.get(c.thread);
+      if (native && !native.step.childSession) launch = native;
     }
-    if (at === undefined) home = exchanges[exchanges.length - 1].id;
-    else {
-      for (const e of exchanges) {
-        const start = ms(e.start);
-        if (start !== undefined && start <= at) home = e.id;
-      }
-      if (home === undefined && complete) home = exchanges[0].id;
+    if (!launch && c.taskName && rowsByName.get(c.taskName) === c) {
+      const named = names.get(c.taskName);
+      if (named && !named.thread && !named.step.childSession) launch = named;
     }
-    if (home === undefined) continue;
-    by.set(home, [...(by.get(home) ?? []), c]);
+    const home = launch?.exchange ?? byTime(exchanges, c, complete);
+    if (!home) continue;
+    const use = launch?.step.use;
+    const call = use?.tool_use_id && segmentRef(use, use.tool_use_id);
+    const card = launch ? { ...c, launch: launch.step.id, call, prompt: launch.prompt } : c;
+    placement(home).cards.push(card);
+    placed.add(c.sid);
   }
-  // in the chat's order, each exchange's oldest first: the same children give the same map in any order (the chat keeps
-  // the last one while it holds the same, stable-lines.ts stableValue)
-  const out = new Map<string, ChildPlace[]>();
-  for (const e of exchanges) {
-    const list = by.get(e.id);
-    if (list) out.set(e.id, list.sort((a, b) => (ms(a.at) ?? Infinity) - (ms(b.at) ?? Infinity) || (a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0)));
+  for (const e of events) {
+    if (e.event === "started") continue;
+    let sid = e.step.childSession;
+    if (!sid && e.thread) {
+      const launch = threads.get(e.thread);
+      if (launch && segmentRef(launch.step.use, e.thread) === segmentRef(e.step.use, e.thread)) {
+        sid = launch.step.childSession ?? rowsByThread.get(e.thread)?.sid;
+      } else if (!threads.has(e.thread)) sid = rowsByThread.get(e.thread)?.sid;
+    }
+    if (sid && placed.has(sid)) placement(e.exchange).folded.add(e.step.id);
   }
-  return out;
+  for (const { cards } of by.values()) {
+    cards.sort((a, b) => (ms(a.at) ?? Infinity) - (ms(b.at) ?? Infinity) || (a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0));
+  }
+  return by;
 }
 
-/** An exchange's steps with a card for each child placed in it: after the last step that started before the child (the
- *  exchange's start when none did), in the order the children started. A card takes the time of the step it follows (the
- *  next one's at the start): it moves no clock of the exchange's work, and a child that started long after the
- *  exchange's last step does not split its work in two (work-groups.ts HISTORY_GAP_MS). */
-export function codexActivity(step: Step) {
-  return step.kind === "tool" ? upcastCodexActivity(step.use, step.result) : undefined;
+/** Resolve both the public link and a jump to the launch after it became a card. */
+export function childTarget(places: ReadonlyMap<string, ChildPlacement>, call: string) {
+  const sid = childOfCall(call);
+  for (const { cards, line } of places.values()) {
+    const card = cards.find((c) => sid ? c.sid === sid : c.call === call);
+    if (card) return { sid: card.sid, line };
+  }
 }
 
-function codexSpawn(step: Step) {
-  const activity = codexActivity(step);
-  return activity?.event === "started" ? activity : undefined;
-}
-
-function sameChild(activity: ReturnType<typeof codexActivity>, child: ChildPlace): boolean {
-  if (!activity || !child.thread) return false;
-  return activity.thread ? activity.thread === child.thread : Boolean(activity.taskName && activity.taskName === child.taskName);
-}
-
-export function withChildSessions(steps: Step[], places: readonly ChildPlace[] | undefined, known: readonly ChildPlace[] = places ?? []): Step[] {
-  if (!known.length && !places?.length) return steps;
-  const kept = steps.filter((step) => {
-    const activity = codexActivity(step);
-    return !activity || activity.event === "started" || !known.some((child) => sameChild(activity, child));
-  });
-  if (!places?.length) return kept.length === steps.length ? steps : kept;
-  const out = kept;
-  for (const c of places) {
-    const matched = out.flatMap((step, index) => sameChild(codexSpawn(step), c) ? [index] : []);
-    const proven = matched.filter((i) => codexSpawn(out[i])?.thread === c.thread);
-    if (matched.length === 1 || proven.length) {
-      const [i] = proven.length ? proven : matched;
-      const position = stepPosition(out[i]);
-      const prompt = matched.map((m) => codexSpawn(out[m])?.prompt).find(Boolean);
-      out[i] = { kind: "child_session", id: childCall(c.sid), sid: c.sid, seq: position.seq, ts: position.ts, prompt };
-      for (const other of matched.toReversed()) if (other !== i) out.splice(other, 1);
+/** Replace only the bound launch. A time-placed card borrows its neighbour's clock so it
+ *  neither splits nor lengthens a stretch of work. */
+export function withChildSessions(steps: Step[], plan?: ChildPlacement): Step[] {
+  if (!plan) return steps;
+  const out = steps.filter((step) => !plan.folded.has(step.id));
+  for (const c of plan.cards) {
+    const id = childCall(c.sid);
+    if (c.launch) {
+      const i = out.findIndex((s) => s.id === c.launch);
+      const { seq, ts } = stepPosition(out[i]);
+      out[i] = { kind: "child_session", id, sid: c.sid, seq, ts, prompt: c.prompt };
       continue;
     }
     const at = ms(c.at) ?? Infinity;
-    let i = 0;
-    for (let j = 0; j < out.length; j++) {
-      const t = ms(stepPosition(out[j]).ts);
-      if (t !== undefined && t <= at) i = j + 1;
-    }
+    const i = out.findLastIndex((step) => {
+      const t = ms(stepPosition(step).ts);
+      return t !== undefined && t <= at;
+    }) + 1;
     const near = out[i - 1] ?? out[i];
-    const id = childCall(c.sid);
     const position = near ? stepPosition(near) : undefined;
     out.splice(i, 0, { kind: "child_session", id, sid: c.sid, seq: position?.seq ?? 0, ts: position?.ts ?? (c.at || undefined) });
   }

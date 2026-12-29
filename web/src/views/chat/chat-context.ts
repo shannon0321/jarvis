@@ -3,7 +3,7 @@
 // workflow runs' calls (their cards), the items that came in live (their words fade in), and the key the open / closed
 // state is kept under, and where the child sessions' cards go.
 import { createContext, useContext } from "react";
-import type { ChildPlace } from "../../lib/child-cards";
+import type { ChildPlacement } from "../../lib/child-cards";
 import type { ExternalOrigin } from "../../lib/conversation-origins";
 import { emptyTaskIndex, type TaskIndex } from "../../lib/tasks";
 import type { Subagent } from "../../lib/types";
@@ -36,7 +36,7 @@ export interface ChatContextValue {
   opening?: { id: string; origin: ExternalOrigin; opened_by?: string; manager?: string };
   /** The child sessions drawn as cards in this chat (#5120, lib/child-cards.ts), by the exchange each sits in. The same
    *  map while none moved: a child's own updates redraw only its card. */
-  children?: ReadonlyMap<string, ChildPlace[]>;
+  children?: ReadonlyMap<string, ChildPlacement>;
   /** The chat is drawn inside another page's panel (the Team panel's worker, ChatView `embedded`): what would open in
    *  the side panel opens in place instead, since that panel is the one it is drawn in (a workflow card, #5421). */
   embedded?: boolean;

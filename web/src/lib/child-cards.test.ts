@@ -1,7 +1,7 @@
 // Child sessions as cards in their parent's chat (#5120): the exchange a card goes in and where among its steps, and that
 // the placement holds still while nothing moves it.
 import { describe, expect, it } from "vitest";
-import { childCall, childCardKey, childPlaces, childSessionOf, exchangeStarts, isChildSessionStep, placeChildren, withChildSessions, type ChildPlace } from "./child-cards";
+import { childCall, childCardKey, childPlaces, childSessionOf, childTarget, exchangeStarts, isChildSessionStep, placeChildren, withChildSessions, type ChildPlace } from "./child-cards";
 import { sameValue } from "./stable-lines";
 import { chatLines } from "./chat-lines";
 import { exchangeSteps, segments } from "./turn-segments";
@@ -33,27 +33,27 @@ describe("placeChildren", () => {
 
   it("puts each child in the exchange going on when it started, oldest first", () => {
     const out = placeChildren(ex, [kid("b", 150), kid("a", 120), kid("c", 10)], false);
-    expect(out.get("e1")?.map((c) => c.sid)).toEqual(["c"]);
-    expect(out.get("e2")?.map((c) => c.sid)).toEqual(["a", "b"]);
+    expect(out.get("e1")?.cards.map((c) => c.sid)).toEqual(["c"]);
+    expect(out.get("e2")?.cards.map((c) => c.sid)).toEqual(["a", "b"]);
     expect(out.has("e3")).toBe(false);
   });
 
   it("one that started after the last exchange started is in the latest one", () => {
-    expect(placeChildren(ex, [kid("late", 9000)], false).get("e3")?.map((c) => c.sid)).toEqual(["late"]);
+    expect(placeChildren(ex, [kid("late", 9000)], false).get("e3")?.cards.map((c) => c.sid)).toEqual(["late"]);
   });
 
   it("one that started before the loaded history waits for it, then goes in the first exchange", () => {
     expect(placeChildren(ex, [kid("old", -500)], false).size).toBe(0);
-    expect(placeChildren(ex, [kid("old", -500)], true).get("e1")?.map((c) => c.sid)).toEqual(["old"]);
+    expect(placeChildren(ex, [kid("old", -500)], true).get("e1")?.cards.map((c) => c.sid)).toEqual(["old"]);
   });
 
   it("one without a time goes in the latest exchange; an empty chat draws none", () => {
-    expect(placeChildren(ex, [{ sid: "x", at: "" }], false).get("e3")?.map((c) => c.sid)).toEqual(["x"]);
+    expect(placeChildren(ex, [{ sid: "x", at: "" }], false).get("e3")?.cards.map((c) => c.sid)).toEqual(["x"]);
     expect(placeChildren([], [kid("a", 5)], true).size).toBe(0);
   });
 
   it("an exchange without a known start is passed over", () => {
-    expect(placeChildren([{ id: "e1", start: ts(0) }, { id: "e2" }], [kid("a", 50)], false).get("e1")?.map((c) => c.sid)).toEqual(["a"]);
+    expect(placeChildren([{ id: "e1", start: ts(0) }, { id: "e2" }], [kid("a", 50)], false).get("e1")?.cards.map((c) => c.sid)).toEqual(["a"]);
   });
 
   it("holds the same while nothing moved, in whatever order the children come", () => {
@@ -64,11 +64,15 @@ describe("placeChildren", () => {
   });
 });
 
+function placeSteps(steps: Step[], children: ChildPlace[] = []) {
+  return withChildSessions(steps, placeChildren([{ id: "e", steps }], children, true).get("e"));
+}
+
 describe("withChildSessions", () => {
   const steps = [step("a", 1, 0), step("b", 2, 10), step("c", 3, 30)];
 
   it("puts each card after the last step that started before it, in the order the children started", () => {
-    const out = withChildSessions(steps, [{ sid: "k1", at: ts(5) }, { sid: "k2", at: ts(20) }, { sid: "k3", at: ts(25) }]);
+    const out = placeSteps(steps, [{ sid: "k1", at: ts(5) }, { sid: "k2", at: ts(20) }, { sid: "k3", at: ts(25) }]);
     expect(ids(out)).toEqual(["a", "child:k1", "b", "child:k2", "child:k3", "c"]);
     const card = out[1] as Extract<Step, { kind: "child_session" }>;
     expect(isChildSessionStep(card)).toBe(true);
@@ -79,20 +83,20 @@ describe("withChildSessions", () => {
   });
 
   it("before every step, at the start; after them, at the end; nothing placed, the same array", () => {
-    expect(ids(withChildSessions(steps, [{ sid: "k", at: ts(-5) }]))).toEqual(["child:k", "a", "b", "c"]);
-    expect(ids(withChildSessions(steps, [{ sid: "k", at: ts(99) }]))).toEqual(["a", "b", "c", "child:k"]);
-    expect(ids(withChildSessions([], [{ sid: "k", at: ts(1) }]))).toEqual(["child:k"]);
-    expect(withChildSessions(steps, undefined)).toBe(steps);
-    expect(withChildSessions(steps, [])).toBe(steps);
+    expect(ids(placeSteps(steps, [{ sid: "k", at: ts(-5) }]))).toEqual(["child:k", "a", "b", "c"]);
+    expect(ids(placeSteps(steps, [{ sid: "k", at: ts(99) }]))).toEqual(["a", "b", "c", "child:k"]);
+    expect(ids(placeSteps([], [{ sid: "k", at: ts(1) }]))).toEqual(["child:k"]);
+    expect(placeSteps(steps, undefined)).toBe(steps);
+    expect(placeSteps(steps, [])).toBe(steps);
   });
 
   it("steps without a time are passed over: the card follows the last step known to have started before it", () => {
-    expect(ids(withChildSessions([step("a", 1, 0), step("x", 2), step("c", 3, 30)], [{ sid: "k", at: ts(10) }]))).toEqual(["a", "child:k", "x", "c"]);
+    expect(ids(placeSteps([step("a", 1, 0), step("x", 2), step("c", 3, 30)], [{ sid: "k", at: ts(10) }]))).toEqual(["a", "child:k", "x", "c"]);
   });
 
   it("a card at the start of the work leaves the group's key, and so what the reader opened, as it was", () => {
     const without = workBlocks(steps, { live: false });
-    const withKid = workBlocks(withChildSessions(steps, [{ sid: "k", at: ts(-5) }]), { live: false });
+    const withKid = workBlocks(placeSteps(steps, [{ sid: "k", at: ts(-5) }]), { live: false });
     const g = (n: typeof without) => n.find((x): x is WorkGroupNode => x.kind === "group");
     expect(g(withKid)?.id).toBe(g(without)?.id);
     expect(g(withKid)?.children.length).toBe(4);
@@ -101,7 +105,7 @@ describe("withChildSessions", () => {
   it("a child that started long after the exchange's steps neither splits its work nor lengthens it", () => {
     const group = (n: ReturnType<typeof workBlocks>) => n.filter((x): x is WorkGroupNode => x.kind === "group");
     const without = group(workBlocks(steps, { live: false }));
-    const lateSteps = withChildSessions(steps, [{ sid: "k", at: ts(9000) }]);
+    const lateSteps = placeSteps(steps, [{ sid: "k", at: ts(9000) }]);
     const late = group(workBlocks(lateSteps, { live: false }));
     expect(late.length).toBe(1);
     expect(late[0].id).toBe(without[0].id);
@@ -109,7 +113,7 @@ describe("withChildSessions", () => {
   });
 
   it("a nested child (a child's own child, folded under the same session) is a card of its own, by its start", () => {
-    const out = withChildSessions(steps, [{ sid: "kid", at: ts(5) }, { sid: "grandkid", at: ts(12) }]);
+    const out = placeSteps(steps, [{ sid: "kid", at: ts(5) }, { sid: "grandkid", at: ts(12) }]);
     expect(ids(out)).toEqual(["a", "child:kid", "b", "child:grandkid", "c"]);
   });
 });
@@ -136,7 +140,7 @@ describe("exchangeStarts", () => {
     expect(starts.map((e) => e.id)).toEqual(segs.map((s) => s.id));
     expect(exchangeSteps(segs[0]).length).toBeGreaterThan(0);
     const nested: ChatLine[] = [{ kind: "supervision", id: "r", live: false, lines }];
-    expect(exchangeStarts(nested)).toEqual(starts);
+    expect(exchangeStarts(nested)).toEqual(starts.map((s) => ({ ...s, line: "r" })));
   });
 });
 
@@ -148,10 +152,12 @@ it("uses the Codex launch at its native position and removes later activity for 
       tool_input: { event, agent_thread_id: "native-thread", message: "Verify the release" } },
   });
   const child = { sid: "codex:native-thread", thread: "native-thread", at: ts };
-  expect(withChildSessions([use("started", "native-start")], [child])).toEqual([
+  expect(placeSteps([use("started", "native-start")], [child])).toEqual([
     { kind: "child_session", id: "child:codex:native-thread", sid: child.sid, seq: 8, ts, prompt: "Verify the release" },
   ]);
-  expect(withChildSessions([use("completed", "native-end")], undefined, [child])).toEqual([]);
+  const end = [use("completed", "native-end")];
+  const places = placeChildren([{ id: "first", start: ts }, { id: "later", steps: end }], [child], true);
+  expect(withChildSessions(end, places.get("later"))).toEqual([]);
 });
 
 it("folds a legacy Codex receipt by its path basename without keeping the encrypted message", () => {
@@ -164,7 +170,58 @@ it("folds a legacy Codex receipt by its path basename without keeping the encryp
       text: '{"task_name":"/root/verify_release"}' },
   };
   const child = { sid: "codex:child", thread: "native-child", taskName: "verify_release", at: time };
-  expect(withChildSessions([launch], [child])).toEqual([
+  expect(placeSteps([launch], [child])).toEqual([
     { kind: "child_session", id: "child:codex:child", sid: child.sid, seq: 8, ts: time },
   ]);
+});
+
+describe("addressed child launches", () => {
+  const start = (segment: string, sid?: string): Item => ({
+    id: `segment:${segment}:use`, seq: 2, ts: ts(1), role: "assistant", kind: "tool_use", tool_name: "Agent",
+    tool_use_id: `segment:${segment}:call`, tool_input: { message: `Review ${segment}` },
+    facets: { subagent: { id: "shared", relation: "spawn", name: "review", session_id: sid } },
+  });
+  const input = (seq: number): Item => ({ id: `ask-${seq}`, seq, ts: ts(seq), role: "user", kind: "text", text: "Review" });
+  const child = (sid: string, thread = "shared") =>
+    row(sid, { title: "review", agent: "codex", source_thread_id: thread, started_at: ts(90) });
+  function replay(items: Item[], rows: Session[]) {
+    const lines = chatLines(items, { role: "agent" });
+    const places = placeChildren(exchangeStarts(lines), childPlaces(rows, new Map()), true);
+    const steps = lines.flatMap((l) => l.kind === "segment" ? [withChildSessions(l.seg.steps, places.get(l.seg.id))] : []);
+    return { places, steps, order: steps.map(ids) };
+  }
+
+  it("keeps reused native ids local and links each addressed card to its visible line", () => {
+    const first = { ...input(1), client_msg_id: "original" };
+    const items = [first, start("a", "left"), input(3), { ...start("b", "right"), seq: 4 }];
+    const late = replay(items, [child("right")]);
+    expect(late.order).toEqual([["segment:a:use"], ["child:right"]]);
+    const both = replay(items, [child("right"), child("left")]);
+    expect(both.order).toEqual([["child:left"], ["child:right"]]);
+    expect(both.steps[0][0]).toMatchObject({ prompt: "Review a", seq: 2 });
+    expect(childTarget(both.places, "child:left")).toEqual({ sid: "left", line: "input:original" });
+    expect(childTarget(both.places, "segment:b:call")).toEqual(childTarget(both.places, "child:right"));
+    const end = { ...start("b", "right"), seq: 4, facets: { subagent: { id: "shared", relation: "result" } } };
+    expect(replay([first, start("a", "left"), input(3), end], [child("left")]).order)
+      .toEqual([["child:left"], ["segment:b:use"]]);
+  });
+
+  it("leaves both unaddressed launches visible if a native id recurs across segments", () => {
+    const items = [input(1), start("a"), input(3), { ...start("b"), seq: 4 }];
+    expect(replay(items, [child("late")]).order).toEqual([["segment:a:use"], ["segment:b:use", "child:late"]]);
+  });
+
+  it("never consumes a same-name launch or its prompt without a unique pair", () => {
+    const legacy = { ...start("a"), tool_name: "spawn_agent", facets: undefined, tool_input: { task_name: "/root/review", message: "Unrelated" } };
+    const pair = [input(1), legacy, { ...start("b", "right"), seq: 3 }];
+    const out = replay(pair, [child("right")]);
+    expect(out.order).toEqual([["segment:a:use", "child:right"]]);
+    expect(out.steps[0][1]).toMatchObject({ prompt: "Review b" });
+    const rows = [child("left", "x"), child("right", "y")];
+    for (const order of [rows, rows.toReversed()]) {
+      expect(replay([input(1), legacy], order).order).toEqual([["segment:a:use", "child:left", "child:right"]]);
+    }
+    expect(replay([input(1), legacy, input(3), { ...legacy, id: "other", seq: 4 }], [child("late")]).order)
+      .toEqual([["segment:a:use"], ["other", "child:late"]]);
+  });
 });

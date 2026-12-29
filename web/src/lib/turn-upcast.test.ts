@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { codexActivity, interruptNotice, isTransparentAnswer, itemFacets, runtimeRestartPresentation } from "./turn-upcast";
+import { childActivity, interruptNotice, isTransparentAnswer, itemFacets, runtimeRestartPresentation } from "./turn-upcast";
 import type { Item } from "./types";
 
 const notice: Item = { id: "notice", seq: 1, role: "system", kind: "notice" };
@@ -51,13 +51,13 @@ it("uses the structured child relation and decodes only usable identifiers from 
     tool_input: { event: "started", agent_thread_id: "legacy-child", message: "Verify the release" },
     facets: { subagent: { id: "modern-child", name: "review", relation: "result", status: "completed" } },
   };
-  expect(codexActivity(use, undefined)).toEqual({
+  expect(childActivity(use, undefined)).toEqual({
     thread: "modern-child", event: "completed", taskName: "review", prompt: "Verify the release",
   });
   const legacyLaunch = { ...use, tool_input: undefined, facets: undefined };
   const result: Item = { ...notice, role: "user", kind: "tool_result" };
-  expect(codexActivity(legacyLaunch, { ...result, text: '{"agent_id":42,"agent_thread_id":"v1-child","task_name":"/workspace/review"}' }))
+  expect(childActivity(legacyLaunch, { ...result, text: '{"agent_id":42,"agent_thread_id":"v1-child","task_name":"/workspace/review"}' }))
     .toMatchObject({ thread: "v1-child", taskName: "review", event: "started" });
-  expect(codexActivity(legacyLaunch, { ...result, text: '{"agent_id":42}' })).toBeUndefined();
-  expect(codexActivity(legacyLaunch, { ...result, text: "No child was started" })).toBeUndefined();
+  expect(childActivity(legacyLaunch, { ...result, text: '{"agent_id":42}' })).toBeUndefined();
+  expect(childActivity(legacyLaunch, { ...result, text: "No child was started" })).toBeUndefined();
 });

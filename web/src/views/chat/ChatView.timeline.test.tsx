@@ -158,6 +158,35 @@ describe("children", () => {
       expect(cardsIn(segments()[0])).toEqual(["child:old"]);
     });
 
+    it.each([
+      ["claude", "p@helper", "Agent"],
+      ["codex", "codex-helper", "spawn_agent"],
+      ["agy", "agy-helper", "invoke_subagent"],
+    ])("opens the same %s launch before and after the child row arrives", async (agent, address, tool) => {
+      const use = item("assistant", "tool_use", 5, { tool_use_id: "launch", tool_name: tool,
+        tool_input: { prompt: "Verify this change" }, facets: { turn_id: "turn" } });
+      const receipt = item("user", "tool_result", 6, { tool_use_id: "launch",
+        facets: { subagent: { id: "native", relation: "spawn", session_id: address, status: "running" } } });
+      transcript.items.splice(3, 0, use, receipt);
+      transcript.items = transcript.items.map((it, i) => ({ ...it, seq: i + 1 }));
+      upsertSession({ ...parent, agent });
+      upsertSession(child(address, 150, { machine_id: "elsewhere", agent }));
+      upsertSession(child("unrelated", 150, { folded_under: "another", agent, source_thread_id: "native" }));
+      await act(async () => root.render(<ChatView mid="m" sid="p" />));
+      await openWork();
+      expect(cardCount()).toBe(0);
+      const head = host.querySelector<HTMLButtonElement>('[data-tool-use="launch"] button')!;
+      await act(async () => head.click());
+      const link = host.querySelector<HTMLAnchorElement>("[data-subagent-session]")!;
+      expect(decodeURIComponent(link.pathname)).toBe(`/s/m/${address}`);
+      await act(async () => upsertSession(child(address, 150, { agent, source_thread_id: "different" })));
+      await act(async () => { followChildSession("m", address, "p"); });
+      await openWork();
+      expect(segments().map(cardsIn)).toEqual([[`child:${address}`], []]);
+      expect(host.querySelector('[data-tool-use="launch"]')).toBeNull();
+      expect(host.querySelector("[data-child-card] [data-subagent-prompt]")?.textContent).toBe("Verify this change");
+    });
+
     it("a push for a child redraws its card, not the exchanges", async () => {
       upsertSession(child("k1", 10, { state: "working", status: "working" }));
       act(() => root.render(<ChatView mid="m" sid="p" />));

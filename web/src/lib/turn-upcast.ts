@@ -152,12 +152,32 @@ export function codexTaskName(value: unknown): string | undefined {
   return codexTaskText(codexTaskText(value)?.trim().split("/").filter(Boolean).at(-1));
 }
 
-export function codexActivity(use: Item, result: Item | undefined): { thread?: string; event?: string; prompt?: string; taskName?: string } | undefined {
+const LAUNCHED = /(?:running in background with ID:?|running as a background task with task id:?|agentId:|Monitor started \(task:?|moved to the background \(ID:?)\s*([A-Za-z0-9_/-]+)/i;
+
+export function launchedTaskID(text: string): string | undefined {
+  return LAUNCHED.exec(text)?.[1];
+}
+
+export function taskIdentity(item: Item): string | undefined {
+  return item.facets?.task?.id || item.facets?.tool?.task_id || item.task?.task_id ||
+    (item.kind === "tool_result" ? launchedTaskID(item.text ?? "") : undefined);
+}
+
+/** The call's explicit relation takes precedence over a generic tool kind. */
+export function launchesChild(use: Item, result?: Item): boolean {
+  const relation = use.facets?.subagent?.relation;
+  return relation ? relation === "spawn" : result?.facets?.subagent?.relation === "spawn" || itemFacets(use).tool?.kind === "agent";
+}
+
+export function childActivity(use: Item, result: Item | undefined): { thread?: string; event?: string; prompt?: string; taskName?: string } | undefined {
   const input = use.tool_input;
-  const subagent = use.facets?.subagent;
+  const subagent = use.facets?.subagent ?? result?.facets?.subagent;
   if (subagent) {
-    const event = subagent.relation === "spawn" ? "started" : subagent.status ?? subagent.relation;
-    return { thread: subagent.id, event, prompt: codexTaskText(input?.message), taskName: codexTaskName(subagent.name ?? input?.task_name) };
+    const relation = subagent.relation;
+    if (relation !== "spawn" && relation !== "result" && relation !== "cancel") return;
+    const event = launchesChild(use, result) ? "started" : subagent.status ?? relation;
+    const prompt = codexTaskText(input?.prompt) ?? codexTaskText(input?.message);
+    return { thread: subagent.id, event, prompt, taskName: codexTaskName(subagent.name ?? input?.task_name) };
   }
   const event = input?.event;
   const thread = input?.agent_thread_id;

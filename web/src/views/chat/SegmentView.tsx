@@ -323,9 +323,9 @@ export const SegmentView = memo(function SegmentView({
   // the child sessions that started during this exchange, each a card among its steps (#5120, lib/child-cards.ts)
   const placed = trace ? undefined : children?.get(seg.id);
   const recordedSteps = useMemo(
-    () => withChildSessions(nesting ? withNestedSubagents(own, subagents) : own, placed, trace || !children ? [] : [...children.values()].flat()),
+    () => withChildSessions(nesting ? withNestedSubagents(own, subagents) : own, placed),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [own, nesting, placed, trace, children],
+    [own, nesting, placed],
   );
   const steps = useMemo(() => {
     if (!thinking?.trim()) return recordedSteps;
