@@ -194,6 +194,23 @@ func (d *Domain) List(ctx context.Context) ([]Room, error) {
 	return out, nil
 }
 
+// WaitCursor anchors a private wait at the current end of an open chat.
+func (d *Domain) WaitCursor(ctx context.Context, room string) (int64, error) {
+	if _, _, err := d.openRoom(ctx, room); err != nil {
+		return 0, err
+	}
+	return d.store().Last(ctx, room)
+}
+
+// PeerMessageAfter observes only the existence of new input across the shared boundary.
+func (d *Domain) PeerMessageAfter(ctx context.Context, room string, seq int64) (bool, error) {
+	me, err := d.self(ctx)
+	if err != nil {
+		return false, err
+	}
+	return d.store().PeerMessageAfter(ctx, room, me, seq)
+}
+
 // Read is who is in room, its cards, its open questions and its lines: those after a number, or the newest ones without
 // one, our own that have not left last. At most 50 lines or 16 KB.
 func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, error) {

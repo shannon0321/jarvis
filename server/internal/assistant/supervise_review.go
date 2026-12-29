@@ -202,6 +202,15 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if err := supervision.CheckPredecessors(t.ID, park.After, func(id string) bool { _, ok := s.todoNow(id); return ok }); err != nil {
 		return "", err
 	}
+	if park.RoomID != "" {
+		if !isMain {
+			return "", errors.New("wait.room_id is only available to Main")
+		}
+		park.RoomSeq, err = s.rooms.WaitCursor(ctx, park.RoomID)
+		if err != nil {
+			return "", fmt.Errorf("wait.room_id: %w", err)
+		}
+	}
 	if e := park.Evidence; a.Verdict == reviewParked && e != nil && e.URL != "" && supervision.PersonaLink(e.URL, s.webBase(ctx)) {
 		return "", supervision.WaitRefused(t.ID, "", a.lead != nil)
 	}
@@ -400,7 +409,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			}
 			if verdict == reviewParked {
 				var question string
-				if open, _ := openTodoEscalation(t); open != nil {
+				if open, _ := openTodoEscalation(t); open != nil && !(park.RoomID != "" && open.Kind == "blocked") {
 					question = t.ID
 				}
 				criteriaErr = supervision.ReviewParkError(t.ID, question, a.lead != nil, park.After)
@@ -590,7 +599,11 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return fmt.Sprintf("Task %s (%q) is accepted and closed. Tell the user the result in a line or two "+
 			"if they are waiting for it.", t.ID, t.Title) + against, nil
 	case reviewParked:
-		return fmt.Sprintf("Task %s (%q) will be checked at %s%s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout), supervision.PredecessorCheck(park.After)), nil
+		early := supervision.PredecessorCheck(park.After)
+		if park.RoomID != "" {
+			early = ", or sooner on a new peer message in " + park.RoomID
+		}
+		return fmt.Sprintf("Task %s (%q) will be checked at %s%s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout), early), nil
 	}
 	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Checks: reworkChecks(checks), Note: note})
 	hint := ""

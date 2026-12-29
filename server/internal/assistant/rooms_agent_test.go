@@ -1622,6 +1622,9 @@ func TestRoomFullAccessSkipsHookQuestionsAndHonorsDenials(t *testing.T) {
 
 // The text a model reads about a shared chat.
 func TestGoldenRoomPrompts(t *testing.T) {
+	golden(t, "room_notice", prompts.RenderRoomNotice("room_x", "Review ready.\nSee line 7.", 1, 3))
+	golden(t, "room_check", prompts.RenderRoomCheck("room_x", 6, "Review pending."))
+	golden(t, "room_result", prompts.RenderRoomResult(prompts.RoomResult{Title: "Check the export", Note: "Ready."}))
 	golden(t, "room_mention", prompts.RenderRoomMention())
 	people := prompts.RoomPeople{Owner: "Alice", Assistant: "Friday", Other: "Bob", OtherAssistant: "Kira", OtherTeam: "Billing"}
 	bob := prompts.RoomLine{Seq: 3, At: "05-06 14:27", Name: "Bob", Person: "Bob", Text: prompts.RoomText("@Friday can we move it?\nTo 21:30.")}

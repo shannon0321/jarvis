@@ -49,17 +49,28 @@ func readWait(w supervision.Wait, now time.Time) (Parked, error) {
 	return Parked{Reason: clip(oneLine(cmp.Or(gate.Summary, w.Note, w.For)), 200), Until: at, WaitingOn: on, After: w.After, Gate: gate}, nil
 }
 
-// wakePredecessorPark brings t's park on predecessor to-dos due once they are all closed, so this look at it wakes
-// its supervisor (watchSignals); it returns t as it is now.
-func (s *Service) wakePredecessorPark(ctx context.Context, t Todo, now time.Time) Todo {
+// wakePark checks durable inputs before the usual check_due pass, including after a restart.
+func (s *Service) wakePark(ctx context.Context, t Todo, now time.Time) Todo {
 	r := t.Supervision.Parking()
-	if !supervision.PredecessorsClosed(r, func(id string) bool { p, ok := s.todoNow(id); return ok && p.DoneAt != nil }, now) {
+	if r == nil || !r.Until.After(now) {
+		return t
+	}
+	if room := r.RoomWait(); room != nil {
+		spoke, err := s.rooms.PeerMessageAfter(ctx, room.RoomID, room.RoomSeq)
+		if err != nil {
+			s.logf("task %s: check room: %v", t.ID, err)
+			return t
+		}
+		if !spoke {
+			return t
+		}
+	} else if !supervision.PredecessorsClosed(r, func(id string) bool { p, ok := s.todoNow(id); return ok && p.DoneAt != nil }, now) {
 		return t
 	}
 	if _, _, err := s.updateSupervisionAt(ctx, t.ID, now, func(v *Supervision) bool {
-		return supervision.WakeAfterPredecessors(v.Parking(), &v.NextCheckAt, r.After, now)
+		return supervision.WakePark(v.Parking(), &v.NextCheckAt, r.At, now)
 	}); err != nil {
-		s.logf("task %s: wake its wait on %v: %v", t.ID, r.After, err)
+		s.logf("task %s: wake parked check: %v", t.ID, err)
 	}
 	if cur, ok := s.todoNow(t.ID); ok {
 		return cur

@@ -48,6 +48,13 @@ func (g superviseSignal) needsPlanner() bool {
 }
 
 func (s *Service) currentSupervisorSignal(g superviseSignal) superviseSignal {
+	if g.Kind == sigCheckDue {
+		if t, ok := s.todoNow(g.Todo); ok && t.Supervision.Parking().RoomWait() != nil {
+			cfg, _ := s.settingsLastGood(context.Background())
+			g.To, g.SupervisorUp = cfg.Main, true
+			return g
+		}
+	}
 	if supervision.Signal(g).TaskQuestion() {
 		cfg, _ := s.settingsLastGood(context.Background())
 		g.To = cmp.Or(cfg.mainNow(g.To), g.To)

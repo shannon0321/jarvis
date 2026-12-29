@@ -250,6 +250,23 @@ func (a agentMachines) Offline(machine string) bool {
 
 type agentVisibility struct{ s *Service }
 
+type roomAgentScopeKey struct{}
+
+// Each room call uses one task inventory for A2A discovery and resolved session reads.
+func (s *Service) roomAgentScope(ctx context.Context, self string) context.Context {
+	visible := s.roomTasks(ctx, self)
+	if visible == nil {
+		return ctx
+	}
+	hidden := map[agents.Ref]bool{}
+	for key, task := range s.agentTodos(ctx) {
+		if visible.Hidden(task.id) {
+			hidden[agents.Ref{Machine: key[0], Session: key[1]}] = true
+		}
+	}
+	return context.WithValue(ctx, roomAgentScopeKey{}, hidden)
+}
+
 func (a agentVisibility) Config(ctx context.Context) assistantwire.A2AConfig {
 	return assistantwire.A2AConfig{Disabled: a.s.hello(ctx).Assistant.Standby}
 }
@@ -263,7 +280,8 @@ func (a agentVisibility) OpenTodo(ctx context.Context, ref agents.Ref) bool {
 	return a.s.ensureTodosLoaded(ctx) == nil && a.s.activeTodoOf(ref.Machine, ref.Session) != ""
 }
 func (a agentVisibility) Private(ctx context.Context, ref agents.Ref) bool {
-	if a.Archived(ctx, ref) {
+	hidden, _ := ctx.Value(roomAgentScopeKey{}).(map[agents.Ref]bool)
+	if hidden[ref] || a.Archived(ctx, ref) {
 		return true
 	}
 	_, guest, err := a.s.guestOf(ctx, ref.Machine, ref.Session)

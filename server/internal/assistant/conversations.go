@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
@@ -229,6 +230,8 @@ type relayMsg struct {
 	// InboxRun names the Inbox run whose outside content this hands to a supervisor (inbox_api.go): it reads as the
 	// Inbox's, and its turn is outside content one dispatch on. A version that does not know it drops it: a plain notice.
 	InboxRun string `json:"inbox_run,omitempty"`
+	// RoomID keeps a one-way notice untrusted through queueing and restart.
+	RoomID string `json:"room_id,omitempty"`
 	// Answer: it answers a request the receiver sent (hopLocked, #7391), so it starts no exchange of its own: what
 	// the receiver sends next costs a hop.
 	Answer bool `json:"answer,omitempty"`
@@ -437,6 +440,9 @@ func (msg relayMsg) toolName() string {
 
 // relayText is the message as the receiver gets it (prompts/assistant/relay.md).
 func relayText(msg relayMsg) string {
+	if msg.RoomID != "" {
+		return prompts.RenderRoomNotice(msg.RoomID, msg.Text, msg.Hop, conversation.RelayMaxHops)
+	}
 	return prompts.RenderRelay(prompts.Relay{FromID: msg.From, FromTitle: nameForModel(msg.FromTitle), Tool: msg.toolName(), Hop: msg.Hop,
 		MaxHops: conversation.RelayMaxHops, Text: msg.Text, Quote: relayQuoteOf(msg.Quote)})
 }
@@ -654,6 +660,9 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 	if msg.InboxRun != "" {
 		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.InboxRun, Trust: hookwire.TrustInternal})
 		ctx = causality.WithContext(ctx, cause)
+	}
+	if msg.RoomID != "" {
+		ctx = causality.WithContext(ctx, roomagent.ExternalCause(rooms.DeliveryID(msg.RoomID, onceID, "")))
 	}
 	if q := msg.Quote; q != nil { // the owner's own words, as the hub verified them: the turn they start is the owner's
 		ctx = withTurnInput(ctx, turnctx.Input{ID: onceID, Origin: turnctx.Owner, Kind: proto.SourceConversation, Title: source.Title,
@@ -1170,7 +1179,7 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 	if err != nil {
 		return "", err
 	}
-	return s.conversation.ToolList(ctx, self, space, args)
+	return s.conversation.ToolList(ctx, self, space, s.chatConversation(ctx, self), args)
 }
 
 func (s *Service) toolConversationRead(ctx context.Context, self string, args json.RawMessage) (string, error) {
@@ -1190,8 +1199,8 @@ func (s *Service) toolConversationRead(ctx context.Context, self string, args js
 }
 
 // toolConversationSend is agent_send to an assistant conversation c: delivered through the relay, which wakes its receiver.
-// It quotes the owner's own message that started the sender's current turn when there is one.
-func (s *Service) toolConversationSend(ctx context.Context, self string, c proto.Session, text string) (proto.ToolResult, error) {
+// Only ordinary relays can carry a verified owner quote or invite an answer.
+func (s *Service) toolConversationSend(ctx context.Context, self, room string, c proto.Session, text string) (proto.ToolResult, error) {
 	if strings.TrimSpace(text) == "" {
 		return proto.ToolResult{}, errors.New("text is empty")
 	}
@@ -1209,8 +1218,14 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, c proto
 	}
 	sender := s.withTurn(ctx, self)
 	turn, _ := turnctx.From(sender)
-	quote := s.turnQuote(sender, self) // the owner's message of this turn goes with it (assistant/turnctx)
 	cfg := s.settings(ctx)
+	if cfg.Main == self && s.chatConversation(ctx, c.SessionID) {
+		return proto.ToolResult{}, errors.New("room notices are one-way. Use room_send only for an intended public post")
+	}
+	var quote *relayRequest
+	if room == "" {
+		quote = s.turnQuote(sender, self)
+	}
 	route := conversation.RelayRoute{FromMain: cfg.Main != "" && cfg.Main == self, Queue: true}
 	now := time.Now()
 	if quote != nil && quote.MessageID != "" && now.Sub(quote.At) <= conversation.RelayHopMemory {
@@ -1220,8 +1235,8 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, c proto
 	if err != nil {
 		return proto.ToolResult{}, err
 	}
-	hop, answer := adm.Hop, adm.Answer
-	msg := relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: text, Hop: hop, Answer: answer, At: time.Now().UTC(), Quote: quote}
+	msg := relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: text, Hop: adm.Hop,
+		Answer: adm.Answer || room != "", RoomID: room, At: time.Now().UTC(), Quote: quote}
 	if turn.Conversation == self && !turn.ByOwner() {
 		msg.ScheduleRunID = turn.ScheduleRunID
 	}
@@ -1231,6 +1246,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, c proto
 	name := nameForModel(conversationName(c, s.settings(ctx).Main))
 	target := c
 	target.Title = name
+	if room != "" {
+		target = proto.Session{SessionID: roomagent.Main, Title: name}
+	}
 	back := quoteNote(quote)
 	if s.unarchiveOnSend(c.MachineID, c.SessionID) {
 		back = " It was archived; it is back in the list."

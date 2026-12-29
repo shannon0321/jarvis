@@ -815,7 +815,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			s.queueSignal(s.mainCloseoutSignal(ctx, t, *t.Supervision.LastReview()))
 		}
 		s.remedyWatch(ctx, t, now, history)
-		t = s.wakePredecessorPark(ctx, s.checkTaskHandoff(ctx, t, now), now)
+		t = s.wakePark(ctx, s.checkTaskHandoff(ctx, t, now), now)
 		if h := t.Supervision.HandoffResult(); h != nil && h.ToldAt.IsZero() {
 			s.signal(handoffResultSignal(t.ID, h))
 		}

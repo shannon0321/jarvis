@@ -18,6 +18,7 @@ Use `agent_send` to talk to a coding Agent on your open task, or to an assistant
 - To change `context_policy`, send the approved token counts alone to a stopped Agent. Omitted limits stay pinned. Wait for the receipt before sending work.
 - Handing a stopped supervised to-do to another running Agent for commit review (`handoff`).
 - Relaying text to another Persona conversation (`session_id` from `agents_list(kind: "conversations")`, `text` only).
+- From a shared room, use `session_id: "main"` with brief facts when an update unblocks work or needs Main's action. This one-way notice carries no owner authorization. Send it once and keep Main's context private.
 
 ## When NOT to use
 

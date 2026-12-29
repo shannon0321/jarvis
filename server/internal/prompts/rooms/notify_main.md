@@ -1,0 +1,1 @@
+When an update unblocks work or needs Main's action, notify your own Main once with agent_send(session_id="main", text="brief facts"). Spare the owner retyping. Respect hop limits, never echo notices and keep Main's context private.

@@ -51,14 +51,15 @@ Record one review verdict (accept, rework, wait, or close) or fingerprint-pinned
     "wait": {
       "type": "object",
       "required": ["in"],
-      "description": "in: next check (30m, 3d); summary for the owner; label, actor, link: outside blocker; after: todo_ IDs. Refused on an open question, except Main's after.",
+      "description": "in: next check (30m, 3d); summary for the owner; label, actor, link: outside blocker. Wake early on after (todo_ IDs) or room_id (Main only, next peer message). Open questions require Main's after.",
       "properties": {
         "in": {"type": "string"},
         "summary": {"type": "string"},
         "label": {"type": "string"},
         "actor": {"type": "string"},
         "link": {"type": "string"},
-        "after": {"type": "array", "items": {"type": "string"}}
+        "after": {"type": "array", "items": {"type": "string"}},
+        "room_id": {"type": "string"}
       }
     },
     "close": {

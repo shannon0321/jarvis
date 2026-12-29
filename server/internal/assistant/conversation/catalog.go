@@ -57,12 +57,15 @@ func (d *Domain) Find(ctx context.Context, id string, in *string, includeArchive
 	return proto.Session{}, fmt.Errorf("%q is the start of %d conversations: give more of the id", id, len(found))
 }
 
-// List selects conversations on the assistant's machine and returns the main conversation ID.
-func (d *Domain) List(ctx context.Context, withArchived bool, space string) (list []proto.Session, main string) {
+// list excludes room conversations and keeps Main's preview private from room callers.
+func (d *Domain) list(ctx context.Context, room, withArchived bool, space string) (list []proto.Session, main string) {
 	machine, main := d.catalog.AssistantRoute(ctx)
 	all, _ := d.catalog.ConversationSessions(ctx, machine) // none on no machine
 	origin := d.extension.ConversationOrigins()
 	for _, c := range all {
+		if room && c.SessionID == main {
+			continue
+		}
 		if c.Assistant && !c.IsDeleted() && d.catalog.ConversationSpace(c) == space && (withArchived || !c.Archived) &&
 			origin(c.SessionID) != proto.OriginRoom { // a shared chat's is not listed: its place is the chat
 			list = append(list, c)
@@ -71,7 +74,7 @@ func (d *Domain) List(ctx context.Context, withArchived bool, space string) (lis
 	return list, main
 }
 
-func (d *Domain) ToolList(ctx context.Context, self, space string, args json.RawMessage) (string, error) {
+func (d *Domain) ToolList(ctx context.Context, self, space string, room bool, args json.RawMessage) (string, error) {
 	var a struct {
 		Query           string `json:"query"`
 		IncludeArchived bool   `json:"include_archived"`
@@ -82,7 +85,7 @@ func (d *Domain) ToolList(ctx context.Context, self, space string, args json.Raw
 		a.Limit = 30
 	}
 	a.Limit = min(a.Limit, 100)
-	list, main := d.List(ctx, a.IncludeArchived, space)
+	list, main := d.list(ctx, room, a.IncludeArchived, space)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].UpdatedAt.After(list[j].UpdatedAt) })
 	q := strings.ToLower(strings.TrimSpace(a.Query))
 	loc := d.catalog.ConversationLocation(ctx)

@@ -16,6 +16,36 @@ func (q Inventory) ParentID(id string) string {
 	return ""
 }
 
+// RoomTasks maps each task visible in a room to its parent. A nil scope is an ordinary read.
+type RoomTasks map[string]string
+
+func (q Inventory) RoomTasks(room, session string) RoomTasks {
+	scope := RoomTasks{}
+	for id, t := range q.Entries() {
+		if room != "" && t.RoomID == room || t.Origin == session {
+			scope[id] = t.PartOf
+		}
+	}
+	return scope
+}
+
+func (scope RoomTasks) Hidden(id string) bool {
+	_, visible := scope[id]
+	return scope != nil && !visible
+}
+
+// Restrict removes private links from a detached read snapshot.
+func (scope RoomTasks) Restrict(t *Todo) {
+	if scope == nil {
+		return
+	}
+	if scope.Hidden(t.PartOf) {
+		t.PartOf = ""
+	}
+	t.After = slices.DeleteFunc(t.After, scope.Hidden)
+	t.RelatedIDs = slices.DeleteFunc(t.RelatedIDs, scope.Hidden)
+}
+
 func (q Inventory) HasAncestor(id, ancestor string) bool {
 	return id != "" && id != ancestor && slices.Contains(pieces.Lineage(id, q.ParentID), ancestor)
 }

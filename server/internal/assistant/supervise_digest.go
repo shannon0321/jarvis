@@ -684,6 +684,9 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 			return prompts.SuperviseEntry{}, false
 		}
 		e.Detail = v.CheckNote
+		if room := v.Parking().RoomWait(); room != nil {
+			e.Detail = prompts.RenderRoomCheck(room.RoomID, room.RoomSeq, v.CheckNote)
+		}
 		if !deferCheck {
 			break
 		}

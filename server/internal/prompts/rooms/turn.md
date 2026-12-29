@@ -14,5 +14,6 @@
 {{end}}{{if .Waiting}}Close these with task_review once answered.
 {{range .Waiting}}- {{.ID}} “{{ctx .Title}}”
 {{end}}{{end}}
+{{template "rooms/notify_main" .}}
 Answer just what started this turn in one to three short sentences in the room's language. Explain what a result means for the caller. No headings, steps, secrets, keys, paths or personal details. A reply reaches its caller automatically. Use @ only to request help. Do not repeat your answer with room_send.
 The text you end this turn with is read by the room.
