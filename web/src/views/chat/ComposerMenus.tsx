@@ -160,6 +160,8 @@ export function useComposerMenus({
     } else if (r.kind === "file" && !r.dir && mention?.referenceFiles) {
       const path = r.insert.slice(1, -1);
       ref = { id: `file:${path}`, kind: "file", title: r.name, url: "", text: path, attrs: { path, ...mention.referenceFiles } };
+    } else if (r.kind === "address" && at) {
+      ref = { id: r.id, kind: "context", title: r.name, url: "", text: "", attrs: { room_address: "true" } };
     }
     if (ref) {
       let out: ReturnType<typeof replaceToken> | undefined;
@@ -169,8 +171,9 @@ export function useComposerMenus({
           changeText(out.text, out.caret, ref);
         } else {
           const name = r.kind === "skill" ? r.skill.name : r.name;
-          const label = "@" + name.replace(/[\r\n]+/g, " ").trim();
-          out = replaceToken(draft, at, label + " ");
+          // A room pick owns its inserted space. Removing it resumes search for a longer address.
+          const label = r.kind === "address" ? r.insert : "@" + name.replace(/[\r\n]+/g, " ").trim();
+          out = replaceToken(draft, at, r.kind === "address" ? label : label + " ");
           changeText(out.text, out.caret, inlineMention({ ...ref, id: uuid() }, label, at.start));
         }
       } else if (editor) {
@@ -183,9 +186,9 @@ export function useComposerMenus({
       focusAfter(out?.caret);
       return;
     }
-    if (r.kind !== "file" && r.kind !== "address") return;
+    if (r.kind !== "file") return;
     if (!at) return insertText(r.insert);
-    if (r.kind === "file" && !r.dir) dismissedMention.current = at.start;
+    if (!r.dir) dismissedMention.current = at.start;
     const out = replaceToken(draft, at, r.insert);
     changeText(out.text, out.caret);
     setCaret(out.caret);

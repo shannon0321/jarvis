@@ -14,12 +14,14 @@ import { initI18n, t } from "../../i18n";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { clearEchoes } from "../../lib/decision-echo";
 import { resetCachedDecisions } from "../../lib/decisions";
+import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
 import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow } from "../../lib/types";
 import { SharedChat } from "./SharedChat";
+import { sharedDraft } from "./drafts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -66,9 +68,10 @@ const press = async (element: Element | null | undefined) => {
   await settle();
 };
 const button = (label: string, within: ParentNode = host) => [...within.querySelectorAll("button")].find((one) => one.textContent === label);
-const type = async (text: string) => {
+const type = async (text: string, caret = text.length) => {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+    box().setSelectionRange(caret, caret);
     box().dispatchEvent(new Event("input", { bubbles: true }));
   });
   await settle();
@@ -262,6 +265,113 @@ describe("the message box", () => {
     await send();
     expect(sent("POST", "/sessions/server/s1/messages")[0].body).toMatchObject({ text: "Bob, are you there?" });
     expect(sent("POST", `/rooms/${ID}/lines`)).toEqual([]);
+  });
+
+  it.each(["typing", "IME"])("keeps a picked CJK address closed during subsequent %s", async (method) => {
+    await show(open({ people: [{ ...people[0], assistant: "星河" }, { ...people[1], assistant: "小雨" }] }), ["room_calls_v1"]);
+    const picker = () => host.querySelector('[data-composer-panel="at"]');
+    const highlights = () => [...host.querySelectorAll("[data-composer-mirror] .composer-mention")].map((row) => row.textContent);
+    const compose = (event: string, data = "") => act(() => {
+      box().dispatchEvent(new CompositionEvent(event, { bubbles: true, data }));
+    });
+    await act(async () => box().focus());
+    await type("@");
+    await press(picker()?.querySelector('[data-room-address="side_a"]'));
+    expect(box().value).toBe("@星河 ");
+    expect(highlights()).toEqual(["@星河"]);
+    expect(picker()).toBeNull();
+    await type("@星河  ");
+    expect(picker()).toBeNull();
+
+    if (method === "IME") compose("compositionstart");
+    await type("@星河 你好你好");
+    if (method === "IME") {
+      expect(picker()).toBeNull();
+      compose("compositionend", "你好你好");
+      await settle();
+    }
+    expect(picker()).toBeNull();
+    await type("@星河 你好你好，");
+    expect(picker()).toBeNull();
+
+    await type("@星河 你好你好， @");
+    expect(picker()?.querySelectorAll("[data-room-address]")).toHaveLength(2);
+    await type("@星河 你好你好， @小");
+    await press(picker()?.querySelector('[data-room-address="side_b"]'));
+    expect(box().value).toBe("@星河 你好你好， @小雨 ");
+    await type(box().value + "你好");
+    expect(highlights()).toEqual(["@星河", "@小雨"]);
+    expect(picker()).toBeNull();
+  });
+
+  it("completes an address with spaces and lets an edited address be picked again", async () => {
+    await show(open({ people: [{ ...people[0], assistant: "Kira" }, { ...people[1], assistant: "Kira Moon" }] }), ["room_calls_v1"]);
+    const picker = () => host.querySelector('[data-composer-panel="at"]');
+    await act(async () => box().focus());
+
+    await type("Mail me@example.com");
+    expect(picker()).toBeNull();
+    await type("Mail me@example.com @Kira M");
+    await press(picker()?.querySelector('[data-room-address="side_b"]'));
+    expect(box().value).toBe("Mail me@example.com @Kira Moon ");
+    await type(box().value + "hello!");
+    expect(host.querySelector("[data-composer-mirror] .composer-mention")?.textContent).toBe("@Kira Moon");
+    expect(picker()).toBeNull();
+
+    // Delete part of the address, leaving the following words in place.
+    await type("Mail me@example.com @Kira Moo hello!", "Mail me@example.com @Kira Moo".length);
+    await press(picker()?.querySelector('[data-room-address="side_b"]'));
+    expect(box().value).toBe("Mail me@example.com @Kira Moon hello!");
+    expect(picker()).toBeNull();
+  });
+
+  it("keeps a picked short address closed when the following word matches a longer address", async () => {
+    await show(open({ people: [{ ...people[0], assistant: "Kira" }, { ...people[1], assistant: "Kira Moon" }] }), ["room_calls_v1"]);
+    const picker = () => host.querySelector('[data-composer-panel="at"]');
+    await act(async () => box().focus());
+    await type("@Kira");
+    await press(picker()?.querySelector('[data-room-address="side_a"]'));
+    await type(box().value + "M");
+    expect(picker()).toBeNull();
+  });
+
+  it.each(["Kiran", "Kira-Moon", "Kira.Moon"])("offers %s after editing past the end of an address", async (name) => {
+    await show(open({ people: [{ ...people[0], assistant: "Kira" }, { ...people[1], assistant: name }] }), ["room_calls_v1"]);
+    const picker = () => host.querySelector('[data-composer-panel="at"]');
+    await act(async () => box().focus());
+    await type("@Kira");
+    await press(picker()?.querySelector('[data-room-address="side_a"]'));
+
+    const backspace = new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+    act(() => { box().dispatchEvent(backspace); });
+    expect(backspace.defaultPrevented).toBe(false);
+    await type("@Kira");
+    await type("@" + name.slice(0, 6));
+    await press(picker()?.querySelector('[data-room-address="side_b"]'));
+    expect(box().value).toBe("@" + name + " ");
+    expect(picker()).toBeNull();
+  });
+
+  it("keeps a qualified address with an internal @ closed and sends only the draft text", async () => {
+    await show(open({ people: [{ ...people[0], assistant: "Blue" }, { ...people[1], assistant: "Blue", name: "Bob @Studio" }] }), ["room_calls_v1"]);
+    const picker = () => host.querySelector('[data-composer-panel="at"]');
+    await act(async () => box().focus());
+    await type("@");
+    await press(picker()?.querySelector('[data-room-address="side_b"]'));
+    expect(box().value).toBe("@Blue (Bob @Studio) ");
+    await type(box().value + "hello");
+    expect(picker()).toBeNull();
+    expect(storedDraft(sharedDraft(ID))).toBe("@Blue (Bob @Studio) hello");
+
+    await press(host.querySelector('[data-tab="own"]'));
+    expect(host.querySelector("[data-left]")?.textContent).toContain("@Blue (Bob @Studio) hello");
+    await press(host.querySelector('[data-tab="all"]'));
+    await act(async () => box().focus());
+    const text = "@Blue (Bob @Studio) hello again";
+    await type(text);
+    expect(picker()).toBeNull();
+    await send();
+    expect(sent("POST", `/rooms/${ID}/lines`)[0].body).toMatchObject({ text });
   });
 
   it("addresses a namesake person without calling an assistant", async () => {

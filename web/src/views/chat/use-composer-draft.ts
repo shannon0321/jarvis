@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { credentialOwner } from "../../lib/api";
 import { conversationDeletionScope, conversationKeyDeleted } from "../../lib/conversation-deleted";
 import { storeDraft, storedDraft } from "../../lib/drafts";
-import { editInlineMentions, isInlineMention } from "../../lib/inline-mentions";
+import { editInlineMentions, inlineMentionAt, isInlineMention, isRoomAddress } from "../../lib/inline-mentions";
 import { addContext, getContexts, replaceContexts, useContexts, type ContextRef } from "../../lib/links";
 import { composerDraft, composerSelection, splitComposerDraft } from "../../lib/skill-mentions";
 
@@ -117,7 +117,9 @@ export function useComposerDraft({
     } else {
       written.current = storedDraft(key);
       const saved = splitComposerDraft(written.current);
-      replaceContexts(key, composerSelection, saved.refs);
+      // Retain local selections when returning to a room draft. Shared draft text is compatible with older tabs.
+      const addresses = getContexts(key).filter((ref) => isRoomAddress(ref) && inlineMentionAt(ref, saved.text));
+      replaceContexts(key, composerSelection, [...saved.refs, ...addresses]);
       replaceText(saved.text);
       openImages();
     }

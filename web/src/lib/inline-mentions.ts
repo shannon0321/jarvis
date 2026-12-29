@@ -2,6 +2,11 @@ import type { ContextRef } from "./links";
 
 type MentionAttrs = { attrs?: Record<string, string> };
 
+/** Room addresses are selected in a draft and delivered as part of its plain text. */
+export function isRoomAddress(ref: MentionAttrs): boolean {
+  return ref.attrs?.room_address === "true";
+}
+
 function anchor(ref: MentionAttrs) {
   const label = ref.attrs?.inline_label;
   const at = ref.attrs?.inline_start;
@@ -36,7 +41,7 @@ export function inlineMentionRanges<T extends MentionAttrs>(refs: readonly T[], 
   });
 }
 
-/** When Backspace or Delete hits an intact inline mention on a collapsed caret, remove the whole mention at once. */
+/** Delete structured references as a unit. Room addresses keep ordinary character-by-character editing. */
 export function deleteInlineMentionOnKey(
   refs: readonly MentionAttrs[],
   text: string,
@@ -45,7 +50,7 @@ export function deleteInlineMentionOnKey(
   key: "Backspace" | "Delete",
 ): { text: string; caret: number } | null {
   if (selStart !== selEnd) return null;
-  const ranges = inlineMentionRanges(refs, text);
+  const ranges = inlineMentionRanges(refs.filter((ref) => !isRoomAddress(ref)), text);
   if (!ranges.length) return null;
   const pos = selStart;
   const hit = key === "Backspace"
@@ -87,8 +92,9 @@ export function shiftInlineMentions(refs: ContextRef[], offset: number): Context
 
 /** Only intact selections travel. Use browser UTF-16 offsets, like textarea.selectionStart. */
 export function messageMentionRefs(refs: ContextRef[], draft: string, offset = 0): ContextRef[] {
-  const attached = refs.filter((r) => !isInlineMention(r));
-  const inline = refs.filter((r) => inlineMentionAt(r, draft))
+  const outgoing = refs.filter((r) => !isRoomAddress(r));
+  const attached = outgoing.filter((r) => !isInlineMention(r));
+  const inline = outgoing.filter((r) => inlineMentionAt(r, draft))
     .sort((a, b) => anchor(a)!.start - anchor(b)!.start);
   return [...attached, ...shiftInlineMentions(inline, offset)];
 }

@@ -1,7 +1,7 @@
 import { CONTEXT_RE } from "./compatibility";
 import { roomMention, roomOf } from "./room-mention";
 import { contextXML } from "./context-xml";
-import { inlineMentionAt, isInlineMention, shiftInlineMentions } from "./inline-mentions";
+import { inlineMentionAt, isInlineMention, isRoomAddress, shiftInlineMentions } from "./inline-mentions";
 import type { MentionSkill, SkillCatalog } from "./types";
 import type { ContextRef } from "./links";
 import { isHiddenSystemContext, tagAttrs } from "./hidden-context";
@@ -48,7 +48,7 @@ export function composerSelection(ref: { kind: string; url?: string; attrs?: Rec
 
 /** A draft or history entry with explicit selections. The text after the separator retains its original whitespace. */
 export function composerDraft(refs: ContextRef[], text: string): string {
-  const selected = refs.filter((r) => isInlineMention(r) ? inlineMentionAt(r, text) : composerSelection(r));
+  const selected = refs.filter((r) => !isRoomAddress(r) && (isInlineMention(r) ? inlineMentionAt(r, text) : composerSelection(r)));
   return selected.length ? `${selected.map(contextXML).join("\n")}\n\n${text}` : text;
 }
 

@@ -304,10 +304,15 @@ describe("a typed @ (#5324)", () => {
     setValue(box(), "  😀 Compare @fix");
     await settle();
     click(option("Fix the login page"));
-    setValue(box(), box().value + "with @summ");
+    setValue(box(), box().value + "with ");
+    await settle();
+    expect(panel()).toBeNull();
+    setValue(box(), box().value + "@summ");
     await settle();
     click(option("Summarize the rollout"));
     setValue(box(), box().value + "today");
+    await settle();
+    expect(panel()).toBeNull();
     const text = "  😀 Compare @Fix the login page with @Summarize the rollout today";
     expect(box().value).toBe(text);
     expect(host.querySelector(`button[aria-label="${t("link-contextchips.remove_label")}"]`)).toBeNull();
