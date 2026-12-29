@@ -428,3 +428,41 @@ func TestTaskPlanTopicKeepsDeferredSiblingAndBatchDependencies(t *testing.T) {
 		t.Fatalf("incorrect tree, receipt or start order: %s", out)
 	}
 }
+
+func TestTaskPlanMixedTopicValidatesMovesBeforeAdmittingSiblings(t *testing.T) {
+	todoStores(t, func(t *testing.T, env *todoEnv, st *db.DB) {
+		requestTestSetup(t, env)
+		s, ctx := env.s, t.Context()
+		root, err := s.createTodo(ctx, "Check package", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
+		before := todoCount(s)
+		check := batchTask(root.Title)
+		check["todo_id"], check["after"] = root.ID, []string{"#1"}
+		args := map[string]any{"part_of": "Release", "group": "Packaging", "tasks": []any{batchTask("Build package"), check}}
+		if _, err := runJSON(t, s, "conv1", "task_plan", args); err == nil || !strings.Contains(err.Error(), "written=false") || !strings.Contains(err.Error(), errRequestGateRoot.Error()) {
+			t.Fatalf("root move should reject the whole plan: %v", err)
+		}
+		if st != nil {
+			reloadTodos(t, s)
+		}
+		plans, err := s.conversationPlans(ctx, "conv1")
+		current := todoNow(s, root.ID)
+		if err != nil || len(plans) != 0 || todoCount(s) != before || len(taskStartMachines(env.f)) != 0 || current.PartOf != "" || len(current.After) != 0 || !current.RequireAcceptedAfter {
+			t.Fatalf("partial admission: plans=%d, count=%d, root=%+v, err=%v", len(plans), todoCount(s), current, err)
+		}
+		env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":false}`)
+		pieceTool(t, s, "conv1", "task_plan", args)
+		requestTestIdle(t, s)
+		if st != nil {
+			reloadTodos(t, s)
+		}
+		build, topic := mustTodo(t, s, "Build package"), mustTodo(t, s, "Packaging")
+		moved := todoNow(s, root.ID)
+		if moved.PartOf != topic.ID || build.PartOf != topic.ID || !slices.Equal(moved.After, []string{build.ID}) || len(moved.Agents) != 0 {
+			t.Fatalf("mixed topic lost the reused task or its dependency: %+v", moved)
+		}
+	})
+}

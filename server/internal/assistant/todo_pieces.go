@@ -162,32 +162,35 @@ func (s *Service) recheckPieces(ctx context.Context, id string, e db.TodoEdit) (
 	if err != nil {
 		return db.TodoEdit{}, err
 	}
+	return applyPieceIn(book, id, p, e.RequireAcceptedAfter, effectiveAfter)
+}
+
+// applyPieceIn validates and applies one edit to a private graph shared by a plan or a single write.
+func applyPieceIn(book map[string]*Todo, id string, p pieceEdit, gate *bool, effectiveAfter func(string, pieces.Links) []string) (db.TodoEdit, error) {
 	links, err := checkPieceIn(book, id, p, effectiveAfter)
-	if err != nil {
+	cur := book[id]
+	if err != nil || cur == nil {
 		return links, err
 	}
-	if cur := book[id]; cur != nil {
-		partOf, enforced := cur.PartOf, cur.RequireAcceptedAfter
-		if links.PartOf != nil {
-			partOf = *links.PartOf
-		}
-		if e.RequireAcceptedAfter != nil {
-			enforced = *e.RequireAcceptedAfter
-		}
-		if enforced && (partOf != "" || cur.IsConcern()) {
-			return links, &pieceError{errRequestGateRoot}
-		}
-		if enforced && !cur.RequireAcceptedAfter || partOf != cur.PartOf {
-			// A link move or a newly enabled gate can reactivate saved prerequisites.
-			cur.PartOf, cur.RequireAcceptedAfter = partOf, enforced
-			if links.After != nil {
-				cur.After = *links.After
-			}
-			for child, t := range book {
-				if t.DoneAt == nil && slices.Contains(pieces.Ancestors(book, todoLinks, child), id) {
-					if _, err := checkPieceIn(book, child, pieceEdit{}, effectiveAfter); err != nil {
-						return links, err
-					}
+	previous, enforced := cur.PartOf, cur.RequireAcceptedAfter
+	if links.PartOf != nil {
+		cur.PartOf = *links.PartOf
+	}
+	if gate != nil {
+		cur.RequireAcceptedAfter = *gate
+	}
+	if cur.RequireAcceptedAfter && (cur.PartOf != "" || cur.IsConcern()) {
+		return links, &pieceError{errRequestGateRoot}
+	}
+	if links.After != nil {
+		cur.After = *links.After
+	}
+	if cur.RequireAcceptedAfter && !enforced || cur.PartOf != previous {
+		// A link move or a newly enabled gate can reactivate saved prerequisites.
+		for child, t := range book {
+			if t.DoneAt == nil && slices.Contains(pieces.Ancestors(book, todoLinks, child), id) {
+				if _, err := checkPieceIn(book, child, pieceEdit{}, effectiveAfter); err != nil {
+					return links, err
 				}
 			}
 		}
@@ -227,22 +230,11 @@ func (s *Service) planPieces(ctx context.Context, tasks []PlanTask, slots []stri
 	order, cycles := pieces.Order(slots, after)
 	problems = append(problems, cycles...)
 	for _, i := range order {
-		t := &tasks[i]
-		cur := Todo{ID: slots[i]}
-		if t.ReuseTodo != "" && book[t.ReuseTodo] != nil {
-			cur = *book[t.ReuseTodo]
+		if tasks[i].joins {
+			continue // A joining Agent leaves the task's existing links intact.
 		}
-		links, err := checkPieceIn(book, slots[i], t.pieceEdit(), effectiveAfter)
+		_, err := applyPieceIn(book, slots[i], tasks[i].pieceEdit(), nil, effectiveAfter)
 		problems = appendTaskError(problems, i, err)
-		if err == nil {
-			if links.PartOf != nil {
-				cur.PartOf = *links.PartOf
-			}
-			if links.After != nil {
-				cur.After = *links.After
-			}
-		}
-		book[slots[i]] = &cur
 	}
 	return order, problems
 }

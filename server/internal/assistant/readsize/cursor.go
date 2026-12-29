@@ -143,12 +143,13 @@ func (p Page) Render(q Query, head, observed string, link func(id string) string
 	}
 	var whole string
 	if q.Since == nil && q.Mode == textfmt.ModeFinalReply && q.Scope.Bound() && !q.windowed() && !p.Partial && !p.MoreAfter && p.History != "" {
-		blocks, _ := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)
+		blocks, sourceCuts := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)
 		var cut bool
 		if q.Full {
 			whole, cut = textfmt.JoinTranscriptWithCut(head, blocks)
 		}
-		if version := q.Scope.Sign("reply", p.History, Turns(q.Turns), blocks); len(blocks) > 0 && !cut && version != "" {
+		if len(blocks) > 0 && sourceCuts == 0 && !cut {
+			version := q.Scope.Sign("reply", p.History, Turns(q.Turns), blocks)
 			prefix += "reply_version: " + version + "\n"
 			if !q.Full && q.ReplyVersion == version {
 				return "unchanged: true\n" + prefix + head + "\n" + observed

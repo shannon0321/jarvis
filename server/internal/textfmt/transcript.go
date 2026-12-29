@@ -140,14 +140,14 @@ func FinalReply(items []proto.Item, preview string) (text, id string) {
 	return StripInputControls(all), ""
 }
 
-// TranscriptFinalReplyBlocks returns the text of the newest assistant reply, each message cut to maxRunes (0: whole),
-// and how many were cut.
+// TranscriptFinalReplyBlocks returns the newest assistant reply and counts blocks
+// clipped by the source or the local rune limit (0 for no local limit).
 func TranscriptFinalReplyBlocks(items []proto.Item, linkToItem func(string) string, maxRunes int) (blocks []string, cut int) {
 	reply, _ := newestReply(items)
 	for _, it := range reply {
 		block, clipped := formatTextBlock(it, linkToItem, maxRunes)
 		blocks = append(blocks, block)
-		cut += btoi(clipped)
+		cut += btoi(clipped || it.FullSize > 0)
 	}
 	return blocks, cut
 }

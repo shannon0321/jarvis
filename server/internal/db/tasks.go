@@ -35,10 +35,16 @@ type FeedRow struct {
 	Body         json.RawMessage `json:"body"`
 }
 
-// TaskPlanTree holds new rows and the standalone first task, if a later batch gives it a root.
+// TaskPlanTree contains every row and link change admitted with a grouped plan.
 type TaskPlanTree struct {
-	Rows        []TodoRow
-	First, Root string
+	Rows  []TodoRow
+	Moves []TaskPlanMove
+}
+
+// TaskPlanMove links an existing task from its checked parent to its place in the plan.
+type TaskPlanMove struct {
+	ID, From, PartOf string
+	After            []string
 }
 
 func (d *DB) CreateTaskPlan(ctx context.Context, p TaskPlanRow) error {
@@ -57,8 +63,9 @@ func (d *DB) CreateTaskPlanWithTodos(ctx context.Context, p TaskPlanRow, tree Ta
 				return err
 			}
 		}
-		if tree.First != "" {
-			result, err := tx.Exec(ctx, `UPDATE todos SET part_of = $2, updated_at = $3 WHERE id = $1 AND part_of = ''`, tree.First, tree.Root, p.UpdatedAt)
+		for _, move := range tree.Moves {
+			result, err := tx.Exec(ctx, `UPDATE todos SET part_of = $2, after_ids = $3, updated_at = $4 WHERE id = $1 AND part_of = $5`,
+				move.ID, move.PartOf, nonNilIDs(move.After), p.UpdatedAt, move.From)
 			if err != nil {
 				return err
 			}

@@ -148,21 +148,25 @@ func (s *Service) editTodoGuarded(ctx context.Context, id string, e db.TodoEdit,
 	if row.DoneAt != nil {
 		s.closed(ctx, current, *row)
 	}
-	if e.PartOf != nil && row.PartOf != current.PartOf {
-		s.reseat(ctx, s.rootOf(out), "")
-		if current.PartOf != "" {
-			s.evaluateParentCloseout(ctx, current.PartOf)
-		}
-		s.evaluateParentCloseout(ctx, row.PartOf)
-	}
 	if reopening && row.DoneAt == nil && (current.DoneAt != nil ||
 		row.ReopenedAt != nil && (cur.ReopenedAt == nil || !row.ReopenedAt.Equal(*cur.ReopenedAt))) {
 		s.resetWakes(ctx, id)
 	}
 	if e.PartOf != nil || e.After != nil {
-		s.maybeEmitTodoReady(ctx, out)
+		s.todoLinksChanged(ctx, current.PartOf, out)
 	}
 	return out, nil
+}
+
+func (s *Service) todoLinksChanged(ctx context.Context, before string, out Todo) {
+	if out.PartOf != before {
+		s.reseat(ctx, s.rootOf(out), "")
+		if before != "" {
+			s.evaluateParentCloseout(ctx, before)
+		}
+		s.evaluateParentCloseout(ctx, out.PartOf)
+	}
+	s.maybeEmitTodoReady(ctx, out)
 }
 
 // deleteTodo deletes todo id as the user's DELETE does; db.ErrTodoNotFound when it is not there.

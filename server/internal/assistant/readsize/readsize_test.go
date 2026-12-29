@@ -385,3 +385,25 @@ func TestWholeReplyVersionReducesRepeatBytes(t *testing.T) {
 		t.Fatal("unfinished page issued a reply version")
 	}
 }
+
+func TestWholeReplyVersionRequiresCompleteSelectedItems(t *testing.T) {
+	t.Parallel()
+	var book readview.Book
+	q := Query{Scope: book.Bind(t.Context(), "reader", "agent"), Brief: true, Full: true}
+	page := Page{History: "h", ToSeq: new(1), Items: []proto.Item{{Kind: proto.KindText, Role: "assistant", Seq: 1, Text: strings.Repeat("x", 24<<10)}}}
+	_, tail, _ := strings.Cut(page.Render(q, "head", "", nil), "reply_version: ")
+	q.ReplyVersion, _, _ = strings.Cut(tail, "\n")
+	page.Items[0].FullSize = 30 << 10
+	for _, full := range []bool{true, false} {
+		q.Full = full
+		if got := page.Render(q, "head", "", nil); strings.Contains(got, "reply_version:") || strings.Contains(got, "unchanged: true") {
+			t.Fatalf("source-truncated reply acknowledged (full=%t): %.150s", full, got)
+		}
+	}
+	page.Items = append(page.Items, proto.Item{Kind: proto.KindText, Role: "assistant", Seq: 2, Text: "Finished"})
+	page.ToSeq = new(2)
+	q.Full = true
+	if got := page.Render(q, "head", "", nil); !strings.Contains(got, "reply_version:") || !strings.Contains(got, "Finished") {
+		t.Fatalf("earlier truncation suppressed a whole reply: %s", got)
+	}
+}

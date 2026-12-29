@@ -317,6 +317,11 @@ func TestTaskPlanTreeRollsBackWhenLastChildFails(t *testing.T) {
 		t.Fatalf("partially committed tree: %v, %v", rows, err)
 	}
 	last.ID = "second"
+	tree.Moves = []TaskPlanMove{{ID: "missing", PartOf: "topic"}}
+	if err := d.CreateTaskPlanWithTodos(ctx, p, tree); !errors.Is(err, ErrTodoChanged) {
+		t.Fatalf("missing reused child: %v", err)
+	}
+	tree.Moves = nil
 	if err := d.CreateTaskPlanWithTodos(ctx, p, tree); err != nil {
 		t.Fatal(err)
 	}
