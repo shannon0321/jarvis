@@ -2,10 +2,9 @@
 // through `POST /sessions {machine_id, resume_session_id}`. The chat's
 // read-only line and the terminal's not-running state both start it, so how it went is kept here, per session, and
 // both show the same progress and the same error. A pure store, tested without a DOM.
-import { harnessCapabilities } from "./harness-capabilities";
 import { useSyncExternalStore } from "react";
 import { api, errorText } from "./api";
-import { isStoppedAgent } from "./format";
+import { terminalRestart } from "./format";
 import type { Session } from "./types";
 
 /** Resume in terminal (#5521): whether an Agent's menu offers to bring it back in a terminal on its computer. "available"
@@ -16,9 +15,7 @@ import type { Session } from "./types";
 export type TerminalResume = "available" | "hidden";
 
 export function terminalResume(s: Session | undefined): TerminalResume {
-  if (!s || s.assistant || s.starting || (s.status !== "offline" && s.status !== "interrupted")) return "hidden";
-  const agent = harnessCapabilities(s).resumable_when_started;
-  return isStoppedAgent(s) || (agent && !s.archived && !s.pane_id && s.capabilities?.send && s.capabilities.terminal) ? "available" : "hidden";
+  return terminalRestart(s) ? "available" : "hidden";
 }
 
 export type ResumeState =

@@ -306,6 +306,10 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
     // is its lead's page, the worker in its Team panel (#5180)
     const rows = pageRows(s, route.mid);
     const at = resolveTab(rows, route);
+    if (at?.awaiting_first_message && route.sid === at.session_id) {
+      const { mid, sid, view, at: landing } = route;
+      return { mid, sid, to: routePath({ name: "session", mid, sid, view, at: landing }) };
+    }
     // a link naming a worker: the lead's chat at once (the tab is the lead's too), its panel on the worker
     const named = at && route.sid === at.session_id ? workerTarget(rows, route.mid, at) : undefined;
     if (named) return { ...named, sid: named.parent };

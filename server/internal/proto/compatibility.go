@@ -194,3 +194,25 @@ func LegacyLauncherSource(value string) string {
 	}
 	return value
 }
+
+// ModelLauncher reads the provider of an applied model. Older sessions can identify
+// it only by source or engine. Keep Launcher itself empty when the launch is unknown:
+// a default for model history does not establish how to resume a terminal.
+func (s *Session) ModelLauncher() string {
+	if s.Launcher != "" {
+		return s.Launcher
+	}
+	if s.Agent == "codex" || s.SourceKind == "codex_history" || s.SourceKind == "codex_app_server" {
+		if s.AgentSurface == "desktop" || s.SpaceKind == "codex_app" {
+			return "codex-app"
+		}
+		return "codex"
+	}
+	if s.SourceKind == SourceClaudeDesktop || s.SpaceKind == SourceClaudeDesktop {
+		return "claude-desktop"
+	}
+	if s.Agent == "agy" {
+		return s.Agent
+	}
+	return "claude"
+}

@@ -44,6 +44,21 @@ describe("what the menus offer", () => {
     expect(archiveOffers({ ...open, awaits_reply: true }, both)).toEqual({ archive: "ok", close: "ok" });
   });
 
+  it("takes closing and retirement from the declared operations independently of native archive", () => {
+    const harness = { send_while_busy: "reject", model_switch_policy: "unsupported", supports_native_archive: true };
+    const companion = { ...open, agent: "example", source_kind: "runtime", pane_id: undefined };
+    expect(closeOffer({ ...companion, capabilities: { harness, close: true } }, both)).toBe("archive");
+    expect(closeOffer({ ...companion, capabilities: { harness } }, both)).toBe("no");
+    const terminal = { ...open, agent: "codex", started_by_persona: true };
+    const caps = { terminal: true, harness: { ...harness, resumable_when_started: true } };
+    expect(closeOffer({ ...terminal, capabilities: caps }, both)).toBe("archive");
+    expect(closeOffer({ ...terminal, started_by_persona: false, capabilities: caps }, both)).toBe("close");
+    expect(closeOffer({ ...terminal, capabilities: { ...caps, terminal: false } }, both)).toBe("no");
+    expect(closeOffer({ ...terminal, capabilities: { ...caps, harness } }, both)).toBe("close");
+    expect(closeOffer({ ...terminal, agent: "agy", capabilities: { ...caps, close: false } }, both)).toBe("no");
+    expect(archiveOffers({ ...terminal, agent_surface: "desktop", capabilities: caps }, both).close).toBe("no");
+  });
+
   it("closes only what session.retire can bring back", () => {
     expect(archiveOffers({ ...open, agent: "codex" }, both).close).toBe("no"); // launcher unknown
     expect(archiveOffers({ ...open, agent: "codex", started_by_persona: true }, both).close).toBe("ok");

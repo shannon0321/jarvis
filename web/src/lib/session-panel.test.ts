@@ -4,6 +4,7 @@
 // `pending` and its warning note, picking the session's own launcher drops it first; another engine, a Codex thread and
 // an older hub stay as before. Also what the pill says of the pending switch, and which send refusals are the switch's.
 import { describe, expect, it } from "vitest";
+import attribution from "../../../spec/fixtures/session-rows/model-launcher.json";
 import { t } from "../i18n";
 import { ApiError } from "./api";
 import type { LauncherModels } from "./launcher-models";
@@ -41,6 +42,11 @@ const on: PanelOptions = { switching: true };
 const provider = (s: Session, id: string, o: PanelOptions = on) => sessionPanel(s, launchers, listOf, o).providers.find((p) => p.id === id)!;
 
 describe("the model catalog's host", () => {
+  it.each(attribution)("agrees with usage for $row.session_id", ({ row, provider }) => {
+    const current = session({ agent: undefined, launcher: undefined, ...row });
+    expect(sessionPanel(current, launchers, listOf).state.current?.provider).toBe(provider);
+  });
+
   it("is the Antigravity companion's for its runtime, else the default", () => {
     // herdr's catalog is the default one: no host is named
     expect(sessionModelHost(session())).toBeUndefined();

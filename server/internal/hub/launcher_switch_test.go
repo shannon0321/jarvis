@@ -3,6 +3,7 @@ package hub
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -76,9 +77,31 @@ func TestModesLauncher(t *testing.T) {
 		{map[string]any{"model": "opus", "launcher": " "}, s, "mine"},
 		{map[string]any{"model": "opus"}, s, "mine"},
 		{map[string]any{"model": "opus"}, proto.Session{}, "claude"},
+		{nil, proto.Session{SourceKind: proto.SourceClaudeDesktop}, "claude-desktop"},
+		{map[string]any{"launcher": " work "}, proto.Session{Agent: "agy"}, "work"},
 	} {
 		if got := modesLauncher(tc.p, tc.s); got != tc.want {
 			t.Errorf("modesLauncher(%v, %q) = %q, want %q", tc.p, tc.s.Launcher, got, tc.want)
+		}
+	}
+}
+
+// The panel consumes the same rows, including sessions with no recorded launcher.
+func TestModelUsageMatchesSessionPanel(t *testing.T) {
+	b, err := os.ReadFile("../../../spec/fixtures/session-rows/model-launcher.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Row      proto.Session
+		Provider string
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if got := modesLauncher(nil, c.Row); got != c.Provider {
+			t.Errorf("%s usage = %q, want %q", c.Row.SessionID, got, c.Provider)
 		}
 	}
 }

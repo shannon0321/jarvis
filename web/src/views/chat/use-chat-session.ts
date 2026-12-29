@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { t } from "../../i18n";
 import { useArchived } from "../../lib/agent-archives";
-import { codexThreadOf, waitsForFirstMessage } from "../../lib/codex-waiting";
+import { waitingSuccessor, waitsForFirstMessage } from "../../lib/codex-waiting";
 import { conversationRole, isAgentRole } from "../../lib/conversation-role";
 import { sessionCan } from "../../lib/format";
 import { CLEAR_MAIN_FEATURE } from "../../lib/main-clear";
 import { machineWithHub } from "../../lib/mesh";
+import { computerListed, pushedSession, pushedSessions } from "../../lib/rows/sessions";
+import { rowsOn } from "../../lib/rows/store";
 import { navigate } from "../../lib/router";
 import { useRuntimeSession } from "../../lib/runtime-session";
 import { agyTerminalAlias } from "../../lib/session-view";
+import { sessionRow } from "../../lib/sessions-delta";
 import { hubHas, useStore } from "../../lib/store";
 import { stableSubagents } from "../../lib/tasks";
 import type { Session, Subagent } from "../../lib/types";
@@ -23,10 +26,24 @@ interface SessionOptions {
 }
 export function useChatSession({ mid, sid, inPage, offline, landAt }: SessionOptions) {
   const { session, detail, retry: retryDetail, known, recovering } = useRuntimeSession(mid, sid);
-  const agyPane = useStore((s) => inPage ? agyTerminalAlias(s.sessions[mid] ?? [], sid) : undefined);
+  const waiting = useRef<Session | undefined>(undefined);
+  const inventory = useStore((s) => {
+    if (!inPage) return;
+    if (!rowsOn("session")) return sessionRow(s.sessions[mid], sid) ?? s.sessions[mid];
+    if (computerListed(mid)) return pushedSession(mid, sid) ?? pushedSessions();
+  });
   useEffect(() => {
-    if (agyPane) navigate({ name: "session", mid, sid: agyPane, at: landAt }, true);
-  }, [agyPane, mid, landAt]);
+    const prior = waiting.current;
+    if (!inventory || "session_id" in inventory) {
+      waiting.current = waitsForFirstMessage(inventory) ? inventory : undefined;
+      return;
+    }
+    waiting.current = undefined;
+    const next = prior?.machine_id === mid && prior.session_id === sid
+      ? waitingSuccessor(inventory, prior)?.session_id
+      : agyTerminalAlias(inventory.filter((s) => s.machine_id === mid), sid);
+    if (next) navigate({ name: "session", mid, sid: next, at: landAt }, true);
+  }, [inventory, mid, sid, landAt]);
   // an archived agent (lib/agent-archives.ts) is not in the lists: its chat says so and offers Restore
   const archivedHere = useArchived(mid, sid);
   const role = useStore((s) => conversationRole(s, mid, sid, session ?? archivedHere));
@@ -46,17 +63,7 @@ export function useChatSession({ mid, sid, inPage, offline, landAt }: SessionOpt
   const machineName = useStore((s) => machineWithHub(mid, s.machines));
   // its computer is out of reach: what the Agent was last seen doing is no longer known to go on
   const away = useStore((s) => isAgentRole(role) && s.machines.find((m) => m.id === mid)?.online === false);
-  // A Codex opened with no first message (lib/codex-waiting.ts): once its thread comes (the message went in from here
-  // or its terminal) the row goes and the thread's comes in the same pane, and this page follows it there.
   const waitsFirst = Boolean(session?.pane_id) && waitsForFirstMessage(session);
-  const [waitingRow, setWaitingRow] = useState<Session>();
-  useEffect(() => {
-    if (waitsFirst && session) setWaitingRow(session);
-  }, [waitsFirst, session]);
-  const becameThread = useStore((s) => (waitingRow && waitingRow.session_id === sid ? codexThreadOf(s.sessions[mid] ?? [], waitingRow)?.session_id : undefined));
-  useEffect(() => {
-    if (becameThread && inPage) navigate({ name: "session", mid, sid: becameThread }, true);
-  }, [becameThread, inPage, mid]);
   // No row for this chat yet is not "you may not write": the box takes typing and says it is connecting, or, when the hub
   // answered that the session is gone, says that instead. Only the main conversation may already send; every other chat
   // waits for its row, because the node would start an Agent for an id nobody has. A lookup that found nothing leaves

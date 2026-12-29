@@ -74,8 +74,23 @@ describe("Resume in terminal: when an Agent's ⋯ offers it (#5521)", () => {
 
   it("offers a stopped Agent, Claude Code or a Codex thread nothing has open", () => {
     expect(terminalResume(stopped)).toBe("available");
+    expect(terminalResume({ ...stopped, agent: undefined })).toBe("available");
     expect(terminalResume({ ...stopped, status: "interrupted" })).toBe("available");
     expect(terminalResume({ ...stopped, agent: "codex", source_kind: "codex_history" })).toBe("available");
+  });
+
+  it("keeps explicit owner restart separate from permission to wake on a message", () => {
+    const caps = { read: true, terminal: true, send: true, stop_cause: "exit" };
+    const exited = { ...stopped, capabilities: caps };
+    expect(terminalResume(exited)).toBe("available");
+    expect(terminalResume({ ...exited, capabilities: { ...caps, resume_by: ["owner"] } })).toBe("available");
+    for (const resume_by of [[], ["assistant"], ["future"]]) {
+      expect(terminalResume({ ...exited, capabilities: { ...caps, resume_by } })).toBe("hidden");
+    }
+    const manual = { ...stopped, capabilities: { ...caps, send: false, stop_cause: "user", resume_by: [] } };
+    expect(terminalResume(manual)).toBe("available");
+    expect(terminalResume({ ...manual, archived: true })).toBe("hidden");
+    expect(terminalResume({ ...manual, agent_surface: "desktop" })).toBe("hidden");
   });
 
   it("is not offered while it runs, here or in a terminal of its own", () => {

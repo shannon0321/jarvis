@@ -43,9 +43,10 @@ export function launcherOf(panes: readonly Session[]): Session | undefined {
   return panes.length > 1 ? panes.find((s) => s.pane_index === 0) : undefined;
 }
 
-/** Where a pane opens: its tab (`/t/…`) when it has one, else the session itself (`/s/…`). */
+/** A waiting session stays on its own address until first input. A tab can
+ * otherwise replace it with another occupant before its successor is known. */
 export function paneRoute(s: Session): Route {
-  return s.space_id && s.slot_id
+  return !s.awaiting_first_message && s.space_id && s.slot_id
     ? { name: "tab", mid: s.machine_id, space: s.space_id, slot: s.slot_id, sid: s.session_id }
     : { name: "session", mid: s.machine_id, sid: s.session_id };
 }

@@ -24,6 +24,7 @@ interface LegacyHarness {
   runtimeModes?: boolean;
   switchBypassWithoutConfirmation?: boolean;
   resumeWithoutStart?: boolean;
+  companionResume?: boolean;
   handoff?: string;
   backgroundOnly?: boolean;
   supportsTakeover?: boolean;
@@ -40,7 +41,7 @@ const legacyHarnesses: Record<string, LegacyHarness> = {
     atomicModelEffort: true, acceptsProjectDocument: true, typedModel: true, effort: "listed", handoff: "claude", supportsTakeover: true,
     command: "codex exec", headless: "codex app-server",
   },
-  agy: { modelVariants: true, typedModel: true, effort: "any", backgroundOnly: true, switchBypassWithoutConfirmation: true, runtimeModes: true, command: "agy -p" },
+  agy: { companionResume: true, modelVariants: true, typedModel: true, effort: "any", backgroundOnly: true, switchBypassWithoutConfirmation: true, runtimeModes: true, command: "agy -p" },
 };
 
 export function legacyHarness(agent?: string): LegacyHarness {
@@ -148,14 +149,19 @@ export function stagesModelChange(s: Session): boolean {
     : sessionHarnessBehavior(s).atomicModelEffort === true;
 }
 
-export function closeWithArchive(s: Session): boolean {
-  if (s.agent === "agy") return !s.source_kind || s.source_kind === "runtime" && s.capabilities?.close === true;
-  return !s.source_kind && harnessCapabilities(s).resumable_when_started === true &&
-    (s.started_by_persona || sessionHarnessBehavior(s).resumeWithoutStart || false);
-}
-
-export function closesOnArchive(s: Session): boolean {
-  return s.agent === "agy";
+/** The manager chooses the RPC. This describes whether closing leaves a
+ * terminal restart or a conversation continued by a message in its companion. */
+export function archiveCloseOperation(s: Session): "retire" | "companion" | "pane" | undefined {
+  const c = s.capabilities;
+  if (s.deleted || s.agent_surface === "desktop" || c?.close === false) return;
+  const legacy = sessionHarnessBehavior(s);
+  if (s.source_kind === "runtime") {
+    if (c?.close && (c.harness?.supports_native_archive ?? legacy.companionResume)) return "companion";
+    return;
+  }
+  if (s.source_kind || c?.harness && (!c.terminal || !c.harness.resumable_when_started)) return;
+  if (legacy.companionResume) return "pane";
+  if (legacy.resumeWithoutStart || s.started_by_persona && harnessCapabilities(s).resumable_when_started) return "retire";
 }
 
 export function legacyExternalTranscriptPresentation(host: "agy" | "codex", released: boolean) {
@@ -167,12 +173,6 @@ export function legacyExternalTranscriptPresentation(host: "agy" | "codex", rele
 export function transcriptHost(s: Session): "agy" | "codex" | undefined {
   if (s.agent === "agy" && s.source_instance_id === "agy" && s.agent_surface === "cli") return "agy";
   if (s.agent === "codex" && s.space_kind === "codex_app" && s.agent_surface === "desktop") return "codex";
-}
-
-/** Older companion rows can expose the same conversation through a terminal alias. */
-export function terminalAliasCandidates(rows: readonly Session[], sid: string): Session[] {
-  if (!sid.startsWith("agy-") || rows.some((s) => s.session_id === sid)) return [];
-  return rows.filter((s) => s.agent === "agy" && s.pane_id && s.aliases?.includes(sid));
 }
 
 export function companionModelHost(s: Session): "agy" | undefined {

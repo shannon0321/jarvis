@@ -129,6 +129,7 @@ describe("externally owned conversations", () => {
     expect(agyTerminalAlias([pane, { ...pane, session_id: "other" }], "agy-native")).toBeUndefined();
     expect(agyTerminalAlias([pane, { ...pane, session_id: "agy-native" }], "agy-native")).toBeUndefined();
     expect(agyTerminalAlias([{ ...pane, pane_id: undefined }], "agy-native")).toBeUndefined();
+    expect(agyTerminalAlias([pane, { ...pane, session_id: "other", pane_id: undefined }], "agy-native")).toBeUndefined();
   });
 
   it("shows an input for a cold Antigravity history row and keeps archived history readable", () => {

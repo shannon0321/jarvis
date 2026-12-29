@@ -358,3 +358,23 @@ describe("a supervision wake in Main", () => {
     expect(cards()).toHaveLength(2);
   });
 });
+
+it.each(["s/box", "t/box/space/slot"])("keeps a waiting address on /%s until its unique successor arrives", async (path) => {
+  const waiting = { machine_id: MACHINE, session_id: OTHER, space_id: "space", slot_id: "slot", pane_id: "w1:p1",
+    title: "First prompt", cwd: "/demo", agent: "codex", status: "idle", awaiting_first_message: true };
+  const thread = { ...waiting, session_id: "thread", awaiting_first_message: false, aliases: [OTHER], pane_id: "w2:p2", slot_id: "other" };
+  const reused = { ...waiting, session_id: "unrelated", awaiting_first_message: false, status: "working" };
+  await open("/", HISTORY);
+  await act(async () => {
+    hub.push({ type: "sessions", machine_id: MACHINE, sessions: [waiting] });
+    history.pushState(null, "", `/${path}/${OTHER}`);
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await settle();
+  await act(async () => hub.push({ type: "session", session: thread }));
+  await settle();
+  expect(location.pathname.endsWith("/" + OTHER)).toBe(true);
+  await act(async () => hub.push({ type: "sessions", machine_id: MACHINE, sessions: [reused, thread] }));
+  await settle();
+  expect(location.pathname).toBe("/t/box/space/other/thread");
+});

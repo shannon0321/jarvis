@@ -1,0 +1,8 @@
+[
+  { "row": { "session_id": "companion", "agent": "agy", "source_kind": "runtime" }, "provider": "agy" },
+  { "row": { "session_id": "pane", "agent": "agy", "pane_id": "w1:p1" }, "provider": "agy" },
+  { "row": { "session_id": "profile", "agent": "agy", "launcher": "work" }, "provider": "work" },
+  { "row": { "session_id": "desktop", "source_kind": "codex_history", "space_kind": "codex_app" }, "provider": "codex-app" },
+  { "row": { "session_id": "terminal", "source_kind": "codex_history" }, "provider": "codex" },
+  { "row": { "session_id": "unnamed" }, "provider": "claude" }
+]
