@@ -7,7 +7,7 @@ import { appSocketReady, onHubEvent } from "./store";
 
 const empty = { tasks: null, active: null, error: "" };
 let view: { tasks: Task[] | null; active: number | null; error: string } = empty;
-let revision = 0;
+let pendingRead: { deleted: Set<string> } | undefined;
 const listeners = new Set<() => void>();
 let stop: (() => void) | undefined;
 
@@ -23,23 +23,32 @@ export async function reloadScheduleTasks() {
   const token = getToken();
   const owner = credentialOwner();
   const manager = shownManager();
-  const mine = ++revision;
-  const current = () => mine === revision && owner === credentialOwner() && manager === shownManager();
+  const mine = { deleted: new Set<string>() };
+  pendingRead = mine;
+  const current = () => mine === pendingRead && owner === credentialOwner() && manager === shownManager();
   try {
     const { tasks } = await api<{ tasks: Task[] }>("/assistant/tasks", {
       token, tokenOwner: owner, headers: stampedHeaders(chosenManager() ?? undefined), isAuthContextCurrent: current,
     });
-    if (current()) show(tasks ?? []);
+    if (current()) show((tasks ?? []).filter((task) => !mine.deleted.has(task.id)));
   } catch (e) {
     if (current()) show(view.tasks, errorText(e));
+  } finally {
+    if (pendingRead === mine) pendingRead = undefined;
   }
+}
+
+/** A push can start a read before DELETE answers. Keep its sibling updates without bringing this ID back. */
+export function removeScheduleTask(id: string) {
+  pendingRead?.deleted.add(id);
+  if (view.tasks) show(view.tasks.filter((task) => task.id !== id));
 }
 
 /** Apply a local edit for the current assistant. Reads started before the edit are retired. */
 export function updateScheduleTasks(edit: (tasks: Task[] | null) => Task[] | null) {
   const next = edit(view.tasks);
   if (next === view.tasks) return;
-  revision++;
+  pendingRead = undefined;
   show(next);
 }
 
@@ -51,7 +60,7 @@ function follow() {
   };
   const scopeChanged = () => {
     clearTimeout(timer);
-    revision++;
+    pendingRead = undefined;
     show(null);
     if (appSocketReady()) void reloadScheduleTasks();
   };
@@ -67,7 +76,7 @@ function follow() {
   return () => {
     off.forEach((unsubscribe) => unsubscribe());
     clearTimeout(timer);
-    revision++;
+    pendingRead = undefined;
     view = empty;
   };
 }

@@ -27,7 +27,7 @@ const failure = () => json({ error: "run history unavailable" }, 500);
 const failedText = /读不到运行记录：.*run history unavailable/;
 
 let runsReply: () => Response | Promise<Response>;
-let tasksReply: () => Response;
+let tasksReply: () => Response | Promise<Response>;
 let taskUpdate: ((init?: RequestInit) => Response | Promise<Response>) | undefined;
 let runNowReply: (() => Response) | undefined;
 let providers: unknown[];
@@ -386,12 +386,28 @@ it.each(["editor", "menu"])("keeps sibling rows and expanded history steady thro
   }
   expect(rowOf(task.title)).toBe(target);
   steady();
-  tasksReply = () => json({ tasks: [sibling, followUp] });
+  // A schedule push can start a list read before DELETE returns.
+  let reply!: (response: Response) => void;
+  tasksReply = () => new Promise<Response>((resolve) => { reply = resolve; });
+  const overlapping = reloadScheduleTasks();
   await act(async () => finish(json({ ok: true })));
   expect(rowOf(task.title)).toBeUndefined();
   steady();
-  expect(calls.filter((path) => path === "/api/v1/assistant/tasks" || path === "/api/v1/assistant/runs")).toHaveLength(2);
+  expect(calls.filter((path) => path === "/api/v1/assistant/tasks" || path === "/api/v1/assistant/runs")).toHaveLength(3);
+
+  // Accept the sibling's change even when the read still includes the deleted task.
+  const disabled = { ...sibling, enabled: false };
+  await act(async () => {
+    reply(json({ tasks: [disabled, task, followUp] }));
+    await overlapping;
+  });
+  expect(rowOf(task.title)).toBeUndefined();
+  expect(host.querySelector("h1")!.textContent).toContain(t("sidebar.routines_active_count", { count: 1 }));
+  steady();
+
+  tasksReply = () => json({ tasks: [sibling, followUp] });
   await act(reloadScheduleTasks);
+  expect(host.querySelector("h1")!.textContent).toContain(t("sidebar.routines_active_count", { count: 2 }));
   steady();
   expect(calls.filter((path) => path.startsWith("/api/v1/machines/box/launchers"))).toHaveLength(1);
 

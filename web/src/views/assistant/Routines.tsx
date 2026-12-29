@@ -17,7 +17,7 @@ import {
 } from "../../lib/routines";
 import { isResumed } from "../../lib/reconnect";
 import { switchSchedule } from "../../lib/schedule-switch";
-import { reloadScheduleTasks, updateScheduleTasks, useScheduleTasks } from "../../lib/schedule-tasks";
+import { reloadScheduleTasks, removeScheduleTask, updateScheduleTasks, useScheduleTasks } from "../../lib/schedule-tasks";
 import { useStableValue } from "../../lib/stable-lines";
 import { appSocketReady, onHubEvent, useStore } from "../../lib/store";
 import { Button, cx, IconButton, Loading, Menu, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
@@ -138,9 +138,6 @@ function RoutinesPage({ scope }: { scope: number }) {
     updateScheduleTasks((list) => (list ? (list.some((x) => x.id === task.id) ? list.map((x) => (x.id === task.id ? task : x)) : [...list, task]) : [task]));
     void load();
   };
-  const deleted = (task: Task) => {
-    updateScheduleTasks((list) => list?.filter((x) => x.id !== task.id) ?? list);
-  };
 
   // A row's right click (iOS / Mac contextMenu): "Run now" opens the run's conversation, as the editor's does.
   const runNow = async (task: Task) => {
@@ -165,7 +162,7 @@ function RoutinesPage({ scope }: { scope: number }) {
       await api(`/assistant/tasks/${enc(task.id)}`, { ...readOptions, method: "DELETE" });
       if (!current()) return;
       toast(t("assistant-taskeditor.deleted", { title: taskTitle(task) }), "ok");
-      deleted(task);
+      removeScheduleTask(task.id);
     } catch (e) {
       if (current()) toast(errorText(e), "error");
     }
@@ -380,7 +377,7 @@ function RoutinesPage({ scope }: { scope: number }) {
           task={editing}
           onClose={() => setEditing(null)}
           onSaved={saved}
-          onDeleted={deleted}
+          onDeleted={(task) => { if (current()) removeScheduleTask(task.id); }}
         />
       )}
     </div>
