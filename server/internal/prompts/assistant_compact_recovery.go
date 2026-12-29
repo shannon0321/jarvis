@@ -103,25 +103,20 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 	}
 	rules := section{in: data.Rules, out: &d.Rules, share: 20, clip: true}
 	state := section{in: data.State, out: &d.State, share: 25, state: true}
-	finished := section{in: data.Finished, out: &d.Finished}
-	choices := section{in: data.Decisions, out: &d.Decisions, share: 37}
+	// Decisions arrive open first. Only the open ones compete for a share alongside live state.
+	open := 0
+	for open < len(data.Decisions) && !data.Decisions[open].Closed {
+		open++
+	}
+	choices := section{in: data.Decisions[:open], out: &d.Decisions, share: 37}
 	pins := section{in: data.Pins, out: &d.Pins, share: 18}
 	knowledge := section{in: data.Knowledge, out: &d.Knowledge}
 	if len(data.Knowledge) > 0 {
 		state.share, choices.share, pins.share, knowledge.share = 22, 33, 15, 10
 	}
-	if len(data.Finished) > 0 {
-		finished.share = 10
-		choices.share -= finished.share
-	}
-	// The picture index has no share of its own: it takes only what the other sections leave.
-	images := section{in: data.Images, out: &d.Images}
 	add := func(s *section, room int, first bool) {
-		if s.chosen == nil {
-			s.chosen = map[int]RecoveryEntry{}
-		}
 		for i, e := range s.in {
-			if room <= 0 || first && e.Closed {
+			if room <= 0 {
 				break
 			}
 			allowClip := s.clip && !first
@@ -156,16 +151,19 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 				continue
 			}
 			(*s.out)[len(*s.out)-1] = entry
-			s.chosen[i] = entry
+			if s.chosen != nil {
+				s.chosen[i] = entry
+			}
 			cost := overhead + len(entry.Text)
 			used += cost
 			room -= cost
 		}
 	}
-	for _, s := range []*section{&rules, &state, &finished, &choices, &pins, &knowledge} {
+	for _, s := range []*section{&rules, &state, &choices, &pins, &knowledge} {
+		s.chosen = map[int]RecoveryEntry{}
 		add(s, available*s.share/100, true)
 	}
-	for _, s := range []*section{&rules, &finished, &state, &knowledge, &pins, &choices, &images} {
+	for _, s := range []*section{&rules, &state, &knowledge, &pins, &choices} {
 		add(s, budget-used, false)
 		*s.out = (*s.out)[:0]
 		for i := range s.in {
@@ -186,6 +184,10 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 			used += len(d.State[i].Text) - len(e.Text)
 		}
 	}
+	// History and pictures use only the space left after both passes. They need no reordering.
+	add(&section{in: data.Finished, out: &d.Finished}, budget-used, false)
+	add(&section{in: data.Decisions[open:], out: &d.Decisions}, budget-used, false)
+	add(&section{in: data.Images, out: &d.Images}, budget-used, false)
 	return d, true
 }
 

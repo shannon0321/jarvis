@@ -178,3 +178,32 @@ func TestRecoveryPrioritizesNonNegotiableRulesUnder16KiBBudgetAndRuneClips(t *te
 		t.Fatalf("tight rule clipping failed (%d bytes):\n%s", len(tight), tight)
 	}
 }
+
+// Even a full set of finished agent pointers must leave room for the open task's whole decisions.
+func TestRecoverySpendsOnlySpareBytesOnFinishedWork(t *testing.T) {
+	t.Parallel()
+	const budget = 16 * 1024
+	data := CompactRecovery{State: []RecoveryEntry{RecoveryTodoEntry(RecoveryTodo{ID: "open", Title: "T"})}}
+	for i := range 4 {
+		data.Decisions = append(data.Decisions, RecoveryEntry{DecisionTask: "open", Source: fmt.Sprintf("decision/d%d", i), Text: strings.Repeat(string(rune('a'+i)), 4000)})
+	}
+	for i := range 8 {
+		data.Finished = append(data.Finished, RecoveryEntry{Source: fmt.Sprintf("todo/done%d", i), Text: fmt.Sprintf("box/agent%d · %s", i, strings.Repeat("t", 64))})
+	}
+	got := data.Within(budget)
+	text := render("assistant/recovery_records", got.Sections())
+	if len(text) > budget || !strings.Contains(text, "todo_get id=open") || len(got.Decisions) != 4 {
+		t.Fatalf("%d choices and %d finished in %d bytes", len(got.Decisions), len(got.Finished), len(text))
+	}
+	for _, e := range data.Decisions {
+		if !strings.Contains(text, e.Text) {
+			t.Fatalf("lost %s", e.Source)
+		}
+	}
+	for i := range data.Decisions {
+		data.Decisions[i].DecisionTask, data.Decisions[i].Closed = "done0", true
+	}
+	if got := data.Within(budget); len(got.Finished) != 8 || len(got.Decisions) != 3 {
+		t.Fatalf("finished pointers and recent history: got %d and %d", len(got.Finished), len(got.Decisions))
+	}
+}
