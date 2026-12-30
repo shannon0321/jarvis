@@ -1,6 +1,5 @@
-// The roll call of a question an assistant asked: a row for each side asked, with what it answered and how that was said, or
-// what its assistant is at. It is open while the question waits; once over it folds by itself to one line that says how it
-// went, by name where somebody said no or nothing, and opens on a press.
+// One row per side asked, with their answer or an outstanding request. Once settled the roll call
+// folds to one line naming those who declined or did not answer.
 import { useState } from "react";
 import { formatList, t } from "../../i18n";
 import { clock } from "../../lib/format";
@@ -82,14 +81,9 @@ export function RollCall({ room, line }: { room: RoomRow; line: TalkLine }) {
 
 function Row({ line, room, person, answer, over }: { line?: string; room: RoomRow; person: RoomPerson; answer?: { yes: boolean; note?: string; person?: boolean }; over: boolean }) {
   const mine = person.side === room.me;
-  const doing = over ? undefined : room.now?.find((one) => one.side === person.side)?.doing;
   const words = answer
     ? answer.note ? t(answer.yes ? "rooms.yes_note" : "rooms.no_note", { note: answer.note }) : t(answer.yes ? "rooms.yes" : "rooms.no")
-    : doing === "asking" ? t("rooms.is_asking", { assistant: person.assistant, person: mine ? t("rooms.you_object") : person.name })
-      : doing === "thinking" ? t("rooms.now_thinking", { name: person.assistant })
-        : doing === "checking" ? t("rooms.now_checking", { name: person.assistant })
-          : doing === "writing" ? t("rooms.now_writing", { name: person.assistant })
-            : t(over ? "rooms.no_answer" : "rooms.no_answer_yet");
+    : t(over ? "rooms.no_answer" : "rooms.no_answer_yet");
   return (
     // narrow: who and how it was said on one line, what was said under it; wide: all in a row
     <li data-answer={answer ? answer.yes ? "yes" : "no" : "none"} className="grid min-w-0 grid-cols-[13px_20px_minmax(0,1fr)_auto] items-center gap-x-2.5 border-t border-line px-3 py-2 text-meta sm:px-3.5 sm:py-1.5 @lg:grid-cols-[13px_20px_7rem_minmax(0,1fr)_auto]">

@@ -8,19 +8,6 @@ import { boolean, id, list, oneOf, record, sequence, shape, string } from "./wir
 
 export const activeCount = (room: RoomRow) => room.active_tasks ?? 0;
 
-/** Prefer unfinished work over a more recent result. Keep the order of sides stable. */
-export function currentSteps({ steps }: RoomTaskSummary) {
-  const bySide = new Map<string, typeof steps[number]>();
-  const active = (state: string) => ["working", "waiting", "blocked"].includes(state);
-  for (const step of steps) {
-    const old = bySide.get(step.side);
-    if (!old || (active(step.state) === active(old.state) ? step.updated_seq > old.updated_seq : active(step.state))) {
-      bySide.set(step.side, step);
-    }
-  }
-  return [...bySide.values()];
-}
-
 const isPage = shape<RoomTaskPage>({ as_of_seq: sequence, more: boolean, complete: boolean }, { next: sequence });
 const isList = list(isRoomTaskSummary);
 const publicLink = (url: unknown): url is string => {

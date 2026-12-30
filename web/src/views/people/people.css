@@ -4,8 +4,6 @@
 /* Code blocks inside a private well step back onto --page so they stay distinct from the well's --inset ground. */
 .room-private .prose-j :is(pre, .code-block) { background: var(--page); }
 .room-private .prose-j .code-block > pre { background: none; }
-/* Keep work trace headers inside a private well quieter than the whisper prose beside them. */
-.room-private [data-trace] { --chat-secondary: var(--text-meta); }
 
 /* Public & private prose in shared rooms: respect chat reading tokens rather than letting unlayered .prose-sm pin 13px. */
 .room-prose .prose-j { font-size: var(--chat-secondary); line-height: 1.58; }
@@ -77,3 +75,18 @@
   .room-tab-sheet { height: 37px; border-radius: 10px 10px 0 0; }
 }
 @media (prefers-reduced-motion: reduce) { .room-tab-sheet { transition: none; } }
+
+/* The stem follows the goal mark and stops at the last participant's avatar. */
+.room-branches > li::before, .room-branches > li::after {
+  content: "";
+  position: absolute;
+  left: calc(-4.5 * var(--spacing));
+  width: calc(3 * var(--spacing));
+  border-left: 1px solid var(--line-strong);
+}
+.room-branches > li::before { top: 0; height: 50%; border-bottom: 1px solid var(--line-strong); border-bottom-left-radius: var(--radius-chip); }
+.room-branches > li:not(:last-child)::after { inset-block: 0; }
+@media (max-width: 767px) {
+  .room-branches > li::before { height: calc(3.75 * var(--spacing)); }
+  .room-branches > li::before, .room-branches > li::after { left: calc(-2.5 * var(--spacing)); width: calc(1.5 * var(--spacing)); }
+}

@@ -6,7 +6,7 @@ import type { RoomLine, RoomRow } from "../../lib/types";
 import { Button } from "../../ui/atoms";
 import { setRoomReply } from "./drafts";
 import { Exchange } from "./Exchange";
-import { actorName, asksMe, GoalHeading, Status, StepRows, type Goal } from "./GoalParts";
+import { actorName, asksMe, GoalHeading, Status, GoalSteps, type Goal } from "./GoalParts";
 import { TaskPageEnd } from "./TaskPageEnd";
 
 function EventRow({ room, line }: { room: RoomRow; line: RoomLine }) {
@@ -49,7 +49,7 @@ export function GoalDetail({ room, id }: { room: RoomRow; id: string }) {
         <h4 className="mt-2 text-meta font-medium text-ink-2">{t("rooms-tasks.acceptance")}</h4>
         <p>{page.task.acceptance}</p>
       </div>
-      <StepRows room={room} steps={page.task.steps} detail />
+      <GoalSteps room={room} task={page.task} detail />
       <ol className="space-y-3 border-t border-line pt-3">
         {page.history.map((line) => <EventRow key={line.id} room={room} line={line} />)}
       </ol>

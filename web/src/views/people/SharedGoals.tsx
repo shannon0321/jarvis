@@ -6,23 +6,23 @@ import type { RoomRow, RoomTaskSummary } from "../../lib/types";
 import { Collapse } from "../../ui/atoms";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Mark, Row, Zone } from "../cockpit/Row";
-import { actorName, asksMe, goalLook, Participant } from "./GoalParts";
+import { actorName, asksMe, GoalSteps } from "./GoalParts";
+import { cardLook } from "./RoomCard";
+import "./people.css";
 import { TaskPageEnd } from "./TaskPageEnd";
 
 export function SharedGoals({ room }: { room: RoomRow }) {
   const { active, recent, tasks, finished } = useSharedGoals(room);
   const [expanded, setExpanded] = useState(false);
   const row = (task: RoomTaskSummary) => {
-    const [mark, label] = goalLook(task.state, asksMe({ room, task }));
+    const [mark, label] = cardLook(task.state, asksMe({ room, task }));
     const actor = task.next_actor;
     const next = actor ? [actorName(room, actor), task.next_action].filter(Boolean).join(" · ") : task.result;
     return <li key={task.room_task_id} data-shared-goal={task.room_task_id}>
       <Row mark={<Mark calm state={mark} />} title={task.title} tip={next} end={label} warn={mark === "needs"} faint={!actor}
         onOpen={() => openChatBeside(room.id, "tasks", task.room_task_id)}
-        branch={next && <span className="ck-holder ck-wait pointer-events-none">
-          {actor && <Participant room={room} actor={actor} size={15} />}
-          <span className="min-w-0 truncate">{next}</span>
-        </span>} />
+        branch={!actor && next && <span className="ck-holder ck-wait pointer-events-none"><span className="truncate">{next}</span></span>} />
+      {actor && <GoalSteps room={room} task={task} />}
     </li>;
   };
   // Capability gates writes. An older Manager may lack the owner reads altogether.

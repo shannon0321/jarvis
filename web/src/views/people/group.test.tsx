@@ -114,24 +114,24 @@ describe("a group's chat", () => {
 });
 
 describe("a question's roll call", () => {
-  it("has a row for each asked: what they said and how, and what their assistant is at", async () => {
+  it("shows who replied and who has yet to answer without assistant activity", async () => {
     lines = [event(1, "started"), asking(2)];
     await show(group({ now: [{ side: DAN, doing: "asking" }] }));
     // a row ends with "via" the assistant unless the person said it (the picture's letter comes first)
-    expect(rows()).toEqual([["yes", expect.stringMatching(/Bob同意，Billing followsKira 代答$/)], ["yes", expect.stringMatching(/Carol同意$/)], ["none", expect.stringMatching(/DanEcho 正在问 Dan$/)]]);
+    expect(rows()).toEqual([["yes", expect.stringMatching(/Bob同意，Billing followsKira 代答$/)], ["yes", expect.stringMatching(/Carol同意$/)], ["none", expect.stringMatching(/Dan还没有答复$/)]]);
     expect(host.querySelector("section[data-ask]")!.textContent).toContain("2/3 已答复");
-    // the card says it already, so it is not said again under the lines
     expect(host.querySelector('[data-now="asking"]')).toBeNull();
   });
 
-  it("says under the lines what a waited-for assistant is at once others have spoken after the question", async () => {
+  it("keeps checks off the roll call and the stream as later messages arrive", async () => {
     lines = [event(1, "started"), asking(2)];
     await show(group({ now: [{ side: DAN, doing: "checking" }] }));
-    expect([rows().at(-1), host.querySelector('[data-now="checking"]')]).toEqual([["none", expect.stringContaining("Echo 在查")], null]);
+    expect([rows().at(-1), host.querySelector('[data-now="checking"]')]).toEqual([["none", expect.stringContaining("还没有答复")], null]);
     lines = [...lines, { id: "line_3", seq: 3, kind: "said", side: BOB, at, body: { text: "Meanwhile" } }];
     await act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: { ...room, rev: 2 } }] }));
     await settle(200);
-    expect(host.querySelector('[data-now="checking"]')).not.toBeNull();
+    expect(host.querySelector("[data-now]")).toBeNull();
+    expect(host.querySelector("[data-line=line_3]")?.textContent).toContain("Meanwhile");
   });
 
   it("folds by itself once over, says by name who said no, and opens on a press", async () => {

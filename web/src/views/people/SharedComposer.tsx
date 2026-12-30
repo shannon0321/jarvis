@@ -54,14 +54,11 @@ function addresses(room: RoomRow): MentionSource {
       detail: [own ? t("rooms.your_assistant") : whoseAssistant(p), offline && t("rooms.row_offline")].filter(Boolean).join(" · "),
       mark: <RoomFace room={room.id} person={p} size={18} />, insert: "@" + name + " " };
   });
-  const serverPeople = members.filter((p) => p.human_mention);
-  const humanList = serverPeople.length
-    ? [...serverPeople.filter((p) => p.side !== room.me), ...serverPeople.filter((p) => p.side === room.me)]
-    : members.length > 2 ? readersOf(room) : [];
+  const peers = readersOf(room);
+  const humanList = members.some((p) => p.human_mention) ? peers.filter((p) => p.human_mention) : members.length > 2 ? peers : [];
   const people = humanList.map((p): AddressRow => {
-    const own = p.side === room.me;
-    const offline = !own && (p.away || !room.name && room.away_since);
-    const role = own ? t("rooms.you") : (p.team || t("rooms.member"));
+    const offline = p.away || !room.name && room.away_since;
+    const role = p.team || t("rooms.member");
     // Older managers omit human_mention; a space keeps a namesake person from calling an assistant.
     const fallback = (members.some((member) => member.assistant.toLowerCase() === p.name.toLowerCase()) ? "@ " : "@") + p.name;
     return { kind: "address", addressKind: "person", id: "person-" + p.side, group: t("rooms.people"), name: p.name,
