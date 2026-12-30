@@ -2,6 +2,7 @@ package rooms_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
@@ -99,7 +100,7 @@ func TestSharedRoomStopIsLocalAndFollowsVerifiedAnswers(t *testing.T) {
 		t.Fatal("local call check")
 	}
 	n.Sync()
-	if l := b.Lines(room)[3]; !l.ExchangeStopped || !l.ExchangeRepeated {
+	if l := b.Lines(room)[3]; l.ExchangeStopped == nil || !*l.ExchangeStopped || !l.ExchangeRepeated {
 		t.Fatalf("unmarked repeat: %+v", l)
 	}
 	if l, _, _ := a.Store.Line(ctx, first); l.Stopped {
@@ -114,10 +115,13 @@ func TestSharedRoomStopIsLocalAndFollowsVerifiedAnswers(t *testing.T) {
 		t.Fatalf("restarted reply: %v", err)
 	}
 	send(a, "@Kira check", "")
-	if b.Lines(room)[4].ExchangeStopped {
+	if stopped := b.Lines(room)[4].ExchangeStopped; stopped == nil || *stopped {
 		t.Fatal("unrelated chain stopped")
 	}
-	if do(room, third, "resume_exchange") != 200 || b.Lines(room)[3].ExchangeStopped {
+	if do(room, third, "resume_exchange") != 200 {
+		t.Fatal("resume failed")
+	}
+	if stopped := b.Lines(room)[3].ExchangeStopped; stopped == nil || *stopped {
 		t.Fatal("resume")
 	}
 	id := openShared(t, a, room, "@Kira take this").Line
@@ -161,5 +165,73 @@ func TestSharedRoomIncompletePrefixDoesNotProveAbsence(t *testing.T) {
 	whole, err := b.Domain.TaskList(ctx, room, "active", 0)
 	if err != nil || !whole.Complete || whole.AsOfSeq != 3 || len(whole.Tasks) != 1 || whole.Tasks[0].UpdatedSeq != 3 {
 		t.Fatal(whole, err)
+	}
+}
+
+func TestSharedRoomFirstCallHasExplicitStopState(t *testing.T) {
+	n, a, b, room := pair(t)
+	if _, err := a.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "@Kira verify", Outcome: "message"}); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	for _, s := range []*roomstest.Side{a, b} {
+		status, _, raw := s.Route("GET", "/api/v1/rooms/"+room+"/lines", nil)
+		var page struct {
+			Lines []struct {
+				Stopped *bool `json:"exchange_stopped"`
+			} `json:"lines"`
+		}
+		if status != 200 || json.Unmarshal(raw, &page) != nil || len(page.Lines) != 2 {
+			t.Fatalf("%d %s", status, raw)
+		}
+		stopped := page.Lines[1].Stopped
+		if page.Lines[0].Stopped != nil || (stopped != nil) != (s == b) || stopped != nil && *stopped {
+			t.Fatalf("%s: expected false only on the recipient's call, got %s", s.Name, raw)
+		}
+	}
+}
+
+func TestSharedRoomProposalOriginAndReservationsStayLocal(t *testing.T) {
+	n, a, b, room := pair(t)
+	ctx := t.Context()
+	const origin = "private-origin"
+	out, err := b.Domain.Send(ctx, rooms.Say{Room: room, Session: origin, Text: "Check", Task: &w.RoomTaskInput{Op: "create", Title: "Check", Goal: "Test", Acceptance: "Pass"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := out.Line
+	todos := []string{"planned", "abandoned"}
+	if err = b.Domain.BindTasks(ctx, room, id, todos); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.Domain.Task(ctx, rooms.Card{Room: room, Todo: "planned", Title: "Verify", State: "working"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.Store.DropReservations(ctx, room, id, todos); err != nil {
+		t.Fatal(err)
+	}
+	if steps, err := b.Store.LocalSteps(ctx, room); err != nil || len(steps) != 1 {
+		t.Fatal(steps, err)
+	}
+	if joins, err := b.Store.PendingJoins(ctx, room); err != nil || len(joins) != 0 {
+		t.Fatal(joins, err)
+	}
+	n.Sync()
+	if joins, err := b.Store.PendingJoins(ctx, room); err != nil || len(joins) != 1 || joins[0] != id {
+		t.Fatal(joins, err)
+	}
+	me := row(t, b, room).Me
+	proposals, err := b.Store.UnsettledProposals(ctx, room, me)
+	if err != nil || len(proposals) != 1 || proposals[0].ID != id || proposals[0].Origin != origin {
+		t.Fatal(proposals, err)
+	}
+	if peer, ok, err := a.Store.Line(ctx, id); err != nil || !ok || peer.Origin != "" || strings.Contains(strings.Join(n.Wire, " "), origin) {
+		t.Fatal("origin left this installation", err)
+	}
+	if err = b.Store.SettleProposal(ctx, room, id); err != nil {
+		t.Fatal(err)
+	}
+	if proposals, err = b.Store.UnsettledProposals(ctx, room, me); err != nil || len(proposals) != 0 {
+		t.Fatal(proposals, err)
 	}
 }

@@ -303,8 +303,8 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 	qs := questions(asked, r.People)
 	for _, l := range lines {
 		v := ownerView(l)
-		if call, ok := exchanges[l.ID]; ok {
-			v.ExchangeRepeated, v.ExchangeStopped = call.Repeated, call.Stopped
+		if call, ok := exchanges[l.ID]; ok && l.Kind == assistantwire.RoomKindSaid {
+			v.ExchangeRepeated, v.ExchangeStopped = call.Repeated, &call.Stopped
 		}
 		if l.Kind == assistantwire.RoomKindRoomTask {
 			v.RoomTask = &book.tasks[l.ID].RoomTaskSummary

@@ -11,3 +11,5 @@ CREATE TABLE IF NOT EXISTS room_task_steps (
 ) STRICT;
 
 ALTER TABLE room_lines ADD COLUMN exchange_stopped INTEGER NOT NULL DEFAULT 0 CHECK (exchange_stopped IN (0, 1));
+ALTER TABLE room_lines ADD COLUMN proposal_origin TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS room_pending_proposals ON room_lines(room_id,seq) WHERE proposal_origin<>'';

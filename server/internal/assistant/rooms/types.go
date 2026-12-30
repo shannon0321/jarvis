@@ -87,6 +87,10 @@ type Store interface {
 	TaskLog(ctx context.Context, room, task string, through int64) ([]roomstore.Line, error)
 	BindSteps(ctx context.Context, room, task string, rev int64, bindings []roomstore.Binding) error
 	StopExchange(ctx context.Context, room, root string, stop bool) error
+	DropReservations(ctx context.Context, room, task string, todos []string) error
+	PendingJoins(ctx context.Context, room string) ([]string, error)
+	UnsettledProposals(ctx context.Context, room, me string) ([]roomstore.Line, error)
+	SettleProposal(ctx context.Context, room, line string) error
 	// WriteCard writes our to-do's card line when its title or state differ from what the card says.
 	WriteCard(ctx context.Context, l roomstore.Line, number, ready bool, check roomstore.StepCheck) (roomstore.Line, bool, error)
 	// Unread is how many said and ask lines side's owner did not write after seen, and when the newest line was written.
@@ -223,6 +227,8 @@ type Attachment struct {
 
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
+	Progress                 *assistantwire.RoomTaskAction
+	Links                    []assistantwire.RoomTaskLink
 	Task                     *assistantwire.RoomTaskSummary
 	Outcome, RoomTaskID      string
 	RepeatedRequest, Stopped bool
@@ -246,8 +252,13 @@ type LineOf struct {
 	What      string // an event line
 }
 
+// LocalReceipt identifies a private review or proposal conflict. Neither
+// requests an automatic public response.
+type LocalReceipt struct{ Track, Conflict string }
+
 // Turn is what the assistant is told in a room's conversation.
 type Turn struct {
+	Local     *LocalReceipt
 	Room      Room
 	Session   string // our conversation for this chat; "": make one
 	OnceID    string // the same turn keeps it, so that a retry is not typed twice

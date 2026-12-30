@@ -501,8 +501,8 @@ type RoomNow struct {
 
 // RoomLineView is a line as the owner's page reads it.
 type RoomLineView struct {
-	ExchangeRepeated bool `json:"exchange_repeated,omitempty"`
-	ExchangeStopped  bool `json:"exchange_stopped,omitempty"`
+	ExchangeRepeated bool  `json:"exchange_repeated,omitempty"`
+	ExchangeStopped  *bool `json:"exchange_stopped,omitempty"` // nil for a line without local call controls.
 
 	RoomTask      *RoomTaskSummary `json:"room_task,omitempty"`
 	ReplyTo       string           `json:"reply_to,omitempty"`

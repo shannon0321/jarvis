@@ -83,6 +83,9 @@ func (s Store) BindSteps(ctx context.Context, room, task string, rev int64, bind
 			res, err := tx.Exec(ctx, `INSERT INTO room_task_steps(todo_id,room_id,room_task_id,step_id)
                 SELECT $1,r.id,l.id,$4 FROM rooms r JOIN room_lines l ON l.room_id=r.id
                 WHERE r.id=$2 AND l.id=$3 AND l.kind='room_task' AND r.closed_at IS NULL AND r.rev=$5
+                  AND coalesce((SELECT json_extract(body,'$.state') FROM room_lines
+                    WHERE room_id=$2 AND todo_id=$1 AND todo_id<>'' AND kind='task'
+                    ORDER BY seq IS NULL DESC,seq DESC,rowid DESC LIMIT 1),'gone')='gone'
                 ON CONFLICT(todo_id) DO UPDATE SET todo_id=excluded.todo_id
                 WHERE room_id=excluded.room_id AND room_task_id=excluded.room_task_id AND version>=0`, b.Todo, room, task, b.Step, rev)
 			if err != nil {
@@ -188,4 +191,35 @@ func (s Store) NumberSteps(ctx context.Context, room string, rev int64, anchors 
 		return grow(ctx, tx, room)
 	})
 	return changed, err
+}
+
+// DropReservations undoes only unprojected assignments in a failed batch.
+func (s Store) DropReservations(ctx context.Context, room, task string, todos []string) error {
+	ids, _ := json.Marshal(todos)
+	_, err := s.db.Exec(ctx, `DELETE FROM room_task_steps WHERE room_id=$1 AND room_task_id=$2
+        AND version=0 AND todo_id IN (SELECT value FROM json_each($3))`, room, task, string(ids))
+	return err
+}
+
+// PendingJoins returns locally bound, numbered candidates in host order.
+// The planner checks the current holder and revision against the projection.
+func (s Store) PendingJoins(ctx context.Context, room string) ([]string, error) {
+	rows, err := s.db.Query(ctx, `SELECT l.id FROM room_lines l WHERE l.room_id=$1 AND l.seq IS NOT NULL
+        AND l.id IN (SELECT room_task_id FROM room_task_steps WHERE room_id=$1 AND version>=0)
+        ORDER BY l.seq`, room)
+	if err != nil {
+		return nil, err
+	}
+	return db.CollectRows(rows, db.RowTo[string])
+}
+
+// UnsettledProposals keeps the local origin separate from call collection.
+func (s Store) UnsettledProposals(ctx context.Context, room, me string) ([]Line, error) {
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id=$1 AND side_id=$2
+        AND kind='room_task' AND proposal_origin<>'' AND seq IS NOT NULL AND collected=0 ORDER BY seq`, room, me)
+}
+
+func (s Store) SettleProposal(ctx context.Context, room, line string) error {
+	_, err := s.db.Exec(ctx, `UPDATE room_lines SET proposal_origin='' WHERE room_id=$1 AND id=$2 AND seq IS NOT NULL`, room, line)
+	return err
 }

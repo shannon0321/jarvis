@@ -324,7 +324,11 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 		if in.RoomTaskID != "" || in.Outcome != "" || in.Track != "" {
 			return Said{}, badRequest(errors.New("conflicting publication fields"))
 		}
-		return d.taskMove(ctx, r, me, roomstore.Line{ID: id, Room: r.ID, Side: me, Assistant: true, At: d.now(), ReplyTo: in.ReplyTo, Chain: root}, text, in.Answers, *in.Task)
+		line := roomstore.Line{ID: id, Room: r.ID, Side: me, Assistant: true, At: d.now(), ReplyTo: in.ReplyTo, Chain: root}
+		if me != r.Host {
+			line.Origin = in.Session
+		}
+		return d.taskMove(ctx, r, me, line, text, in.Answers, *in.Task)
 	}
 	switch in.Outcome {
 	case "", assistantwire.RoomOutcomeMessage:

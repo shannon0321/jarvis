@@ -96,3 +96,22 @@ func TestSharedRoomCloseFencesAllNumbering(t *testing.T) {
 		t.Fatal(last, err)
 	}
 }
+
+func TestSharedRoomReservationsRejectLegacyCards(t *testing.T) {
+	_, s, ctx := open(t)
+	anchor := Line{Room: roomA, ID: "one", Kind: "room_task", Side: host, Assistant: true, At: t0, Body: []byte(`{"op":"create","room_task_id":"one"}`)}
+	if _, _, err := s.Write(ctx, anchor, true); err != nil {
+		t.Fatal(err)
+	}
+	legacy := Line{Room: roomA, ID: "legacy", Kind: "task", Todo: "used", Side: host, Assistant: true, At: t0, Body: []byte(`{"card":"legacy","title":"Check","state":"working"}`)}
+	if _, _, err := s.WriteCard(ctx, legacy, true, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	rev := room(t, s, ctx, roomA).Rev
+	if err := s.BindSteps(ctx, roomA, "one", rev, []Binding{{"fresh", "step1"}, {"used", "step2"}}); !errors.Is(err, ErrBinding) {
+		t.Fatalf("legacy card admitted: %v", err)
+	}
+	if steps, err := s.LocalSteps(ctx, roomA); err != nil || len(steps) != 0 {
+		t.Fatal(steps, err)
+	}
+}

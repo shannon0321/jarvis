@@ -258,14 +258,14 @@ func (s Store) SetMuted(ctx context.Context, room string, muted bool) (bool, err
 
 // ---- lines ----
 
-const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to, exchange_stopped`
+const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to, exchange_stopped, proposal_origin`
 
 // next is the number after the last one of room $2.
 const next = `(SELECT coalesce(max(seq), 0) + 1 FROM room_lines WHERE room_id = $2)`
 
 func scanLine(row db.CollectableRow) (Line, error) {
 	var l Line
-	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo, &l.Stopped)
+	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo, &l.Stopped, &l.Origin)
 	return l, err
 }
 
@@ -360,10 +360,10 @@ func insert(ctx context.Context, tx *db.Tx, l Line, number bool) (bool, error) {
 			l.ReplyTo = ""
 		}
 	}
-	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at, task_call, reply_to)
-		VALUES ($1, $2, CASE WHEN $3 THEN `+next+` ELSE nullif($4,0) END, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at, task_call, reply_to, proposal_origin)
+		VALUES ($1, $2, CASE WHEN $3 THEN `+next+` ELSE nullif($4,0) END, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT DO NOTHING`,
-		l.ID, l.Room, number, l.Seq, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At, l.Call, l.ReplyTo)
+		l.ID, l.Room, number, l.Seq, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At, l.Call, l.ReplyTo, l.Origin)
 	if err != nil || res.RowsAffected() == 0 {
 		return false, err
 	}
@@ -426,7 +426,7 @@ func (s Store) Receive(ctx context.Context, room string, lines []Line) ([]Line, 
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
 		added = nil
 		for _, l := range lines {
-			l.Room, l.Held, l.Todo, l.Call = room, "", "", ""
+			l.Room, l.Held, l.Todo, l.Call, l.Origin = room, "", "", "", ""
 			l.Seq = 0
 			ok, err := insert(ctx, tx, l, true)
 			if err != nil {
@@ -461,7 +461,7 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 			if l.Seq <= 0 {
 				continue
 			}
-			l.Room, l.Held, l.Todo, l.Call = room, "", "", ""
+			l.Room, l.Held, l.Todo, l.Call, l.Origin = room, "", "", "", ""
 			if l.Side == side {
 				res, err := tx.Exec(ctx, `UPDATE room_lines SET seq = $1, held = '' WHERE id = $2 AND room_id = $3 AND side_id = $4
 					AND seq IS NULL AND held IN ('', $5)
