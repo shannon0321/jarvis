@@ -21,7 +21,7 @@ import (
 
 // Rooms is what the assistant does with the chats (assistant/rooms.Domain).
 type Rooms interface {
-	OfSession(session string) (rooms.Room, bool)
+	OfSession(context.Context, string) (rooms.Room, bool, error)
 	// Conversations are the chats' conversations, conversation → chat.
 	Conversations(ctx context.Context) (map[string]string, error)
 	List(ctx context.Context) ([]rooms.Room, error)
@@ -29,16 +29,16 @@ type Rooms interface {
 	Send(ctx context.Context, in rooms.Say) (rooms.Said, error)
 	Ask(ctx context.Context, in rooms.Asking) (rooms.Confirm, error)
 	Free(session string)
-	Idle(room, session string)
+	Idle(room, session string, evidence rooms.Terminal)
 	Doing(session, doing string)
 	Task(ctx context.Context, c rooms.Card) error
 }
 
 // Seen is what is there under a conversation's id.
 type Seen struct {
-	Known bool // the conversation is there, to be sent to
-	Gone  bool // it was deleted, or its computer lists its conversations without it
-	Busy  bool // a turn of it runs, or it waits for the owner
+	Row  *proto.Session // the conversation is there, to be sent to
+	Gone bool           // it was deleted, or its computer lists its conversations without it
+	Busy bool           // a turn of it runs, or it waits for the owner
 }
 
 // Message is what goes into a chat's conversation.
@@ -55,13 +55,10 @@ type Message struct {
 
 // Conversations are the assistant's conversations.
 type Conversations interface {
-	Look(ctx context.Context, session string) Seen
-	// Start opens a conversation under id with its first message and answers the id it runs under (a CLI may pick its
-	// own).
-	Start(ctx context.Context, id string, m Message) (string, error)
+	Look(ctx context.Context, session string) (Seen, error)
+	// Start opens an empty conversation and returns the ID the runtime chose.
+	Start(ctx context.Context, id, title string) (string, error)
 	Send(ctx context.Context, session string, m Message) error
-	// Row is the conversation's entry in its computer's list.
-	Row(ctx context.Context, session string) (proto.Session, bool)
 }
 
 // Tracked is a to-do that waits for a colleague's answer in a chat.
@@ -99,6 +96,7 @@ type Clock interface {
 type Dependencies struct {
 	Rooms         func() Rooms
 	Conversations Conversations
+	Observe       func(ctx context.Context, session, room string, seq int64, line string)
 	// A reconnect restores only an input verified in the running transcript.
 	PublicTurn func(session string) string
 	Page       func(ctx context.Context, session string, before int) ([]proto.Item, bool, error)

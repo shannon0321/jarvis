@@ -15,6 +15,12 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+func finalText(items []proto.Item, id string) (reply, bool) {
+	scan := replyScan{reply: reply{latest: true, awaiting: true}}
+	found := scan.page(items, id)
+	return scan.reply, found
+}
+
 func TestRoomAnswerBindsOneFinalTextToItsInput(t *testing.T) {
 	t.Parallel()
 	id := "room:room_x:line_000000000000000000000001"
@@ -56,8 +62,8 @@ type captureReply struct {
 	sent []rooms.Say
 }
 
-func (c *captureReply) OfSession(string) (rooms.Room, bool) {
-	return rooms.Room{ID: "room_x", State: assistantwire.RoomStateOpen, Me: assistantwire.RoomPerson{Assistant: "Friday"}}, true
+func (c *captureReply) OfSession(context.Context, string) (rooms.Room, bool, error) {
+	return rooms.Room{ID: "room_x", State: assistantwire.RoomStateOpen, Me: assistantwire.RoomPerson{Assistant: "Friday"}}, true, nil
 }
 func (c *captureReply) Send(_ context.Context, s rooms.Say) (rooms.Said, error) {
 	if s.Text == "private" {
@@ -72,7 +78,7 @@ type replyConversation struct {
 	row proto.Session
 }
 
-func (c replyConversation) Row(context.Context, string) (proto.Session, bool) { return c.row, true }
+func (c replyConversation) Look(context.Context, string) (Seen, error) { return Seen{Row: &c.row}, nil }
 
 func TestIdleBeforeRoomReplyDoesNotPublishFailure(t *testing.T) {
 	t.Parallel()
@@ -121,13 +127,13 @@ func checkRoomReplyAfterStaleInventory(t *testing.T, row proto.Session, progress
 		},
 		Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
 	})
-	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
+	if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrIncomplete) || len(captured.sent) != 0 {
 		t.Fatalf("input alone: sent=%v err=%v", captured.sent, err)
 	}
 	for i, item := range progress {
 		item.TS = items[len(items)-1].TS.Add(time.Second)
 		items = append(items, item)
-		if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || len(captured.sent) != 0 {
+		if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrIncomplete) || len(captured.sent) != 0 {
 			t.Fatalf("step %d (%s): sent=%v err=%v", i, item.Kind, captured.sent, err)
 		}
 	}
@@ -203,7 +209,7 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 				}})
 			switch tc.name {
 			case "tool only", proto.NoticeCodeAPIError, proto.NoticeCodeUsageLimit:
-				if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrBusy) || calls != 0 {
+				if err := d.Finish(t.Context(), "session", room, line, line, false); !errors.Is(err, rooms.ErrIncomplete) || calls != 0 {
 					t.Fatalf("before completion: outgoing=%d err=%v", calls, err)
 				}
 				closed = true
@@ -232,5 +238,64 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 				t.Fatalf("unexpected reply %.100q", got.Text)
 			}
 		})
+	}
+}
+
+func TestRoomReplyFollowsInputAcrossPages(t *testing.T) {
+	t.Parallel()
+	const id = "room:room_x:line_x"
+	input := proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Source: RoomSource("chat", id)}
+	items := []proto.Item{
+		input,
+		{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "intermediate"},
+		{Seq: 3, Role: "assistant", Kind: proto.KindToolUse},
+		{Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "answer"},
+		{Seq: 5, Role: "system", Kind: proto.KindTurnDuration},
+		{Seq: 6, Role: "user", Kind: proto.KindText, Text: "private"},
+		{Seq: 7, Role: "assistant", Kind: proto.KindText, Text: "private answer"},
+	}
+	for _, end := range []int{3, 5, 7} {
+		want, _ := finalText(items[:end], id)
+		for size := 1; size <= end; size++ {
+			d := New(Dependencies{Page: func(_ context.Context, _ string, before int) ([]proto.Item, bool, error) {
+				n := end
+				if before != 0 {
+					n = before - 1
+				}
+				start := max(n-size, 0)
+				return items[start:n], start != 0, nil
+			}})
+			got, err := d.readReply(t.Context(), "session", id)
+			if err != nil || got != want {
+				t.Errorf("end=%d page=%d got=%+v err=%v want=%+v", end, size, got, err, want)
+			}
+		}
+	}
+}
+
+type missingSession struct {
+	Conversations
+	gone bool
+}
+
+func (m missingSession) Look(context.Context, string) (Seen, error) { return Seen{Gone: m.gone}, nil }
+
+func TestRoomPublicationSurvivesMissingSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		posted, gone bool
+		replies      int
+		retry        bool
+	}{
+		{true, false, 0, false}, {true, true, 0, false}, {false, true, 1, false}, {false, false, 0, true},
+	} {
+		captured := &captureReply{}
+		d := New(Dependencies{Rooms: func() Rooms { return captured }, Conversations: missingSession{gone: tc.gone},
+			Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+		})
+		err := d.Finish(t.Context(), "session", "room_x", "line_x", "line_x", tc.posted)
+		if (err != nil) != tc.retry || len(captured.sent) != tc.replies {
+			t.Errorf("posted=%t gone=%t err=%v replies=%v", tc.posted, tc.gone, err, captured.sent)
+		}
 	}
 }

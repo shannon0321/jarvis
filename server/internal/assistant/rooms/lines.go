@@ -72,6 +72,7 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 	}
 	st := d.store()
 	line := saidLine(in.ID, r.ID, me, text, false)
+	line.ReplyTo = in.ReplyTo
 	line.At, line.Held = d.now(), assistantwire.RoomHeldFiveSeconds
 	if d.deps.Guard(text) != "" {
 		line.Held = assistantwire.RoomHeldSecret
@@ -261,6 +262,17 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 
 // Send is the assistant's line to everybody.
 func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
+	// Take the reservation before reading the database. Admission releases
+	// it only after the persisted call can be read.
+	if in.Session != "" {
+		d.mu.Lock()
+		if l := d.rooms[in.Room]; l != nil {
+			if b := l.binding; b.session == in.Session && b.id != "" {
+				in.OnceID, in.Answers = b.id, AnsweredLine(b.id)
+			}
+		}
+		d.mu.Unlock()
+	}
 	r, me, err := d.openRoom(ctx, in.Room)
 	if err != nil {
 		return Said{}, err
@@ -289,18 +301,26 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 		}
 	}
 	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
-	line := roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
+	line := roomstore.Line{ID: id, Room: r.ID, ReplyTo: in.ReplyTo, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
 	line.At, line.Assistant = d.now(), true
 	return d.utter(ctx, r, me, line)
 }
 
 // utter publishes one line and reports its delivery.
 func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line roomstore.Line) (Said, error) {
+	var cursor int64
+	if r.Host != me {
+		var err error
+		cursor, err = d.store().Last(ctx, r.ID)
+		if err != nil {
+			return Said{}, err
+		}
+	}
 	kept, added, err := d.store().Write(ctx, line, r.Host == me)
 	if err != nil {
 		return Said{}, err
 	}
-	out := Said{Line: kept.ID, Seq: kept.Seq, Repeated: !added}
+	out := Said{Line: kept.ID, Seq: kept.Seq, Cursor: max(cursor, kept.Seq), Repeated: !added}
 	if r.Name != "" {
 		if out.Wakes, out.Stopped, err = d.reach(ctx, r, me, kept); err != nil {
 			return Said{}, err

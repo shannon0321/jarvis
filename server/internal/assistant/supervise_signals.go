@@ -806,6 +806,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	lists, settle := machineSessions{}, sync.OnceValue(func() time.Duration { return s.settleDelay(ctx) })
 	asked := s.decisions.AskedAt(ctx, now.Add(-supervision.StallGrace))
 	history := s.planHistoryOnce()
+	roomNews := s.roomNews(ctx, tasks, now)
 	for _, t := range tasks {
 		if t.Supervision == nil {
 			s.stallWatch(ctx, t, s.taskAgentsIn(ctx, t, lists), lists, now, settle, asked[t.ID], closing[t.ID]) // an unsupervised task's lost worker too
@@ -815,7 +816,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			s.queueSignal(s.mainCloseoutSignal(ctx, t, *t.Supervision.LastReview()))
 		}
 		s.remedyWatch(ctx, t, now, history)
-		t = s.wakePark(ctx, s.checkTaskHandoff(ctx, t, now), now)
+		t = s.wakePark(ctx, s.checkTaskHandoff(ctx, t, now), now, roomNews)
 		if h := t.Supervision.HandoffResult(); h != nil && h.ToldAt.IsZero() {
 			s.signal(handoffResultSignal(t.ID, h))
 		}

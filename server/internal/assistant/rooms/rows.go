@@ -55,6 +55,7 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 			row.Calls = true
 			row.Paused = classify(talk).pause
 			for i, p := range row.People {
+				row.People[i].HumanMention = humanMention(p, row.People)
 				if link, ok := links[p.Side]; ok && p.Side != me {
 					row.People[i].Away = d.away(link, me, links) != nil
 				}
@@ -310,7 +311,10 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 // ownerView is a line as the owner's page reads it, with what never crosses: why it is held and its to-do.
 func ownerView(l roomstore.Line) assistantwire.RoomLineView {
 	v := assistantwire.RoomLineView{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At,
-		Body: l.Body, Held: l.Held, TodoID: l.Todo}
+		Body: l.Body, Held: l.Held, TodoID: l.Todo, ReplyTo: l.ReplyTo}
+	if l.Kind == assistantwire.RoomKindSaid {
+		v.HumanMentions = addressed(l, saidBody(l).Text).humans
+	}
 	if l.Held == assistantwire.RoomHeldFiveSeconds {
 		leaves := l.At.Add(fiveSeconds)
 		v.LeavesAt = &leaves

@@ -110,12 +110,14 @@
       "host": "side_0000000000000000000000b1",
       "people": [
         {
+          "human_mention": "@Alice",
           "side": "side_0000000000000000000000a1",
           "name": "Alice",
           "assistant": "Friday",
           "hue": "teal"
         },
         {
+          "human_mention": "@Bob",
           "side": "side_0000000000000000000000b1",
           "name": "Bob",
           "assistant": "Kira",
@@ -154,6 +156,8 @@
         "/host": "side_0000000000000000000000b1",
         "/muted": true,
         "/now/0/doing": "checking",
+        "/people/0/human_mention": "@Alice",
+        "/people/1/human_mention": "@Bob",
         "/permission_mode": "bypassPermissions",
         "/session/machine_id": "m_example",
         "/unread": 2
@@ -224,6 +228,9 @@
           }
         },
         {
+          "human_mentions": [
+            "side_0000000000000000000000a1"
+          ],
           "id": "line_000000000000000000000002",
           "seq": 2,
           "kind": "said",
@@ -232,7 +239,7 @@
           "at": "2026-01-02T03:04:05Z",
           "body": {
             "answers": "line_000000000000000000000000",
-            "text": "Yes, at 22:00.",
+            "text": "@Alice Yes, at 22:00.",
             "decided": true
           }
         },
@@ -261,6 +268,7 @@
           }
         },
         {
+          "reply_to": "line_000000000000000000000002",
           "id": "line_000000000000000000000005",
           "kind": "said",
           "side": "side_0000000000000000000000a1",
@@ -277,8 +285,10 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/lines/1/human_mentions/0": "side_0000000000000000000000a1",
         "/lines/3/kind": "poll_v2",
         "/lines/4/held": "five_seconds",
+        "/lines/4/reply_to": "line_000000000000000000000002",
         "/more": true
       }
     }
@@ -405,6 +415,7 @@
           "have": 2,
           "lines": [
             {
+              "reply_to": "line_000000000000000000000002",
               "id": "line_000000000000000000000006",
               "kind": "said",
               "side": "side_0000000000000000000000b1",
@@ -446,6 +457,7 @@
           "have": 6,
           "lines": [
             {
+              "reply_to": "line_000000000000000000000002",
               "id": "line_000000000000000000000006",
               "seq": 6,
               "kind": "said",
@@ -462,6 +474,7 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/rooms/0/lines/0/reply_to": "line_000000000000000000000002",
         "/rooms/0/lines/0/seq": 6
       }
     }

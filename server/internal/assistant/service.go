@@ -602,6 +602,12 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			t, _ := s.todoNow(id)
 			return clip(oneLine(t.DoneReason), 1000)
 		},
+		CheckWait: func(ctx context.Context, session string) error { return s.roomAgent.CheckWait(ctx, session) },
+		Unresolved: func(ctx context.Context, session string) {
+			s.push(ctx, assistantwire.Notification{Title: i18n.T(s.lang(ctx), "assistant-roomagent.push_subtitle"),
+				Body: i18n.T(s.lang(ctx), "assistant-roomagent.unresolved"), SessionID: session,
+				DeviceID: s.conversationMachine(ctx, session, ""), Attention: assistantwire.AttentionFYI})
+		},
 		Finish: func(ctx context.Context, session, room, line, answers string, owner, posted bool) error {
 			id := rooms.DeliveryID(room, line, answers)
 			cause := roomagent.ExternalCause(id)
@@ -640,6 +646,11 @@ func (s *Service) newRoomAgent() *roomagent.Domain {
 	return roomagent.New(roomagent.Dependencies{
 		Rooms:         func() roomagent.Rooms { return s.rooms },
 		Conversations: roomConversations{s}, Todos: roomTodos{s},
+		Observe: func(ctx context.Context, session, room string, seq int64, line string) {
+			if s.isMain(ctx, session) {
+				s.rooms.Observe(session, room, seq, line)
+			}
+		},
 		PublicTurn: s.publicRoomTurn,
 		Page: func(ctx context.Context, session string, before int) ([]proto.Item, bool, error) {
 			var res struct {

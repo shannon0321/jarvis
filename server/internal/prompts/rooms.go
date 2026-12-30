@@ -28,6 +28,7 @@ type RoomMember struct{ Name, Assistant, Team string }
 // RoomLine is one line of a chat: who wrote it, and what, or a task card. Text is the words split into lines, which
 // are quoted, so that nobody can fake a line of Persona's.
 type RoomLine struct {
+	ID        string
 	Seq       int64 // 0: it has no number yet
 	At        string
 	Name      string // the writer's: the person's, or their assistant's
@@ -78,6 +79,7 @@ type RoomTurn struct {
 	Room     string
 	Opening  bool
 	Call     RoomLine
+	Quote    *RoomLine
 	Returned bool
 	Lines    []RoomLine
 	Left     bool

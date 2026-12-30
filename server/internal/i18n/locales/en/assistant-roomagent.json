@@ -1,4 +1,5 @@
 {
+  "unresolved": "The reply is still unconfirmed. Automatic checks have stopped. Open the conversation to review it.",
   "failed": "{name} could not answer.",
   "conversation_title": "Chat with {name}",
   "push_subtitle": "Shared chat",

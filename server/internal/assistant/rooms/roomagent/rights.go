@@ -122,13 +122,15 @@ func (p planArgs) joined() []string {
 func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []string) (string, error) {
 	chats := d.deps.Rooms()
 	named = strings.TrimSpace(named)
-	room, chat := chats.OfSession(session)
+	room, chat, err := chats.OfSession(ctx, session)
+	if err != nil {
+		return "", err
+	}
 	switch {
 	case chat && named != "" && named != room.ID:
 		return "", fmt.Errorf("room_id: this conversation is %s; leave room_id out", called(room))
 	case chat:
 	case named != "":
-		var err error
 		if room, err = d.chat(ctx, "task_plan", session, named); err != nil {
 			return "", err
 		}

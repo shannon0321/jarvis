@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/jpeg"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -257,6 +258,10 @@ func TestAQuestionToEverybody(t *testing.T) {
 	if state := p.asked(p.eve, out.Line); state.Over || len(state.Answers) != 3 || len(state.Missing) != 1 {
 		t.Fatalf("before the last answer: %+v", state)
 	}
+	page, err := p.alice.Domain.Read(t.Context(), p.group, out.Seq)
+	if err != nil || len(page.Questions) != 1 || len(page.Questions[0].Answers) != 3 || page.Cursor != out.Seq+3 {
+		t.Fatalf("partial votes at cursor %d: %+v %v", page.Cursor, page.Questions, err)
+	}
 	p.answer(p.eve, rooms.Answering{Ask: out.Line, Yes: true, Person: true})
 	for _, s := range p.all() {
 		state := p.asked(s, out.Line)
@@ -285,6 +290,33 @@ func TestAQuestionToEverybody(t *testing.T) {
 	late, err := p.bob.Domain.Answer(context.Background(), rooms.Answering{Room: p.group, Ask: out.Line, Yes: false})
 	if err != nil || late.Line != "" || !late.Question.Over || !late.Question.Agreed {
 		t.Fatalf("late: %+v %v", late, err)
+	}
+}
+
+func TestGroupMentionsSurviveRelayWithoutWakingPeopleAsAssistants(t *testing.T) {
+	p := five(t)
+	before := p.turns()
+	p.say(p.bob, "@Carol hello")
+	if got := p.woken(before); len(got) != 0 || len(p.carol.Notified) != 1 || len(p.alice.Notified) != 0 {
+		t.Fatalf("woke %v, notifications %d/%d", got, len(p.carol.Notified), len(p.alice.Notified))
+	}
+	quote := p.bob.Lines(p.group)[1]
+	id := roomstest.ID("line_")
+	status, _, raw := p.bob.Route(http.MethodPost, "/api/v1/rooms/"+p.group+"/lines", assistantwire.RoomSay{ID: id, Text: "@Carol @Otto check", ReplyTo: quote.ID})
+	if status != http.StatusOK {
+		t.Fatalf("post %d: %s", status, raw)
+	}
+	p.n.Advance(6 * time.Second)
+	p.n.Sync()
+	if got := p.woken(before); !slices.Equal(got, []string{"Carol"}) || len(p.carol.Notified) != 2 {
+		t.Fatalf("woke %v, notifications %d", got, len(p.carol.Notified))
+	}
+	carol := p.alice.SideOf(p.carol)
+	for _, s := range p.all() {
+		lines := s.Lines(p.group)
+		if len(lines) != 3 || lines[2].ReplyTo != quote.ID || !slices.Equal(lines[2].HumanMentions, []string{carol}) {
+			t.Errorf("%s: %+v", s.Name, lines)
+		}
 	}
 }
 

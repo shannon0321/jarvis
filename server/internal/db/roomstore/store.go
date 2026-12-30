@@ -264,14 +264,14 @@ func (s Store) SetMuted(ctx context.Context, room string, muted bool) (bool, err
 
 // ---- lines ----
 
-const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call`
+const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to`
 
 // next is the number after the last one of room $2.
 const next = `(SELECT coalesce(max(seq), 0) + 1 FROM room_lines WHERE room_id = $2)`
 
 func scanLine(row db.CollectableRow) (Line, error) {
 	var l Line
-	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call)
+	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo)
 	return l, err
 }
 
@@ -321,15 +321,24 @@ func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
 	return err
 }
 
-// insert writes a line that is not there yet by its id; numbered takes the next number of its room.
-func insert(ctx context.Context, tx *db.Tx, l Line, numbered bool) (bool, error) {
-	number := "NULL"
-	if numbered {
-		number = next
+// insert numbers a host's line, takes the host's number on a follower and leaves a pending line unnumbered.
+// Resolve quotes in this transaction so earlier lines in the same frame are already visible.
+func insert(ctx context.Context, tx *db.Tx, l Line, number bool) (bool, error) {
+	if l.ReplyTo != "" {
+		var visible bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines
+			WHERE id=$1 AND room_id=$2 AND seq IS NOT NULL AND held='' AND kind IN ('said','ask')
+			AND ($3=0 OR seq<$3))`, l.ReplyTo, l.Room, l.Seq).Scan(&visible); err != nil {
+			return false, err
+		}
+		if !visible {
+			l.ReplyTo = ""
+		}
 	}
-	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at, task_call)
-		VALUES ($1, $2, `+number+`, $3, $4, $5, $6,  $7, $8, $9,$10) ON CONFLICT (id) DO NOTHING`,
-		l.ID, l.Room, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At, l.Call)
+	res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, held, todo_id, at, task_call, reply_to)
+		VALUES ($1, $2, CASE WHEN $3 THEN `+next+` ELSE nullif($4,0) END, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		ON CONFLICT DO NOTHING`,
+		l.ID, l.Room, number, l.Seq, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At, l.Call, l.ReplyTo)
 	if err != nil || res.RowsAffected() == 0 {
 		return false, err
 	}
@@ -365,6 +374,7 @@ func (s Store) Write(ctx context.Context, l Line, number bool) (Line, bool, erro
 		if err := checkQuestion(ctx, tx, l); err != nil {
 			return err
 		}
+		l.Seq = 0
 		if added, err = insert(ctx, tx, l, number && l.Held == ""); err != nil {
 			return err
 		}
@@ -386,7 +396,8 @@ func (s Store) Receive(ctx context.Context, room string, lines []Line) ([]Line, 
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
 		added = nil
 		for _, l := range lines {
-			l.Room, l.Held, l.Todo = room, "", ""
+			l.Room, l.Held, l.Todo, l.Call = room, "", "", ""
+			l.Seq = 0
 			ok, err := insert(ctx, tx, l, true)
 			if err != nil {
 				return err
@@ -420,7 +431,7 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 			if l.Seq <= 0 {
 				continue
 			}
-			l.Room, l.Held, l.Todo = room, "", ""
+			l.Room, l.Held, l.Todo, l.Call = room, "", "", ""
 			if l.Side == side {
 				res, err := tx.Exec(ctx, `UPDATE room_lines SET seq = $1, held = '' WHERE id = $2 AND room_id = $3 AND side_id = $4
 					AND seq IS NULL AND held IN ('', $5) AND NOT EXISTS (SELECT 1 FROM room_lines WHERE room_id = $3 AND seq = $1)`,
@@ -431,14 +442,13 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 				changed = changed || res.RowsAffected() > 0
 				continue
 			}
-			res, err := tx.Exec(ctx, `INSERT INTO room_lines (id, room_id, seq, kind, side_id, by_assistant, body, at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
-				l.ID, room, l.Seq, l.Kind, l.Side, l.Assistant, l.Body, l.At)
+			ok, err := insert(ctx, tx, l, false)
 			if err != nil {
 				return err
 			}
-			if res.RowsAffected() > 0 {
-				if err := recordNames(ctx, tx, l); err != nil {
+			if ok {
+				l, _, err = lineByID(ctx, tx, l.ID)
+				if err != nil {
 					return err
 				}
 				added = append(added, l)
@@ -532,12 +542,43 @@ func (s Store) Last(ctx context.Context, room string) (int64, error) {
 	return seq, err
 }
 
-// PeerMessageAfter excludes our own lines, including ones numbered later by the host.
-func (s Store) PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error) {
-	var found bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines
-		WHERE room_id = $1 AND seq > $2 AND side_id <> $3 AND kind IN ('said','ask','answer'))`, room, seq, side).Scan(&found)
-	return found, err
+// PeerMessages holds the newest peer message per address. Unaddressed
+// messages are keyed by the empty string. No message text leaves the store.
+type PeerMessages map[string]int64
+
+func (m PeerMessages) After(seq int64, line string) bool {
+	if line != "" {
+		return max(m[line], m[""]) > seq
+	}
+	for _, last := range m {
+		if last > seq {
+			return true
+		}
+	}
+	return false
+}
+
+// PeerMessagesAfter reads one window for all private waits in this room.
+func (s Store) PeerMessagesAfter(ctx context.Context, room, side string, seq int64) (PeerMessages, error) {
+	rows, err := s.db.Query(ctx, `SELECT coalesce(
+		CASE kind WHEN 'said' THEN nullif(json_extract(body,'$.answers'),'')
+		          WHEN 'answer' THEN json_extract(body,'$.ask') END,reply_to) AS address,max(seq)
+		FROM room_lines WHERE room_id=$1 AND seq>$2 AND side_id<>$3 AND kind IN ('said','ask','answer')
+		GROUP BY address`, room, seq, side)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := PeerMessages{}
+	for rows.Next() {
+		var line string
+		var last int64
+		if err := rows.Scan(&line, &last); err != nil {
+			return nil, err
+		}
+		m[line] = last
+	}
+	return m, rows.Err()
 }
 
 // After is up to limit numbered lines after seq, the oldest first.

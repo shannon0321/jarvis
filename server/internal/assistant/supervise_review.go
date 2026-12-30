@@ -206,7 +206,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		if !isMain {
 			return "", errors.New("wait.room_id is only available to Main")
 		}
-		park.RoomSeq, err = s.rooms.WaitCursor(ctx, park.RoomID)
+		park.RoomSeq, park.RoomLine, err = s.rooms.WaitCursor(ctx, park.RoomID, self)
 		if err != nil {
 			return "", fmt.Errorf("wait.room_id: %w", err)
 		}

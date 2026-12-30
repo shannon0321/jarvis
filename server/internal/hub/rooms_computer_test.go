@@ -366,6 +366,15 @@ func (i *installation) tell(session, text string) {
 	i.ok(nil, http.MethodPost, "/api/v1/sessions/"+i.node.m.cfg.ID+"/"+session+"/messages", map[string]any{"text": text})
 }
 
+// awaitReply leaves the next room input without a final answer until the
+// script supplies one. Arm it before delivery can trigger an idle read.
+func (i *installation) awaitReply(session string) {
+	c := i.computer
+	c.mu.Lock()
+	c.awaitingReply = session
+	c.mu.Unlock()
+}
+
 // reply leaves the native final text on the exact input the manager delivered.
 func (i *installation) reply(session, text string) {
 	c := i.computer

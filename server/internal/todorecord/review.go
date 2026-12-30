@@ -285,8 +285,9 @@ type Gate struct {
 	Link    string `json:"link,omitempty"`
 	Watch   string `json:"watch,omitempty"`
 	// A private wait observes the room after this sequence without making the task a room task.
-	RoomID  string `json:"room_id,omitempty"`
-	RoomSeq int64  `json:"room_seq,omitempty"`
+	RoomID   string `json:"room_id,omitempty"`
+	RoomSeq  int64  `json:"room_seq,omitempty"`
+	RoomLine string `json:"room_line,omitempty"`
 }
 
 // RoomWait returns the private room cursor of a linked wait.

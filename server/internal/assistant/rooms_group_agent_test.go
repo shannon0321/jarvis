@@ -346,7 +346,10 @@ func TestAGroupIsNamedWhereOnePersonWas(t *testing.T) {
 	if out, failed := r.call("conv1", "room_read", map[string]any{}); failed || !strings.Contains(out, "group “SG rollout” with Bob, Carol and Dan Lee, open") {
 		t.Fatalf("list: %s", out)
 	}
-	room, ok := r.s.rooms.OfSession(session)
+	room, ok, lookupErr := r.s.rooms.OfSession(t.Context(), session)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if !ok {
 		t.Fatal("no room")
 	}
@@ -380,7 +383,7 @@ func TestANewConversationGetsOnlyTheCall(t *testing.T) {
 	r.tick()
 	got := r.f.lastSend(t)
 	text := roomText(got)
-	if got["new_session_id"] == nil || strings.Contains(text, "Start at 22:00?") || !strings.Contains(text, "@Friday, one moment.") {
+	if got["session_id"] != r.session() || r.session() == session || strings.Contains(text, "Start at 22:00?") || !strings.Contains(text, "@Friday, one moment.") {
 		t.Fatalf("opening: %v", got)
 	}
 }

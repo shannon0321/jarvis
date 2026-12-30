@@ -37,19 +37,26 @@ type Domain struct {
 
 // live is what a room has only while the manager runs.
 type live struct {
-	mine    string           // what our assistant is at
-	peers   map[string]*peer // the other sides, by id
-	newer   chan struct{}    // the host: closed when a newer call of the member waits, so that the older one is answered
-	called  time.Time        // the host: the member's last call
-	failing time.Time        // the member: the first failed call since one went through
-	pending *pending         // the host: the handshake between its two calls
-	calls   allowance        // the host: the member's calls
-	telling bool             // a turn is being told,
-	again   bool             // and more came meanwhile
-	busy    string           // session whose next idle observation resumes delivery
-	retryAt time.Time        // a failed turn is told again then,
-	tries   int              // after this many failed
-	gaveUp  int64            // no more retries until a line after this one
+	mine     string           // what our assistant is at
+	peers    map[string]*peer // the other sides, by id
+	newer    chan struct{}    // the host: closed when a newer call of the member waits, so that the older one is answered
+	called   time.Time        // the host: the member's last call
+	failing  time.Time        // the member: the first failed call since one went through
+	pending  *pending         // the host: the handshake between its two calls
+	calls    allowance        // the host: the member's calls
+	telling  bool             // a turn is being told,
+	again    bool             // and more came meanwhile
+	busy     string           // session whose next idle observation resumes delivery
+	busyAt   int64            // newest room line considered while waiting
+	idle     *Terminal
+	binding  delivery
+	observed struct {
+		session, line string
+		seq           int64
+	}
+	retryAt time.Time // a failed turn is told again then,
+	tries   int       // after this many failed
+	gaveUp  int64     // no more retries until a line after this one
 	looked  map[string]bool
 	link    *loops // the member's
 
@@ -67,6 +74,9 @@ type live struct {
 	settled int64     // a room we host: the rev its questions were last looked at,
 	runsOut time.Time // and when the next of them runs out
 }
+
+// delivery binds tools before admission and through an explicit reply until the turn ends.
+type delivery struct{ session, id string }
 
 // peer is another side of a room while the manager runs: what its assistant is at, what it was last told, and for a
 // group's host what it has.

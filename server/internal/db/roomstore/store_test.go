@@ -241,6 +241,56 @@ func TestRoomsAndPeople(t *testing.T) {
 	}
 }
 
+func TestOnlyEarlierPublicMessagesInTheSameRoomCanBeQuoted(t *testing.T) {
+	t.Parallel()
+	_, s, ctx := open(t)
+	private := said("private", roomA, host, "private", t0)
+	private.Held = "private"
+	for _, l := range []Line{private, said("other", roomB, host, "another room", t0)} {
+		if _, _, err := s.Write(ctx, l, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := said("first", "", host, "first", t0)
+	first.Seq = 1
+	reply := said("reply", "", host, "reply", t0)
+	reply.Seq, reply.ReplyTo = 3, first.ID
+	earlier := said("earlier", "", host, "earlier", t0)
+	earlier.Seq, earlier.ReplyTo = 2, reply.ID
+	added, err := s.Follow(ctx, roomA, member, []Line{first, reply, earlier})
+	if err != nil || len(added) != 3 || added[1].ReplyTo != first.ID || added[2].ReplyTo != "" {
+		t.Fatalf("same frame: %+v %v", added, err)
+	}
+	for _, target := range []string{"private", "other", "unknown", "itself"} {
+		line := said(target+"-reply", roomA, member, "still delivered", t0)
+		line.ReplyTo = target
+		if target == "itself" {
+			line.ReplyTo = line.ID
+		}
+		got, added, err := s.Write(ctx, line, true)
+		if err != nil || !added || got.ReplyTo != "" || !slices.Equal(got.Body, line.Body) {
+			t.Fatalf("invalid quote %s: %+v %v", target, got, err)
+		}
+	}
+}
+
+func TestOlderLineWritesStillHaveNoQuote(t *testing.T) {
+	t.Parallel()
+	d, s, ctx := open(t)
+	_, err := d.Exec(ctx, `INSERT INTO room_lines (id,room_id,seq,kind,side_id,by_assistant,body,at)
+		VALUES ('legacy',$1,1,'said',$2,0,'{"text":"hello"}',$3)`, roomA, host, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply string
+	if err := d.QueryRow(ctx, "SELECT reply_to FROM room_lines WHERE id='legacy'").Scan(&reply); err != nil || reply != "" {
+		t.Fatalf("old write reply_to = %q, %v", reply, err)
+	}
+	if l, ok, err := s.Line(ctx, "legacy"); err != nil || !ok || l.Seq != 1 {
+		t.Fatalf("reading old write: %+v %v", l, err)
+	}
+}
+
 // The host numbers each room's lines in the order they are written; a held line has no number until it is let go.
 func TestWritingAndReleasing(t *testing.T) {
 	_, s, ctx := open(t)
@@ -592,5 +642,37 @@ func TestGroups(t *testing.T) {
 	}
 	if got := ids(s.PageAfter(ctx, group, 3, 10)); got != "line_stopped line_closed line_card" {
 		t.Fatalf("after: %s", got)
+	}
+}
+
+func TestRoomPeerCursorExcludesLocalAndNonMessageLines(t *testing.T) {
+	t.Parallel()
+	_, s, ctx := open(t)
+	write := func(line Line) int64 {
+		t.Helper()
+		got, _, err := s.Write(ctx, line, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Seq
+	}
+	seq := write(said("first", roomA, member, "peer", t0))
+	write(said("mine", roomA, host, "local", t0))
+	write(Line{ID: "event", Room: roomA, Side: member, Kind: "event", At: t0, Body: json.RawMessage(`{"what":"stopped"}`)})
+	for _, after := range []int64{0, seq} {
+		if got, err := s.PeerMessagesAfter(ctx, roomA, host, after); err != nil || got.After(after, "") != (after < seq) {
+			t.Errorf("after=%d got=%v err=%v", after, got, err)
+		}
+	}
+	quote := said("quote", roomA, member, "reply", t0)
+	quote.ReplyTo = "mine"
+	quoted := write(quote)
+	answer := said("answer", roomA, member, "response", t0)
+	answer.Body = json.RawMessage(`{"answers":"second","text":"response"}`)
+	write(answer)
+	write(Line{ID: "vote", Room: roomA, Side: member, Kind: "answer", At: t0, Body: json.RawMessage(`{"ask":"question","yes":true}`)})
+	news, err := s.PeerMessagesAfter(ctx, roomA, host, seq)
+	if err != nil || !news.After(seq, "mine") || news.After(quoted, "mine") || !news.After(seq, "second") || !news.After(seq, "question") || news.After(seq, "unrelated") {
+		t.Fatalf("reply correlations: %v, %v", news, err)
 	}
 }

@@ -4,11 +4,12 @@ summary: Post a message directly in a shared chat or group and optionally track 
 
 # `room_send`
 
-One line into a chat your owner shares with a colleague, or into a group. Everybody in it reads it; nobody else does. In a group, only the assistants the line names, by their name or their person's, read it at once.
+One line into a chat your owner shares with a colleague, or into a group. Everybody in it reads it. Use @ with the full name to address a person or call an assistant. A space after @ selects a person who shares an assistant name.
 
 ## When to use
 
-- To answer or ask them: "ask Bob whether the export shipped".
+- Ask whether the export shipped or answer a colleague.
+- Set `reply_to` to the line ID shown by `room_read` to quote a message. A quote alone calls nobody.
 - `track` when you need the answer: a to-do waits for it, supervised by the chat's conversation, which closes it with `task_review`.
 
 ## Common pitfalls

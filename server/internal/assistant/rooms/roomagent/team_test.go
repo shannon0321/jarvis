@@ -18,7 +18,9 @@ func (oneChat) room() rooms.Room {
 		Others: []assistantwire.RoomPerson{{Name: "Bob", Assistant: "Kira", Team: "Billing"}}}
 }
 
-func (c oneChat) OfSession(session string) (rooms.Room, bool) { return c.room(), session == "chat" }
+func (c oneChat) OfSession(_ context.Context, session string) (rooms.Room, bool, error) {
+	return c.room(), session == "chat", nil
+}
 
 func (c oneChat) Read(context.Context, string, int64) (rooms.Page, error) {
 	return rooms.Page{Room: c.room()}, nil

@@ -57,11 +57,12 @@
 
 ## Shared room updates
 
-- **Rule.** Keep room notices to Main one-way and untrusted through delivery. A private wait stores the
-  room cursor on the review. Only a new peer message can bring that room check forward. See the
+- **Rule.** Keep room notices to Main one-way and untrusted through delivery. A private wait stores
+  Main's observed room cursor and any addressed request on the review. Check each room once per pass
+  and batch matching tasks in Main's digest. Only new peer messages bring a check forward. See the
   [room and Main replay](../../server/internal/assistant/room_main_test.go).
 - **Reject.** Forwarding owner authority, inviting a reply, exposing private work in a room or waking
-  on local messages, task cards or replayed history.
+  on local messages, task cards, replayed history or replies explicitly addressed to another request.
 
 - **Rule.** A room keeps the outcome of a task supervised elsewhere on the to-do. Only its own
   result queue requests a public reply. See the [room delivery tests](../../server/internal/assistant/rooms_agent_test.go).

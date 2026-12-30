@@ -49,7 +49,7 @@ func (c *readChats) Doing(session, doing string) {
 	}
 }
 
-func (c *readChats) Idle(room, session string) {
+func (c *readChats) Idle(room, session string, _ rooms.Terminal) {
 	c.idleRoom, c.idleSession = room, session
 }
 
@@ -91,20 +91,15 @@ func (f *readDecisions) asked(context.Context) (map[string]bool, error) {
 
 // seenConversations are the conversations on the computers; busy makes each one at work.
 type seenConversations struct {
-	roomagent.Conversations
+	opened
 	busy bool
 }
 
-func (c *seenConversations) Look(_ context.Context, session string) roomagent.Seen {
-	return roomagent.Seen{Known: session == "chat1", Busy: c.busy}
-}
-
-func (c *seenConversations) Start(_ context.Context, id string, _ roomagent.Message) (string, error) {
-	return id, nil
-}
-
-func (c *seenConversations) Row(context.Context, string) (proto.Session, bool) {
-	return proto.Session{}, false
+func (c *seenConversations) Look(_ context.Context, session string) (roomagent.Seen, error) {
+	if session == "chat1" {
+		return roomagent.Seen{Row: &proto.Session{SessionID: session}, Busy: c.busy}, nil
+	}
+	return roomagent.Seen{}, nil
 }
 
 // A list of sessions reads no database while nothing changed; what changes is still seen: a question and its answer, a

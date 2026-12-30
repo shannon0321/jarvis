@@ -138,7 +138,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	s.availSweep(machine, list, now) // the waits of conversations no longer listed (availability.go)
 	s.pruneGoneQuiet(machine)        // the verdicts and Stops of task Agents no longer listed (silent_turns.go)
 	s.pruneGoneUpstream(machine, list)
-	s.fleetKeep(machine, list, connected, unsure)
+	next := s.fleetKeep(machine, list, connected, unsure)
 	if inlineMain.SessionID != "" {
 		go s.reconcileInlineMain(context.Background(), inlineMain)
 	}
@@ -154,7 +154,12 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	s.historyWake()
 	// Messages from other conversations, for those no longer running; the todos' links and herdr marks.
 	d := DeviceSessions{MachineID: machine, Sessions: list, Connected: connected}
-	s.inOrder(func() { s.SessionsChanged(context.Background(), d) })
+	s.inOrder(func() {
+		if s.computerState(machine).listed {
+			s.roomSessionsMissing(before, next)
+		}
+		s.SessionsChanged(context.Background(), d)
+	})
 }
 
 // turnEndSeen is what a working → stopped edge of sess starts: its finished push, the next message's suggestion and
@@ -216,7 +221,7 @@ func (s *Service) fleetPreviousConn(machine string) time.Time {
 
 // fleetKeep is fleetKeepPrevious for a list that came on the node connection conn. The rows of unsure are kept as
 // unknown: a stop not taken as the end of a turn, so its working again is no new turn either.
-func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time, unsure []proto.Session) {
+func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time, unsure []proto.Session) map[string]turnPrev {
 	next := make(map[string]turnPrev, len(list))
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
@@ -239,6 +244,17 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	}
 	s.fleet.prev[machine] = next
 	s.fleet.prevConn[machine] = conn
+	return next
+}
+
+// Only a transition off a complete list wakes a missing room session.
+// The delivery queue verifies the current session before settling the call.
+func (s *Service) roomSessionsMissing(before, next map[string]turnPrev) {
+	for id := range before {
+		if _, ok := next[id]; !ok {
+			s.roomAgent.Unlisted(id)
+		}
+	}
 }
 
 func (s *Service) turnsBook() *turnpush.Tracker {
