@@ -27,6 +27,7 @@ class SourceInstall(unittest.TestCase):
         self.failure = None
         self.services = {}
         self.backups = []
+        self.failed_tree = None
         self.builds = []
         self.tree = None
         self.web_key = self.node_key = None
@@ -54,6 +55,8 @@ class SourceInstall(unittest.TestCase):
         return dict(tree=tree, commit=self.commit, platform=platform, keys=keys, min_schema_version=self.floor)
 
     def git(self, repo, *args):
+        if args[0] == "for-each-ref":
+            return args[-1] if args[-1] == f"refs/release-gate-failed/{self.failed_tree}" else ""
         if args[0] == "status":
             return ""
         self.assertEqual(args, ("rev-parse", "HEAD"))
@@ -310,6 +313,43 @@ class SourceInstall(unittest.TestCase):
         state["pending"] = {"phase": "reverting"}
         source.update.save(self.receipt, state)
         self.assertIsNone(pinned(self.receipt.parent, set()))
+
+    def test_failure_during_staging_prevents_node_replacement(self):
+        self.invoke("install")
+        self.commit = "b" * 40
+        node = self.root / "bin/persona-node"
+        before = node.stat().st_ino
+        prepare = source.update.Executor.prepare_web
+
+        def fail_after_prepare(executor, target, work):
+            prepare(executor, target, work)
+            self.failed_tree = target["tree"]
+
+        with patch.object(source.update.Executor, "prepare_web", fail_after_prepare):
+            with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+                self.invoke("upgrade")
+        self.assertEqual(node.stat().st_ino, before)
+        self.assertNotIn("switch", self.calls)
+
+    def test_late_failure_stops_the_candidate_and_never_fences_recovery(self):
+        self.invoke("install")
+        self.commit = "b" * 40
+        self.failed_tree = self.commit
+        with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+            self.invoke("upgrade")
+        self.assertNotIn("switch", self.calls)
+        self.assertEqual(self.serving, "a" * 40)
+        self.failed_tree = None
+
+        def fail_during_smoke(generation, pending, deadline):
+            if pending["phase"] == "verifying":
+                self.failed_tree = generation["tree"]
+
+        with patch.object(source.update.Live, "smoke", side_effect=fail_during_smoke):
+            with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+                self.invoke("upgrade")
+        self.assertEqual(self.serving, "a" * 40)
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
 
 
 class SourcePolicy(unittest.TestCase):

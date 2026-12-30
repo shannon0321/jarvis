@@ -517,10 +517,14 @@ for f in $files; do
 done'
 }
 
+# Full verification can fail after a fast pass, including during staging.
+eligible() { (cd .. && sh scripts/test/gate_record.sh check "$COMMIT"); }
+
 # switch_hub: the hub goes over to the program in place. Its edge switches one that serves, and nothing restarts
 # (hub-systemd.sh). It starts one that kept failing by itself. Without an edge that can do either, the service is started.
 switch_hub() {
   local status=0
+  [ -n "$ROLLBACK" ] || eligible || return 1
   if [ -n "$HUB_PROGRAM" ]; then
     on_hub 'cd "$PERSONA_HOME" && rm -f "bin/'"$HUB_PROGRAM"'.prev" && ln "releases/hub/next/bin/'"$HUB_PROGRAM"'" "bin/'"$HUB_PROGRAM"'.prev"' || return 1
     on_hub "PERSONA_HUB_NO_PUT_BACK=1 bash -s -- --switch-only $HUB_PROGRAM" < ../scripts/deploy/hub-systemd.sh || status=$?
@@ -698,6 +702,7 @@ if [ -n "$HUB_TOO" ] && { [ -z "$live" ] || [ -n "$(git diff --name-only --diff-
 fi
 
 # 3. Switch the hub to what is staged, and read back what is live.
+eligible
 if [ -n "$LOCAL_SOURCE" ]; then
   if [ -n "$ADMIN_ACCESS" ]; then hub_admin_access; fi
   python3 -I ../scripts/source.py publish
@@ -715,6 +720,7 @@ fi
 
 # 4. Swap the controller of every staged node.
 for t in ${STAGED[@]+"${STAGED[@]}"}; do
+  eligible
   if activate_node "$t"; then echo "$t: installed"; ensure_herdr "$t"; else echo "$t: not installed" >&2; NOT_CURRENT=1; fi
 done
 

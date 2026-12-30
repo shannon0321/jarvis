@@ -78,6 +78,14 @@ def source_revision(repo, platform):
                 min_schema_version=policy["min_schema_version"])
 
 
+def require_eligible(tree):
+    """A full verdict can arrive after staging. Ordinary clones need no publisher refs."""
+    repo = Path(__file__).resolve().parents[2]
+    failed = f"refs/release-gate-failed/{tree}"
+    if git(repo, "for-each-ref", "--format=%(refname)", failed):
+        raise RuntimeError(f"full verification failed for tree {tree}")
+
+
 def program_keys(keys, names):
     # A combined executable must relink for precisely the roles it still owns.
     if names.get("hub") == "personad":
@@ -419,6 +427,8 @@ class Executor:
                 actual = web_files(live) if role == "web" else digest(live)
                 if actual not in (record["file_sha256"], prior["file_sha256"]):
                     raise ValueError(f"unexpected {role} replacement")
+                if not reverse and role != "hub":
+                    require_eligible(after["tree"])
                 if actual != record["file_sha256"]:
                     if role == "web":
                         staged = self.releases / pending["web_stage"] / ("reverse" if reverse else "forward")
@@ -437,6 +447,8 @@ class Executor:
                         continue
                     if status.get("version") != prior["version"]:
                         raise ValueError("serving slot changed during transaction")
+                    if not reverse:
+                        require_eligible(after["tree"])
                     edge(self.root, dict(t="switch", kind="rollback" if reverse else "deploy", pid=status["pid"],
                                         binary=str(live), prev=str(self.stored(prior))), deadline)
                 remaining(deadline)
@@ -476,6 +488,7 @@ class Executor:
         if joined["version"] != active["roles"].get("manager", active["roles"]["hub"])["version"]:
             raise RuntimeError("serving manager differs from predecessor")
         changes = [r for r, record in target["roles"].items() if active["roles"][r] != record]
+        require_eligible(target["tree"])
         self.state["epoch"] += 1
         pending = dict(epoch=self.state["epoch"], phase="verifying", candidate=target, changed=changes, machines=ids)
         if "manager" in changes or "hub" in changes:
@@ -499,6 +512,7 @@ class Executor:
         try:
             self.switch(active, target, pending, time.monotonic() + 9)
             self.live.smoke(target, pending, time.monotonic() + 9)
+            require_eligible(target["tree"])
         except Exception:
             self.recover()
             raise
