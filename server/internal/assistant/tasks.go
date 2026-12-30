@@ -45,6 +45,8 @@ type PlanTask struct {
 	// seatRecord is what the Agent filling the task's seat is told ahead of the task's own text (launchTaskSeat); nil for
 	// one beside the seat, such as another worker or an attached supervisor.
 	seatRecord *prompts.TaskSuccessor
+	// continuationNotes carries the current notes alongside the new assignment of a reused to-do.
+	continuationNotes string
 	// directory is what the task's computer said of Cwd (resolveTaskRepo).
 	directory tasks.Directory
 

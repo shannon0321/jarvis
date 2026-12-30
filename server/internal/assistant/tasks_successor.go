@@ -428,14 +428,14 @@ func (s *Service) launchTaskSeat(ctx context.Context, todo Todo, prior proto.Ses
 				prior, _ = s.session(ctx, link.MachineID, link.SessionID)
 			}
 		}
-		task.seatRecord = s.taskSeatRecord(todo, prior, link)
+		task.seatRecord = s.taskSeatRecord(todo, prior, link, task.Queue == nil)
 	} else if follows, ok := s.todoNow(task.Follows); ok || task.Agent != nil {
 		did, _ := workerAgent(follows)
 		if task.Agent != nil {
 			did = TodoAgent{MachineID: task.Agent.Machine, SessionID: task.Agent.Session}
 		}
 		if c, there := s.session(ctx, did.MachineID, did.SessionID); task.Agent != nil || !there { // it cannot go on, or be read
-			task.seatRecord = s.taskSeatRecord(follows, c, did)
+			task.seatRecord = s.taskSeatRecord(follows, c, did, true)
 			task.seatRecord.Todo, task.seatRecord.Earlier = "", follows.ID
 		} else {
 			task.seatRecord.Follows, task.seatRecord.FollowsTitle, task.seatRecord.FollowsAgent = follows.ID, follows.Title, did.SessionID
@@ -476,28 +476,39 @@ func (s *Service) homeSeat(ctx context.Context, t *PlanTask) {
 // firstWords are t's text as its Agent gets it: behind the record of the seat it takes over, and the worktree its work is
 // in when it opens elsewhere.
 func (t *PlanTask) firstWords() string {
+	text := t.assignmentWords()
 	if t.seatRecord == nil {
-		return t.Prompt
+		return text
 	}
 	record := *t.seatRecord
 	if t.home() != t.Cwd {
 		record.Worktree = t.Cwd
 	}
 	if record.Todo == "" && record.PreviousID == "" && record.Worktree == "" && record.Follows == "" {
-		return t.Prompt
+		return text
 	}
-	record.Text = t.Prompt
+	record.Text = text
 	return prompts.RenderTaskSuccessor(record)
 }
 
-func (s *Service) taskSeatRecord(t Todo, prior proto.Session, link TodoAgent) *prompts.TaskSuccessor {
-	p := &prompts.TaskSuccessor{Todo: t.ID, Title: t.Title, Notes: clip(t.Notes, 2000), Previous: cmp.Or(prior.Title, link.Title),
+func (t *PlanTask) assignmentWords() string {
+	if t.continuationNotes == "" {
+		return t.Prompt
+	}
+	return prompts.RenderTaskContinuation(t.Prompt, t.continuationNotes)
+}
+
+func (s *Service) taskSeatRecord(t Todo, prior proto.Session, link TodoAgent, includeSpec bool) *prompts.TaskSuccessor {
+	p := &prompts.TaskSuccessor{Todo: t.ID, Title: t.Title, Previous: cmp.Or(prior.Title, link.Title),
 		PreviousID: link.SessionID, LastReply: clip(prior.LastText, 2000), Lead: link.Source == sourceLeader}
 	if brief, ok := s.briefOfTodo(t.ID); ok {
 		p.Brief = brief.ID
 	}
-	if t.Supervision != nil {
-		p.Criteria = t.Supervision.DoneWhen
+	if includeSpec {
+		p.Notes = clip(t.Notes, 2000)
+		if t.Supervision != nil {
+			p.Criteria = t.Supervision.DoneWhen
+		}
 	}
 	return p
 }
@@ -543,6 +554,17 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 	if !ok && plan.TodoID != "" { // removed since it was planned: its Agent would work for nobody
 		return "", "", managerstore.ErrTodoNotFound
 	}
+	if ok && plan.Queue != nil {
+		// The plan records what was queued. The to-do owns the scope at dispatch.
+		if plan.ReuseTodo == "" {
+			plan.Prompt = t.Notes
+		} else if t.Notes != plan.Prompt {
+			plan.continuationNotes = t.Notes
+		}
+		if t.Supervision != nil {
+			plan.DoneWhen = t.Supervision.DoneWhen
+		}
+	}
 	if !plan.fillsSeat() {
 		result, err := s.launchTaskSeat(ctx, t, proto.Session{}, nil, plan, retry)
 		return result.agent.MachineID, result.agent.SessionID, err
@@ -550,7 +572,7 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 	if err := s.checkRequestStart(ctx, *plan); err != nil {
 		return "", "", err
 	}
-	text := plan.Prompt
+	text := plan.assignmentWords()
 	var c proto.Session
 	if plan.Agent != nil {
 		var err error

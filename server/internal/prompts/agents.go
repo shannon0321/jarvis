@@ -152,6 +152,11 @@ type TaskSuccessor struct {
 
 func RenderTaskSuccessor(t TaskSuccessor) string { return render("agents/task_successor", t) }
 
+// RenderTaskContinuation adds the current notes to a new assignment on an existing to-do.
+func RenderTaskContinuation(prompt, notes string) string {
+	return render("agents/task_continuation", struct{ Prompt, Notes string }{prompt, notes})
+}
+
 // TaskNext starts new task Todo in an Agent that finished Last at Since. Cwd is where it works when not where it runs.
 type TaskNext struct{ Todo, Last, Since, Cwd string }
 

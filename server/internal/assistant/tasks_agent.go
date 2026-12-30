@@ -437,7 +437,7 @@ func (s *Service) seatNamed(ctx context.Context, todo Todo, t *PlanTask) (openin
 	resting := slices.DeleteFunc(slices.Clone(todo.Agents), func(a TodoAgent) bool { return !a.Active() || a.Source == sourceLeader })
 	if before, worked := previousWorker(todo, to); worked && t.ReuseTodo != "" {
 		prior, _ := s.session(ctx, before.MachineID, before.SessionID)
-		opening += "\n\n" + prompts.RenderTaskSuccessor(*s.taskSeatRecord(todo, prior, before))
+		opening += "\n\n" + prompts.RenderTaskSuccessor(*s.taskSeatRecord(todo, prior, before, t.Queue == nil))
 	}
 	t.startedAgent, t.seatPrevious = c.Agent, resting
 	err = s.linkPlanAgent(ctx, *t, to.Machine, to.Session, false)

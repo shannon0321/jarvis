@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
@@ -410,6 +411,90 @@ func TestPlanAfterDispatchesOnlyWhenAllDependenciesComplete(t *testing.T) {
 			t.Fatalf("started more than once: %v", starts)
 		}
 	})
+}
+
+func TestQueuedPlanDispatchesTheCurrentTodoSpec(t *testing.T) {
+	for _, target := range []string{"new", "named", "continuation"} {
+		t.Run(target, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, f := dispatchTestService(t)
+				setSettings(t, s, func(settings *Settings) { settings.Main = "conv1" })
+				f.setSessions("box", boxAgent("work0001"))
+				plan := func(task map[string]any) {
+					t.Helper()
+					pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{task}})
+					synctest.Wait()
+				}
+				plan(map[string]any{
+					"title": "Build the package", "prompt": "Build a release package.",
+					"done_when": []string{"The release package builds."}, "machine": "box", "cwd": "/code/app",
+				})
+				prereq := mustTodo(t, s, "Build the package")
+				const originalNotes = "Verify the package from the local build."
+				const originalCriterion = "The build log is attached."
+				const continuation = "Check the package without uploading any files."
+				task := map[string]any{
+					"title": "Check the package", "prompt": originalNotes, "done_when": []string{originalCriterion},
+					"after": []string{prereq.ID}, "machine": "box", "cwd": "/code/app",
+				}
+				if target == "named" {
+					task["agent"] = "work0001"
+				}
+				if target == "continuation" {
+					todo, err := s.createTodo(t.Context(), "Check the package", originalNotes, "conv1", "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					task["todo_id"] = todo.ID
+					task["prompt"] = continuation
+				}
+				plan(task)
+				dependent := mustTodo(t, s, "Check the package")
+				if q := onlyPlanOf(t, s, dependent.Title).Queue; q == nil || !slices.Equal(q.Blockers, []string{prereq.ID}) {
+					t.Fatalf("dependent is not waiting for its prerequisite: %+v", q)
+				}
+				specRev := dependent.Supervision.SpecRevision()
+				const notes = "Use the verified package from the release manifest."
+				const criterion = "The release manifest checksum matches."
+				pieceTool(t, s, "conv1", "todo_update", map[string]any{
+					"id": dependent.ID, "notes": notes, "done_when": []string{criterion},
+					"why": "Verify the released artifact.",
+				})
+				synctest.Wait()
+				current := todoNow(s, dependent.ID)
+				if current.Notes != notes || !slices.Equal(current.Supervision.DoneWhen, []string{criterion}) ||
+					current.Supervision.SpecRevision() <= specRev {
+					t.Fatalf("spec edit was not saved: notes %q, criteria %q, revision %d",
+						current.Notes, current.Supervision.DoneWhen, current.Supervision.SpecRevision())
+				}
+				if len(f.started()) != 1 || len(sentToAgent(f)) != 0 {
+					t.Fatal("dependent dispatched before acceptance")
+				}
+
+				acceptTodo(t, s, prereq.ID)
+				s.sweepAdmissionQueue(t.Context())
+				synctest.Wait()
+				s.sweepAdmissionQueue(t.Context())
+				synctest.Wait()
+				starts, sends := f.started(), sentToAgent(f)
+				var prompt string
+				if target != "named" && len(starts) == 2 && len(sends) == 0 {
+					prompt, _ = starts[1]["prompt"].(string)
+				} else if target == "named" && len(starts) == 1 && len(sends) == 1 {
+					prompt = sends[0]
+				} else {
+					t.Fatalf("expected one dependent dispatch, got %d starts and %d sends", len(starts), len(sends))
+				}
+				if !strings.Contains(prompt, notes) || !strings.Contains(prompt, criterion) ||
+					strings.Contains(prompt, originalNotes) || strings.Contains(prompt, originalCriterion) {
+					t.Errorf("dispatched stale spec: %q", prompt)
+				}
+				if target == "continuation" && !strings.Contains(prompt, continuation) {
+					t.Error("the new round's assignment did not reach the worker")
+				}
+			})
+		})
+	}
 }
 
 func TestCompletedParentAfterSubtaskReplacementReleasesFollowup(t *testing.T) {
