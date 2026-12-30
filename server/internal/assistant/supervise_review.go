@@ -265,7 +265,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return "", err
 	}
 	checks := criteria.ReviewEvidence(verification.Checks)
-	verdict, note := a.Verdict, clip(a.Note, 2000)
+	verdict, note := a.Verdict, a.Note
 	waiting := func(cur Todo) error { return todoAcceptanceWait(cur, a, reviewer, cfg.Main) }
 	deliveryNote := ""
 	if verdict == reviewAccepted { // Both independent verification and final acceptance must pass the same gates.

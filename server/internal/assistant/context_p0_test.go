@@ -518,7 +518,7 @@ func TestP05TaskReviewIdempotencyReportSchemaAndCompactRecoverySlim(t *testing.T
 		t.Fatalf("structured probe did not take precedence on acceptance: %+v", cur.Supervision)
 	}
 
-	// 2. report_to_supervisor schema no longer has maxLength:600; >600-char criterion evidence is clipped server-side.
+	// 2. report_to_supervisor schema no longer has maxLength:600; >600-char criterion evidence is kept whole.
 	if strings.Contains(string(prompts.Tool("report_to_supervisor").InputSchema), `"maxLength": 600`) ||
 		strings.Contains(string(prompts.Tool("report_to_supervisor").InputSchema), `"maxLength":600`) {
 		t.Fatalf("report_to_supervisor schema still has maxLength 600: %s", prompts.Tool("report_to_supervisor").InputSchema)
@@ -536,8 +536,8 @@ func TestP05TaskReviewIdempotencyReportSchemaAndCompactRecoverySlim(t *testing.T
 		t.Fatalf("report_to_supervisor rejected >600-char evidence: %s", resultText(res))
 	}
 	savedEv := todoNow(s2, todo2.ID).Supervision.Criteria[0].Evidence
-	if gotRunes := utf8.RuneCountInString(savedEv); gotRunes > 601 || !strings.HasSuffix(savedEv, "…") {
-		t.Fatalf("server did not smoothly clip >600-char evidence: %d runes, %q", gotRunes, savedEv)
+	if savedEv != longEvidence {
+		t.Fatalf("server cut >600-char evidence: %d runes, %q", utf8.RuneCountInString(savedEv), savedEv)
 	}
 
 	// 3. Compaction recovery omits duplicate assistant/about notes. Notes of a to-do with criteria stay in the to-do, those

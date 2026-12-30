@@ -7,9 +7,8 @@ import (
 )
 
 // SuperviseRepliesBytes is how much the last replies of the Agents one supervision message tells of take together. All
-// else in it is bounded where it comes in (a report, its evidence, a criterion's) and goes whole: a reader given a part
-// of what it has to act on spends a round over its whole context on reading the rest. Nine in ten replies are shorter
-// than this.
+// else in it goes whole: a reader given a part of what it has to act on spends a round over its whole context on reading
+// the rest. Nine in ten replies are shorter than this.
 const SuperviseRepliesBytes = 8 * 1024
 
 // boundReplies cuts the last replies in entries that are over their share, shortest first: what a short one does not

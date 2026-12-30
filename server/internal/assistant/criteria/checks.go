@@ -114,7 +114,7 @@ func CleanReports(reports []Report, doneWhen []string) ([]Report, error) {
 		default:
 			return nil, fmt.Errorf("criteria: state must be pending, met or not_met")
 		}
-		r.Evidence = textfmt.Clip(strings.TrimSpace(r.Evidence), 600)
+		r.Evidence = strings.TrimSpace(r.Evidence)
 		if r.State != "pending" && r.Evidence == "" {
 			return nil, fmt.Errorf("criteria: number %d needs evidence", r.Number)
 		}

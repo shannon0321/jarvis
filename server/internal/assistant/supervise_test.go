@@ -404,8 +404,9 @@ func TestMainIsToldAllThatAStoppedWorkerSaid(t *testing.T) {
 			worker := proto.Session{SessionID: todo.Agents[0].SessionID, MachineID: todo.Agents[0].MachineID, Status: proto.StatusWorking,
 				Facets: &proto.SessionFacets{Turn: &proto.TurnState{ID: "turn-1", StartedAt: time.Now(), Open: true}}}
 			f.setSessions("box", worker)
+			proof := "Merged as commit 3f9c2a7b1d. " + strings.Repeat("y", 865) + " ocelot" // 901 characters
 			if res := s.agentTool(ctx, worker.MachineID, worker.SessionID, "report_to_supervisor", mustJSON(map[string]any{
-				"kind": "done", "text": "Fixed, tests added.", "criteria": []map[string]any{{"number": 1, "state": "met", "evidence": "Merged as commit 3f9c2a7b1d."}},
+				"kind": "done", "text": "Fixed, tests added.", "criteria": []map[string]any{{"number": 1, "state": "met", "evidence": proof}},
 			})); res.IsError {
 				t.Fatal(resultText(res))
 			}
@@ -434,10 +435,13 @@ func TestMainIsToldAllThatAStoppedWorkerSaid(t *testing.T) {
 				t.Fatalf("%d messages about one stop", len(told))
 			}
 			for _, want := range []string{"signal=worker_stopped", "Fixed, tests added.", "#1 [met] source=agent:box/" + worker.SessionID + " · " + todo.Supervision.DoneWhen[0],
-				"Merged as commit 3f9c2a7b1d.", "#2 [pending] source=ledger · " + todo.Supervision.DoneWhen[1], "结论：崩溃已修复。", c.hook} {
+				proof, "#2 [pending] source=ledger · " + todo.Supervision.DoneWhen[1], "结论：崩溃已修复。", c.hook} {
 				if !strings.Contains(told[0], want) {
 					t.Errorf("Main's message lacks %q:\n%s", want, told[0])
 				}
+			}
+			if got, err := runJSON(t, s, "conv1", "todo_get", map[string]any{"id": todo.ID, "include_evidence": true}); err != nil || !strings.Contains(got, proof) {
+				t.Errorf("todo_get cut the evidence: %v\n%s", err, got)
 			}
 			rows := strings.Count(told[0], strings.TrimSpace(row))
 			// The owner is sent to a long reply, whether Main has all of it or not. Pages are named by path, never by address.

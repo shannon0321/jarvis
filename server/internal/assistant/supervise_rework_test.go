@@ -68,13 +68,14 @@ func TestTaskReviewRetriesOneDurableReworkWithoutSpendingAnotherRound(t *testing
 	holdDigests(s)
 	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
 	failSends(f, errors.New("synthetic delivery failure"))
-	args := reworkOneGap(task.ID, "Test evidence is missing")
+	gap := "Test evidence is missing. " + strings.Repeat("x", 2510) + " quokka" // 2,543 characters
+	args := reworkOneGap(task.ID, gap)
 	reply, err := reviewErr(s, task.ID, args)
 	if err == nil || !strings.Contains(err.Error(), "synthetic delivery failure") || strings.Contains(err.Error(), "agent_send") {
 		t.Errorf("delivery failure: %q, %v", reply, err)
 	}
 	v := storedReworkLedger(t, s, task.ID)
-	if v.Round != 0 || len(v.Reviews) != 1 || v.LastReview().Note != "Test evidence is missing" || v.LastReview().Round != 1 {
+	if v.Round != 0 || len(v.Reviews) != 1 || v.LastReview().Note != gap || v.LastReview().Round != 1 {
 		t.Errorf("failed send spent round %d or lost intent: %+v", v.Round, v.LastReview())
 	}
 	failSends(f, nil)
@@ -84,6 +85,9 @@ func TestTaskReviewRetriesOneDurableReworkWithoutSpendingAnotherRound(t *testing
 	confirmed := storedReworkLedger(t, s, task.ID)
 	if confirmed.Round != 1 || len(confirmed.Reviews) != 1 || !confirmed.LastReview().At.Equal(v.LastReview().At) {
 		t.Errorf("retry changed verdict: round %d, %d reviews", confirmed.Round, len(confirmed.Reviews))
+	}
+	if sent := f.sentToAgents(); len(sent) == 0 || !strings.Contains(sent[len(sent)-1], gap) {
+		t.Errorf("the worker did not get the whole note: %q", sent)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -93,3 +93,11 @@ func TestAssignmentLimitsKeepStoredClipsReadable(t *testing.T) {
 		}
 	}
 }
+
+func TestAReportKeepsItsEvidenceWhole(t *testing.T) {
+	proof := strings.Repeat("界", 894) + " ocelot"
+	got, err := CleanReports([]Report{{Number: 1, State: "met", Evidence: " " + proof + "\n"}}, []string{"build"})
+	if err != nil || got[0].Evidence != proof {
+		t.Fatalf("evidence: %v, %+v", err, got)
+	}
+}

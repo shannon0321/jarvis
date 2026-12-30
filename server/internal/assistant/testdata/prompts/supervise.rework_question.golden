@@ -1,6 +1,7 @@
 Task todo_example1 has used 10 rework rounds. Should it get 10 more rounds on the same task?
 
-Latest gaps
-The dark screenshot is missing.
 I recommend continuing on this task with a smaller piece, another Agent, or another model.
 To approve and send the next round, call task_review on todo_example1 with rework.approve_question set to question/todo_example1/2026-01-01T00:00:00Z and the gaps to address. You can accept if the evidence supports acceptance.
+
+Latest gaps
+The dark screenshot is missing.
