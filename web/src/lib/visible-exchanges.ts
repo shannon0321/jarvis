@@ -26,7 +26,7 @@ export function isVisibleExchange(item: Item): boolean {
   if (injected) return injected.kind === "followup" && ["once", "daily", "interval"].includes(injected.state ?? "");
   const text = item.text ?? "";
   return Boolean((text.includes("<persona-context")
-    ? text.replace(CONTEXT_RE, (block, attrs: string) => isHiddenSystemContext(tagAttrs(attrs)) ? "" : block)
+    ? text.replace(CONTEXT_RE, (block, _product, attrs: string) => isHiddenSystemContext(tagAttrs(attrs)) ? "" : block)
     : text).trim());
 }
 

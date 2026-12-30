@@ -133,8 +133,9 @@ export const isProductName = (name: string) => PERSONA_SERVERS.has(name.trim().t
 export const CLIENT_HEADERS = ["X-Persona-Client", "X-Jarvis-Client"] as const;
 export const OP_HEADERS = ["X-Persona-Op-Id", "X-Jarvis-Op-Id"] as const;
 export const CSRF_HEADERS = ["X-Persona-CSRF", "X-Jarvis-CSRF"] as const;
-export const CONTEXT_RE = /<(?:persona|jarvis)-context\b([^>]*)>([\s\S]*?)<\/(?:persona|jarvis)-context>/g;
-export const LEAD_CONTEXT_RE = /^\s*<(?:persona|jarvis)-context\b[^>]*>[\s\S]*?<\/(?:persona|jarvis)-context>/;
+// A legacy closing tag inside a current block is quoted content, and vice versa.
+export const CONTEXT_RE = new RegExp(`<(${PRODUCT})-context\\b([^>]*)>([\\s\\S]*?)</\\1-context>`, "g");
+export const LEAD_CONTEXT_RE = new RegExp("^\\s*" + CONTEXT_RE.source);
 export const CONTEXT_CLOSE_RE = /<\s*\/\s*(?:persona|jarvis)-context\s*>/gi;
 export const FILE_RE = /<(?:persona|jarvis)-file\b([^>]*?)\/?>(?:\s*<\/(?:persona|jarvis)-file>)?/g;
 /** A source whose legacy context or file marker could be rewritten by an older hub. */

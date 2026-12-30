@@ -98,15 +98,16 @@ function splitSelections(raw: string, includeFiles: boolean, includeInline: bool
     }
     const tag = leading.exec(rest);
     if (!tag) break;
-    const { kind, title, url, ...attrs } = tagAttrs(tag[1]);
+    const [, , attributes, body] = tag;
+    const { kind, title, url, ...attrs } = tagAttrs(attributes);
     const room = includeInline && roomOf({ kind, url, attrs });
     if (room) {
       skills.push(roomMention(room, title));
     } else if (includeInline && inlineKinds.has(kind) && isInlineMention({ attrs })) {
-      skills.push({ id: `mention:${attrs.inline_start}:${skills.length}`, kind: kind as ContextRef["kind"], title: title ?? "", url: url ?? "", text: tag[2].trim(), attrs });
+      skills.push({ id: `mention:${attrs.inline_start}:${skills.length}`, kind: kind as ContextRef["kind"], title: title ?? "", url: url ?? "", text: body.trim(), attrs });
     } else if ((kind === "skill" && attrs.ref) || (includeFiles && kind === "file" && attrs.path)) {
       const id = `${kind}:${kind === "file" ? attrs.path : attrs.ref}`;
-      if (!skills.some((s) => s.id === id)) skills.push({ id, kind, title: title ?? "", url: url ?? "", text: tag[2].trim(), attrs });
+      if (!skills.some((s) => s.id === id)) skills.push({ id, kind, title: title ?? "", url: url ?? "", text: body.trim(), attrs });
     } else if (isHiddenSystemContext({ kind, title, checkpoint: attrs.checkpoint })) {
       stripped = true;
     } else {

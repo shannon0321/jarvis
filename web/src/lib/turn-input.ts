@@ -2,10 +2,10 @@ import { linkedMentionRanges, taskMentionURL } from "./inline-mentions";
 import { CONTEXT_RE, FILE_RE } from "./compatibility";
 import { isHiddenSystemContext, tagAttrs } from "./hidden-context";
 import { injectedOf, withoutA2AHead } from "./injected";
-import { isRolloverBriefSource, messageOrigin, scheduledRunSource, sourceOf } from "./message-source";
+import { chatReplyFrame, displayContext, isRolloverBriefSource, messageOrigin, scheduledRunSource, sourceOf } from "./message-source";
 import { withoutModelOnlyBlocks } from "./transcript-prose";
 import type { AttachedFile, Context, Segment, UserMessage } from "./timeline-types";
-import type { Item } from "./types";
+import type { Item, MessageSource } from "./types";
 
 export function isUserInput(item: Item): boolean {
   return item.role === "user" && (item.kind === "text" || (item.kind === "image" && !item.tool_use_id));
@@ -36,17 +36,22 @@ export function isOwnerSupervisionInput(item: Item): boolean {
   return injected?.state === "supervise" && injected.level === "user";
 }
 
-export function parseUserText(raw: string): { text: string; contexts: Context[]; files: AttachedFile[]; photos: string[] } {
+export function parseUserText(raw: string, source?: MessageSource): { text: string; contexts: Context[]; files: AttachedFile[]; photos: string[] } {
   const contexts: Context[] = [];
   const files: AttachedFile[] = [];
   const photos: string[] = [];
-  let text = withoutModelOnlyBlocks(withoutA2AHead(raw)).replace(CONTEXT_RE, (_, attrs: string, body: string) => {
+  const reply = source && chatReplyFrame(raw);
+  let text = withoutModelOnlyBlocks(withoutA2AHead(reply?.context ?? raw)).replace(CONTEXT_RE, (_, _product, attrs: string, body: string) => {
     if (!attrs.trim()) return "";
     const { kind, title, url, ...rest } = tagAttrs(attrs);
     if (isHiddenSystemContext({ kind, title, checkpoint: rest.checkpoint })) return "";
-    contexts.push({ kind: kind ?? "context", title, url, text: withoutModelOnlyBlocks(body).trim(), ...(Object.keys(rest).length ? { attrs: rest } : {}) });
+    const context = { kind: kind ?? "context", title, url, text: withoutModelOnlyBlocks(body).trim(), ...(Object.keys(rest).length ? { attrs: rest } : {}) };
+    const visible = displayContext(context, source);
+    if (visible) contexts.push(visible);
     return "";
   });
+  // A clipped control block has no closing tag yet. Full text goes through this same decoder.
+  if (source) text = text.replace(/<persona-context kind="(?:room-notice|owner-request|room-audience)"[\s\S]*$/, "");
   text = text.replace(FILE_RE, (_, attrs: string) => {
     const a = tagAttrs(attrs);
     if (!a.path) return "";

@@ -87,7 +87,7 @@ export function compactResendSupport(session: Session | undefined, opts: Compact
  * forwards, `<persona-file>`, `<pasted_content>`, `<attached_images>`, slash commands, and plain text) verbatim.
  */
 export function cleanRawUserText(raw: string, stripImagePlaceholders: boolean): string {
-  let out = withoutViewErrors(raw).replace(CONTEXT_RE, (whole, attrs: string) => {
+  let out = withoutViewErrors(raw).replace(CONTEXT_RE, (whole, _product, attrs: string) => {
     if (!attrs.trim()) return ""; // hub's realtime snapshot, re-prepended on send
     const { kind, title, checkpoint } = tagAttrs(attrs);
     if (kind === "message-source" || isHiddenSystemContext({ kind, title, checkpoint })) return "";

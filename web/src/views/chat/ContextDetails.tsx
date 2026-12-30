@@ -6,6 +6,7 @@ import type { Context } from "../../lib/timeline-types";
 import { Collapse, cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
+import { Markdown } from "../../ui/Markdown";
 import { t } from "../../i18n";
 import { contextLabel, CONTEXT_ICONS } from "./ContextGroup";
 
@@ -42,7 +43,11 @@ function ContextBody({ c }: { c: Context }) {
   return (
     <div className="flex flex-col gap-1.5 px-3 pb-2.5 pt-0.5">
       {c.text ? (
-        <div className="max-h-[320px] overflow-y-auto text-[12.5px] leading-[1.6] whitespace-pre-wrap text-ink-3 [overflow-wrap:anywhere]">{c.text}</div>
+        <div className="max-h-[320px] overflow-y-auto text-[12.5px] leading-[1.6] text-ink-3 [overflow-wrap:anywhere]">
+          {c.kind === "owner-request" || c.kind === "quoted-message"
+            ? <Markdown text={c.text} small lineBreaks untrusted />
+            : <span className="whitespace-pre-wrap">{c.text}</span>}
+        </div>
       ) : (
         <span className="text-[12px] text-ink-3">{t("chat-contextgroup.no_content")}</span>
       )}
