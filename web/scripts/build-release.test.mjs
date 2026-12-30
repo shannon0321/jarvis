@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { release, releaseKey, restore } from "./build-release.mjs";
+import { release, releaseKey } from "./build-release.mjs";
+
+import { pakeKey, productKey, productNames } from "./build-pake.mjs";
 
 let root, cache;
 beforeEach(() => {
@@ -38,7 +40,7 @@ it("reuses an exact bundle across worktrees and rebuilds a damaged copy", () => 
   release(b, cache, () => key(b), () => { throw new Error("unexpected rebuild"); });
   expect(readFileSync(join(b, "dist/index.html"), "utf8")).toBe("good");
   expect(JSON.parse(readFileSync(join(b, "dist/.build.json"))).built_at).toBeTruthy();
-  writeFileSync(join(cache, "saved/dist/index.html"), "damaged");
+  writeFileSync(join(cache, key(a), "dist/index.html"), "damaged");
   release(b, cache, () => key(b), () => build(b, "repaired"));
   expect(readFileSync(join(b, "dist/index.html"), "utf8")).toBe("repaired");
 });
@@ -76,27 +78,45 @@ it("never publishes failed or changing inputs", () => {
   expect(release(web, cache, key, () => build(web, "complete"))).toBe("built web");
 });
 
-it("retains an explicit timestamp and seeds a different worktree on a web-only change", () => {
+it("keeps complete builds by input key across revisions and preserves pinned stamps", () => {
   vi.stubEnv("SOURCE_DATE_EPOCH", "123");
   const web = checkout("original");
   release(web, cache, () => "old", () => {
     build(web, "first");
     writeFileSync(join(web, "dist/.build.json"), "pinned");
-    mkdirSync(join(web, "dist/pake"));
-    for (const file of ["client.wasm", "wasm_exec.js", "THIRD_PARTY_NOTICES.txt"]) {
-      writeFileSync(join(web, "dist/pake", file), file);
-    }
-    for (const dir of ["pake", "tsc"]) mkdirSync(join(web, "node_modules/.cache", dir), { recursive: true });
-    writeFileSync(join(web, "node_modules/.cache/pake/inputs.sha256"), "receipt");
-    writeFileSync(join(web, "node_modules/.cache/tsc/app.tsbuildinfo"), "types");
   });
   const next = checkout("next");
+  release(next, cache, () => "new", () => build(next, "second"));
   release(next, cache, () => "old", () => { throw new Error("expected a hit"); });
+  expect(readFileSync(join(next, "dist/index.html"), "utf8")).toBe("first");
   expect(readFileSync(join(next, "dist/.build.json"), "utf8")).toBe("pinned");
-  release(next, cache, () => "new", saved => {
-    restore(next, saved);
-    expect(readFileSync(join(next, "node_modules/.cache/tsc/app.tsbuildinfo"), "utf8")).toBe("types");
-    expect(readFileSync(join(next, "public/pake/client.wasm"), "utf8")).toBe("client.wasm");
-    build(next, "second");
-  });
+});
+
+it("tracks only login packages, their selected sources, toolchain, runtime and notices", () => {
+  mkdirSync(join(root, "login"));
+  const inputs = { directories: ["login"], files: ["login/main.go", "VERSION", "wasm_exec.js", "LICENSE"] };
+  const key = (env = {}) => pakeKey(root, inputs, env);
+  for (const file of inputs.files) writeFileSync(join(root, file), "original");
+  const old = key();
+  writeFileSync(join(root, "server.go"), "unrelated");
+  writeFileSync(join(root, "login/main_test.go"), "test");
+  expect(key()).toBe(old);
+  expect(key({ GOFLAGS: "-tags=change" })).not.toBe(old);
+  for (const file of inputs.files) {
+    writeFileSync(join(root, file), "changed");
+    expect(key()).not.toBe(old);
+    writeFileSync(join(root, file), "original");
+  }
+  writeFileSync(join(root, "login/add.go"), "new");
+  expect(key()).not.toBe(old);
+  rmSync(join(root, "login/main.go"));
+  expect(key()).toBeUndefined();
+
+  for (const name of productNames) writeFileSync(join(root, name), name);
+  const saved = productKey(root);
+  for (const name of productNames) {
+    writeFileSync(join(root, name), "corrupt");
+    expect(productKey(root)).not.toBe(saved);
+    writeFileSync(join(root, name), name);
+  }
 });

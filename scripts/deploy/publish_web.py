@@ -2,6 +2,7 @@
 """Prepare and atomically exchange Web bundles while retaining two generations of hashed assets."""
 import argparse
 import ctypes
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import sys
 
 MANIFEST = ".vite/manifest.json"
+GENERATION = ".web-generation.json"
 HISTORY = ".asset-generations.json"
 HASHED = re.compile(r"(?:admin/)?assets/[\w.-]+-[\w-]{8,}\.[\w]+", re.ASCII)
 KEEP = 3
@@ -57,7 +59,17 @@ def manifest_assets(directory):
     return assets | inventory(directory)
 
 
-def prepare(live, dist, staged, former=False):
+def generation_digests(directory):
+    manifest = (directory / MANIFEST).read_bytes()
+    entry = json.loads(manifest)["index.html"]["file"]
+    index = (directory / "index.html").read_bytes()
+    if not HASHED.fullmatch(entry) or not entry.startswith("assets/") or f'src="./{entry}"'.encode() not in index:
+        raise ValueError("Web shell does not load its manifest entry")
+    return {"index": sha256(index).hexdigest(), "manifest": sha256(manifest).hexdigest(),
+            "entry": sha256((directory / entry).read_bytes()).hexdigest()}
+
+
+def prepare(live, dist, staged, former=False, *, reverse=None):
     # A former live bundle also holds the assets of the ones before it: the first generation on record is its own.
     current = history(dist)[0] if former else manifest_assets(dist)
     generations = [current]
@@ -67,13 +79,30 @@ def prepare(live, dist, staged, former=False):
             generations.append(generation)
         if len(generations) == KEEP:
             break
+    # Only copy retained files selected for this direction. A former tree may
+    # still contain assets from a fourth, expired generation.
+    retained = set.union(*generations)
     shutil.copytree(dist, staged)
+    if former:
+        for name in inventory(staged) - retained:
+            (staged / name).unlink()
+            (staged / (name + ".br")).unlink(missing_ok=True)
     for directory in ("assets", "admin/assets"):
         (staged / directory).mkdir(parents=True, exist_ok=True)
-    for name in set.union(*generations) - current:
-        target = staged / name
-        shutil.copy2(live / name, target)
+    for name in retained - current:
+        shutil.copy2(live / name, staged / name)
+        if (live / (name + ".br")).is_file():
+            shutil.copy2(live / (name + ".br"), staged / (name + ".br"))
+    # An embedded-only installation can have an asset inventory without a shell.
+    if (staged / MANIFEST).is_file() or (staged / GENERATION).exists():
+        record = generation_digests(staged)
+        marker = staged / GENERATION
+        if marker.exists() and json.loads(marker.read_bytes()) != record:
+            raise ValueError("Web generation digest mismatch")
+        marker.write_text(json.dumps(record) + "\n")
     (staged / HISTORY).write_text(json.dumps([sorted(generation) for generation in generations]) + "\n")
+    if reverse is not None and live.is_dir():
+        prepare(staged, live, reverse, former=True)
 
 
 def switch(live, staged):
@@ -103,12 +132,13 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--stage", type=Path, help="prepare dist there, inside a directory on the live one's filesystem")
     action.add_argument("--switch", action="store_true", help="exchange the live directory and dist, a prepared bundle")
+    parser.add_argument("--reverse", type=Path, help="pre-stage the live shell with the candidate assets for rollback")
     parser.add_argument("--former", action="store_true", help="dist is no build but a bundle that was live before")
     args = parser.parse_args()
     if args.switch:
         switch(args.live, args.dist)
     else:
-        prepare(args.live, args.dist, args.stage, args.former)
+        prepare(args.live, args.dist, args.stage, args.former, reverse=args.reverse)
 
 
 if __name__ == "__main__":

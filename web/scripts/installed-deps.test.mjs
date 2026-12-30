@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { staleDependencies, staleMessage } from "./installed-deps.mjs";
+import { installed, installKey, staleDependencies, staleMessage } from "./installed-deps.mjs";
 
 let root;
 /** A package with `deps` in package.json, `lock` pinned in package-lock.json and `installed` in node_modules. */
@@ -41,6 +41,20 @@ describe("installed dependencies against package-lock.json (#4776)", () => {
     expect(message).toContain("jsdom: installed nothing, package-lock.json 27.4.0");
     expect(message).toContain("added: installed 1.0.0, package-lock.json has no entry");
     expect(message).toContain("cd web && npm ci");
+  });
+
+  it("reuses an attested install only for matching platform, toolchain, lock and packages", () => {
+    const dir = layout({ deps: { ui: "1" }, lock: { "node_modules/ui": { version: "1" } }, installed: { ui: "1" } });
+    const stamp = join(dir, "node_modules/.persona-lock-sha256");
+    expect(installed(dir)).toBe(false);
+    writeFileSync(stamp, installKey(dir, ["other", "platform", "toolchain"]));
+    expect(installed(dir)).toBe(false);
+    writeFileSync(stamp, installKey(dir));
+    expect(installed(dir)).toBe(true);
+    rmSync(join(dir, "node_modules/ui/package.json"));
+    expect(installed(dir)).toBe(false);
+    writeFileSync(join(dir, "package-lock.json"), "{}");
+    expect(installed(dir)).toBe(false);
   });
 
   it("leaves linked packages alone", () => {

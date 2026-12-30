@@ -2,6 +2,8 @@ package hub
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -579,20 +581,26 @@ func TestWebAppServesTheHTMLCardWorkerWithItsPolicy(t *testing.T) {
 }
 
 // The hub's API answers name the web build it serves (X-Persona-Build, the entry script its shell loads), errors
-// included, so an open page of another build hears of the new one with its next request; the page itself does not
-// carry it.
+// included. The shell also names the entry in its own response body.
 func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 	h := newTestHub(t)
 	web := filepath.Join(h.cfg.dir, "web")
-	if err := os.MkdirAll(web, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	shell := `<!doctype html><html><head><script type="module" crossorigin src="./assets/main-BUILD1.js"></script></head></html>`
-	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte(shell), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(web, ".build.json"), []byte(`{"built_at":"`+time.Now().UTC().Format(time.RFC3339)+`"}`), 0o644); err != nil {
-		t.Fatal(err)
+	index := `<!doctype html><html><head><script type="module" crossorigin src="./assets/main-BUILD1.js"></script></head></html>`
+	manifest := `{"index.html":{"file":"assets/main-BUILD1.js","isEntry":true}}`
+	script := "export {}"
+	record := fmt.Sprintf(`{"index":"%x","manifest":"%x","entry":"%x"}`,
+		sha256.Sum256([]byte(index)), sha256.Sum256([]byte(manifest)), sha256.Sum256([]byte(script)))
+	for name, data := range map[string]string{
+		"index.html": index, ".vite/manifest.json": manifest, "assets/main-BUILD1.js": script,
+		webbuild.GenerationFile: record,
+	} {
+		path := filepath.Join(web, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mux := h.routes()
 	for _, path := range []string{"/api/v1/health", "/api/v1/hub/update", "/api/v1/no-such-route"} {
@@ -606,8 +614,8 @@ func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
-	if w.Code != http.StatusOK || w.Header().Get("X-Persona-Build") != "" {
-		t.Errorf("GET / = %d with X-Persona-Build %q; want the page without it", w.Code, w.Header().Get("X-Persona-Build"))
+	if w.Code != http.StatusOK || w.Body.String() != index || w.Header().Get("X-Persona-Build") != webbuild.Entry(w.Body.Bytes()) {
+		t.Errorf("GET / = %d with X-Persona-Build %q; want its own entry", w.Code, w.Header().Get("X-Persona-Build"))
 	}
 }
 
@@ -618,9 +626,7 @@ func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 //
 // The built-in copy's precompressed files go out as they are stored to a
 // client that takes gzip, and decompressed to any other request, with the headers and bytes a plain file would
-// have. A first-screen asset the web build also wrote as name.br (webasset.BrotliSuffix) goes out as that copy to a
-// client that takes br (serveBrotli). The data dir's files are plain and gzipResponses compresses them as it sends
-// them, as before; its .br copies are not sent.
+// have. Embedded and managed clients also serve the first-screen Brotli copies to clients that accept them.
 //
 // Hashed assets are kept for a year. Everything else at the root (index.html, sw.js, the manifest, the icons) keeps its
 // name across builds, so it is no-cache: checked again on every load, and a 304 while it has not changed. The data

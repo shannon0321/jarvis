@@ -1,67 +1,99 @@
 // Compile the same pinned RFC 9807 implementation used by the hub for the browser.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, copyFileSync, chmodSync, existsSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, copyFileSync, chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { goLicensePath } from "./go-license.mjs";
 
 const server = fileURLToPath(new URL("../../server/", import.meta.url));
 const output = fileURLToPath(new URL("../public/pake/", import.meta.url));
-const wasm = { ...process.env, GOOS: "js", GOARCH: "wasm" };
-const go = (...args) => execFileSync("go", args, { cwd: server, env: wasm, encoding: "utf8" }).trim();
-const flags = ["-trimpath", "-buildvcs=false", "-ldflags=-s -w"];
+const wasm = { ...process.env, GOOS: "js", GOARCH: "wasm", CGO_ENABLED: "0", GOWORK: "off" };
+const go = (...args) => execFileSync("go", args, { cwd: server, env: wasm, encoding: "utf8" }).trimEnd();
+const flags = ["-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-s -w"];
 const target = "./cmd/password-wasm";
-const stamp = fileURLToPath(new URL("../node_modules/.cache/pake/inputs.sha256", import.meta.url));
 export const productNames = ["client.wasm", "wasm_exec.js", "THIRD_PARTY_NOTICES.txt"];
-const products = productNames.map(name => resolve(output, name));
 
-// Go's package IDs cover the selected sources, embedded files and compiler inputs across worktrees.
-// The login client is independent of the server commit. Keep its link flags identical for list and build.
-export function pakeInputs() {
-  const [goroot, ...toolchain] = go("env", "GOROOT", "GOVERSION", "GOFLAGS", "GOWASM", "GOEXPERIMENT").split("\n");
+const sha = data => createHash("sha256").update(data).digest("hex");
+
+// Go owns target selection. Persist the selected files, not export IDs that require
+// running the compiler again to discover whether a UI-only edit changed the link.
+function discover() {
+  const [goroot, version, goenv] = go("env", "GOROOT", "GOVERSION", "GOENV").split("\n");
   const runtime = resolve(goroot, "lib/wasm/wasm_exec.js");
-  const packages = go("list", "-deps", "-export", ...flags, "-f",
-    "{{.ImportPath}}\t{{.BuildID}}{{if and .Module (not .Module.Main)}}\t{{.Module.Path}} {{.Module.Version}}\t{{.Module.Dir}}{{end}}", target);
   const licenses = new Map();
-  const hash = createHash("sha256").update(JSON.stringify([flags, toolchain]));
+  const files = ["go.mod", "go.sum", "../web/scripts/build-pake.mjs", "../web/scripts/go-license.mjs",
+    resolve(goroot, "VERSION"), runtime];
+  const directories = [];
+  const packages = go("list", "-deps", ...flags, "-f",
+    "{{if .Module}}{{.Dir}}\t{{.Module.Dir}}\t{{.Module.Path}}\t{{.Module.Version}}\t{{join .GoFiles \"\\t\"}}{{range .SFiles}}\t{{.}}{{end}}{{range .EmbedFiles}}\t{{.}}{{end}}{{end}}", target);
   for (const line of packages.split("\n")) {
-    const [name, id, module, directory] = line.split("\t");
-    hash.update(JSON.stringify([name, id]));
-    if (module && !licenses.has(module)) licenses.set(module, readFileSync(resolve(directory, "LICENSE"), "utf8"));
+    const [dir, root, name, v, ...selected] = line.split("\t");
+    const path = v ? dir : relative(server, dir);
+    if (!v) directories.push(path);
+    files.push(...selected.map(file => path + "/" + file));
+    if (v) licenses.set(name + " " + v, resolve(root, "LICENSE"));
   }
-  licenses.set(`Go runtime and standard library (${toolchain[0]})`, readFileSync(goLicensePath(goroot), "utf8"));
+  licenses.set(`Go runtime and standard library (${version})`, goLicensePath(goroot));
+  files.push(...licenses.values());
   const notices = "Persona password login WebAssembly client\n\n" +
-    [...licenses].sort(([a], [b]) => a.localeCompare(b)).map(([name, license]) => `${name}\n${"=".repeat(name.length)}\n\n${license.trim()}\n`).join("\n");
-  for (const file of ["go.mod", "go.sum", fileURLToPath(import.meta.url), runtime]) {
-    hash.update(createHash("sha256").update(readFileSync(resolve(server, file))).digest());
+    [...licenses].sort(([a], [b]) => a.localeCompare(b)).map(([name, file]) =>
+      `${name}\n${"=".repeat(name.length)}\n\n${readFileSync(file, "utf8").trim()}\n`).join("\n");
+  return { inputs: { files, directories, goenv }, runtime, notices };
+}
+
+// Added local files may change Go's selection even when every recorded source is unchanged.
+export function pakeKey(root, { files, directories, goenv }, env = process.env) {
+  const settings = ["GOROOT", "GOTOOLCHAIN", "GOENV", "GOFLAGS", "GOWASM", "GOEXPERIMENT", "GOMODCACHE"];
+  const hash = createHash("sha256").update(JSON.stringify(settings.map(name => env[name])));
+  if (goenv && existsSync(goenv)) hash.update(readFileSync(goenv));
+  for (const dir of directories) {
+    const path = resolve(root, dir);
+    if (!existsSync(path)) return;
+    hash.update(JSON.stringify(readdirSync(path).filter(name => /\.(go|s|syso)$/.test(name) && !name.endsWith("_test.go")).sort()));
   }
-  return { key: hash.update(notices).digest("hex"), runtime, notices };
-}
-
-function receipt(key, dir) {
-  return [key, ...productNames.map(name => createHash("sha256").update(readFileSync(resolve(dir, name))).digest("hex"))].join("\n");
-}
-
-export function matchesPake(key, dir) {
-  return existsSync(stamp) && productNames.every(name => existsSync(resolve(dir, name))) &&
-    readFileSync(stamp, "utf8") === receipt(key, dir);
-}
-
-function build() {
-  const { key, runtime, notices } = pakeInputs();
-  if (matchesPake(key, output)) {
-    console.log("pake: sources unchanged, client.wasm kept");
-    return;
+  for (const file of files) {
+    const path = resolve(root, file);
+    if (!existsSync(path)) return;
+    hash.update(JSON.stringify(file)).update(sha(readFileSync(path)));
   }
+  return hash.digest("hex");
+}
+
+export function productKey(dir) {
+  const files = productNames.map(name => resolve(dir, name));
+  if (files.every(file => existsSync(file))) return sha(files.map(file => sha(readFileSync(file))).join(""));
+}
+
+export function buildPake(cache) {
+  const stamp = resolve(cache, "inputs.json");
+  if (existsSync(stamp)) {
+    const saved = JSON.parse(readFileSync(stamp, "utf8"));
+    if (saved.key === pakeKey(server, saved.inputs) && saved.products === productKey(cache)) {
+      if (productKey(output) !== saved.products) copyProducts(cache);
+      console.log("pake: sources unchanged, client.wasm kept");
+      return saved;
+    }
+  }
+  const { inputs, runtime, notices } = discover();
+  const key = pakeKey(server, inputs);
+  mkdirSync(cache, { recursive: true });
+  go("build", ...flags, "-o", resolve(cache, productNames[0]), target);
+  copyFileSync(runtime, resolve(cache, productNames[1]));
+  chmodSync(resolve(cache, productNames[1]), 0o644);
+  writeFileSync(resolve(cache, productNames[2]), notices);
+  if (!key || key !== pakeKey(server, inputs)) throw new Error("Login client inputs changed during compilation");
+  const saved = { key, inputs, products: productKey(cache) };
+  writeFileSync(stamp, JSON.stringify(saved));
+  copyProducts(cache);
+  return saved;
+}
+
+function copyProducts(cache) {
   mkdirSync(output, { recursive: true });
-  execFileSync("go", ["build", ...flags, "-o", products[0], target], { cwd: server, env: wasm, stdio: "inherit" });
-  rmSync(products[1], { force: true });
-  copyFileSync(runtime, products[1]);
-  chmodSync(products[1], 0o644);
-  writeFileSync(products[2], notices);
-  mkdirSync(dirname(stamp), { recursive: true });
-  writeFileSync(stamp, receipt(key, output));
+  for (const name of productNames) copyFileSync(resolve(cache, name), resolve(output, name));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) build();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  buildPake(resolve(server, "../web/node_modules/.cache/pake"));
+}

@@ -42,8 +42,13 @@ export function staleMessage(stale) {
   ].join("\n");
 }
 
-export function installKey(dir) {
-  return createHash("sha256").update(readFileSync(join(dir, "package-lock.json"))).digest("hex");
+export function installKey(dir, toolchain = [process.platform, process.arch, process.version, process.env.npm_config_user_agent]) {
+  return createHash("sha256").update(JSON.stringify(toolchain)).update(readFileSync(join(dir, "package-lock.json"))).digest("hex");
+}
+
+export function installed(dir) {
+  const stamp = join(dir, "node_modules/.persona-lock-sha256");
+  return existsSync(stamp) && readFileSync(stamp, "utf8").trim() === installKey(dir) && !staleDependencies(dir).length;
 }
 
 const web = fileURLToPath(new URL("..", import.meta.url));

@@ -15,7 +15,6 @@ import (
 	"path"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/hub/webbuild"
 	"github.com/shannon0321/jarvis/server/internal/webasset"
@@ -41,13 +40,12 @@ func webServe(web *webbuild.Site) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		// A newer embedded shell wins, while its open predecessors can still use retained disk assets. builtIn: site is
-		// the copy built into personad, whose assets may be stored gzipped.
-		site, builtIn := web.Current()
-		if site == nil {
+		generation, builtIn := web.Current()
+		if generation == nil {
 			http.NotFound(w, r)
 			return
 		}
+		site := generation.Files
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		file := name
 		asset, hidden := strings.HasPrefix(name, "assets/"), strings.Contains("/"+name, "/.")
@@ -90,10 +88,10 @@ func webServe(web *webbuild.Site) http.Handler {
 			w.Header().Set("Content-Security-Policy", htmlRuntimeWorkerCSP)
 		}
 		if file == "index.html" {
-			serveIndex(w, r, site, builtIn, tags)
+			serveIndex(w, r, generation)
 			return
 		}
-		if builtIn && asset && brotliWanted(r) && serveBrotli(w, r, site, name) {
+		if asset && (builtIn || generation.Managed()) && brotliWanted(r) && serveBrotli(w, r, site, name) {
 			return
 		}
 		if stored {
@@ -302,10 +300,6 @@ func (g *gunzipSeeker) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// serveIndex serves index.html with its <base> at the sub-path a reverse proxy serves the hub under:
-// the page's files are relative to it and lib/base.ts reads it for the API, the WebSocket and the page's routes. The
-// same file answers differently per X-Forwarded-Prefix, so a cache must key on it (Vary). The built-in copy's ETag is
-// that of the bytes sent: at the root the file's (kept in tags), under a sub-path worked out each time.
 // htmlRuntimeWorkerCSP is the policy of the worker that runs an assistant html card's code on the web (#4215,
 // web/src/lib/html-runtime/): it may load and connect to
 // nothing. The worker is one file with QuickJS built in and gets the WebAssembly compiled from the page, so it needs
@@ -318,29 +312,16 @@ func htmlRuntimeWorker(name string) bool {
 	return strings.HasPrefix(name, "assets/html-runtime.worker-") && strings.HasSuffix(name, ".js") && !strings.Contains(strings.TrimPrefix(name, "assets/"), "/")
 }
 
-func serveIndex(w http.ResponseWriter, r *http.Request, site fs.FS, builtIn bool, tags *rootTags) {
-	b, err := fs.ReadFile(site, "index.html")
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	var mod time.Time
-	if st, err := fs.Stat(site, "index.html"); err == nil {
-		mod = st.ModTime()
-	}
+// serveIndex uses one resolved shell for the body, build header and validator.
+// A rollback can restore a different shell with the same Last-Modified time.
+func serveIndex(w http.ResponseWriter, r *http.Request, generation *webbuild.Generation) {
 	w.Header().Add("Vary", "X-Forwarded-Prefix")
-	prefix := forwardedPrefix(r)
-	body := withBase(b, prefix)
-	if builtIn {
-		tag, ok := contentTag(body), true
-		if prefix == "" {
-			tag, ok = tags.of(site, "index.html")
-		}
-		if ok {
-			setETag(w, r, tag, int64(len(body)), "index.html")
-		}
+	if generation.Entry != "" {
+		w.Header().Set(webbuild.Header, generation.Entry)
 	}
-	http.ServeContent(w, r, "index.html", mod, bytes.NewReader(body))
+	body := withBase(generation.Index, forwardedPrefix(r))
+	setETag(w, r, contentTag(body), int64(len(body)), "index.html")
+	http.ServeContent(w, r, "index.html", generation.ModTime, bytes.NewReader(body))
 }
 
 // maxPrefix bounds X-Forwarded-Prefix: a proxy's sub-path is a few short segments.

@@ -1,6 +1,7 @@
 package webbuild
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,5 +95,60 @@ func TestStampMarksTheAPIsAnswers(t *testing.T) {
 		if got := w.Header().Get(Header); got != want {
 			t.Errorf("%s: %s = %q, want %q", path, Header, got, want)
 		}
+	}
+}
+
+// A forward exchange and its prepared reverse have identical sizes and times.
+// The later binary must not shadow either one or mask a damaged rollback.
+func TestManagedGenerationsBindTheShellAndEntryAcrossExchanges(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	live := filepath.Join(home, "web")
+	when := time.Unix(123, 0)
+	site := New(live, fstest.MapFS{
+		"index.html": {Data: []byte(shell("main-EMBED.js"))},
+		StampFile:    {Data: []byte(`{"built_at":"2099-01-01T00:00:00Z"}`)},
+	})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepare := func(dir, name string) {
+		must(os.MkdirAll(filepath.Join(dir, ".vite"), 0755))
+		must(os.MkdirAll(filepath.Join(dir, "assets"), 0755))
+		writeCopy(t, dir, name, when)
+		must(os.Chtimes(filepath.Join(dir, "index.html"), when, when))
+		manifest := []byte(`{"index.html":{"file":"assets/` + name + `","isEntry":true}}`)
+		must(os.WriteFile(filepath.Join(dir, ".vite/manifest.json"), manifest, 0644))
+		must(os.WriteFile(filepath.Join(dir, "assets", name), []byte(name), 0644))
+		marker, err := json.Marshal(map[string]string{"index": digest([]byte(shell(name))), "manifest": digest(manifest), "entry": digest([]byte(name))})
+		must(err)
+		must(os.WriteFile(filepath.Join(dir, GenerationFile), marker, 0644))
+	}
+	prepare(live, "main-AAAA.js")
+	first, embedded := site.Current()
+	if embedded || first == nil || first.Entry != "/assets/main-AAAA.js" {
+		t.Fatalf("initial generation: %v", first)
+	}
+	before := filepath.Join(home, "before")
+	must(os.Rename(live, before))
+	prepare(live, "main-BBBB.js")
+	if site.Build() != "/assets/main-BBBB.js" || Entry(first.Index) != first.Entry {
+		t.Fatal("exchange mixed generations")
+	}
+	must(os.Rename(live, filepath.Join(home, "after")))
+	must(os.Rename(before, live))
+	if site.Build() != first.Entry {
+		t.Fatal("rollback lost the original generation")
+	}
+	must(os.WriteFile(filepath.Join(live, "index.html"), []byte(shell("main-CCCC.js")), 0644))
+	if site.Build() != "" {
+		t.Fatal("a mismatched shell was served")
+	}
+	must(os.Remove(filepath.Join(live, "index.html")))
+	if current, _ := site.Current(); current != nil {
+		t.Fatal("embedded shell masked a missing deployment")
 	}
 }
