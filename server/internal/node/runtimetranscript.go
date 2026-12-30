@@ -490,7 +490,7 @@ func (n *Node) pollAgyTranscript(w *watch) {
 	var h *agy.Projection
 	if ref.Conversation != "" {
 		var err error
-		h, err = n.agyReader().Read(ref)
+		h, err = n.agyReader().Poll(ref)
 		if (err != nil && !errors.Is(err, os.ErrNotExist)) || n.runtimes.agyOf(w.id) != ref {
 			return
 		}

@@ -30,6 +30,38 @@ func TestAReadUnderAQuietWatchReusesTheGeneration(t *testing.T) {
 	}
 }
 
+func TestPollSeesAnAppendBeforeTheWatchReportsIt(t *testing.T) {
+	t.Parallel()
+	ref := Ref{t.TempDir(), agyTestID}
+	file := agyTestFile(t, ref.Root, ref.Conversation, agyParseLine(0, "USER_INPUT", "DONE", stamp, "first"))
+	r := New(Dependencies{Clock: testClock{}})
+	t.Cleanup(r.stopSweep)
+	mark := &watchMark{}
+	mark.changes.Store(1)
+	r.watch(ref, mark)
+	first := readFixture(t, r, ref)
+	appendFixture(t, file, agyParseLine(1, "USER_INPUT", "DONE", stamp, "second"))
+
+	polled, err := r.Poll(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := polled.Items(); len(items) != 2 || items[1].Text != "second" || polled.History() != first.History() {
+		t.Fatalf("poll before notification got history %q, items %+v", polled.History(), items)
+	}
+	if got := readFixture(t, r, ref); got != polled {
+		t.Fatal("the poll did not publish its snapshot to history readers")
+	}
+	mark.changes.Add(1)
+	if got, err := r.Poll(ref); err != nil || got != polled {
+		t.Fatalf("the delayed notification failed to reuse the polled snapshot: %v", err)
+	}
+	appendFixture(t, file, agyParseLine(2, "USER_INPUT", "DONE", stamp, "third"))
+	if got := readFixture(t, r, ref); got != polled {
+		t.Fatal("the delayed notification left the quiet watch invalidated")
+	}
+}
+
 // Without a watch, a read whose files' lstat match its generation's opens no directory: with the data root unreadable
 // (a directory open needs read permission, a path's lstat only search) it still answers, and a grown export is read
 // once the root is readable again.

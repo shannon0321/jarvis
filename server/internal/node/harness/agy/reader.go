@@ -313,24 +313,38 @@ func regularStat(brain *os.Root, path string) (os.FileInfo, error) {
 	return info, err
 }
 
+type readKind uint8
+
+const (
+	readSnapshot readKind = iota
+	readPoll
+	readSummary
+)
+
+// Read shares the latest observed snapshot. Fork traversal stays inside readChain
+// so readers following a cycle cannot wait for each other's top-level request.
 func (r *Reader) Read(ref Ref) (*Projection, error) {
-	// Inventory, watches and history can observe the same native write together.
-	// Share the verification of both exports and the resulting immutable snapshot.
-	// Fork traversal stays inside read so two readers following a fork cycle
-	// cannot wait for each other's top-level request.
 	p, err, _ := r.loads.Do(ref.Root+"\x00"+ref.Conversation, func() (any, error) {
-		g, err := r.read(ref, nil, false)
-		if g == nil {
-			return empty(ref), err
-		}
-		return g.projection, err
+		return r.read(ref, readSnapshot)
 	})
 	return p.(*Projection), err
 }
 
-func (r *Reader) read(ref Ref, chain []Ref, summary bool) (*generation, error) {
-	result, err := r.readChain(ref, chain, summary)
-	return result.generation, err
+// Poll verifies the export at the time of the poll. Both an in-flight Read
+// and the last directory notification can predate a completed write.
+func (r *Reader) Poll(ref Ref) (*Projection, error) {
+	return r.read(ref, readPoll)
+}
+
+func (r *Reader) read(ref Ref, kind readKind) (*Projection, error) {
+	result, err := r.readChain(ref, nil, kind)
+	if result.generation == nil {
+		return empty(ref), err
+	}
+	if kind == readSummary {
+		return result.summary, err
+	}
+	return result.projection, err
 }
 
 // A fork keeps its parent's identity in the cache. It borrows the parent and
@@ -340,15 +354,15 @@ type readResult struct {
 	parent *readResult
 }
 
-func (r *Reader) readChain(ref Ref, chain []Ref, summary bool) (readResult, error) {
+func (r *Reader) readChain(ref Ref, chain []Ref, kind readKind) (readResult, error) {
 	if len(chain) >= 16 || slices.Contains(chain, ref) {
 		return readResult{}, os.ErrInvalid
 	}
 	for range 4 {
 		var row *generation
-		if summary {
+		if kind == readSummary {
 			row = r.summaryRow(ref)
-			if row.unchanged(nil, 0) {
+			if row.unchanged(nil, 0, kind) {
 				return readResult{generation: row}, nil
 			}
 		}
@@ -357,15 +371,17 @@ func (r *Reader) readChain(ref Ref, chain []Ref, summary bool) (readResult, erro
 		if mark != nil {
 			seen = mark.changes.Load()
 		}
-		if before.unchanged(mark, seen) { // changes.go
-			return readResult{generation: before}, nil
+		result := readResult{generation: before}
+		var err error
+		if !before.unchanged(mark, seen, kind) {
+			rowOnly := kind == readSummary && before == nil
+			if rowOnly {
+				before = row
+			}
+			result, err = r.readOnce(ref, chain, before, mark, rowOnly)
 		}
-		rowOnly := summary && before == nil
-		if rowOnly {
-			before = row
-		}
-		result, err := r.readOnce(ref, chain, before, mark, rowOnly)
 		if !errors.Is(err, errChanged) {
+			// A delayed notification can describe a write the poll already read.
 			if err == nil && result.generation != nil && !result.projection.rowOnly && mark != nil {
 				mark.read.Store(seen)
 			}
@@ -422,7 +438,7 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 	result := readResult{generation: next}
 	if ov.Fork != nil && len(steps) == 0 {
 		source := Ref{ref.Root, ov.Fork.Source}
-		parent, err := r.readChain(source, append(chain, ref), false)
+		parent, err := r.readChain(source, append(chain, ref), readSnapshot)
 		if errors.Is(err, errChanged) {
 			return readResult{}, err
 		}
