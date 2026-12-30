@@ -48,7 +48,7 @@ type Computer struct {
 }
 
 func (c Computer) serving(version string) bool {
-	return c.Version != "" && (c.Version == version || c.Version == c.Target)
+	return version != "" && c.Version == version
 }
 
 // Fleet is what the rollout asks of the computers (internal/devices).
@@ -258,8 +258,7 @@ func (r *Rollout) send(ctx context.Context, rec *record) error {
 	return r.answers(ctx, s)
 }
 
-// answers waits until the step's computer, on its build (or the hub's by now), answers what it has to; it gives up
-// once it has not for AnswerWait.
+// answers requires the staged generation to serve before checking readiness.
 func (r *Rollout) answers(ctx context.Context, s *step) error {
 	deadline := time.Now().Add(AnswerWait)
 	for {
@@ -310,7 +309,7 @@ func (r *Rollout) ask(ctx context.Context, id, question string) error {
 func (r *Rollout) putRight(ctx context.Context, rec *record) bool {
 	s := rec.Step
 	if c, ok := r.computer(s.Machine); ok {
-		if !c.Online || !c.serving(s.Version) || r.missing(ctx, s) != nil {
+		if !c.Online || !(c.serving(s.Version) || c.serving(c.Target)) || r.missing(ctx, s) != nil {
 			return false
 		}
 	}

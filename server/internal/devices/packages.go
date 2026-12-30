@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -80,10 +81,10 @@ type nodePackage struct {
 }
 
 type packageKey struct {
-	goos, arch, program string
-	hub, base           string // legacy packages and connector releases
-	managed             bool
-	role                update.SourceRole
+	goos, arch, program  string
+	hub, base            string // legacy packages and connector releases
+	managed, unavailable bool
+	role                 update.SourceRole
 }
 
 type packageResult struct {
@@ -100,6 +101,7 @@ type packageResult struct {
 // nodePackages remembers lookups, makes one lookup per platform and kind at a time (the others wait for it) and one
 // download per file at a time.
 type nodePackages struct {
+	source   atomic.Pointer[nodeSource] // last receipt observed outside the fleet report lock
 	mu       sync.Mutex
 	results  map[packageKey]packageResult
 	looking  map[packageKey]chan struct{} // closed when that lookup is done
@@ -129,23 +131,56 @@ func localNodeDirs() []string {
 // safeVersion: a version that can name a directory of the release (dl/<version>/) and of the cache.
 var safeVersion = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-func (d *Devices) packageKey(goos, arch, program string) packageKey {
-	if program != nodeproto.ProgramPersonaNode {
-		program = nodeproto.ProgramPersonad // before the node reported its program
-	}
-	k := packageKey{goos: goos, arch: arch, program: program}
+type nodeSource struct {
+	root   string
+	active update.SourceGeneration
+}
+
+// sourceState observes the executor's atomic receipt once per selection or fleet
+// pass. The reporting path only projects the last observation.
+func (d *Devices) sourceState() *nodeSource {
 	root := identity.HomeDir()
 	state, err := update.ReadSourceState(root)
-	if err != nil || state != nil {
-		k.managed = true
+	var source *nodeSource
+	if state != nil || err != nil {
+		source = &nodeSource{root: root}
 		if state != nil {
-			k.role = state.Active.Program(root, "node", goos, arch, program)
+			source.active = state.Active
 		}
+	}
+	d.packages.source.Store(source)
+	return source
+}
+
+func (d *Devices) packageKey(goos, arch, program string) packageKey {
+	return d.keyForSource(d.sourceState(), goos, arch, program)
+}
+
+func (d *Devices) keyForSource(source *nodeSource, goos, arch, program string) packageKey {
+	if program == "" {
+		program = nodeproto.ProgramPersonad
+	}
+	k := packageKey{goos: goos, arch: arch, program: program}
+	if program != nodeproto.ProgramPersonad && program != nodeproto.ProgramPersonaNode {
+		return packageKey{goos: goos, arch: arch, program: program, unavailable: true}
+	}
+	if source != nil {
+		k.managed = true
+		k.role = source.active.Program(source.root, "node", goos, arch, program)
 		return k
 	}
 	cfg := d.config()
 	k.hub, k.base = cfg.HubVersion, cfg.NodePackagesURL
 	return k
+}
+
+// desired identifies a release eligible for automatic delivery. A substitute
+// package may be offered manually but cannot confirm a superseded deployment.
+func (k packageKey) desired() string {
+	if k.managed {
+		return k.role.InputKey
+	}
+	return k.hub
 }
 
 // cachedPackage is the lookup remembered for k, if it is still fresh.
@@ -273,23 +308,32 @@ func (d *Devices) nodeOffer(info proto.NodeInfo) (string, error) {
 }
 
 func (d *Devices) offer(k packageKey) (string, error) {
-	if k.managed {
-		if k.role.InputKey == "" {
-			return "", k.unprepared()
-		}
-		return k.role.InputKey, nil
+	if k.unavailable || k.managed || k.goos == "" || k.arch == "" {
+		return k.offer(packageResult{})
 	}
-	if k.goos == "" || k.arch == "" {
-		return k.hub, nil
-	}
-	r, fresh, ok := d.rememberedPackage(k, false)
+	r, fresh, _ := d.rememberedPackage(k, false)
 	if !fresh {
 		d.lookupSoon(k)
 	}
-	if !ok || r.err != nil {
-		return k.hub, r.err
+	return k.offer(r)
+}
+
+func (k packageKey) offer(r packageResult) (string, error) {
+	if k.unavailable || k.managed && k.role.InputKey == "" {
+		return "", k.unprepared()
 	}
-	return r.pkg.Version, nil
+	if r.pkg.Version != "" && r.err == nil {
+		return r.pkg.Version, nil
+	}
+	return k.desired(), r.err
+}
+
+func (d *Devices) reportedOffer(info proto.NodeInfo) (string, error) {
+	k := d.keyForSource(d.packages.source.Load(), info.OS, info.Arch, info.Program)
+	d.packages.mu.Lock()
+	r := d.packages.results[k]
+	d.packages.mu.Unlock()
+	return k.offer(r)
 }
 
 func (d *Devices) packageBlocked(info proto.NodeInfo) error {
@@ -300,7 +344,7 @@ func (d *Devices) packageBlocked(info proto.NodeInfo) error {
 // resolvedTargetKnown waits for legacy manifest resolution when necessary.
 func (d *Devices) resolvedTargetKnown(ctx context.Context, info proto.NodeInfo) (string, bool) {
 	k := d.packageKey(info.OS, info.Arch, info.Program)
-	if k.managed {
+	if k.managed || k.unavailable {
 		return k.role.InputKey, k.role.InputKey != ""
 	}
 	if k.goos == "" || k.arch == "" {
@@ -328,6 +372,9 @@ func siteAway(err error) bool {
 
 // lookupPackage finds k's build (see the order above; the connector's: lookupConnector).
 func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage, error) {
+	if k.unavailable {
+		return nodePackage{}, k.unprepared()
+	}
 	if k.program == programConnector {
 		return d.lookupConnector(ctx, k)
 	}
@@ -338,10 +385,13 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 		if k.role.InputKey == "" {
 			return nodePackage{}, k.unprepared()
 		}
-		if err := k.role.Verify(k.goos, k.arch, k.program); err != nil {
+		f, err := k.role.Open(k.goos, k.arch, k.program)
+		if err != nil {
 			return nodePackage{}, i18n.Err("devices-deploy.package_bad", i18n.Args{"os": k.goos, "arch": k.arch, "err": err.Error()})
 		}
-		return nodePackage{Version: k.role.InputKey, Program: k.program, goos: k.goos, arch: k.arch, path: k.role.Path}, nil
+		f.Close()
+		return nodePackage{Version: k.role.InputKey, Program: k.program, goos: k.goos, arch: k.arch, path: k.role.Path,
+			file: update.File{BinarySHA256: k.role.FileSHA256}}, nil
 	}
 	plat := k.goos + "-" + k.arch
 	name := nodeBinaryName(k.program, plat)
@@ -386,6 +436,9 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 	m, err := d.fetchManifest(ctx, k.base+"/"+url.PathEscape(k.hub)+"/manifest.json")
 	switch {
 	case err == nil:
+		if m.Version != k.hub {
+			return nodePackage{}, i18n.Err("devices-deploy.package_moved", i18n.Args{"os": k.goos, "arch": k.arch, "version": m.Version})
+		}
 		if f, ok := m.NodeFile(k.program, plat); ok && f.Name == name+".gz" {
 			return remotePackage(k, m, k.hub, f, false), nil
 		}
@@ -490,7 +543,7 @@ func localBuildMtimeRecent(now, mod time.Time) bool {
 // localStamp is what the local builds k may be taken from look like now: each candidate and its version file, with
 // size and modification time ("" when there are none). recent says at least one file is inside localBuildRecent.
 func (p *nodePackages) localStamp(k packageKey) (stamp string, recent bool) {
-	if k.goos == "" || k.arch == "" {
+	if k.managed || k.unavailable || k.goos == "" || k.arch == "" {
 		return "", false
 	}
 	var b strings.Builder
@@ -703,7 +756,7 @@ func cachePaths(dir string, f update.File) (bin, entry string) {
 // answer now.
 func cachedRelease(k packageKey, dir string) (nodePackage, bool) {
 	pkg, _, ok := readCacheEntry(k, dir)
-	return pkg, ok
+	return pkg, ok && pkg.Version == dir
 }
 
 // cachedFallback is the newest fallback build the cache keeps for k's platform and kind that this manager drives

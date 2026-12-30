@@ -565,3 +565,13 @@ func TestExistingRolloutTimeBelongsOnlyToTheSameTarget(t *testing.T) {
 		t.Fatalf("migrated timers: %+v", rec)
 	}
 }
+
+func TestCurrentOfferCannotConfirmAnUnservedStep(t *testing.T) {
+	t.Parallel()
+	f := newFleet("a", "box")
+	f.computers[0].version = "a"
+	r := &Rollout{fleet: f}
+	if err := r.answers(t.Context(), &step{Machine: "box", Version: "b"}); err == nil {
+		t.Fatal("the offer returned to a without the staged build b ever serving")
+	}
+}

@@ -23,6 +23,7 @@ import (
 // transaction lives beside its executable; hub state stays in Postgres settings.
 type nodeDeployRecord struct {
 	Target string    `json:"target"`
+	digest string    // bound to the selected package for this transfer attempt
 	State  string    `json:"state"` // queued | succeeded | failed
 	Phase  string    `json:"phase,omitempty"`
 	Error  string    `json:"error,omitempty"`
@@ -203,6 +204,7 @@ func (m *Machine) runRPCDeployment(ctx context.Context, pkg nodePackage, record 
 		}
 	}
 	if err == nil {
+		record.digest = pkg.file.BinarySHA256
 		err = m.performRPCDeployment(ctx, bin, &record)
 	}
 	if ctx.Err() == nil {
@@ -385,6 +387,10 @@ func (m *Machine) sendNodeUpdate(ctx, activationCtx context.Context, bin string,
 	if _, err := io.Copy(hash, f); err != nil {
 		return err
 	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if record.digest != "" && digest != record.digest {
+		return i18n.Err("devices-deploy.hub_changed")
+	}
 	if err := m.deploymentPhase(ctx, record, "transferring"); err != nil {
 		return err
 	}
@@ -399,7 +405,7 @@ func (m *Machine) sendNodeUpdate(ctx, activationCtx context.Context, bin string,
 		Offset int64  `json:"offset"`
 	}
 	if err := peer.Call(ctx, "node.update.begin", map[string]any{
-		"size": stat.Size(), "sha256": hex.EncodeToString(hash.Sum(nil)), "version": record.Target,
+		"size": stat.Size(), "sha256": digest, "version": record.Target,
 	}, &begin); err != nil {
 		return explain(i18n.Err("devices-deploy.prepare_failed", i18n.Args{"err": err.Error()}), err)
 	}

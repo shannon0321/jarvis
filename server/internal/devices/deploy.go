@@ -2,8 +2,12 @@ package devices
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -212,14 +216,24 @@ func (m *Machine) deployTarget(auto bool, expected string) (*deployRun, error) {
 	}
 	// The build for its platform and kind of program (packages.go): looked up afresh, a release's manifest at most.
 	lookup, cancel := context.WithTimeout(m.d.deployContext(), packageLookup)
-	pkg, err := m.d.nodePackageFor(lookup, info.OS, info.Arch, info.Program)
+	key := m.d.packageKey(info.OS, info.Arch, info.Program)
+	pkg, err := m.d.lookupShared(lookup, key)
 	cancel()
 	m.d.changed() // what the machine should run may be another build now
 	if err != nil {
 		return nil, err
 	}
-	if auto && (pkg.Fallback || expected != "" && pkg.Version != expected || !m.d.config().AutoUpdateNodes) {
-		return nil, errFallbackOnRedeploy
+	if auto {
+		m.mu.Lock()
+		current := m.info
+		m.mu.Unlock()
+		now := m.d.packageKey(current.OS, current.Arch, current.Program)
+		if !m.d.config().AutoUpdateNodes {
+			return nil, errAutoNodeUpdatesDisabled
+		}
+		if now != key || pkg.Fallback || pkg.Version != now.desired() || expected != "" && pkg.Version != expected {
+			return nil, errFallbackOnRedeploy
+		}
 	}
 	if linked {
 		if staged := m.stagedRecord(); staged != nil {
@@ -241,7 +255,7 @@ func (m *Machine) deployTarget(auto bool, expected string) (*deployRun, error) {
 		ctx := m.d.deployContext()
 		bin, err := m.d.fetchPackage(ctx, pkg) // a release's: downloaded and checked first (still "transferring")
 		if err == nil {
-			err = m.deploy(ctx, bin)
+			err = m.stagePackage(ctx, bin, pkg.file.BinarySHA256)
 		}
 		if err == nil {
 			record := nodeDeployRecord{Target: target, State: "queued", Fallback: pkg.Fallback}
@@ -272,6 +286,41 @@ func (m *Machine) deployTarget(auto bool, expected string) (*deployRun, error) {
 	return run, nil
 }
 
+// stagePackage gives the path-based SSH uploader a private copy of exactly
+// the selected bytes. A replacement at the published path cannot change it.
+func (m *Machine) stagePackage(ctx context.Context, bin, digest string) error {
+	if digest == "" {
+		return m.deploy(ctx, bin)
+	}
+	src, err := os.Open(bin)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dir, err := os.MkdirTemp("", "persona-node-stage-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	stage := filepath.Join(dir, filepath.Base(bin))
+	dst, err := os.Create(stage)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(io.MultiWriter(dst, hash), src)
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != digest {
+		return i18n.Err("devices-deploy.hub_changed")
+	}
+	return m.deploy(ctx, stage)
+}
+
 // deploy stages bin and leaves the live process and transport in place.
 func (m *Machine) deploy(ctx context.Context, bin string) error {
 	m.mu.Lock()
@@ -296,7 +345,7 @@ func (m *Machine) waitStagedSSH(ctx context.Context, target string) error {
 		m.mu.Lock()
 		info, online := m.info, m.online
 		m.mu.Unlock()
-		return online && info.Version != "" && (info.Version == target || info.Version == m.d.nodeTarget(info)), nil
+		return online && info.Version != "" && (info.Version == target || info.Version == m.d.packageKey(info.OS, info.Arch, info.Program).desired()), nil
 	})
 }
 
@@ -387,6 +436,7 @@ func (f nodeFleet) Release() ([]rollout.Computer, bool) {
 // Computers are the owner's computers as listed, the hub's own first; one waiting to be confirmed is none yet.
 func (f nodeFleet) Computers() []rollout.Computer {
 	cfg := f.d.config()
+	source := f.d.sourceState()
 	var out []rollout.Computer
 	for _, m := range f.d.machinesNow() {
 		if slices.Contains(cfg.Pending, m.cfg.ID) {
@@ -399,10 +449,11 @@ func (f nodeFleet) Computers() []rollout.Computer {
 		c := rollout.Computer{ID: m.cfg.ID, Name: name, Online: online, Version: info.Version}
 		// Before the handshake there is no platform to which a soak can belong.
 		if info.OS != "" && info.Arch != "" {
-			k := f.d.packageKey(info.OS, info.Arch, info.Program)
+			k := f.d.keyForSource(source, info.OS, info.Arch, info.Program)
 			c.Scope = k.program + "/" + k.goos + "/" + k.arch
-			c.Target, _ = f.d.offer(k)
-			c.Current = !buildDiffers(c.Target, info.Version)
+			offer, _ := f.d.offer(k)
+			c.Target = k.desired()
+			c.Current = !buildDiffers(offer, info.Version)
 		}
 		if hub {
 			out = slices.Insert(out, 0, c)
@@ -452,7 +503,7 @@ func (f nodeFleet) Update(ctx context.Context, id, version string, before func()
 		}
 		// The hub's own machine takes a build only from a resident that stages it, activating it once its host's own
 		// work ends; an older one updates with the hub.
-		if !online || left || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) || version != f.d.nodeTarget(info) {
+		if !online || left || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) || version != f.d.packageKey(info.OS, info.Arch, info.Program).desired() {
 			return rollout.ErrNotSent
 		}
 		if sent == 2 { // the build it had staged, then this one: it still runs another

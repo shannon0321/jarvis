@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extension/sourcevalidate"
 	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/managercli"
+	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/nodecmd/dispatch"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
@@ -79,10 +80,16 @@ func main() {
 		return
 	}
 	// An extension's sandbox and its source check run this program again.
-	if args[0] == sandbox.ValidationRunCommand {
+	// Linux mounts this executable alone as the sandbox entry point.
+	switch args[0] {
+	case sandbox.RunCommand:
+		os.Exit(sandbox.Run(args[1:], os.Stderr))
+	case sandbox.AgentExecCommand:
+		finish(sandbox.RunAgentExec(args[1:]))
+		return
+	case sandbox.ValidationRunCommand:
 		os.Exit(sandbox.RunValidation(args[1:]))
-	}
-	if args[0] == sourcevalidate.Command {
+	case sourcevalidate.Command:
 		os.Exit(sourcevalidate.Run(args[1:], os.Stdin, os.Stdout))
 	}
 	if dispatch.NodeCommand(args[0]) {
@@ -109,6 +116,8 @@ func main() {
 			b := buildInfo()
 			fmt.Printf("channel %s, build %d\n", b.Channel, b.Number)
 		}
+	case mcpscript.Command:
+		err = mcpscript.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "assistant":
 		if restarted, code, elevErr := osproc.EnsureAssistantElevation(args, args[1:]); elevErr != nil {
 			err = elevErr

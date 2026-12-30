@@ -37,53 +37,103 @@ func ProgramBeside(bin, name string) string {
 
 // BuildOf is what the executable at path says to `version -v`: its version, channel and build number.
 func BuildOf(ctx context.Context, path string) (string, error) {
+	return probeBuild(ctx, path, nil)
+}
+
+func probeBuild(ctx context.Context, path string, file *os.File) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version", "-v")
+	if file != nil {
+		if runtime.GOOS == "linux" {
+			cmd.Path = "/proc/self/fd/3"
+			cmd.ExtraFiles = []*os.File{file}
+		} else if _, err := ExecPath(file); err != nil {
+			return "", err
+		}
+	}
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(out)), err
 }
 
 // SplitBeside checks a managed sibling against its role receipt. Legacy siblings
 // share the same build, including channel and build number.
 func SplitBeside(ctx context.Context, bin, name string, version func(context.Context, string) (string, error)) (path, note string) {
-	p := ProgramBeside(bin, name)
+	f, note := openBeside(ctx, bin, name, version)
+	if f == nil {
+		return "", note
+	}
+	defer f.Close()
+	return f.Name(), note
+}
+
+func openBeside(ctx context.Context, bin, name string, version func(context.Context, string) (string, error)) (*os.File, string) {
 	role := strings.TrimPrefix(name, "persona-")
 	if name == nodeproto.ProgramPersonad {
 		role = "node"
 	}
-	if managed, err := ManagedBeside(ctx, bin, role, name); err != nil {
-		return "", err.Error()
-	} else if managed != "" {
-		return managed, ""
+	f, managed, err := ManagedBeside(ctx, bin, role, name)
+	if err != nil {
+		return nil, err.Error()
 	}
-	if fi, err := os.Stat(p); err != nil || fi.IsDir() {
-		return "", ""
+	if managed {
+		return f, ""
 	}
-	if version == nil {
+	p := ProgramBeside(bin, name)
+	f, err = os.Open(p)
+	if err != nil {
+		return nil, ""
+	}
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, ""
+	}
+	var theirs string
+	if version != nil {
+		theirs, err = version(ctx, p)
+	} else {
 		if role == "node" {
-			if err := CheckProgram(p, runtime.GOOS, runtime.GOARCH, name); err != nil {
-				return "", fmt.Sprintf("%s: %v", p, err)
-			}
+			err = checkProgram(f, runtime.GOOS, runtime.GOARCH, name)
+		}
+		if err == nil {
+			theirs, err = probeBuild(ctx, f.Name(), f)
 		}
 		version = BuildOf
 	}
-	theirs, err := version(ctx, p)
 	if err != nil {
-		return "", fmt.Sprintf("%s does not run (%v)", p, err)
+		f.Close()
+		return nil, fmt.Sprintf("%s does not run (%v)", p, err)
 	}
 	mine, err := version(ctx, bin)
-	switch {
-	case err != nil:
-		return "", fmt.Sprintf("%s version -v failed (%v)", bin, err)
-	case theirs == "" || theirs != mine:
-		return "", fmt.Sprintf("%s is another build (%q, %s %q)", p, firstLine(theirs), filepath.Base(bin), firstLine(mine))
+	if err == nil && theirs != "" && theirs == mine {
+		return f, ""
 	}
-	return p, ""
+	f.Close()
+	if err != nil {
+		return nil, fmt.Sprintf("%s version -v failed (%v)", bin, err)
+	}
+	return nil, fmt.Sprintf("%s is another build (%q, %s %q)", p, firstLine(theirs), filepath.Base(bin), firstLine(mine))
+}
+
+// ExecPath pins Linux exec to the checked descriptor across a concurrent rename.
+// On systems with pathname execution, reject a superseded file before launch.
+func ExecPath(f *os.File) (string, error) {
+	if runtime.GOOS == "linux" {
+		return fmt.Sprintf("/proc/self/fd/%d", f.Fd()), nil
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	current, err := os.Stat(f.Name())
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(opened, current) {
+		return "", fmt.Errorf("executable changed: %s", f.Name())
+	}
+	return f.Name(), nil
 }
 
 func firstLine(s string) string {
@@ -93,7 +143,16 @@ func firstLine(s string) string {
 
 // CheckProgram verifies the Go command and platform without running the file.
 func CheckProgram(path, goos, goarch, program string) error {
-	info, err := buildinfo.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return checkProgram(f, goos, goarch, program)
+}
+
+func checkProgram(f *os.File, goos, goarch, program string) error {
+	info, err := buildinfo.Read(f)
 	if err != nil {
 		return fmt.Errorf("not a Go executable: %w", err)
 	}
@@ -173,30 +232,33 @@ func (g SourceGeneration) Program(root, role, goos, arch, program string) Source
 	return r
 }
 
-// Verify checks the installed bytes and command before execution or transfer.
-func (r SourceRole) Verify(goos, arch, program string) error {
+// Open verifies bytes and Go identity on the same handle the caller will use.
+func (r SourceRole) Open(goos, arch, program string) (*os.File, error) {
 	f, err := os.Open(r.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer f.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
-		return err
+	if _, err = io.Copy(hash, f); err == nil && fmt.Sprintf("%x", hash.Sum(nil)) != r.FileSHA256 {
+		err = fmt.Errorf("%s does not match the installed digest", r.Path)
 	}
-	if fmt.Sprintf("%x", hash.Sum(nil)) != r.FileSHA256 {
-		return fmt.Errorf("%s does not match the installed digest", r.Path)
+	if err == nil {
+		err = checkProgram(f, goos, arch, program)
 	}
-	return CheckProgram(r.Path, goos, arch, program)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
-// ManagedBeside selects the installed role by file identity, including during
-// activation when only some of the candidate files have been exchanged.
-func ManagedBeside(ctx context.Context, self, role, name string) (string, error) {
+// ManagedBeside distinguishes unconverted commands from unmanaged installs.
+// Only an absent receipt permits legacy version matching.
+func ManagedBeside(ctx context.Context, self, role, name string) (file *os.File, managed bool, err error) {
 	root := filepath.Dir(filepath.Dir(self))
 	state, err := ReadSourceState(root)
 	if err != nil || state == nil {
-		return "", err
+		return nil, false, err
 	}
 	generations := []SourceGeneration{state.Active}
 	if state.Pending != nil {
@@ -204,30 +266,30 @@ func ManagedBeside(ctx context.Context, self, role, name string) (string, error)
 	}
 	for _, g := range generations {
 		r := g.Program(root, role, runtime.GOOS, runtime.GOARCH, name)
-		if r.Path == "" || r.Verify(runtime.GOOS, runtime.GOARCH, name) != nil {
+		if r.Path == "" {
 			continue
 		}
-		v, err := BuildOf(ctx, r.Path)
+		f, err := r.Open(runtime.GOOS, runtime.GOARCH, name)
 		if err != nil {
-			return "", err
+			continue
 		}
-		if firstLine(v) == r.InputKey {
-			return r.Path, nil
+		v, err := probeBuild(ctx, f.Name(), f)
+		if err == nil && firstLine(v) == r.InputKey {
+			return f, true, nil
 		}
+		f.Close()
 	}
 	if filepath.Base(self) == nodeproto.ProgramPersonad+filepath.Ext(self) {
-		// A combined installation adopts roles individually. Unconverted
-		// commands, including its own node, stay on personad.
 		if _, adopted := state.Active.Roles[role]; !adopted || state.Active.Program(root, role, runtime.GOOS, runtime.GOARCH, nodeproto.ProgramPersonad).Path == self {
-			return "", nil
+			return nil, true, nil
 		}
 	}
-	return "", fmt.Errorf("no verified %s role beside %s", name, self)
+	return nil, true, fmt.Errorf("no verified %s role beside %s", name, self)
 }
 
 // NodeBeside chooses a verified sibling for both direct commands and local stdio.
 // Legacy split installs ship their programs as one build.
-func NodeBeside(ctx context.Context, self string, version func(context.Context, string) (string, error)) (string, string) {
+func NodeBeside(ctx context.Context, self string, version func(context.Context, string) (string, error)) (*os.File, string) {
 	var notes []string
 	programs := []string{nodeproto.ProgramPersonaNode, nodeproto.ProgramPersonad}
 	if SplitOff() {
@@ -238,11 +300,11 @@ func NodeBeside(ctx context.Context, self string, version func(context.Context, 
 		if path == self || name == nodeproto.ProgramPersonad && filepath.Base(self) == compat.DaemonBinary+filepath.Ext(self) {
 			break
 		}
-		if p, note := SplitBeside(ctx, self, name, version); p != "" {
+		if p, note := openBeside(ctx, self, name, version); p != nil {
 			return p, strings.Join(notes, "; ")
 		} else if note != "" {
 			notes = append(notes, note)
 		}
 	}
-	return "", strings.Join(notes, "; ")
+	return nil, strings.Join(notes, "; ")
 }

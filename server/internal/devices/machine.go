@@ -249,11 +249,15 @@ func (m *Machine) setName(name string) bool {
 
 // snapshot is the machine as the apps get it, but for what the hub adds (computer, browser).
 func (m *Machine) snapshot() proto.Machine {
+	return m.snapshotWith(m.d.nodeOffer)
+}
+
+func (m *Machine) snapshotWith(offer func(proto.NodeInfo) (string, error)) proto.Machine {
 	d := m.d
 	info, online, deploying := m.linkSwitchFacts()
 	// Switching to Persona Link (link_switch.go): before m.mu, as it reads the hub's handover.
 	linkSwitch := d.linkSwitchView(m, info, online, deploying)
-	version, noPackage := d.nodeOffer(info)
+	version, noPackage := offer(info)
 	clipboardOn := d.clipboardOn(m.cfg.ID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -320,7 +324,7 @@ func (m *Machine) snapshot() proto.Machine {
 
 // state is the machine as devices.state reports it.
 func (m *Machine) state() devicewire.State {
-	s := m.d.decorate(m, m.snapshot())
+	s := m.d.decorate(m, m.snapshotWith(m.d.reportedOffer))
 	paths := m.d.pathInfos(m)
 	connected := m.reachable()
 	m.mu.Lock()
@@ -396,9 +400,16 @@ func (m *Machine) localNode(ctx context.Context, self string, version func(conte
 	if update.SplitOff() {
 		return self
 	}
-	p, note := update.NodeBeside(ctx, self, version)
-	if p == "" {
-		p = self
+	// A managed entry must carry the verified file through exec itself.
+	// Its child also owns stdio relay during a rolling update.
+	if state, err := update.ReadSourceState(filepath.Dir(filepath.Dir(self))); err != nil || state != nil {
+		return self
+	}
+	f, note := update.NodeBeside(ctx, self, version)
+	p := self
+	if f != nil {
+		p = f.Name()
+		f.Close()
 	}
 	if ctx.Err() != nil {
 		// A connection given up while asking (a reconnect) starts no node, so it says nothing about one.

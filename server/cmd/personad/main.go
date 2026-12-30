@@ -140,12 +140,12 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		path, err := update.ManagedBeside(context.Background(), self, role, "persona-"+role)
+		file, _, err := update.ManagedBeside(context.Background(), self, role, "persona-"+role)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if path != "" {
-			finish(osproc.Exec(path, os.Args, os.Environ()))
+		if file != nil {
+			finish(dispatch.Exec(file, os.Args))
 			return
 		}
 	}

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -61,5 +63,37 @@ func TestNodeReceiptProjectsAnIndependentRunnerGeneration(t *testing.T) {
 		if g.Program(root, "node", "linux", "amd64", "persona-node").InputKey != "" {
 			t.Errorf("accepted invalid key %q", bad)
 		}
+	}
+}
+
+func TestManagedCombinedNodeCannotProbeRejectedPendingSibling(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	dir := filepath.Join(root, "releases", "hub")
+	for _, path := range []string{dir, bin} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := nodeproto.ProgramPersonaNode
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte("wrong digest"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := strings.Repeat("f", 64)
+	state := `{"active":{"roles":{}},"pending":{"candidate":{"platform":"` + runtime.GOOS + "-" + runtime.GOARCH + `","roles":{"node":{"input_key":"` + key + `","version":"` + key + `","file_sha256":"` + key + `","path":"bin/` + name + `"}}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "source-state.json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join(bin, "personad"+filepath.Ext(name))
+	got, note := update.SplitBeside(t.Context(), self, nodeproto.ProgramPersonaNode, func(context.Context, string) (string, error) {
+		t.Fatal("probed a managed image as a legacy sibling")
+		return "same build", nil
+	})
+	if got != "" || note != "" {
+		t.Fatalf("combined role should stay on personad, got %q (%s)", got, note)
 	}
 }
