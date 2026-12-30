@@ -216,6 +216,13 @@ func TestSharedRoomProposalOriginAndReservationsStayLocal(t *testing.T) {
 	if joins, err := b.Store.PendingJoins(ctx, room); err != nil || len(joins) != 0 {
 		t.Fatal(joins, err)
 	}
+	// Hold the member's turn across numbering so the private receipt is
+	// observable before reconciliation consumes it.
+	var turns []func()
+	b.Configure = func(d *rooms.Dependencies) {
+		d.Spawn = func(fn func()) { turns = append(turns, fn) }
+	}
+	b.Start()
 	n.Sync()
 	if joins, err := b.Store.PendingJoins(ctx, room); err != nil || len(joins) != 1 || joins[0] != id {
 		t.Fatal(joins, err)
@@ -228,8 +235,8 @@ func TestSharedRoomProposalOriginAndReservationsStayLocal(t *testing.T) {
 	if peer, ok, err := a.Store.Line(ctx, id); err != nil || !ok || peer.Origin != "" || strings.Contains(strings.Join(n.Wire, " "), origin) {
 		t.Fatal("origin left this installation", err)
 	}
-	if err = b.Store.SettleProposal(ctx, room, id); err != nil {
-		t.Fatal(err)
+	for _, turn := range turns {
+		turn()
 	}
 	if proposals, err = b.Store.UnsettledProposals(ctx, room, me); err != nil || len(proposals) != 0 {
 		t.Fatal(proposals, err)

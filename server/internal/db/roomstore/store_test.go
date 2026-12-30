@@ -195,6 +195,8 @@ func TestRoomsAndPeople(t *testing.T) {
 	if muted, err := s.SetMuted(ctx, roomA, true); err != nil || muted {
 		t.Fatalf("muting a muted room changed: %v %v", muted, err)
 	}
+	_, added, err := s.Write(ctx, said("line_1", roomA, host, "x", t0), true)
+	changed("write before close", added, err, true)
 	ok, err = s.Close(ctx, roomA, member, t0.Add(time.Minute))
 	changed("close", ok, err, true)
 	ok, err = s.Close(ctx, roomA, host, t0.Add(time.Hour))
@@ -213,8 +215,11 @@ func TestRoomsAndPeople(t *testing.T) {
 		t.Fatalf("a closed room took a side: %v %v", joined, err)
 	}
 
-	if _, _, err := s.Write(ctx, said("line_1", roomA, host, "x", t0), true); err != nil {
-		t.Fatal(err)
+	if _, added, err := s.Write(ctx, said("line_late", roomA, host, "late", t0), true); err != ErrRoomClosed || added {
+		t.Fatalf("closed room accepted a line: %v %v", added, err)
+	}
+	if lines, _, err := s.Page(ctx, roomA, 0, 10); err != nil || len(lines) != 1 || lines[0].ID != "line_1" {
+		t.Fatalf("closing changed history: %+v %v", lines, err)
 	}
 	// Only a closed room is removed; its lines go at once.
 	if err := s.Remove(ctx, roomA, t0.Add(time.Hour)); err != nil {

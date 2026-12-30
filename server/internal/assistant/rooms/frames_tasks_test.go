@@ -88,13 +88,22 @@ func TestRoomTaskGroup(t *testing.T) {
 	step := &assistantwire.RoomTaskStep{StepID: roomstest.ID("card_"), PublicTitle: "Run checks", State: assistantwire.RoomCardWorking, Version: 1}
 	move := putTask(t, p.bob, p.group, assistantwire.RoomTaskAction{Op: assistantwire.RoomTaskStepOp, RoomTaskID: id, Step: step})
 	p.n.Sync()
+	author := row(t, p.bob, p.group).Me
 	for _, s := range p.all() {
 		lines := s.Lines(p.group)
-		if len(lines) != 3 || lines[1].ID != id || lines[2].ID != move || lines[2].Side != row(t, p.bob, p.group).Me {
-			t.Fatalf("%s: unexpected group history %+v", s.Name, lines)
+		if len(lines) != 2 || lines[1].ID != id || lines[1].RoomTask == nil || len(lines[1].RoomTask.Steps) != 1 {
+			t.Fatalf("%s: expected one goal with its step %+v", s.Name, lines)
+		}
+		if got := lines[1].RoomTask.Steps[0]; got.Side != author || got.RoomTaskStep != *step || got.UpdatedSeq != 3 {
+			t.Fatalf("%s: bad projected step %+v", s.Name, got)
+		}
+		page, err := s.Domain.TaskDetail(t.Context(), p.group, id, 0)
+		if err != nil || !page.Complete || len(page.History) != 2 || page.History[0].ID != id ||
+			page.History[1].ID != move || page.History[1].Side != author || page.History[1].Seq != 3 {
+			t.Fatalf("%s: unexpected group history %+v %v", s.Name, page, err)
 		}
 		var a assistantwire.RoomTaskAction
-		if json.Unmarshal(lines[2].Body, &a) != nil || a.Step == nil || *a.Step != *step || a.RoomTaskID != id {
+		if json.Unmarshal(page.History[1].Body, &a) != nil || a.Step == nil || *a.Step != *step || a.RoomTaskID != id {
 			t.Fatalf("%s: bad step %+v", s.Name, a)
 		}
 	}

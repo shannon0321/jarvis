@@ -82,6 +82,7 @@ func TestFiveInstallationsAskAndAgree(t *testing.T) {
 	// Scene: a check Friday starts for the group shows everybody its card, under what was agreed, and keeps the to-do, the
 	// Agent's steps and its report at home.
 	const asks, card = "@Friday @Milo, could you look whether the notes cover a rollback?", "Checking the rollback notes"
+	eve.awaitReply(chats[eve])
 	g.write(eve, asks)
 	const too = "Milo looks at the runbook too."
 	g.woken(eve, func() { eve.reply(chats[eve], too) }, asks)

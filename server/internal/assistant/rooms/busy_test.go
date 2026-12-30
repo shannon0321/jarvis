@@ -2,6 +2,7 @@ package rooms_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+	"github.com/shannon0321/jarvis/server/internal/mcpwait"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -357,17 +360,21 @@ func TestRoomReplacementOwnsWaitAndOpeningReply(t *testing.T) {
 				}
 			}
 			bob.Start()
-			var dispatched, actual string
+			const invocation = "opening-reply"
+			ctx := mcpwait.WithCall(t.Context(), invocation)
+			var dispatched, actual, receipt string
 			c.dispatch = func(id string, m roomagent.Message) {
 				dispatched, actual = m.OnceID, id
 				if got := row(t, bob, room).Session.SessionID; got != id || id == c.id {
 					t.Errorf("dispatched on %s, stored %s requested %s", id, got, c.id)
 				}
-				if _, err := agent.Tool(t.Context(), id, "room_send", []byte(`{"text":"early answer"}`)); err != nil {
+				var err error
+				receipt, err = agent.Tool(ctx, id, "room_send", []byte(`{"text":"early answer"}`))
+				if err != nil {
 					t.Errorf("tool during first send: %v", err)
 				}
-				if _, err := agent.Tool(t.Context(), id, "room_send", []byte(fmt.Sprintf(`{"room_id":%q,"text":"duplicate"}`, room))); err == nil || !strings.Contains(err.Error(), "already") {
-					t.Errorf("second tool during first send: %v", err)
+				if got, err := agent.Tool(ctx, id, "room_send", []byte(fmt.Sprintf(`{"room_id":%q,"text":"duplicate"}`, room))); err != nil || got != receipt {
+					t.Errorf("replay during first send: %q %v", got, err)
 				}
 			}
 			line := say(t, n, alice, bob, room, "@Kira question")
@@ -383,13 +390,27 @@ func TestRoomReplacementOwnsWaitAndOpeningReply(t *testing.T) {
 				t.Fatalf("replacement did not resume delivery: %q", dispatched)
 			}
 			if !busy {
-				if _, err := agent.Tool(t.Context(), actual, "room_send", []byte(`{"text":"after failed admission"}`)); err == nil || !strings.Contains(err.Error(), "already") {
-					t.Errorf("tool after failed admission: %v", err)
+				if got, err := agent.Tool(ctx, actual, "room_send", []byte(`{"text":"after failed admission"}`)); err != nil || got != receipt {
+					t.Errorf("replay after failed admission: %q %v", got, err)
 				}
 			}
-			sent, err := bob.Domain.Send(t.Context(), rooms.Say{Room: room, OnceID: want, Answers: line, Text: "automatic"})
-			if err != nil || !sent.Repeated {
+			sent, err := bob.Domain.Send(ctx, rooms.Say{Room: room, OnceID: want, Answers: line, Invocation: invocation, Text: "retry"})
+			if err != nil || !sent.Repeated || !strings.Contains(receipt, "line_id="+sent.Line) {
 				t.Fatalf("opening tool lost its delivery: %+v %v", sent, err)
+			}
+			lines, err := bob.Store.Unsent(ctx, room, row(t, bob, room).Me, 2)
+			var body assistantwire.RoomSaidBody
+			if err != nil || len(lines) != 1 || lines[0].ID != sent.Line || json.Unmarshal(lines[0].Body, &body) != nil ||
+				body.Text != "early answer" || body.Answers != line {
+				t.Fatalf("opening reply duplicated or redirected: %+v %v", lines, err)
+			}
+			final := rooms.Say{Room: room, OnceID: want, Answers: line, Text: "automatic"}
+			published, err := bob.Domain.Send(ctx, final)
+			if err != nil || published.Repeated || published.Line == sent.Line {
+				t.Fatalf("tool consumed final delivery: %+v %v", published, err)
+			}
+			if retry, err := bob.Domain.Send(ctx, final); err != nil || !retry.Repeated || retry.Line != published.Line {
+				t.Fatalf("duplicate final: %+v %v", retry, err)
 			}
 		})
 	}

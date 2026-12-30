@@ -462,7 +462,7 @@ func TestAShortTurnLendsNothingToTheNext(t *testing.T) {
 		t.Fatal("assistant answered a question")
 	}
 	finish()
-	if got := r.said(testRoom); len(got) != beforeReply+1 || got[beforeReply] != "Thanks." {
+	if got := r.said(testRoom); len(got) != beforeReply+2 || got[beforeReply] != "Thanks." || got[beforeReply+1] != "Checked." {
 		t.Fatalf("public replies: %v", got)
 	}
 

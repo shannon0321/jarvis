@@ -249,21 +249,29 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "We keep 22:00."); return ok })
 	n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
 
-	// A direct reply and the terminal text share the same public input.
+	// The tool post and terminal reply share the input, with separate
+	// publication receipts. Each must cross the link exactly once.
 	const exact = "Confirmed: 22:00 tonight, config first."
+	const final = "Already sent."
 	alice.awaitReply(friday)
 	bob.say(room, "@Friday Could you confirm that in writing?")
 	n.reads(alice, "Could you confirm that in writing?")
+	start := len(alice.said(room))
 	alice.turn(friday, func() {
 		alice.must(friday, "room_send", map[string]any{"text": exact})
-		alice.reply(friday, "Already sent.")
+		alice.reply(friday, final)
 	})
-	n.until("Bob sees the direct reply", func() bool {
-		_, body, ok := bob.line(room, exact)
-		return ok && !body.Decided && body.Answers != ""
+	n.until("Bob sees the final reply", func() bool {
+		_, _, ok := bob.line(room, final)
+		return ok
 	})
-	if _, _, extra := alice.line(room, "Already sent."); extra {
-		t.Fatal("posted the terminal text as a second reply")
+	for _, peer := range []*installation{alice, bob} {
+		direct, body, ok := peer.line(room, exact)
+		end, reply, found := peer.line(room, final)
+		if !ok || !found || body.Decided || reply.Decided || body.Answers == "" || reply.Answers != body.Answers ||
+			direct.ID == end.ID || direct.Seq >= end.Seq || len(peer.said(room)) != start+2 {
+			t.Fatalf("%s: direct and final replies: %+v %+v", peer.name, direct, end)
+		}
 	}
 	var cards struct{ Decisions []pending }
 	alice.ok(&cards, http.MethodGet, "/api/v1/decisions", nil)

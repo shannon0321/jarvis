@@ -1,6 +1,7 @@
 package rooms_test
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -184,13 +185,26 @@ func TestSharedRoomStepsWaitCoalesceAndWithdraw(t *testing.T) {
 		t.Fatalf("steps crossed before confirmation: %+v %v", pending, err)
 	}
 	n.Sync()
+	// The first confirmed step admits the pending plan. Its join is a
+	// control move, distinct from either version of the step.
+	page, err := a.Domain.TaskDetail(ctx, room, id, 0)
+	if err != nil || !page.Complete || len(page.History) != 3 || page.History[0].ID != id ||
+		page.Task.State != w.RoomTaskInProgress || page.Task.Rev != 4 || page.Task.UpdatedSeq != 4 {
+		t.Fatalf("admission: %+v %v", page, err)
+	}
+	var first, join w.RoomTaskAction
+	if json.Unmarshal(page.History[1].Body, &first) != nil || first.Op != w.RoomTaskStepOp || first.Step == nil ||
+		first.Step.Version != 1 || first.Step.State != "working" || json.Unmarshal(page.History[2].Body, &join) != nil ||
+		join.Op != w.RoomTaskJoin || join.IfRev != 2 {
+		t.Fatalf("expected one step followed by its join: %+v", page.History)
+	}
 	if err := bind(); err != nil {
 		t.Fatal(err)
 	}
 	card("blocked")
 	n.Sync()
 	task := snapshot(t, a, room, id)
-	if len(task.Steps) != 1 || task.Steps[0].Version != 2 || task.Steps[0].State != "blocked" || task.Rev != 2 || task.UpdatedSeq != 4 {
+	if len(task.Steps) != 1 || task.Steps[0].Version != 2 || task.Steps[0].State != "blocked" || task.Rev != page.Task.Rev || task.UpdatedSeq != 5 {
 		t.Fatalf("coalescing: %+v", task)
 	}
 	if own, peer := b.Lines(room)[1].RoomTask.Steps[0], a.Lines(room)[1].RoomTask.Steps[0]; own.LocalTodoID != todo || peer.LocalTodoID != "" || own.StepID != peer.StepID {
@@ -206,7 +220,7 @@ func TestSharedRoomStepsWaitCoalesceAndWithdraw(t *testing.T) {
 	late.State = "done"
 	putTask(t, b, room, w.RoomTaskAction{Op: "step", RoomTaskID: id, Step: &late})
 	n.Sync()
-	if got := snapshot(t, a, room, id); got.UpdatedSeq != 5 || got.Steps[0].State != "withdrawn" || got.Steps[0].Version != 3 {
+	if got := snapshot(t, a, room, id); got.UpdatedSeq != 6 || got.Rev != task.Rev || got.Steps[0].State != "withdrawn" || got.Steps[0].Version != 3 {
 		t.Fatalf("late snapshot: %+v", got)
 	}
 	if steps, err := b.Store.LocalSteps(ctx, room); err != nil || len(steps) != 0 {

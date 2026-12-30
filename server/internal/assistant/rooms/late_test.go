@@ -61,6 +61,7 @@ func TestAProfileReadLateChangesNothing(t *testing.T) {
 	if late < 2 {
 		t.Fatalf("%d answers came late", late)
 	}
+	taskReady(t, p.bob, p.group, true)
 	for _, c := range []struct {
 		what string
 		side *roomstest.Side

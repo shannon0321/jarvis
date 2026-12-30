@@ -117,9 +117,14 @@ func TestRoomTaskNegotiation(t *testing.T) {
 	f := &assistantwire.RoomFrame{TasksReady: true}
 	older, newer := d.taskExchange(r.ID, them), d.taskExchange(r.ID, them)
 	d.observeTasks(r, them, newer, false, f)
+	d.observeTasks(r, them, newer, true, f)
 	d.observeTasks(r, them, older, true, f)
 	if d.TasksReady(r, us) {
 		t.Fatal("delayed reply enabled a downgraded link")
+	}
+	d.observeTasks(r, them, d.taskExchange(r.ID, them), true, f)
+	if !d.TasksReady(r, us) {
+		t.Fatal("a fresh exchange did not restore readiness")
 	}
 	d.observeTasks(r, them, d.taskExchange(r.ID, them), true, &assistantwire.RoomFrame{})
 	if d.TasksReady(r, us) {

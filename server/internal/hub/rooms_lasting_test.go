@@ -107,20 +107,27 @@ func TestConsecutiveAssistantCallsAcrossInstallations(t *testing.T) {
 	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
 	room := n.connect(alice, bob)
 	friday, kira := n.chat(alice, room), n.chat(bob, room)
-	var calls []string
+	// Keep the first call in flight while the next four cross. Otherwise
+	// an idle inventory can publish the scripted answer during the burst.
+	bob.awaitReply(kira)
+	var calls, numbered []string
 	for i := range 5 {
 		call := "@Kira check item " + strconv.Itoa(i+1)
 		alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": call}) })
 		calls = append(calls, call)
+		numbered = append(numbered, strconv.Itoa(i+2)+" "+call)
 	}
-	n.until("all calls reached the member", func() bool { return len(bob.said(room)) == len(calls) })
+	n.bothHave(room, alice, bob, numbered...)
 	for _, l := range bob.lines(room) {
 		if eventWhat(l).What == assistantwire.RoomStopped {
 			t.Fatal("a stop event crossed the link")
 		}
 	}
-	for _, call := range calls {
+	for index, call := range calls {
 		n.readsIn(bob, kira, call)
+		if index == 0 {
+			bob.reply(kira, "First item checked.")
+		}
 		turnEnded(t, bob.hub, bob.node.m.cfg.ID, kira)
 	}
 	if got := bob.woken(); got != len(calls) {

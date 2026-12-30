@@ -40,9 +40,14 @@ func TestTaskPlanSchemaMatchesAcceptedTaskFields(t *testing.T) {
 		}
 		delete(tasks.Items.Properties, name)
 	}
-	if len(top.Properties["part_of"]) == 0 || len(top.Properties["group"]) == 0 || len(top.Properties["room_id"]) == 0 ||
-		len(top.Properties) != 4 || len(tasks.Items.Properties) != 0 {
-		t.Fatalf("unexpected task_plan properties: top=%d, task=%v", len(top.Properties), tasks.Items.Properties)
+	for _, field := range []string{"tasks", "part_of", "group", "room_id", "room_task_id"} {
+		if len(top.Properties[field]) == 0 {
+			t.Errorf("task_plan is missing %q", field)
+		}
+		delete(top.Properties, field)
+	}
+	if len(top.Properties) != 0 || len(tasks.Items.Properties) != 0 {
+		t.Fatalf("unexpected task_plan properties: top=%v, task=%v", top.Properties, tasks.Items.Properties)
 	}
 }
 

@@ -46,7 +46,9 @@ func (d *Domain) observeTasks(r roomstore.Room, side string, order uint64, capab
 	changed := false
 	d.with(r.ID, func(l *live) {
 		p := l.peer(side)
-		if order < p.observed {
+		// One capability vote per exchange, even if a late copy of the
+		// group's profile follows its current frame in the same response.
+		if order <= p.observed {
 			return
 		}
 		changed = p.tasks != capable
