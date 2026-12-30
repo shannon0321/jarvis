@@ -69,7 +69,7 @@ func TestDialContextResolvesOnceAndDialsTheCheckedAddress(t *testing.T) {
 			}
 			return ips("127.0.0.1"), nil
 		},
-		dial: d.dial,
+		Dial: d.dial,
 	})
 	conn, err := dial(t.Context(), "tcp", "rebind.test:443")
 	if err != nil {
@@ -111,7 +111,7 @@ func TestDialContextSkipsRefusedAddresses(t *testing.T) {
 		for _, f := range c.fail {
 			d.fail[f] = true
 		}
-		dial := DialContext(Options{Policy: c.policy, Lookup: func(context.Context, string) ([]net.IP, error) { return c.answer, nil }, dial: d.dial})
+		dial := DialContext(Options{Policy: c.policy, Lookup: func(context.Context, string) ([]net.IP, error) { return c.answer, nil }, Dial: d.dial})
 		conn, err := dial(t.Context(), c.network, "mixed.test:443")
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
@@ -154,7 +154,7 @@ func TestDialContextRefusals(t *testing.T) {
 	for _, c := range cases {
 		d := &pipeDial{}
 		o := c.o
-		o.dial = d.dial
+		o.Dial = d.dial
 		if o.Lookup == nil {
 			o.Lookup = func(_ context.Context, host string) ([]net.IP, error) {
 				t.Errorf("%s: looked up %q", c.name, host)
@@ -228,7 +228,7 @@ func TestClientStopsARebindingNameOnTheNextConnection(t *testing.T) {
 		}
 		return ips(dotted(169, 254, 169, 254)), nil
 	}}
-	o.dial = throughTo(srv, &dialled, &mu)
+	o.Dial = throughTo(srv, &dialled, &mu)
 	c := Client(o)
 	defer c.CloseIdleConnections()
 	_, _, err := get(t, c, "http://rebind.test/first")
@@ -309,7 +309,7 @@ func TestClientRedirectPolicy(t *testing.T) {
 		mu.Unlock()
 		o := c.o
 		o.Policy = AllowLoopback
-		o.dial = dialAny
+		o.Dial = dialAny
 		cl := Client(o)
 		_, body, err := get(t, cl, c.url)
 		cl.CloseIdleConnections()
@@ -472,7 +472,7 @@ func TestClientRefusesBeforeDialingAndClosesTheBody(t *testing.T) {
 	t.Parallel()
 	d := &pipeDial{}
 	o := Options{}
-	o.dial = d.dial
+	o.Dial = d.dial
 	c := Client(o)
 	body := &closeRecorder{Reader: strings.NewReader("x")}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:1/", body)
@@ -509,7 +509,7 @@ func TestLoopbackHTTPBlocksNonLoopbackDNSResolution(t *testing.T) {
 		Lookup: func(_ context.Context, _ string) ([]net.IP, error) {
 			return ips("93.184.216.34", dotted(10, 0, 0, 1)), nil
 		},
-		dial: d.dial,
+		Dial: d.dial,
 	})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8080/a2a", nil)
 	if err != nil {

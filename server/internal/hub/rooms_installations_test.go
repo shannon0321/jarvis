@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,10 +22,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
@@ -41,11 +44,15 @@ import (
 // awayFrom is where a colleague's calls come from, to their host: an address on the internet (RFC 5737).
 const awayFrom = "203.0.113.7:50123"
 
+// atHome is where the owner's apps and their manager call from: the hub's own computer.
+const atHome = "127.0.0.1:50123"
+
 type installations struct {
 	t        *testing.T
 	clock    *roomstest.Clock // the shared chats' time, moved by the test
 	patience time.Duration    // how long one wait may take
 	step     time.Duration    // how far a wait moves the chats' time at once
+	network  memoryNetwork
 	wire     wireLog
 	all      []*installation
 }
@@ -91,8 +98,40 @@ func (l *lockedBuffer) String() string {
 
 func newInstallations(t *testing.T) *installations {
 	n := &installations{t: t, clock: roomstest.NewClock(time.Now()), patience: 20 * time.Second, step: 100 * time.Millisecond}
-	t.Cleanup(n.keptPrivate) // added first, so it runs after every server closed
+	// Added first, so they run after every server closed. Bubble time stands still once a test has returned, so what
+	// ends by itself (the history's batched write) is given its time here.
+	t.Cleanup(n.keptPrivate)
+	t.Cleanup(func() { time.Sleep(time.Minute) })
 	return n
+}
+
+// memoryNetwork is the test's network. synctest cannot tell when a real socket is quiet, so nothing here opens one: a
+// loopback address leads to an in-memory server.
+type memoryNetwork struct {
+	mu    sync.Mutex
+	ports map[string]func(context.Context) (net.Conn, error) // by address
+}
+
+// listen gives a server an address of its own, which dial connects to through connect.
+func (w *memoryNetwork) listen(connect func(context.Context) (net.Conn, error)) (address string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.ports == nil {
+		w.ports = map[string]func(context.Context) (net.Conn, error){}
+	}
+	address = fmt.Sprintf("127.0.0.1:%d", 40000+len(w.ports))
+	w.ports[address] = connect
+	return address
+}
+
+func (w *memoryNetwork) dial(ctx context.Context, _, address string) (net.Conn, error) {
+	w.mu.Lock()
+	connect := w.ports[address]
+	w.mu.Unlock()
+	if connect == nil {
+		return nil, fmt.Errorf("nothing listens at %s", address)
+	}
+	return connect(ctx)
 }
 
 // keptPrivate fails the test when anything private of an installation crossed.
@@ -157,17 +196,29 @@ func (n *installations) add(name, assistantName string) *installation {
 		t.Fatal(err)
 	}
 	handler := idleBodies(h.routes())
-	i.app = httptest.NewServer(handler)
-	t.Cleanup(i.app.Close)
-	i.front = httptest.NewUnstartedServer(n.wire.record(name, i.asOlder(fromAway(handler))))
-	i.front.Listener = gate{i.front.Listener, &i.offline}
+	i.app = httptest.NewTestServer(t, from(atHome, handler))
+	plain := i.app.Client().Transport.(*http.Transport).DialContext // starts the server, which sets URL
+	address := n.network.listen(func(ctx context.Context) (net.Conn, error) { return plain(ctx, "tcp", "") })
+	i.app.URL = "http://" + address
+	i.front = httptest.NewTestServer(t, n.wire.record(name, i.asOlder(from(awayFrom, handler))))
 	i.front.TLS = &tls.Config{Certificates: []tls.Certificate{*h.public.certificate}}
 	i.front.Config.ErrorLog = log.New(io.Discard, "", 0)
-	i.front.StartTLS()
-	t.Cleanup(i.front.Close)
-	_, port, _ := net.SplitHostPort(i.front.Listener.Addr().String())
-	h.cfg.Public.Advertise = []string{"https://" + lower + ".example.test:" + port}
-	h.public.port = i.front.Listener.Addr().(*net.TCPAddr).Port
+	secure := i.front.Client().Transport.(*http.Transport).DialTLSContext
+	address = n.network.listen(func(ctx context.Context) (net.Conn, error) {
+		if i.offline.Load() { // as a network that lost the computer would
+			return nil, errors.New("the computer is off")
+		}
+		c, err := secure(ctx, "tcp", "")
+		if err != nil {
+			return nil, err
+		}
+		return c.(*tls.Conn).NetConn(), nil // the caller does its own TLS, with the hub's certificate
+	})
+	i.front.URL = "https://" + address
+	_, text, _ := net.SplitHostPort(address)
+	port, _ := strconv.Atoi(text)
+	h.cfg.Public.Advertise = []string{"https://" + lower + ".example.test:" + text}
+	h.public.port = port
 	if err := h.refreshEndpoints(time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +240,11 @@ func (n *installations) add(name, assistantName string) *installation {
 	return i
 }
 
-// fromAway is next as a colleague reaches it: from an address the hub does not trust.
-func fromAway(next http.Handler) http.Handler {
+// from is next as a caller at address reaches it: the in-memory network's own addresses say nothing of who calls.
+func from(address string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
-		r.RemoteAddr = awayFrom
+		r.RemoteAddr = address
 		next.ServeHTTP(w, r)
 	})
 }
@@ -216,7 +267,8 @@ func (i *installation) asOlder(next http.Handler) http.Handler {
 }
 
 // reach lets the calls reach the test's hubs under their names; the guard is the manager's otherwise.
-func reach(o egressguard.Options) egressguard.Options {
+func (n *installations) reach(o egressguard.Options) egressguard.Options {
+	o.Dial = n.network.dial
 	o.Policy = egressguard.AllowLoopback
 	o.Lookup = func(_ context.Context, host string) ([]net.IP, error) {
 		if strings.HasSuffix(host, ".example.test") {
@@ -230,26 +282,10 @@ func reach(o egressguard.Options) egressguard.Options {
 // start runs the installation's manager, as the hub's own process does, on its database.
 func (i *installation) start() {
 	testServiceOptions.Store(i.hub, func(o *assistant.Options) {
-		o.RoomClock, o.RoomEgress, o.SecretKey = i.net.clock, reach, i.secretKey
+		o.RoomClock, o.RoomEgress, o.SecretKey = i.net.clock, i.net.reach, i.secretKey
 	})
-	i.manager = dialAssistant(i.net.t, i.hub, i.app.URL, true)
+	i.manager = dialAssistant(i.net.t, i.hub, i.app.URL, true, func(o *assistant.BusOptions) { o.HTTPClient = i.app.Client() })
 	i.private["manager's credential "+i.manager.token] = i.manager.token
-}
-
-// gate closes every connection while off, as a network that lost the computer would.
-type gate struct {
-	net.Listener
-	off *atomic.Bool
-}
-
-func (g gate) Accept() (net.Conn, error) {
-	for {
-		c, err := g.Listener.Accept()
-		if err != nil || !g.off.Load() {
-			return c, err
-		}
-		_ = c.Close()
-	}
 }
 
 // stop ends the installation's manager.
@@ -398,15 +434,17 @@ func newRoomID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-// until moves the shared chats' time on, a step at a time, until ok.
+// until moves the shared chats' time on, a step at a time, until ok. It looks only once nothing in the test's bubble
+// can run, and its limit is the bubble's time, so a slow machine takes longer and fails nothing.
 func (n *installations) until(what string, ok func() bool) {
 	n.t.Helper()
-	for deadline := time.Now().Add(n.patience); !ok(); {
+	deadline := time.Now().Add(n.patience)
+	for synctest.Wait(); !ok(); synctest.Wait() {
 		if time.Now().After(deadline) {
 			n.t.Fatalf("not in time: %s", what)
 		}
 		n.clock.Advance(n.step)
-		time.Sleep(time.Millisecond)
+		time.Sleep(n.step) // the manager's own timers keep pace with the chats'
 	}
 }
 
@@ -491,11 +529,13 @@ func (i *installation) another(id, assistantName string) *installation {
 		t.Fatal(err)
 	}
 	testServiceOptions.Store(i.hub, func(o *assistant.Options) {
-		o.ID, o.RoomClock, o.RoomEgress, o.SecretKey = id, i.net.clock, reach, t.TempDir()+"/secret.key"
+		o.ID, o.RoomClock, o.RoomEgress, o.SecretKey = id, i.net.clock, i.net.reach, t.TempDir()+"/secret.key"
 	})
 	second := &installation{net: i.net, name: i.name, assistant: assistantName, hub: i.hub, app: i.app, front: i.front, owner: i.owner,
 		node: i.node, computer: i.computer, private: i.private, id: id, db: store, links: map[*installation]string{}, hubLog: i.hubLog}
-	second.manager = dialAssistantWithStores(t, i.hub, i.app.URL, true, store, nil, func(o *assistant.BusOptions) { o.ID, o.Token = id, token })
+	second.manager = dialAssistantWithStores(t, i.hub, i.app.URL, true, store, nil, func(o *assistant.BusOptions) {
+		o.ID, o.Token, o.HTTPClient = id, token, i.app.Client()
+	})
 	i.stop() // dialing took the default assistant's bus token: that one dials again, and keeps the computer
 	i.start()
 	second.ok(nil, http.MethodPut, "/api/v1/assistant/owner", map[string]any{"name": i.name})
@@ -511,44 +551,46 @@ func (i *installation) another(id, assistantName string) *installation {
 
 func TestTwoInstallationsConnectAndTalk(t *testing.T) {
 	t.Parallel()
-	n := newInstallations(t)
-	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
-	room := n.connect(alice, bob)
-	for _, side := range []*installation{alice, bob} {
-		row, _ := side.row(room)
-		if len(row.People) != 2 || row.People[0].Name != side.name || row.People[0].Assistant != side.assistant {
-			t.Fatalf("%s sees %+v", side.name, row.People)
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		room := n.connect(alice, bob)
+		for _, side := range []*installation{alice, bob} {
+			row, _ := side.row(room)
+			if len(row.People) != 2 || row.People[0].Name != side.name || row.People[0].Assistant != side.assistant {
+				t.Fatalf("%s sees %+v", side.name, row.People)
+			}
 		}
-	}
 
-	session := n.chat(alice, room)
-	alice.ok(nil, http.MethodPatch, "/api/v1/rooms/"+room, map[string]string{"permission_mode": proto.ModeBypass})
-	alice.computer.mu.Lock()
-	applied := slices.ContainsFunc(alice.computer.sessions, func(s proto.Session) bool {
-		return s.SessionID == session && s.PermissionMode == proto.ModeBypass
-	})
-	alice.computer.mu.Unlock()
-	if !applied {
-		t.Fatal("the room change did not reach Alice's active assistant")
-	}
-	n.until("only Alice sees her permission mode", func() bool {
-		mine, _ := alice.row(room)
-		return mine.PermissionMode == proto.ModeBypass && mine.DefaultPermissionMode == proto.ModeDefault
-	})
-	alice.say(room, "Could you check the rollout order?")
-	n.until("Bob has Alice's line", func() bool { return len(bob.said(room)) == 1 })
-	bob.say(room, "Yes, after lunch.")
-	n.bothHave(room, alice, bob, "2 Could you check the rollout order?", "3 Yes, after lunch.") // line 1 says they connected
-	// What crossed is what the test looks at: the lines went to the host from away, and came back.
-	crossed := n.wire.text()
-	if other, _ := bob.row(room); other.PermissionMode != "" || strings.Contains(crossed, "permission_mode") || strings.Contains(crossed, proto.ModeBypass) {
-		t.Fatal("a local permission choice crossed to the colleague")
-	}
-	for _, words := range []string{"Could you check the rollout order?", "Yes, after lunch.", `"name":"Alice"`, `"assistant":"Kira"`, "Authorization: Bearer "} {
-		if !strings.Contains(crossed, words) {
-			t.Errorf("%q is not in what crossed", words)
+		session := n.chat(alice, room)
+		alice.ok(nil, http.MethodPatch, "/api/v1/rooms/"+room, map[string]string{"permission_mode": proto.ModeBypass})
+		alice.computer.mu.Lock()
+		applied := slices.ContainsFunc(alice.computer.sessions, func(s proto.Session) bool {
+			return s.SessionID == session && s.PermissionMode == proto.ModeBypass
+		})
+		alice.computer.mu.Unlock()
+		if !applied {
+			t.Fatal("the room change did not reach Alice's active assistant")
 		}
-	}
+		n.until("only Alice sees her permission mode", func() bool {
+			mine, _ := alice.row(room)
+			return mine.PermissionMode == proto.ModeBypass && mine.DefaultPermissionMode == proto.ModeDefault
+		})
+		alice.say(room, "Could you check the rollout order?")
+		n.until("Bob has Alice's line", func() bool { return len(bob.said(room)) == 1 })
+		bob.say(room, "Yes, after lunch.")
+		n.bothHave(room, alice, bob, "2 Could you check the rollout order?", "3 Yes, after lunch.") // line 1 says they connected
+		// What crossed is what the test looks at: the lines went to the host from away, and came back.
+		crossed := n.wire.text()
+		if other, _ := bob.row(room); other.PermissionMode != "" || strings.Contains(crossed, "permission_mode") || strings.Contains(crossed, proto.ModeBypass) {
+			t.Fatal("a local permission choice crossed to the colleague")
+		}
+		for _, words := range []string{"Could you check the rollout order?", "Yes, after lunch.", `"name":"Alice"`, `"assistant":"Kira"`, "Authorization: Bearer "} {
+			if !strings.Contains(crossed, words) {
+				t.Errorf("%q is not in what crossed", words)
+			}
+		}
+	})
 }
 
 // wireLog keeps every request that crossed between the installations and its answer, headers included, as text: a
@@ -681,132 +723,138 @@ func (r *recorded) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func TestRoomSendWaitsForAnActualAnswer(t *testing.T) {
 	t.Parallel()
-	n := newInstallations(t)
-	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
-	room := n.connect(alice, bob)
-	friday, kira := n.chat(alice, room), n.chat(bob, room)
-	const call, reply = "@Kira when is the meeting?", "At noon."
-	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": call}) })
-	n.readsIn(bob, kira, call)
-	n.clock.Advance(10 * time.Minute)
-	bob.reply(kira, reply)
-	turnEnded(t, bob.hub, bob.node.m.cfg.ID, kira)
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		room := n.connect(alice, bob)
+		friday, kira := n.chat(alice, room), n.chat(bob, room)
+		const call, reply = "@Kira when is the meeting?", "At noon."
+		alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": call}) })
+		n.readsIn(bob, kira, call)
+		n.clock.Advance(10 * time.Minute)
+		bob.reply(kira, reply)
+		turnEnded(t, bob.hub, bob.node.m.cfg.ID, kira)
 
-	var next message
-	n.until("Friday receives the first turn after the call", func() bool {
-		var ok bool
-		next, ok = alice.computer.take(func(m message) bool { return m.session == friday })
-		return ok
+		var next message
+		n.until("Friday receives the first turn after the call", func() bool {
+			var ok bool
+			next, ok = alice.computer.take(func(m message) bool { return m.session == friday })
+			return ok
+		})
+		if !strings.Contains(next.text, reply) || alice.woken() != 1 || len(alice.lines(room)) != 3 {
+			t.Fatalf("turns %d, lines %d, first turn %q", alice.woken(), len(alice.lines(room)), next.text)
+		}
 	})
-	if !strings.Contains(next.text, reply) || alice.woken() != 1 || len(alice.lines(room)) != 3 {
-		t.Fatalf("turns %d, lines %d, first turn %q", alice.woken(), len(alice.lines(room)), next.text)
-	}
 }
 
 // Replay the shape of a busy room from the host's log through both managers,
 // the node inputs, the colleague link and both owners' pages.
 func TestRoomCallsAcrossInstallations(t *testing.T) {
 	t.Parallel()
-	n := newInstallations(t)
-	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
-	room := n.connect(alice, bob)
-	n.chat(alice, room)
-	kira := n.chat(bob, room)
-	local, _ := alice.row(room)
-	st, _ := roomstore.Of(alice.db)
-	var first string
-	for i := range 51 {
-		l := roomstore.Line{ID: newRoomID("line_"), Room: room, Side: local.Me, Assistant: i >= 12, At: n.clock.Now(), Kind: assistantwire.RoomKindSaid}
-		if i == 0 {
-			first = l.ID
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		room := n.connect(alice, bob)
+		n.chat(alice, room)
+		kira := n.chat(bob, room)
+		local, _ := alice.row(room)
+		st, _ := roomstore.Of(alice.db)
+		var first string
+		for i := range 51 {
+			l := roomstore.Line{ID: newRoomID("line_"), Room: room, Side: local.Me, Assistant: i >= 12, At: n.clock.Now(), Kind: assistantwire.RoomKindSaid}
+			if i == 0 {
+				first = l.ID
+			}
+			if i >= 22 {
+				l.Kind = assistantwire.RoomKindTask
+				l.Body, _ = json.Marshal(assistantwire.RoomTaskBody{Card: "card_000000000000000000000001", Title: "Review the checklist", State: assistantwire.RoomCardWorking})
+			} else {
+				l.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: fmt.Sprintf("Kira and Friday, item %d", i)})
+			}
+			if _, _, err := st.Write(t.Context(), l, true); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if i >= 22 {
-			l.Kind = assistantwire.RoomKindTask
-			l.Body, _ = json.Marshal(assistantwire.RoomTaskBody{Card: "card_000000000000000000000001", Title: "Review the checklist", State: assistantwire.RoomCardWorking})
-		} else {
-			l.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: fmt.Sprintf("Kira and Friday, item %d", i)})
+		alice.say(room, "Thanks, Kira.")
+		n.until("both pages have all 52 lines after connection", func() bool { return len(bob.lines(room)) == 53 && len(alice.lines(room)) == 53 })
+		if alice.woken()+bob.woken() != 0 {
+			t.Fatal("plain conversation started an assistant")
 		}
-		if _, _, err := st.Write(t.Context(), l, true); err != nil {
-			t.Fatal(err)
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines", assistantwire.RoomSay{
+			ID: newRoomID("line_"), Text: "@Bob @Kira what time is it?", ReplyTo: first})
+		m := n.readsIn(bob, kira, "@Kira what time is it?")
+		if !strings.Contains(m.text, "Quoted message for context only") || !strings.Contains(m.text, "Alice:\n> Kira and Friday, item 0") || strings.Count(m.text, "item 0") != 1 {
+			t.Fatalf("quoted call: %s", m.text)
 		}
-	}
-	alice.say(room, "Thanks, Kira.")
-	n.until("both pages have all 52 lines after connection", func() bool { return len(bob.lines(room)) == 53 && len(alice.lines(room)) == 53 })
-	if alice.woken()+bob.woken() != 0 {
-		t.Fatal("plain conversation started an assistant")
-	}
-	alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines", assistantwire.RoomSay{
-		ID: newRoomID("line_"), Text: "@Bob @Kira what time is it?", ReplyTo: first})
-	m := n.readsIn(bob, kira, "@Kira what time is it?")
-	if !strings.Contains(m.text, "Quoted message for context only") || !strings.Contains(m.text, "Alice:\n> Kira and Friday, item 0") || strings.Count(m.text, "item 0") != 1 {
-		t.Fatalf("quoted call: %s", m.text)
-	}
-	call, _, ok := bob.line(room, "@Kira what time is it?")
-	if !ok || call.ReplyTo != first || !slices.Equal(call.HumanMentions, []string{local.People[1].Side}) {
-		t.Fatalf("member page: %+v", call)
-	}
-	bob.turn(kira, func() { bob.reply(kira, "At noon.") })
-	n.until("one attributed answer on the host", func() bool {
-		call, _, ok := alice.line(room, "@Kira what time is it?")
-		_, answer, posted := alice.line(room, "At noon.")
-		return ok && posted && answer.Answers == call.ID
+		call, _, ok := bob.line(room, "@Kira what time is it?")
+		if !ok || call.ReplyTo != first || !slices.Equal(call.HumanMentions, []string{local.People[1].Side}) {
+			t.Fatalf("member page: %+v", call)
+		}
+		bob.turn(kira, func() { bob.reply(kira, "At noon.") })
+		n.until("one attributed answer on the host", func() bool {
+			call, _, ok := alice.line(room, "@Kira what time is it?")
+			_, answer, posted := alice.line(room, "At noon.")
+			return ok && posted && answer.Answers == call.ID
+		})
+		bob.stop()
+		bob.start()
+		n.until("the restarted member has the answer", func() bool { _, _, ok := bob.line(room, "At noon."); return ok })
+		if alice.woken() != 0 || bob.woken() != 1 || len(alice.lines(room)) != 55 || len(bob.lines(room)) != 55 {
+			t.Fatalf("starts %d/%d, lines %d/%d", alice.woken(), bob.woken(), len(alice.lines(room)), len(bob.lines(room)))
+		}
 	})
-	bob.stop()
-	bob.start()
-	n.until("the restarted member has the answer", func() bool { _, _, ok := bob.line(room, "At noon."); return ok })
-	if alice.woken() != 0 || bob.woken() != 1 || len(alice.lines(room)) != 55 || len(bob.lines(room)) != 55 {
-		t.Fatalf("starts %d/%d, lines %d/%d", alice.woken(), bob.woken(), len(alice.lines(room)), len(bob.lines(room)))
-	}
 }
 
 func TestRoomAttachmentsThroughAuthenticatedHubs(t *testing.T) {
-	n := newInstallations(t)
-	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
-	room, token := n.connectKeyed(alice, bob)
-	path := "/api/v1/rooms/" + room
-	id := newRoomID("line_")
-	data := bytes.Repeat([]byte{0, 1, 2, 3}, 200000)
-	var posted assistantwire.RoomLineView
-	png := hubTodoPNG(t)
-	alice.ok(&posted, "POST", path+"/attachments", map[string]any{"id": id, "text": "review", "attachments": []any{
-		map[string]any{"name": "report.bin", "data": data}, map[string]any{"name": "photo.png", "data": png}}})
-	get := path + "/lines/" + id + "/attachments/0?inline=1"
-	for _, tok := range []string{"", token} {
-		for method, url := range map[string]string{"POST": path + "/attachments", "GET": get} {
-			req, _ := http.NewRequest(method, alice.app.URL+url, nil)
-			if tok != "" {
-				req.Header.Set("Authorization", "Bearer "+tok)
-			}
-			res, err := alice.app.Client().Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			res.Body.Close()
-			if res.StatusCode != 401 && res.StatusCode != 403 {
-				t.Fatalf("untrusted %s: %d", method, res.StatusCode)
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		room, token := n.connectKeyed(alice, bob)
+		path := "/api/v1/rooms/" + room
+		id := newRoomID("line_")
+		data := bytes.Repeat([]byte{0, 1, 2, 3}, 200000)
+		var posted assistantwire.RoomLineView
+		png := hubTodoPNG(t)
+		alice.ok(&posted, "POST", path+"/attachments", map[string]any{"id": id, "text": "review", "attachments": []any{
+			map[string]any{"name": "report.bin", "data": data}, map[string]any{"name": "photo.png", "data": png}}})
+		get := path + "/lines/" + id + "/attachments/0?inline=1"
+		for _, tok := range []string{"", token} {
+			for method, url := range map[string]string{"POST": path + "/attachments", "GET": get} {
+				req, _ := http.NewRequest(method, alice.app.URL+url, nil)
+				if tok != "" {
+					req.Header.Set("Authorization", "Bearer "+tok)
+				}
+				res, err := alice.app.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != 401 && res.StatusCode != 403 {
+					t.Fatalf("untrusted %s: %d", method, res.StatusCode)
+				}
 			}
 		}
-	}
-	n.until("attached line", func() bool { return len(bob.lines(room)) == 2 })
-	req, _ := http.NewRequest("GET", bob.app.URL+get, nil)
-	req.Header.Set("Authorization", "Bearer "+bob.owner)
-	res, err := bob.app.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	got, err := io.ReadAll(res.Body)
-	if err != nil || !bytes.Equal(got, data) || res.Header.Get("Content-Disposition") != "attachment; filename=report.bin" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("download %d: %v, %d bytes, %v", res.StatusCode, res.Header, len(got), err)
-	}
-	req.URL.Path = path + "/lines/" + id + "/attachments/1"
-	preview, err := bob.app.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer preview.Body.Close()
-	pic, err := io.ReadAll(preview.Body)
-	if err != nil || base64.StdEncoding.EncodeToString(pic) != png || preview.Header.Get("Content-Type") != "image/png" || preview.Header.Get("Content-Disposition") != "inline; filename=photo.png" {
-		t.Fatalf("image preview %d: %v, %d bytes, %v", preview.StatusCode, preview.Header, len(pic), err)
-	}
+		n.until("attached line", func() bool { return len(bob.lines(room)) == 2 })
+		req, _ := http.NewRequest("GET", bob.app.URL+get, nil)
+		req.Header.Set("Authorization", "Bearer "+bob.owner)
+		res, err := bob.app.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got, err := io.ReadAll(res.Body)
+		if err != nil || !bytes.Equal(got, data) || res.Header.Get("Content-Disposition") != "attachment; filename=report.bin" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("download %d: %v, %d bytes, %v", res.StatusCode, res.Header, len(got), err)
+		}
+		req.URL.Path = path + "/lines/" + id + "/attachments/1"
+		preview, err := bob.app.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer preview.Body.Close()
+		pic, err := io.ReadAll(preview.Body)
+		if err != nil || base64.StdEncoding.EncodeToString(pic) != png || preview.Header.Get("Content-Type") != "image/png" || preview.Header.Get("Content-Disposition") != "inline; filename=photo.png" {
+			t.Fatalf("image preview %d: %v, %d bytes, %v", preview.StatusCode, preview.Header, len(pic), err)
+		}
+	})
 }

@@ -41,8 +41,8 @@ type Options struct {
 	// Lookup resolves a name; only tests set it. nil is net.DefaultResolver.
 	Lookup func(ctx context.Context, host string) ([]net.IP, error)
 
-	// dial connects to a checked address literal; only this package's tests set it. nil is a net.Dialer.
-	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Dial connects to a checked address literal; only tests set it. nil is a net.Dialer.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (o Options) withDefaults() Options {
@@ -56,8 +56,8 @@ func (o Options) withDefaults() Options {
 	if o.Lookup == nil {
 		o.Lookup = systemLookup
 	}
-	if o.dial == nil {
-		o.dial = (&net.Dialer{Timeout: o.Timeout}).DialContext
+	if o.Dial == nil {
+		o.Dial = (&net.Dialer{Timeout: o.Timeout}).DialContext
 	}
 	return o
 }
@@ -170,7 +170,7 @@ func DialContext(o Options) func(ctx context.Context, network, addr string) (net
 				refused = append(refused, why+" address "+ip.String())
 				continue
 			}
-			conn, err := o.dial(ctx, network, net.JoinHostPort(ip.String(), port))
+			conn, err := o.Dial(ctx, network, net.JoinHostPort(ip.String(), port))
 			if err == nil {
 				return conn, nil
 			}

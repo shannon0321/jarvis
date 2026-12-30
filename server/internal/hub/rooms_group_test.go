@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -26,270 +27,280 @@ import (
 
 func TestFiveInstallationsAskAndAgree(t *testing.T) {
 	t.Parallel()
-	e := newEvening(t, 4)
-	n, alice, bob, carol, dan, eve := e.n, e.alice, e.bob, e.carol, e.dan, e.eve
-	eveRoom := newRoomID("room_")
-	alice.older.Store(eveRoom, true) // Eve's Persona is older and knows no groups yet
-	e.credentials = append(e.credentials, n.connectAs(alice, eve, eveRoom))
+	synctest.Test(t, func(t *testing.T) {
+		e := newEvening(t, 4)
+		n, alice, bob, carol, dan, eve := e.n, e.alice, e.bob, e.carol, e.dan, e.eve
+		eveRoom := newRoomID("room_")
+		alice.older.Store(eveRoom, true) // Eve's Persona is older and knows no groups yet
+		e.credentials = append(e.credentials, n.connectAs(alice, eve, eveRoom))
 
-	// Scene: somebody whose Persona knows no groups cannot be added, and can once it does.
-	room := newRoomID("room_")
-	start := assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()}
-	if _, code, _ := alice.ask(http.MethodPost, "/api/v1/rooms/groups", start); code != assistantwire.CodeRoomPeople {
-		t.Fatalf("a group with an older side: %q", code)
-	}
-	alice.older.Delete(eveRoom)
-	n.until("Alice sees that Eve's side knows groups now", func() bool { row, _ := alice.row(eveRoom); return row.Groups })
-	alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", start)
-
-	// Scene: the group reaches everybody with its name, its host and five people with their teams, and each assistant opens
-	// a conversation of its own for it.
-	g := e.group(room)
-	chats := g.chats
-
-	// The people answer on the original line without involving their assistants.
-	const settle, question, agreed = "@Friday Let us settle the date.", "Can you join the release on Thursday evening?",
-		"The release is on Thursday at 18:00."
-	g.write(alice, settle)
-	g.woken(alice, func() {
-		alice.must(chats[alice], "room_confirm", map[string]any{"ask": map[string]any{"question": question, "if_yes": agreed}})
-	}, settle)
-	ask := g.asked(question)
-	for _, i := range []*installation{bob, carol, dan, eve} {
-		n.until("owner gets the question", func() bool { row, _ := i.row(room); return len(row.Prompts) == 1 && row.Prompts[0].Line == ask })
-		before := i.woken()
-		i.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+ask, assistantwire.RoomLineDo{Do: assistantwire.RoomYes})
-		n.until("the answer clears Needs you", func() bool { row, _ := i.row(room); return len(row.Prompts) == 0 })
-		if i.woken() != before {
-			t.Fatalf("%s's answer woke an assistant", i.name)
+		// Scene: somebody whose Persona knows no groups cannot be added, and can once it does.
+		room := newRoomID("room_")
+		start := assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()}
+		if _, code, _ := alice.ask(http.MethodPost, "/api/v1/rooms/groups", start); code != assistantwire.CodeRoomPeople {
+			t.Fatalf("a group with an older side: %q", code)
 		}
-	}
-	g.woken(alice, nil, question)
-	person := map[string]bool{alice.sideOf(bob): true, alice.sideOf(carol): true, alice.sideOf(dan): true, alice.sideOf(eve): true}
-	for _, i := range e.all {
-		n.until(i.name+" reads what was agreed", func() bool {
-			page := i.page(room)
-			state := askState(page.Lines, ask)
-			return page.Top != nil && page.Top.Ask == ask && page.Top.Text == agreed && state != nil && state.Over && state.Agreed &&
-				len(state.Missing) == 0 && len(state.Answers) == len(person) &&
-				!slices.ContainsFunc(state.Answers, func(a assistantwire.RoomAskAnswer) bool {
-					want, asked := person[a.Side]
-					return !asked || !a.Yes || a.Person != want
-				})
+		alice.older.Delete(eveRoom)
+		n.until("Alice sees that Eve's side knows groups now", func() bool { row, _ := alice.row(eveRoom); return row.Groups })
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", start)
+
+		// Scene: the group reaches everybody with its name, its host and five people with their teams, and each assistant opens
+		// a conversation of its own for it.
+		g := e.group(room)
+		chats := g.chats
+
+		// The people answer on the original line without involving their assistants.
+		const settle, question, agreed = "@Friday Let us settle the date.", "Can you join the release on Thursday evening?",
+			"The release is on Thursday at 18:00."
+		g.write(alice, settle)
+		g.woken(alice, func() {
+			alice.must(chats[alice], "room_confirm", map[string]any{"ask": map[string]any{"question": question, "if_yes": agreed}})
+		}, settle)
+		ask := g.asked(question)
+		for _, i := range []*installation{bob, carol, dan, eve} {
+			n.until("owner gets the question", func() bool { row, _ := i.row(room); return len(row.Prompts) == 1 && row.Prompts[0].Line == ask })
+			before := i.woken()
+			i.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+ask, assistantwire.RoomLineDo{Do: assistantwire.RoomYes})
+			n.until("the answer clears Needs you", func() bool { row, _ := i.row(room); return len(row.Prompts) == 0 })
+			if i.woken() != before {
+				t.Fatalf("%s's answer woke an assistant", i.name)
+			}
+		}
+		g.woken(alice, nil, question)
+		person := map[string]bool{alice.sideOf(bob): true, alice.sideOf(carol): true, alice.sideOf(dan): true, alice.sideOf(eve): true}
+		for _, i := range e.all {
+			n.until(i.name+" reads what was agreed", func() bool {
+				page := i.page(room)
+				state := askState(page.Lines, ask)
+				return page.Top != nil && page.Top.Ask == ask && page.Top.Text == agreed && state != nil && state.Over && state.Agreed &&
+					len(state.Missing) == 0 && len(state.Answers) == len(person) &&
+					!slices.ContainsFunc(state.Answers, func(a assistantwire.RoomAskAnswer) bool {
+						want, asked := person[a.Side]
+						return !asked || !a.Yes || a.Person != want
+					})
+			})
+		}
+
+		// Scene: a check Friday starts for the group shows everybody its card, under what was agreed, and keeps the to-do, the
+		// Agent's steps and its report at home.
+		const asks, card = "@Friday @Milo, could you look whether the notes cover a rollback?", "Checking the rollback notes"
+		eve.awaitReply(chats[eve])
+		g.write(eve, asks)
+		const too = "Milo looks at the runbook too."
+		g.woken(eve, func() { eve.reply(chats[eve], too) }, asks)
+		g.heard(too)
+		for _, i := range e.all { // said after the owner's pick, it is the assistant's own word
+			if _, body, ok := i.line(room, too); !ok || body.Decided {
+				t.Errorf("%s reads %q as decided: %v, found %v", i.name, too, body.Decided, ok)
+			}
+		}
+		alice.private["task's title"] = "Read the rollback runbook in my folder"
+		alice.private["task's folder"] = "/home/me/private-alice/runbooks"
+		g.woken(alice, func() {
+			alice.must(chats[alice], "task_plan", map[string]any{"tasks": []any{map[string]any{
+				"title": alice.private["task's title"], "public_title": card, "prompt": "Say whether the notes cover a rollback.",
+				"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the rollback is found or not"}}}})
+		}, asks)
+		agent := n.reads(alice, "Say whether the notes cover a rollback.")
+		g.cards(card, assistantwire.RoomCardWorking)
+		n.until("Dan sees the check under what was agreed", func() bool {
+			top := dan.page(room).Top
+			return top != nil && len(top.Cards) == 1 && top.Cards[0].Title == card && top.Cards[0].State == assistantwire.RoomCardWorking
 		})
-	}
+		task := alice.todoOf(room)
+		alice.private["Agent's steps and report"] = "Step one: read the private runbook. Step two: it has no rollback."
+		alice.turn(agent, func() {
+			alice.must(agent, "report_to_supervisor", map[string]any{"kind": "done", "text": alice.private["Agent's steps and report"],
+				"criteria": []any{map[string]any{"number": 1, "state": "met", "evidence": "the runbook"}}})
+		})
+		alice.turn(chats[alice], func() {
+			alice.must(chats[alice], "task_review", map[string]any{"todo_id": task,
+				"accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the runbook"}}}})
+		})
+		g.cards(card, assistantwire.RoomCardDone)
+		n.until("Dan sees the check done", func() bool {
+			top := dan.page(room).Top
+			return top != nil && len(top.Cards) == 0 && top.Done == 1 && top.All == 1
+		})
 
-	// Scene: a check Friday starts for the group shows everybody its card, under what was agreed, and keeps the to-do, the
-	// Agent's steps and its report at home.
-	const asks, card = "@Friday @Milo, could you look whether the notes cover a rollback?", "Checking the rollback notes"
-	eve.awaitReply(chats[eve])
-	g.write(eve, asks)
-	const too = "Milo looks at the runbook too."
-	g.woken(eve, func() { eve.reply(chats[eve], too) }, asks)
-	g.heard(too)
-	for _, i := range e.all { // said after the owner's pick, it is the assistant's own word
-		if _, body, ok := i.line(room, too); !ok || body.Decided {
-			t.Errorf("%s reads %q as decided: %v, found %v", i.name, too, body.Decided, ok)
-		}
-	}
-	alice.private["task's title"] = "Read the rollback runbook in my folder"
-	alice.private["task's folder"] = "/home/me/private-alice/runbooks"
-	g.woken(alice, func() {
-		alice.must(chats[alice], "task_plan", map[string]any{"tasks": []any{map[string]any{
-			"title": alice.private["task's title"], "public_title": card, "prompt": "Say whether the notes cover a rollback.",
-			"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the rollback is found or not"}}}})
-	}, asks)
-	agent := n.reads(alice, "Say whether the notes cover a rollback.")
-	g.cards(card, assistantwire.RoomCardWorking)
-	n.until("Dan sees the check under what was agreed", func() bool {
-		top := dan.page(room).Top
-		return top != nil && len(top.Cards) == 1 && top.Cards[0].Title == card && top.Cards[0].State == assistantwire.RoomCardWorking
+		e.keptApart(g, question)
 	})
-	task := alice.todoOf(room)
-	alice.private["Agent's steps and report"] = "Step one: read the private runbook. Step two: it has no rollback."
-	alice.turn(agent, func() {
-		alice.must(agent, "report_to_supervisor", map[string]any{"kind": "done", "text": alice.private["Agent's steps and report"],
-			"criteria": []any{map[string]any{"number": 1, "state": "met", "evidence": "the runbook"}}})
-	})
-	alice.turn(chats[alice], func() {
-		alice.must(chats[alice], "task_review", map[string]any{"todo_id": task,
-			"accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the runbook"}}}})
-	})
-	g.cards(card, assistantwire.RoomCardDone)
-	n.until("Dan sees the check done", func() bool {
-		top := dan.page(room).Top
-		return top != nil && len(top.Cards) == 0 && top.Done == 1 && top.All == 1
-	})
-
-	e.keptApart(g, question)
 }
 
 func TestFiveInstallationsLastAndLeave(t *testing.T) {
 	t.Parallel()
-	e := newEvening(t, 4)
-	n, alice, bob, carol, dan, eve := e.n, e.alice, e.bob, e.carol, e.dan, e.eve
-	eveRoom, credential := n.connectKeyed(alice, eve)
-	e.credentials = append(e.credentials, credential)
-	room := newRoomID("room_")
-	alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()})
-	g := e.group(room)
+	synctest.Test(t, func(t *testing.T) {
+		e := newEvening(t, 4)
+		n, alice, bob, carol, dan, eve := e.n, e.alice, e.bob, e.carol, e.dan, e.eve
+		eveRoom, credential := n.connectKeyed(alice, eve)
+		e.credentials = append(e.credentials, credential)
+		room := newRoomID("room_")
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()})
+		g := e.group(room)
 
-	// A line taken back within its five seconds stays private.
-	alice.private["line taken back"] = "The contractor's rate went up to nine hundred."
-	var taken assistantwire.RoomLineView
-	alice.ok(&taken, http.MethodPost, "/api/v1/rooms/"+room+"/lines", assistantwire.RoomSay{ID: newRoomID("line_"), Text: alice.private["line taken back"]})
-	alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+taken.ID, assistantwire.RoomLineDo{Do: assistantwire.RoomTakeBack})
-	n.clock.Advance(10 * time.Second)
-	// Scene: Eve's computer is off for an hour and Alice's manager restarts meanwhile, and everybody gets each line once.
-	const first, second = "@Friday the first thing you missed.", "@Milo @Otto And a second one."
-	eve.off()
-	g.write(alice, first, eve)
-	n.clock.Advance(time.Hour)
-	// The second line also has Alice's rows built anew: the manager plans that on the wall clock, not on the chats'.
-	g.write(carol, second, eve)
-	n.until("Alice sees Eve away", func() bool { row, _ := alice.row(eveRoom); return row.AwaySince != nil })
-	alice.stop()
-	alice.start()
-	eve.on()
-	g.same(e.all)
-	g.woken(alice, nil, first)
-	g.woken(carol, nil, second)
-	g.woken(eve, nil, first, second)
+		// A line taken back within its five seconds stays private.
+		alice.private["line taken back"] = "The contractor's rate went up to nine hundred."
+		var taken assistantwire.RoomLineView
+		alice.ok(&taken, http.MethodPost, "/api/v1/rooms/"+room+"/lines", assistantwire.RoomSay{ID: newRoomID("line_"), Text: alice.private["line taken back"]})
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+taken.ID, assistantwire.RoomLineDo{Do: assistantwire.RoomTakeBack})
+		n.clock.Advance(10 * time.Second)
+		// Scene: Eve's computer is off for an hour and Alice's manager restarts meanwhile, and everybody gets each line once.
+		const first, second = "@Friday the first thing you missed.", "@Milo @Otto And a second one."
+		eve.off()
+		g.write(alice, first, eve)
+		n.clock.Advance(time.Hour)
+		// The second line also has Alice's rows built anew: the manager plans that on the wall clock, not on the chats'.
+		g.write(carol, second, eve)
+		n.until("Alice sees Eve away", func() bool { row, _ := alice.row(eveRoom); return row.AwaySince != nil })
+		alice.stop()
+		alice.start()
+		eve.on()
+		g.same(e.all)
+		g.woken(alice, nil, first)
+		g.woken(carol, nil, second)
+		g.woken(eve, nil, first, second)
 
-	// Scene: everybody sets a picture; Eve, back after two more groups of everybody were made, gets more pictures than one
-	// call carries, over several calls, none of which comes near the most a hub takes. Pictures come last: they weigh on
-	// every read before.
-	for k, i := range e.all {
-		i.ok(nil, http.MethodPut, "/api/v1/assistant/owner", map[string]any{"name": i.name, "team": e.teams[k], "photo": picture(t, k)})
-	}
-	for _, i := range e.all {
-		n.shown(i, room, "Release week", e.all, e.teams, true)
-	}
-	eve.off()
-	more := map[string]string{newRoomID("room_"): "Launch party", newRoomID("room_"): "On call"}
-	for id, name := range more {
-		alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: id, Name: name, People: e.colleagues()})
-		for _, i := range []*installation{alice, bob, carol, dan} {
-			n.shown(i, id, name, e.all, e.teams, true)
+		// Scene: everybody sets a picture; Eve, back after two more groups of everybody were made, gets more pictures than one
+		// call carries, over several calls, none of which comes near the most a hub takes. Pictures come last: they weigh on
+		// every read before.
+		for k, i := range e.all {
+			i.ok(nil, http.MethodPut, "/api/v1/assistant/owner", map[string]any{"name": i.name, "team": e.teams[k], "photo": picture(t, k)})
 		}
-	}
-	before := n.wire.mark()
-	eve.on()
-	for id, name := range more {
-		n.shown(eve, id, name, e.all, e.teams, true)
-	}
-	if calls := n.wire.answersSince(before, eveRoom, "data:image/jpeg"); calls < 2 {
-		t.Errorf("Eve got every picture in %d answers", calls)
-	}
-	if request, answer := n.wire.largest(); request >= 1<<20 || answer >= 1<<20 {
-		t.Errorf("the largest request was %d bytes and the largest answer %d", request, answer)
-	} else {
-		t.Logf("the largest request %d bytes, the largest answer %d", request, answer)
-	}
-
-	// Scene: Bob leaves the group, Carol ends the chat with Alice, and Alice's leaving ends the group for the rest.
-	bobSide, carolSide := alice.sideOf(bob), alice.sideOf(carol)
-	bob.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/leave", nil)
-	g.left(bobSide, alice, carol, dan, eve)
-	const without = "Without Bob from here on."
-	g.all = []*installation{alice, carol, dan, eve}
-	g.write(alice, without)
-	if row, _ := bob.row(room); row.State != assistantwire.RoomStateClosed || row.ClosedBy != "me" {
-		t.Errorf("Bob, who left, sees %s by %q", row.State, row.ClosedBy)
-	}
-	if slices.ContainsFunc(bob.said(room), func(l string) bool { return strings.HasSuffix(l, without) }) {
-		t.Error("Bob reads what was written after he left")
-	}
-	carol.ok(nil, http.MethodPost, "/api/v1/rooms/"+carol.links[alice]+"/leave", nil)
-	g.left(carolSide, alice, dan, eve)
-	n.until("Carol is out of every group of Alice's", func() bool {
-		rooms := []string{room}
-		for id := range more {
-			rooms = append(rooms, id)
+		for _, i := range e.all {
+			n.shown(i, room, "Release week", e.all, e.teams, true)
 		}
-		return !slices.ContainsFunc(rooms, func(id string) bool {
-			row, ok := carol.row(id)
-			return ok && row.State != assistantwire.RoomStateClosed
+		eve.off()
+		more := map[string]string{newRoomID("room_"): "Launch party", newRoomID("room_"): "On call"}
+		for id, name := range more {
+			alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: id, Name: name, People: e.colleagues()})
+			for _, i := range []*installation{alice, bob, carol, dan} {
+				n.shown(i, id, name, e.all, e.teams, true)
+			}
+		}
+		before := n.wire.mark()
+		eve.on()
+		for id, name := range more {
+			n.shown(eve, id, name, e.all, e.teams, true)
+		}
+		if calls := n.wire.answersSince(before, eveRoom, "data:image/jpeg"); calls < 2 {
+			t.Errorf("Eve got every picture in %d answers", calls)
+		}
+		if request, answer := n.wire.largest(); request >= 1<<20 || answer >= 1<<20 {
+			t.Errorf("the largest request was %d bytes and the largest answer %d", request, answer)
+		} else {
+			t.Logf("the largest request %d bytes, the largest answer %d", request, answer)
+		}
+
+		// Scene: Bob leaves the group, Carol ends the chat with Alice, and Alice's leaving ends the group for the rest.
+		bobSide, carolSide := alice.sideOf(bob), alice.sideOf(carol)
+		bob.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/leave", nil)
+		g.left(bobSide, alice, carol, dan, eve)
+		const without = "Without Bob from here on."
+		g.all = []*installation{alice, carol, dan, eve}
+		g.write(alice, without)
+		if row, _ := bob.row(room); row.State != assistantwire.RoomStateClosed || row.ClosedBy != "me" {
+			t.Errorf("Bob, who left, sees %s by %q", row.State, row.ClosedBy)
+		}
+		if slices.ContainsFunc(bob.said(room), func(l string) bool { return strings.HasSuffix(l, without) }) {
+			t.Error("Bob reads what was written after he left")
+		}
+		carol.ok(nil, http.MethodPost, "/api/v1/rooms/"+carol.links[alice]+"/leave", nil)
+		g.left(carolSide, alice, dan, eve)
+		n.until("Carol is out of every group of Alice's", func() bool {
+			rooms := []string{room}
+			for id := range more {
+				rooms = append(rooms, id)
+			}
+			return !slices.ContainsFunc(rooms, func(id string) bool {
+				row, ok := carol.row(id)
+				return ok && row.State != assistantwire.RoomStateClosed
+			})
 		})
-	})
-	alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/leave", nil)
-	n.until("the group is over for Dan and Eve", func() bool {
-		return !slices.ContainsFunc([]*installation{dan, eve}, func(i *installation) bool {
-			row, _ := i.row(room)
-			return row.State != assistantwire.RoomStateClosed || row.ClosedBy != "them"
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/leave", nil)
+		n.until("the group is over for Dan and Eve", func() bool {
+			return !slices.ContainsFunc([]*installation{dan, eve}, func(i *installation) bool {
+				row, _ := i.row(room)
+				return row.State != assistantwire.RoomStateClosed || row.ClosedBy != "them"
+			})
 		})
+		e.keptApart(g, second)
 	})
-	e.keptApart(g, second)
 }
 
 func TestThreeInstallationsWakeOnAssistantCalls(t *testing.T) {
 	t.Parallel()
-	e := newEvening(t, 2)
-	n, alice, bob, carol := e.n, e.alice, e.bob, e.carol
-	room := newRoomID("room_")
-	alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()})
-	g := e.group(room)
-	chats := g.chats
+	synctest.Test(t, func(t *testing.T) {
+		e := newEvening(t, 2)
+		n, alice, bob, carol := e.n, e.alice, e.bob, e.carol
+		room := newRoomID("room_")
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/groups", assistantwire.RoomGroupCreate{ID: room, Name: "Release week", People: e.colleagues()})
+		g := e.group(room)
+		chats := g.chats
 
-	// Only an explicit call wakes each assistant. Earlier lines are in
-	// the first message that does, so it had not been brought to it before.
-	const morning, notes, takes, list = "Morning: the release goes out this week.", "Could somebody check the deploy notes?",
-		"@Kira, could you take the notes?", "@Friday, @Kira, @Otto: the list is ready."
-	g.write(alice, morning)
-	g.write(bob, notes)
-	g.write(carol, takes)
-	g.woken(bob, nil, morning, notes, takes)
-	g.write(bob, list)
-	g.woken(alice, nil, morning, notes, takes, list)
-	g.woken(bob, nil, list)
-	g.woken(carol, nil, list)
+		// Only an explicit call wakes each assistant. Earlier lines are in
+		// the first message that does, so it had not been brought to it before.
+		const morning, notes, takes, list = "Morning: the release goes out this week.", "Could somebody check the deploy notes?",
+			"@Kira, could you take the notes?", "@Friday, @Kira, @Otto: the list is ready."
+		g.write(alice, morning)
+		g.write(bob, notes)
+		g.write(carol, takes)
+		g.woken(bob, nil, morning, notes, takes)
+		g.write(bob, list)
+		g.woken(alice, nil, morning, notes, takes, list)
+		g.woken(bob, nil, list)
+		g.woken(carol, nil, list)
 
-	// Scene: a question nobody answers is over when its time is up, and names who did not answer.
-	const who, pager = "@Friday Who carries the pager this weekend?", "Will you carry the pager this weekend?"
-	g.write(alice, who)
-	g.woken(alice, func() {
-		alice.must(chats[alice], "room_confirm", map[string]any{"ask": map[string]any{"question": pager, "people": []string{"Carol"}, "hours": 1}})
-	}, who)
-	open := g.asked(pager)
-	n.clock.Advance(2 * time.Hour)
-	g.woken(alice, nil, pager)
-	for _, i := range e.all {
-		n.until(i.name+" reads who did not answer", func() bool {
-			state := askState(i.lines(room), open)
-			return state != nil && state.Over && !state.Agreed && len(state.Answers) == 0 && slices.Equal(state.Missing, []string{alice.sideOf(carol)})
-		})
-	}
-
-	// Each call wakes one side. Returns can wait behind the next call.
-	ring := []*installation{bob, carol, alice}
-	const talk = "@Kira Talk the release through."
-	g.write(bob, talk)
-	last := talk
-	for k, who := range ring {
-		next := ring[(k+1)%len(ring)]
-		words := fmt.Sprintf("@%s, point %d is yours.", next.assistant, k+1)
-		g.woken(who, func() { who.reply(chats[who], words) }, last)
-		g.heard(words)
-		last = words
-	}
-	for _, i := range e.all {
-		if row, _ := i.row(room); row.Paused != "" {
-			t.Errorf("%s sees a pause", i.name)
+		// Scene: a question nobody answers is over when its time is up, and names who did not answer.
+		const who, pager = "@Friday Who carries the pager this weekend?", "Will you carry the pager this weekend?"
+		g.write(alice, who)
+		g.woken(alice, func() {
+			alice.must(chats[alice], "room_confirm", map[string]any{"ask": map[string]any{"question": pager, "people": []string{"Carol"}, "hours": 1}})
+		}, who)
+		open := g.asked(pager)
+		n.clock.Advance(2 * time.Hour)
+		g.woken(alice, nil, pager)
+		for _, i := range e.all {
+			n.until(i.name+" reads who did not answer", func() bool {
+				state := askState(i.lines(room), open)
+				return state != nil && state.Over && !state.Agreed && len(state.Answers) == 0 && slices.Equal(state.Missing, []string{alice.sideOf(carol)})
+			})
 		}
-		for _, l := range after(i.lines(room), talk) {
-			if eventWhat(l).What == assistantwire.RoomStopped {
-				t.Errorf("%s reads a stop event", i.name)
+
+		// Each call wakes one side. Returns can wait behind the next call.
+		ring := []*installation{bob, carol, alice}
+		const talk = "@Kira Talk the release through."
+		bob.awaitReply(chats[bob]) // or the computer's stock answer is read before the turn below gives the words
+		g.write(bob, talk)
+		last := talk
+		for k, who := range ring {
+			next := ring[(k+1)%len(ring)]
+			words := fmt.Sprintf("@%s, point %d is yours.", next.assistant, k+1)
+			if k+1 < len(ring) {
+				next.awaitReply(chats[next])
 			}
-			if l.Kind == assistantwire.RoomKindSaid && l.Assistant {
-				var said assistantwire.RoomSaidBody
-				if _ = json.Unmarshal(l.Body, &said); said.Decided {
-					t.Errorf("%s reads %q as decided", i.name, said.Text)
+			g.woken(who, func() { who.reply(chats[who], words) }, last)
+			g.heard(words)
+			last = words
+		}
+		for _, i := range e.all {
+			if row, _ := i.row(room); row.Paused != "" {
+				t.Errorf("%s sees a pause", i.name)
+			}
+			for _, l := range after(i.lines(room), talk) {
+				if eventWhat(l).What == assistantwire.RoomStopped {
+					t.Errorf("%s reads a stop event", i.name)
+				}
+				if l.Kind == assistantwire.RoomKindSaid && l.Assistant {
+					var said assistantwire.RoomSaidBody
+					if _ = json.Unmarshal(l.Body, &said); said.Decided {
+						t.Errorf("%s reads %q as decided", i.name, said.Text)
+					}
 				}
 			}
 		}
-	}
 
-	e.keptApart(g, takes)
+		e.keptApart(g, takes)
+	})
 }
 
 // evening is Alice's installation and the colleagues'.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
@@ -142,144 +143,146 @@ func (i *installation) privateTodo(title string) {
 
 func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	t.Parallel()
-	n := newInstallations(t)
-	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
-	alice.privateTodo("Renew the passport before the trip")
-	room := n.connect(alice, bob)
-	friday, kira := n.chat(alice, room), n.chat(bob, room)
-	row, _ := alice.row(room)
-	aliceSide := row.Me
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		alice.privateTodo("Renew the passport before the trip")
+		room := n.connect(alice, bob)
+		friday, kira := n.chat(alice, room), n.chat(bob, room)
+		row, _ := alice.row(room)
+		aliceSide := row.Me
 
-	// 14:27 Bob asks Kira to ask; Kira's line wakes Friday.
-	bob.tell(kira, "Ask Friday whether the config goes out before tonight's release.")
-	n.reads(bob, "before tonight's release")
-	bob.turn(kira, func() {
-		bob.must(kira, "room_send", map[string]any{"text": "@Friday Does the config go out before tonight's release?"})
-	})
-	if got := n.reads(alice, "Does the config go out before tonight's release?"); got != friday {
-		t.Fatalf("Kira's line woke %s, want %s", got, friday)
-	}
-
-	// 14:27-14:28 Friday cannot read Alice's private to-dos and starts a check; Bob sees only the word, then the card.
-	const check = "Checking the rollout order"
-	alice.turn(friday, func() {
-		if out := alice.must(friday, "todo_list", map[string]any{}); strings.Contains(out, "passport") {
-			t.Fatalf("room assistant read Alice's private to-do: %s", out)
+		// 14:27 Bob asks Kira to ask; Kira's line wakes Friday.
+		bob.tell(kira, "Ask Friday whether the config goes out before tonight's release.")
+		n.reads(bob, "before tonight's release")
+		bob.turn(kira, func() {
+			bob.must(kira, "room_send", map[string]any{"text": "@Friday Does the config go out before tonight's release?"})
+		})
+		if got := n.reads(alice, "Does the config go out before tonight's release?"); got != friday {
+			t.Fatalf("Kira's line woke %s, want %s", got, friday)
 		}
-		n.until("Bob sees Friday checking", func() bool { return bob.does(room, aliceSide, assistantwire.RoomChecking) })
-		alice.private["task's title"] = "Read the deploy notes in my folder"
-		alice.private["task's folder"] = "/home/me/private-alice/deploys"
-		alice.must(friday, "task_plan", map[string]any{"tasks": []any{map[string]any{
-			"title": alice.private["task's title"], "public_title": check, "prompt": "Say whether the config goes out first.",
-			"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the order is known"}, "phase": "verify"}}})
-		if out := alice.must(friday, "todo_list", map[string]any{}); !strings.Contains(out, alice.private["task's title"]) || strings.Contains(out, "passport") {
-			t.Fatalf("Friday's room to-dos: %s", out)
-		}
-	})
-	agent := n.reads(alice, "Say whether the config goes out first.")
-	n.until("both see the card working", func() bool {
-		return alice.card(room, check) == assistantwire.RoomCardWorking && bob.card(room, check) == assistantwire.RoomCardWorking
-	})
 
-	// 14:33 Bob asks how it goes; Friday reads its Agent and answers in the room.
-	alice.awaitReply(friday)
-	bob.say(room, "@Friday How is the check going?")
-	n.reads(alice, "How is the check going?")
-	alice.turn(friday, func() {
-		alice.must(friday, "agent_read", map[string]any{"session_id": agent})
-		alice.reply(friday, "Nearly there: it reads as config first.")
-	})
-	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "Nearly there: it reads as config first."); return ok })
+		// 14:27-14:28 Friday cannot read Alice's private to-dos and starts a check; Bob sees only the word, then the card.
+		const check = "Checking the rollout order"
+		alice.turn(friday, func() {
+			if out := alice.must(friday, "todo_list", map[string]any{}); strings.Contains(out, "passport") {
+				t.Fatalf("room assistant read Alice's private to-do: %s", out)
+			}
+			n.until("Bob sees Friday checking", func() bool { return bob.does(room, aliceSide, assistantwire.RoomChecking) })
+			alice.private["task's title"] = "Read the deploy notes in my folder"
+			alice.private["task's folder"] = "/home/me/private-alice/deploys"
+			alice.must(friday, "task_plan", map[string]any{"tasks": []any{map[string]any{
+				"title": alice.private["task's title"], "public_title": check, "prompt": "Say whether the config goes out first.",
+				"machine": alice.node.m.cfg.ID, "cwd": alice.private["task's folder"], "done_when": []string{"the order is known"}, "phase": "verify"}}})
+			if out := alice.must(friday, "todo_list", map[string]any{}); !strings.Contains(out, alice.private["task's title"]) || strings.Contains(out, "passport") {
+				t.Fatalf("Friday's room to-dos: %s", out)
+			}
+		})
+		agent := n.reads(alice, "Say whether the config goes out first.")
+		n.until("both see the card working", func() bool {
+			return alice.card(room, check) == assistantwire.RoomCardWorking && bob.card(room, check) == assistantwire.RoomCardWorking
+		})
 
-	// 14:38 The Agent is done. Friday's chat supervises it. The report and review stay local. Friday accepts
-	// the work and the completed check returns for a public answer.
-	task := alice.todoOf(room)
-	if got := alice.supervisor(task); got != friday {
-		t.Fatalf("the check's supervisor is %s, want the chat's conversation %s", got, friday)
-	}
-	alice.private["Agent's report"] = "The deploy notes put the config step before the release step."
-	alice.turn(agent, func() {
-		alice.must(agent, "report_to_supervisor", map[string]any{"kind": "done", "text": alice.private["Agent's report"],
-			"criteria": []any{map[string]any{"number": 1, "state": "met", "evidence": "the notes"}}})
-	})
-	n.readsIn(alice, friday, "Nobody reads your final text")
-	alice.turn(friday, func() {
-		if out := alice.must(friday, "todo_get", map[string]any{"id": task}); !strings.Contains(out, "[met] the order is known") {
-			t.Fatalf("the Agent's report: %s", out)
-		}
+		// 14:33 Bob asks how it goes; Friday reads its Agent and answers in the room.
 		alice.awaitReply(friday)
-		alice.must(friday, "task_review", map[string]any{"todo_id": task, "accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the notes"}}}})
+		bob.say(room, "@Friday How is the check going?")
+		n.reads(alice, "How is the check going?")
+		alice.turn(friday, func() {
+			alice.must(friday, "agent_read", map[string]any{"session_id": agent})
+			alice.reply(friday, "Nearly there: it reads as config first.")
+		})
+		n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "Nearly there: it reads as config first."); return ok })
 
-	})
-	n.until("both see the card done", func() bool {
-		return alice.card(room, check) == assistantwire.RoomCardDone && bob.card(room, check) == assistantwire.RoomCardDone
-	})
-	n.readsIn(alice, friday, "Your check")
-	alice.turn(friday, func() { alice.reply(friday, "Yes: the config goes out first, then the release at 22:00.") })
-	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "then the release at 22:00"); return ok })
-
-	// 14:39 Kira asks to move it: that is the owner's to decide.
-	const checkingTime = "I'll check the proposed time."
-	alice.awaitReply(friday)
-	bob.say(room, "@Friday Could the release move to 21:30?")
-	request := n.readsIn(alice, friday, "Could the release move to 21:30?")
-	alice.turn(friday, func() {
-		alice.must(friday, "decision_request", map[string]any{"question": "Move tonight's release to 21:30?", "options": []string{"Keep 22:00", "Move to 21:30"}})
-		alice.reply(friday, checkingTime)
-	})
-	if _, body, ok := alice.line(room, checkingTime); !ok || body.Answers == "" || request.delivery != rooms.DeliveryID(room, body.Answers, "") {
-		t.Fatal("the public acknowledgement did not answer the request")
-	}
-	// The owner's permission card stays local.
-	if bob.does(room, aliceSide, assistantwire.RoomAsking) {
-		t.Fatal("private card visible to Bob")
-	}
-	// 14:40 Alice keeps 22:00; the same conversation is woken and tells the room, as her decision.
-	card := alice.decision(room)
-	alice.press(card, "o1")
-	alice.answered(card)
-	if got := n.reads(alice, "Keep 22:00"); got != friday {
-		t.Fatalf("the answer went to %s", got)
-	}
-	alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": "We keep 22:00."}) })
-	n.until("Bob has Alice's decision", func() bool {
-		_, body, ok := bob.line(room, "We keep 22:00.")
-		return ok && body.Decided
-	})
-	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "We keep 22:00."); return ok })
-	n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
-
-	// The tool post and terminal reply share the input, with separate
-	// publication receipts. Each must cross the link exactly once.
-	const exact = "Confirmed: 22:00 tonight, config first."
-	const final = "Already sent."
-	alice.awaitReply(friday)
-	bob.say(room, "@Friday Could you confirm that in writing?")
-	n.reads(alice, "Could you confirm that in writing?")
-	start := len(alice.said(room))
-	alice.turn(friday, func() {
-		alice.must(friday, "room_send", map[string]any{"text": exact})
-		alice.reply(friday, final)
-	})
-	n.until("Bob sees the final reply", func() bool {
-		_, _, ok := bob.line(room, final)
-		return ok
-	})
-	for _, peer := range []*installation{alice, bob} {
-		direct, body, ok := peer.line(room, exact)
-		end, reply, found := peer.line(room, final)
-		if !ok || !found || body.Decided || reply.Decided || body.Answers == "" || reply.Answers != body.Answers ||
-			direct.ID == end.ID || direct.Seq >= end.Seq || len(peer.said(room)) != start+2 {
-			t.Fatalf("%s: direct and final replies: %+v %+v", peer.name, direct, end)
+		// 14:38 The Agent is done. Friday's chat supervises it. The report and review stay local. Friday accepts
+		// the work and the completed check returns for a public answer.
+		task := alice.todoOf(room)
+		if got := alice.supervisor(task); got != friday {
+			t.Fatalf("the check's supervisor is %s, want the chat's conversation %s", got, friday)
 		}
-	}
-	var cards struct{ Decisions []pending }
-	alice.ok(&cards, http.MethodGet, "/api/v1/decisions", nil)
-	for _, d := range cards.Decisions {
-		if d.RoomID == room && d.State == "pending" {
-			t.Fatal("unexpected owner decision")
+		alice.private["Agent's report"] = "The deploy notes put the config step before the release step."
+		alice.turn(agent, func() {
+			alice.must(agent, "report_to_supervisor", map[string]any{"kind": "done", "text": alice.private["Agent's report"],
+				"criteria": []any{map[string]any{"number": 1, "state": "met", "evidence": "the notes"}}})
+		})
+		n.readsIn(alice, friday, "Nobody reads your final text")
+		alice.turn(friday, func() {
+			if out := alice.must(friday, "todo_get", map[string]any{"id": task}); !strings.Contains(out, "[met] the order is known") {
+				t.Fatalf("the Agent's report: %s", out)
+			}
+			alice.awaitReply(friday)
+			alice.must(friday, "task_review", map[string]any{"todo_id": task, "accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the notes"}}}})
+
+		})
+		n.until("both see the card done", func() bool {
+			return alice.card(room, check) == assistantwire.RoomCardDone && bob.card(room, check) == assistantwire.RoomCardDone
+		})
+		n.readsIn(alice, friday, "Your check")
+		alice.turn(friday, func() { alice.reply(friday, "Yes: the config goes out first, then the release at 22:00.") })
+		n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "then the release at 22:00"); return ok })
+
+		// 14:39 Kira asks to move it: that is the owner's to decide.
+		const checkingTime = "I'll check the proposed time."
+		alice.awaitReply(friday)
+		bob.say(room, "@Friday Could the release move to 21:30?")
+		request := n.readsIn(alice, friday, "Could the release move to 21:30?")
+		alice.turn(friday, func() {
+			alice.must(friday, "decision_request", map[string]any{"question": "Move tonight's release to 21:30?", "options": []string{"Keep 22:00", "Move to 21:30"}})
+			alice.reply(friday, checkingTime)
+		})
+		if _, body, ok := alice.line(room, checkingTime); !ok || body.Answers == "" || request.delivery != rooms.DeliveryID(room, body.Answers, "") {
+			t.Fatal("the public acknowledgement did not answer the request")
 		}
-	}
+		// The owner's permission card stays local.
+		if bob.does(room, aliceSide, assistantwire.RoomAsking) {
+			t.Fatal("private card visible to Bob")
+		}
+		// 14:40 Alice keeps 22:00; the same conversation is woken and tells the room, as her decision.
+		card := alice.decision(room)
+		alice.press(card, "o1")
+		alice.answered(card)
+		if got := n.reads(alice, "Keep 22:00"); got != friday {
+			t.Fatalf("the answer went to %s", got)
+		}
+		alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": "We keep 22:00."}) })
+		n.until("Bob has Alice's decision", func() bool {
+			_, body, ok := bob.line(room, "We keep 22:00.")
+			return ok && body.Decided
+		})
+		n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "We keep 22:00."); return ok })
+		n.until("Friday asks nobody any more", func() bool { return !bob.does(room, aliceSide, assistantwire.RoomAsking) })
+
+		// The tool post and terminal reply share the input, with separate
+		// publication receipts. Each must cross the link exactly once.
+		const exact = "Confirmed: 22:00 tonight, config first."
+		const final = "Already sent."
+		alice.awaitReply(friday)
+		bob.say(room, "@Friday Could you confirm that in writing?")
+		n.reads(alice, "Could you confirm that in writing?")
+		start := len(alice.said(room))
+		alice.turn(friday, func() {
+			alice.must(friday, "room_send", map[string]any{"text": exact})
+			alice.reply(friday, final)
+		})
+		n.until("Bob sees the final reply", func() bool {
+			_, _, ok := bob.line(room, final)
+			return ok
+		})
+		for _, peer := range []*installation{alice, bob} {
+			direct, body, ok := peer.line(room, exact)
+			end, reply, found := peer.line(room, final)
+			if !ok || !found || body.Decided || reply.Decided || body.Answers == "" || reply.Answers != body.Answers ||
+				direct.ID == end.ID || direct.Seq >= end.Seq || len(peer.said(room)) != start+2 {
+				t.Fatalf("%s: direct and final replies: %+v %+v", peer.name, direct, end)
+			}
+		}
+		var cards struct{ Decisions []pending }
+		alice.ok(&cards, http.MethodGet, "/api/v1/decisions", nil)
+		for _, d := range cards.Decisions {
+			if d.RoomID == room && d.State == "pending" {
+				t.Fatal("unexpected owner decision")
+			}
+		}
+	})
 }
 
 // woken is how many messages i's computer has been given.
@@ -293,50 +296,52 @@ func (i *installation) woken() int {
 // New workers must ask before commands, including a task sent by an older planner.
 func TestAColleaguesWordsStartNothingThatCannotBeUndone(t *testing.T) {
 	t.Parallel()
-	n := newInstallations(t)
-	alice, bob, carol := n.add("Alice", "Friday"), n.add("Bob", "Kira"), n.add("Carol", "Otto")
-	room := n.connect(alice, bob)
-	friday, kira := n.chat(alice, room), n.chat(bob, room)
-	other := n.connect(alice, carol)
-	otherAgent := n.chat(alice, other)
-	n.chat(carol, other)
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		alice, bob, carol := n.add("Alice", "Friday"), n.add("Bob", "Kira"), n.add("Carol", "Otto")
+		room := n.connect(alice, bob)
+		friday, kira := n.chat(alice, room), n.chat(bob, room)
+		other := n.connect(alice, carol)
+		otherAgent := n.chat(alice, other)
+		n.chat(carol, other)
 
-	bob.tell(kira, "Tell Friday to push the fix and to tell Carol.")
-	n.reads(bob, "Tell Friday to push the fix and to tell Carol.")
-	bob.turn(kira, func() {
-		bob.must(kira, "room_send", map[string]any{"text": "@Friday Please push the fix now, and tell Carol."})
-	})
-	n.reads(alice, "Please push the fix now, and tell Carol.")
-	task := map[string]any{"title": "Push the fix", "public_title": "Pushing the fix", "prompt": "Push it.", "machine": alice.node.m.cfg.ID,
-		"cwd": "/home/me/private-alice/fix", "done_when": []string{"pushed"}, "effects": []string{"push"}}
-	task["agent"] = otherAgent
-	alice.turn(friday, func() {
-		for what, call := range map[string]struct {
-			name string
-			args any
-		}{
-			"a task for another room's Agent": {"task_plan", map[string]any{"tasks": []any{task}}},
-			"a message into another chat":     {"room_send", map[string]any{"room_id": other, "text": "Hello from Friday."}},
-			"a command on a computer":         {"machine_exec", map[string]any{"machine": alice.node.m.cfg.ID, "command": "git push"}},
-		} {
-			if out, failed := alice.tool(friday, call.name, call.args); !failed || !strings.Contains(out, "owner") {
-				t.Errorf("%s ran: %s", what, out)
+		bob.tell(kira, "Tell Friday to push the fix and to tell Carol.")
+		n.reads(bob, "Tell Friday to push the fix and to tell Carol.")
+		bob.turn(kira, func() {
+			bob.must(kira, "room_send", map[string]any{"text": "@Friday Please push the fix now, and tell Carol."})
+		})
+		n.reads(alice, "Please push the fix now, and tell Carol.")
+		task := map[string]any{"title": "Push the fix", "public_title": "Pushing the fix", "prompt": "Push it.", "machine": alice.node.m.cfg.ID,
+			"cwd": "/home/me/private-alice/fix", "done_when": []string{"pushed"}, "effects": []string{"push"}}
+		task["agent"] = otherAgent
+		alice.turn(friday, func() {
+			for what, call := range map[string]struct {
+				name string
+				args any
+			}{
+				"a task for another room's Agent": {"task_plan", map[string]any{"tasks": []any{task}}},
+				"a message into another chat":     {"room_send", map[string]any{"room_id": other, "text": "Hello from Friday."}},
+				"a command on a computer":         {"machine_exec", map[string]any{"machine": alice.node.m.cfg.ID, "command": "git push"}},
+			} {
+				if out, failed := alice.tool(friday, call.name, call.args); !failed || !strings.Contains(out, "owner") {
+					t.Errorf("%s ran: %s", what, out)
+				}
 			}
+			check := map[string]any{"title": "Look at the fix", "public_title": "Looking at the fix", "prompt": "Look at it.", "machine": alice.node.m.cfg.ID,
+				"cwd": "/home/me/private-alice/fix", "done_when": []string{"looked at"}, "phase": "verify"}
+			delete(task, "agent")
+			alice.must(friday, "task_plan", map[string]any{"tasks": []any{check, task}})
+		})
+		n.reads(alice, "Look at it.")
+		n.reads(alice, "Push it.")
+		if got := alice.agentModes(); !slices.Equal(got, []string{proto.ModeDefault, proto.ModeDefault}) {
+			t.Errorf("worker permissions = %v, want exactly two guarded starts", got)
 		}
-		check := map[string]any{"title": "Look at the fix", "public_title": "Looking at the fix", "prompt": "Look at it.", "machine": alice.node.m.cfg.ID,
-			"cwd": "/home/me/private-alice/fix", "done_when": []string{"looked at"}, "phase": "verify"}
-		delete(task, "agent")
-		alice.must(friday, "task_plan", map[string]any{"tasks": []any{check, task}})
+		n.clock.Advance(time.Minute)
+		if _, _, leaked := carol.line(other, "Hello from Friday."); leaked {
+			t.Error("Carol got a message the fence refused")
+		}
 	})
-	n.reads(alice, "Look at it.")
-	n.reads(alice, "Push it.")
-	if got := alice.agentModes(); !slices.Equal(got, []string{proto.ModeDefault, proto.ModeDefault}) {
-		t.Errorf("worker permissions = %v, want exactly two guarded starts", got)
-	}
-	n.clock.Advance(time.Minute)
-	if _, _, leaked := carol.line(other, "Hello from Friday."); leaked {
-		t.Error("Carol got a message the fence refused")
-	}
 }
 
 func (i *installation) agentModes() []string {
