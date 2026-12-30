@@ -108,6 +108,9 @@ func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
 	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
 	room := n.connect(alice, bob)
 	chats := map[*installation]string{alice: n.chat(alice, room), bob: n.chat(bob, room)}
+	for side, session := range chats {
+		side.awaitReply(session)
+	}
 	alice.say(room, "@Friday Talk it through, you two.")
 	stopped := func() bool {
 		return slices.ContainsFunc(bob.lines(room), func(l assistantwire.RoomLineView) bool {
@@ -126,6 +129,8 @@ func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
 				// The next call can already be running when this reply appears.
 				// Wait for this line, not for the whole conversation to go idle.
 				reply := "@" + peer.assistant + " Reply " + strconv.Itoa(answered)
+				// Publishing this answer can immediately deliver another input.
+				side.awaitReply(session)
 				side.reply(session, reply)
 				turnEnded(t, side.hub, side.node.m.cfg.ID, session)
 				n.until(side.name+" published "+reply, func() bool {
@@ -161,7 +166,10 @@ func (i *installation) told(session string) bool {
 	deadline := time.Now().Add(200 * time.Millisecond)
 	for {
 		i.list()
-		if _, ok := i.computer.take(func(m message) bool { return m.session == session }); ok {
+		if m, ok := i.computer.take(func(m message) bool { return m.session == session }); ok {
+			if m.reply != "" {
+				i.net.t.Fatalf("%s already had a reply before the scripted turn: %q", i.name, m.reply)
+			}
 			return true
 		}
 		if time.Now().After(deadline) {

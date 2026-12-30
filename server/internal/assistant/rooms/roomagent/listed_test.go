@@ -91,7 +91,7 @@ func (f *readDecisions) asked(context.Context) (map[string]bool, error) {
 
 // seenConversations are the conversations on the computers; busy makes each one at work.
 type seenConversations struct {
-	roomagent.Conversations
+	opened
 	busy bool
 }
 
@@ -100,10 +100,6 @@ func (c *seenConversations) Look(_ context.Context, session string) (roomagent.S
 		return roomagent.Seen{Row: &proto.Session{SessionID: session}, Busy: c.busy}, nil
 	}
 	return roomagent.Seen{}, nil
-}
-
-func (c *seenConversations) Start(_ context.Context, id string, _ string) (string, error) {
-	return id, nil
 }
 
 // A list of sessions reads no database while nothing changed; what changes is still seen: a question and its answer, a

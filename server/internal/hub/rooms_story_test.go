@@ -180,15 +180,8 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		return alice.card(room, check) == assistantwire.RoomCardWorking && bob.card(room, check) == assistantwire.RoomCardWorking
 	})
 
-	// Arm before delivery so an idle observation cannot publish the fixture's default answer.
-	awaitFridayReply := func() {
-		alice.computer.mu.Lock()
-		alice.computer.awaitingReply = friday
-		alice.computer.mu.Unlock()
-	}
-
 	// 14:33 Bob asks how it goes; Friday reads its Agent and answers in the room.
-	awaitFridayReply()
+	alice.awaitReply(friday)
 	bob.say(room, "@Friday How is the check going?")
 	n.reads(alice, "How is the check going?")
 	alice.turn(friday, func() {
@@ -213,7 +206,7 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 		if out := alice.must(friday, "todo_get", map[string]any{"id": task}); !strings.Contains(out, "[met] the order is known") {
 			t.Fatalf("the Agent's report: %s", out)
 		}
-		awaitFridayReply()
+		alice.awaitReply(friday)
 		alice.must(friday, "task_review", map[string]any{"todo_id": task, "accept": map[string]any{"evidence": []any{map[string]any{"criterion": 1, "proof": "read the notes"}}}})
 
 	})
@@ -251,7 +244,7 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 
 	// A direct reply and the terminal text share the same public input.
 	const exact = "Confirmed: 22:00 tonight, config first."
-	awaitFridayReply()
+	alice.awaitReply(friday)
 	bob.say(room, "@Friday Could you confirm that in writing?")
 	n.reads(alice, "Could you confirm that in writing?")
 	alice.turn(friday, func() {
