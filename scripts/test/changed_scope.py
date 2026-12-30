@@ -418,7 +418,10 @@ SHARED = re.compile(r"""(?x)
 
 def full_reason(files, root):
     for name in files:
-        if SHARED.search(name) or name == "AGENTS.md" or name.removeprefix("web/") in WEB_SHARED:
+        # Guides are prose; a Go test reads AGENTS/fixtures and the SDK bundle copies AGENTS/sdk.
+        if name == "AGENTS.md" or name.startswith("AGENTS/") and not name.startswith(("AGENTS/fixtures/", "AGENTS/sdk/")):
+            continue
+        if SHARED.search(name) or name.removeprefix("web/") in WEB_SHARED:
             return "shared or lifecycle input " + name
         if name.startswith("web/"):
             if unbounded_web(name, root / "web"):

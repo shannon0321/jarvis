@@ -92,6 +92,18 @@ class ScopeTests(unittest.TestCase):
         with mock.patch.object(cs, "git", return_value=""), mock.patch.object(cs, "release_race", return_value="lock"):
             self.assertEqual(cs.fast_plan([], "base", self.root), "lock")
 
+    def test_guides_select_nothing_but_the_agents_inputs_stay_full(self):
+        go = "server/internal/node/ports/p.go"
+        self.write(go)
+        for path in ("AGENTS.md", "AGENTS/protocol/rooms.md", "AGENTS/13-lifecycle.md",
+                     "AGENTS/06-wire-contracts-and-extensions.md", "AGENTS/design/DESIGN_SYSTEM.md"):
+            with self.subTest(path=path):
+                self.assertEqual(cs.full_reason([path], self.root), "")
+                self.assertEqual(cs.full_reason([path, go], self.root), "")
+        for path in ("AGENTS/fixtures/todo-view.md", "AGENTS/sdk/ts/README.md"):
+            with self.subTest(path=path):
+                self.assertIn(path, cs.full_reason([path], self.root))
+
     def test_merge_only_risk_survives_a_later_merge_that_undoes_it(self):
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()

@@ -103,6 +103,7 @@ Use the last accepted ancestor as base. Fast includes any unverified interval fr
 It keeps static policy, privacy, architecture, release-tag contracts and affected build, vet, type and bundle
 checks. The goal for bounded changes is under 60 seconds. Report queue and execution separately.
 `--mode fast --measure` records nothing and exits 3 if the change needs full verification.
+Guides select nothing, except `AGENTS/fixtures` and `AGENTS/sdk`, which a test and the SDK bundle read.
 
 Tier 1 and the publisher use the Go production import graph in reverse at both endpoints, with default and
 race build settings. Test-only edges stop at the importing suite. The publisher races every affected package,
