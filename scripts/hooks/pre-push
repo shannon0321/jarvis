@@ -46,10 +46,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       refused+=("$remote_ref")
       continue
     fi
-    if [ "$remote_ref" = refs/heads/main ] && ! sh "$root/scripts/test/gate_record.sh" check "$local_sha" </dev/null; then
-      refused+=("$remote_ref")
-      continue
-    fi
   fi
   from="$remote_sha"
   if [ "$from" = "$zero" ]; then
@@ -61,8 +57,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     refused+=("$remote_ref")
     continue
   fi
-  python3 "$root/scripts/privacy_check.py" --range "$from..$local_sha" </dev/null >&2 ||
+  if ! python3 "$root/scripts/privacy_check.py" --range "$from..$local_sha" </dev/null >&2; then
     refused+=("$remote_ref")
+    continue
+  fi
+  # Check the exact outgoing head and prior remote tip after the potentially long privacy scan.
+  if [ "$public_origin" -eq 1 ] && [ "$remote_ref" = refs/heads/main ] &&
+     ! sh "$root/scripts/test/gate_record.sh" check "$local_sha" "$remote_sha" </dev/null; then
+    refused+=("$remote_ref")
+  fi
 done
 if [ "${#refused[@]}" -gt 0 ]; then
   echo "pre-push: refused ${refused[*]}; see AGENTS/12-version-and-policies.md" >&2

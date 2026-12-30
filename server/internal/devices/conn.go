@@ -475,12 +475,13 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	}
 	m.d.logf("[%s] connected over %s: %s %s/%s herdr %s claude %s (trigger: %s) lanes=%s%s", m.cfg.ID, where, info.Hostname, info.OS, info.Arch, info.HerdrVersion, info.ClaudeVersion, trigger, onOff(c.peer.Framed()), resumeOn(c.peer))
 	m.tellLinks(true, "")
+	target := m.d.nodeTarget(info)
 	compat := compatOf(info)
 	if compat.Incompatible != "" {
 		m.d.logf("[%s] node %s speaks node protocol %d (min manager %d, missing %v): this manager speaks %d (min node %d), %s: update it",
 			m.cfg.ID, info.Version, info.Protocol, info.ProtocolMin, compat.Missing, nodeproto.Version, nodeproto.MinVersion, compat.Incompatible)
-	} else if v := m.d.nodeTarget(info); buildDiffers(v, info.Version) {
-		m.d.logf("[%s] node %s is not build %s (node protocol %d): an update is offered", m.cfg.ID, info.Version, v, info.Protocol)
+	} else if buildDiffers(target, info.Version) {
+		m.d.logf("[%s] node %s is not build %s (node protocol %d): an update is offered", m.cfg.ID, info.Version, target, info.Protocol)
 	}
 	// The hub has it connected before it is asked to hand the node what is the hub's (devices.connected).
 	m.d.reportNow()
@@ -814,6 +815,7 @@ func (m *Machine) detach(err error, planned bool) {
 	// The hub ends what ran on the connection (terminals, the live text, its questions) when it sees it go.
 	m.mu.Lock()
 	m.peer = nil
+	m.connectedAt = time.Time{}
 	m.active, m.transport = nil, ""
 	if !planned && m.online && m.reconnectGrace > 0 && (m.cfg.Kind != kindLink || time.Now().Before(m.reloadUntil)) {
 		// A node the hub reaches itself that comes straight back (a resident node exec'ing a new binary, a relay

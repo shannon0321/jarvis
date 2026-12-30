@@ -31,10 +31,32 @@ gogate() {
     (cd server && python3 -I ../scripts/test/server_test_env.py -- go "$step" -tags "$tags" "$@")
 }
 tags=$(cat server/build-tags.txt)
-echo "tier0: go build ./..."
-(CGO_ENABLED=0 gogate build ./...)
-echo "tier0: go vet ./..."
-gogate vet ./...
+plan=${2:-}
+targets=./...
+if [ -n "$plan" ]; then targets=$(cat "$plan/go"); fi
+# The race and vet suites include test-only packages. Ask Go for build inputs under the exact release
+# constraints, including the platform of each cross-build. The ./... pattern already omits test-only packages.
+build_targets() (
+    export CGO_ENABLED=0
+    packages=$targets
+    if [ -n "$plan" ]; then
+        packages=$(gogate list -mod=readonly -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' $targets)
+    fi
+    if [ -n "$packages" ]; then
+        echo "tier0: go build $packages"
+        gogate build ${plan:+-o /dev/null} $packages
+    fi
+)
+if [ -n "$targets" ]; then
+    build_targets
+    echo "tier0: go vet $targets"
+    gogate vet $targets
+    if [ -n "$plan" ] && [ -f "$plan/platforms" ]; then
+        for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            GOOS=${target%-*} GOARCH=${target#*-} build_targets
+        done
+    fi
+fi
 
 # The contract tests hold the code to what other parts, other versions and models read of it. A change can break one far
 # from the packages it touches, which are all that tier1.sh tests, so they always run. These packages hold little else
@@ -46,7 +68,7 @@ words='[Gg]olden|GOLDEN|WireSamples|ROUTE_SCOPES|spec(/|", ")fixtures|BytesBudge
 picked=$(cd server && find ./internal ./cmd -type f -name '*_test.go' -exec awk -v words="$words" -v whole=" $whole " '
         FNR == 1 || /^func / { test = "" }
         /^func Test/ { test = $2; sub(/[^A-Za-z0-9_].*/, "", test) }
-        test && $0 ~ words {
+        test && ($0 ~ words || test ~ /^(TestEveryTableIsNamedByCode|TestOneBuild)$/) {
             package = FILENAME; sub(/\/[^\/]*$/, "", package)
             if (!index(whole, " " package " ")) print package, test
             test = ""
@@ -77,6 +99,8 @@ if [ -n "$broken$failed" ]; then
 fi
 echo "tier0: passed: $(cat "$logs"/* | grep -c '^ok') packages, test_wire_schema.py"
 
+# Fast web typechecking runs alongside the contract tests in release-gate.sh.
+[ -z "$plan" ] || exit 0
 fork=$(python3 scripts/ci/fork_point.py "$base")
 if [ -x web/node_modules/.bin/tsc ]; then
     echo "tier0: web typecheck (tsc -b)"

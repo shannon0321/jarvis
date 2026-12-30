@@ -1,11 +1,11 @@
-// The publish lock serializes access to one verified release bundle shared by this clone's worktrees.
+// The publish lock serializes access to verified release bundles shared by this clone's worktrees.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { matchesPake, pakeInputs, productNames } from "./build-pake.mjs";
-import { installKey, staleDependencies } from "./installed-deps.mjs";
+import { buildPake, pakeKey, productKey, productNames } from "./build-pake.mjs";
+import { installed } from "./installed-deps.mjs";
 
 function digest(dir, skip = []) {
   const hash = createHash("sha256");
@@ -32,63 +32,42 @@ export function releaseKey(web, wasm, env) {
     flags.map(key => [key, env[key]])])).digest("hex");
 }
 
-const seeds = ["tsc/app.tsbuildinfo", "pake/inputs.sha256"];
-
-// TypeScript -p checks content versions even with older checkout mtimes. The WASM builder verifies
-// the input key and all three restored files before skipping a link.
-export function restore(web, saved) {
-  for (const file of seeds) {
-    const local = join(web, "node_modules/.cache", file);
-    if (existsSync(local) || !existsSync(join(saved, file))) continue;
-    mkdirSync(dirname(local), { recursive: true });
-    copyFileSync(join(saved, file), local);
-    if (file === "pake/inputs.sha256") {
-      const dir = join(web, "public/pake");
-      mkdirSync(dir, { recursive: true });
-      for (const name of productNames) copyFileSync(join(saved, "dist/pake", name), join(dir, name));
-    }
-  }
-}
-
 export function release(web, cache, inputs, build) {
   const dist = join(web, "dist");
-  const saved = join(cache, "saved");
-  const stamp = join(cache, "sha256");
   const key = inputs();
-  const [previous, sum] = existsSync(stamp) ? readFileSync(stamp, "utf8").split("\n") : [];
-  const verified = sum && existsSync(saved) && digest(saved) === sum;
-  if (verified && previous === key) {
+  const saved = join(cache, key);
+  const stamp = join(saved, "sha256");
+  const bundle = join(saved, "dist");
+  if (existsSync(stamp) && existsSync(bundle) && readFileSync(stamp, "utf8") === digest(bundle)) {
     rmSync(dist, { recursive: true, force: true });
-    cpSync(join(saved, "dist"), dist, { recursive: true });
-    // The Hub compares this deployment with its embedded client. Explicit reproducible timestamps stay pinned.
+    cpSync(bundle, dist, { recursive: true });
+    // Unmanaged binaries still compare deployment times. Keep reproducible builds pinned.
     if (!(Number(process.env.SOURCE_DATE_EPOCH) > 0)) {
       writeFileSync(join(dist, ".build.json"), JSON.stringify({ built_at: new Date().toISOString() }) + "\n");
     }
     return "reused web";
   }
-  build(verified ? saved : undefined);
+  build();
   if (inputs() !== key) throw new Error("Web build inputs changed during compilation");
-  rmSync(cache, { recursive: true, force: true });
-  cpSync(dist, join(saved, "dist"), { recursive: true });
-  for (const file of seeds) {
-    const local = join(web, "node_modules/.cache", file);
-    if (existsSync(local)) cpSync(local, join(saved, file));
-  }
-  writeFileSync(stamp, key + "\n" + digest(saved));
+  rmSync(saved, { recursive: true, force: true });
+  cpSync(dist, bundle, { recursive: true });
+  writeFileSync(stamp, digest(bundle));
   return "built web";
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const web = process.cwd();
   const cache = resolve(execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim(), "persona-web");
-  const result = release(web, cache, () => releaseKey(web, pakeInputs().key, process.env), saved => {
-    const stamp = "node_modules/.persona-lock-sha256";
-    if (!existsSync(stamp) || readFileSync(stamp, "utf8").trim() !== installKey(web) || staleDependencies(web).length) {
-      execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--prefer-offline"], { stdio: "inherit" });
-    }
-    if (saved) restore(web, saved);
-    execFileSync("npm", ["run", "build"], { stdio: "inherit" });
-    if (!matchesPake(pakeInputs().key, "dist/pake")) throw new Error("Release login client does not match its build inputs");
+  if (!installed(web)) {
+    execFileSync("npm", ["ci", "--no-audit", "--no-fund", "--prefer-offline"], { stdio: "inherit" });
+  }
+  const pake = buildPake(join(cache, "pake"));
+  const key = () => releaseKey(web, [pakeKey(resolve(web, "../server"), pake.inputs), pake.products], process.env);
+  const result = release(web, join(cache, "bundles"), key, () => {
+    // The publisher owns architecture and type checks. Every local build still runs
+    // the release plugins for catalogs, budgets, licenses and entry boundaries.
+    execFileSync("node_modules/.bin/vite", ["build", "--mode", "release"], { stdio: "inherit" });
+    if (productKey("dist/pake") !== pake.products) throw new Error("Release login client does not match its build inputs");
   });
   console.log(result);
 }

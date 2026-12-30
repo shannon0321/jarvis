@@ -330,7 +330,10 @@ $command")
 # Returns 3, as machine_platform does, when ssh did not reach it.
 stage_node() {
   local id=$1 bin=$2 root out plat digest status=0
-  plat=${bin##*/personad-}
+  case "$bin" in
+    */personad) plat=${bin%/*}; plat=${plat##*/} ;;
+    *) plat=${bin##*/}; plat=${plat#personad-} ;;
+  esac
   digest=$(sha256_of "$bin") || return 1
   if is_here "$id"; then
     root=$(state_root node) || return 1
@@ -435,6 +438,7 @@ restart_resident() { ../scripts/deploy/node-launchd.sh restart-verify "$@"; }
 # It is what was given, else a question when it was never chosen and there is a terminal, else the default and one line.
 hub_admin_access() {
   local current out cmd='"$PERSONA_HOME/releases/hub/next/bin/persona-hub" hub admin access'
+  if [ -n "${LOCAL_SOURCE:-}" ]; then cmd='"$PERSONA_HOME/bin/'"$HUB_PROGRAM"'" hub admin access'; fi
   if [ -z "$ADMIN_ACCESS" ]; then
     current=$(on_hub "$cmd --get" 2>/dev/null || true)
     [ -n "$current" ] && return 0
@@ -516,10 +520,14 @@ for f in $files; do
 done'
 }
 
+# Full verification can fail after a fast pass, including during staging.
+eligible() { (cd .. && sh scripts/test/gate_record.sh check "$COMMIT"); }
+
 # switch_hub: the hub goes over to the program in place. Its edge switches one that serves, and nothing restarts
 # (hub-systemd.sh). It starts one that kept failing by itself. Without an edge that can do either, the service is started.
 switch_hub() {
   local status=0
+  [ -n "$ROLLBACK" ] || eligible || return 1
   if [ -n "$HUB_PROGRAM" ]; then
     on_hub 'cd "$PERSONA_HOME" && rm -f "bin/'"$HUB_PROGRAM"'.prev" && ln "releases/hub/next/bin/'"$HUB_PROGRAM"'" "bin/'"$HUB_PROGRAM"'.prev"' || return 1
     on_hub "PERSONA_HUB_NO_PUT_BACK=1 bash -s -- --switch-only $HUB_PROGRAM" < ../scripts/deploy/hub-systemd.sh || status=$?
@@ -531,18 +539,32 @@ switch_hub() {
   on_hub 'bash -s' < ../scripts/deploy/hub-systemd.sh
 }
 
+# Keep the source receipt with the programs it describes in both directions.
+exchange_source() {
+  on_hub 'set -eu
+cd "$PERSONA_HOME/releases/hub"
+if [ -f source-state.json ]; then
+  python3 -c "import json,sys; sys.exit(bool(json.load(open(\"source-state.json\")).get(\"pending\")))"
+  test ! -e next/source-state.json
+  mv source-state.json next/source-state.json
+elif [ -f next/source-state.json ]; then
+  mv next/source-state.json source-state.json
+fi'
+}
+
 # go_live: what is staged takes the place of what is installed: the programs, which the hub switches to, then the web
 # client. When the hub does not take them, all is as before. What was replaced stays as releases/hub/previous, with the
 # version that replaced it.
 go_live() {
   local folder
+  exchange_source || return 1
   if on_hub '[ -d "$PERSONA_HOME/releases/hub/next/bin" ]'; then
     exchange || { echo "deploy: the programs did not all go in place; the hub was not switched, and releases/hub/next has the rest" >&2; return 1; }
     for folder in bin bin/nodes; do # the names from before the product was renamed; without one nothing new breaks
       on_hub 'python3 - --alias-binaries "$PERSONA_HOME/'"$folder"'"' < ../scripts/persona_identity.py || true
     done
     if ! switch_hub; then
-      exchange && echo "deploy: the hub did not take the build; the one before is back in place" >&2
+      exchange && exchange_source && echo "deploy: the hub did not take the build; the one before is back in place" >&2
       return 1
     fi
   fi
@@ -574,6 +596,28 @@ land() {
   if [ -n "$checkout" ]; then git -C "$checkout" merge --quiet --ff-only "$COMMIT"; else git branch --quiet --force main "$COMMIT"; fi
   echo "main: $COMMIT"
 }
+
+# The local edge and the source CLI share a transaction and publication lock.
+# Remote staging and first service installation still need their transports.
+LOCAL_SOURCE=
+SOURCE_PUBLISH=
+if [ -n "$HUB_HERE" ] && [ -n "$WEB$ROLLBACK" ] && on_hub '[ -S "$PERSONA_HOME/run/hub-edge.sock" ] || [ -f "$PERSONA_HOME/releases/hub/source-state.json" ]'; then
+  LOCAL_SOURCE=1
+  if [ -n "$ROLLBACK" ]; then
+    if on_hub 'cd "$PERSONA_HOME/releases/hub" && test -f source-state.json &&
+      python3 -c "import json,sys; s=json.load(open(\"source-state.json\")); sys.exit(not (s.get(\"previous\") or s.get(\"pending\")))"'; then
+      exec python3 -I ../scripts/source.py revert
+    fi
+    # The edge predates source ownership. Its verified previous/ pair is still authoritative.
+  elif [ -n "$HUB_TOO" ]; then
+    SOURCE_PUBLISH=1
+    PERSONA_UPDATE_URL="${PERSONA_UPDATE_URL:-${PERSONA_PUBLISH_URL:+$PERSONA_PUBLISH_URL/dl}}" python3 -I ../scripts/source.py prepare
+  else
+    python3 -I ../scripts/source.py prepare-web
+  fi
+  HUB_TOO=
+  WEB=
+fi
 
 if [ -n "$ROLLBACK" ]; then
   if ! on_hub 'cd "$PERSONA_HOME/releases/hub/previous" && [ -n "$(find bin web -type f | head -n 1)" ]' 2>/dev/null; then
@@ -632,7 +676,7 @@ PROGRAMS=(persona-hub persona-manager)
 if [ "$HUB_PROGRAM" != persona-hub ] || ! on_hub '[ -S "$PERSONA_HOME/node-attach.sock" ]'; then PROGRAMS+=(personad); fi
 hub_plat=
 if [ -n "$HUB_TOO" ]; then hub_plat=$(machine_platform "$HUB") || exit 2; fi
-build_all
+if [ -z "$LOCAL_SOURCE" ]; then build_all; fi
 if [ -n "$HUB_TOO" ]; then
   python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out bin/deployed-commits.txt
 fi
@@ -644,6 +688,7 @@ if [ "$(sh ../scripts/test/gate_record.sh tree)" != "$TREE" ]; then
   echo "deploy: the checkout changed while it was built; nothing was deployed" >&2
   exit 2
 fi
+(cd .. && sh scripts/test/gate_record.sh check-failures "$COMMIT")
 land
 
 # 2. Stage every artifact: each node's build where it will run, the hub's programs, node packages and web client. A
@@ -653,7 +698,12 @@ STAGED=()
 REPORT=()
 for t in ${NODES[@]+"${NODES[@]}"}; do
   if plat=$(machine_platform "$t"); then
-    if stage_node "$t" "bin/personad-$plat"; then STAGED+=("$t"); echo "$t: staged"
+    node_file="bin/personad-$plat"
+    if [ -n "$SOURCE_PUBLISH" ]; then
+      package=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"][sys.argv[2]]["personad"]["path"])' "$PERSONA_DEPLOY_RECEIPT.source" "$plat")
+      node_file="$(state_root hub)/$package"
+    fi
+    if stage_node "$t" "$node_file"; then STAGED+=("$t"); echo "$t: staged"
     elif [ $? = 3 ]; then echo "$t: unreachable, skipped" >&2
     else echo "$t: not staged, skipped" >&2; NOT_CURRENT=1; fi
   elif [ $? = 3 ]; then
@@ -680,7 +730,13 @@ if [ -n "$HUB_TOO" ] && { [ -z "$live" ] || [ -n "$(git diff --name-only --diff-
 fi
 
 # 3. Switch the hub to what is staged, and read back what is live.
-if [ -n "$WEB" ]; then
+eligible
+if [ -n "$LOCAL_SOURCE" ]; then
+  if [ -n "$ADMIN_ACCESS" ]; then hub_admin_access; fi
+  python3 -I ../scripts/source.py publish
+  python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out "$(state_root hub)/bin/deployed-commits.txt"
+  echo "live: $COMMIT"
+elif [ -n "$WEB" ]; then
   go_live || exit 1
   if [ -n "$HUB_TOO" ] || hub_commit >/dev/null; then # a web client alone can go to a hub that is stopped
     if ! verify_live "${HUB_TOO:+$COMMIT}"; then
@@ -692,6 +748,7 @@ fi
 
 # 4. Swap the controller of every staged node.
 for t in ${STAGED[@]+"${STAGED[@]}"}; do
+  eligible
   if activate_node "$t"; then echo "$t: installed"; ensure_herdr "$t"; else echo "$t: not installed" >&2; NOT_CURRENT=1; fi
 done
 
@@ -712,7 +769,9 @@ fi
 
 # Only a successful full Hub switch supplies the holder of .publish.lock with the commit and the exact installed digests
 # it may retain.
-if [ -n "$HUB_TOO" ] && [ -n "${PERSONA_DEPLOY_RECEIPT:-}" ]; then
+if [ -n "$SOURCE_PUBLISH" ]; then
+  printf 'source %s %s\n' "$COMMIT" "$TREE" > "$PERSONA_DEPLOY_RECEIPT"
+elif [ -n "$HUB_TOO" ] && [ -n "${PERSONA_DEPLOY_RECEIPT:-}" ]; then
   {
     echo "$COMMIT"
     for program in personad persona-hub persona-manager; do

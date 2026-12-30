@@ -2,6 +2,8 @@ package hub
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -579,20 +581,26 @@ func TestWebAppServesTheHTMLCardWorkerWithItsPolicy(t *testing.T) {
 }
 
 // The hub's API answers name the web build it serves (X-Persona-Build, the entry script its shell loads), errors
-// included, so an open page of another build hears of the new one with its next request; the page itself does not
-// carry it.
+// included. The shell also names the entry in its own response body.
 func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 	h := newTestHub(t)
 	web := filepath.Join(h.cfg.dir, "web")
-	if err := os.MkdirAll(web, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	shell := `<!doctype html><html><head><script type="module" crossorigin src="./assets/main-BUILD1.js"></script></head></html>`
-	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte(shell), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(web, ".build.json"), []byte(`{"built_at":"`+time.Now().UTC().Format(time.RFC3339)+`"}`), 0o644); err != nil {
-		t.Fatal(err)
+	index := `<!doctype html><html><head><script type="module" crossorigin src="./assets/main-BUILD1.js"></script></head></html>`
+	manifest := `{"index.html":{"file":"assets/main-BUILD1.js","isEntry":true}}`
+	script := "export {}"
+	record := fmt.Sprintf(`{"index":"%x","manifest":"%x","entry":"%x"}`,
+		sha256.Sum256([]byte(index)), sha256.Sum256([]byte(manifest)), sha256.Sum256([]byte(script)))
+	for name, data := range map[string]string{
+		"index.html": index, ".vite/manifest.json": manifest, "assets/main-BUILD1.js": script,
+		webbuild.GenerationFile: record,
+	} {
+		path := filepath.Join(web, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mux := h.routes()
 	for _, path := range []string{"/api/v1/health", "/api/v1/hub/update", "/api/v1/no-such-route"} {
@@ -606,8 +614,8 @@ func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
-	if w.Code != http.StatusOK || w.Header().Get("X-Persona-Build") != "" {
-		t.Errorf("GET / = %d with X-Persona-Build %q; want the page without it", w.Code, w.Header().Get("X-Persona-Build"))
+	if w.Code != http.StatusOK || w.Body.String() != index || w.Header().Get("X-Persona-Build") != webbuild.Entry(w.Body.Bytes()) {
+		t.Errorf("GET / = %d with X-Persona-Build %q; want its own entry", w.Code, w.Header().Get("X-Persona-Build"))
 	}
 }
 
@@ -618,9 +626,7 @@ func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 //
 // The built-in copy's precompressed files go out as they are stored to a
 // client that takes gzip, and decompressed to any other request, with the headers and bytes a plain file would
-// have. A first-screen asset the web build also wrote as name.br (webasset.BrotliSuffix) goes out as that copy to a
-// client that takes br (serveBrotli). The data dir's files are plain and gzipResponses compresses them as it sends
-// them, as before; its .br copies are not sent.
+// have. Embedded and managed clients also serve the first-screen Brotli copies to clients that accept them.
 //
 // Hashed assets are kept for a year. Everything else at the root (index.html, sw.js, the manifest, the icons) keeps its
 // name across builds, so it is no-cache: checked again on every load, and a 304 while it has not changed. The data
@@ -629,3 +635,128 @@ func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 func webApp(dir string) http.Handler { return webServe(webSite(dir)) }
 
 func webFrom(dir string, embedded fs.FS) http.Handler { return webServe(webbuild.New(dir, embedded)) }
+
+func TestWebAppWasmRollbackUsesBytesInsteadOfModificationTime(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(filepath.Join(dir, "pake"), 0755))
+	must(os.WriteFile(filepath.Join(dir, "index.html"), []byte("shell"), 0644))
+	file := filepath.Join(dir, "pake/client.wasm")
+	newer := time.Unix(1700000000, 0)
+	must(os.WriteFile(file, []byte("candidate"), 0644))
+	must(os.Chtimes(file, newer, newer))
+	h := webFrom(dir, nil)
+	get := func(tag string, since bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/pake/client.wasm", nil)
+		if tag != "" {
+			r.Header.Set("If-None-Match", tag)
+		}
+		if since {
+			r.Header.Set("If-Modified-Since", newer.UTC().Format(http.TimeFormat))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	candidate := get("", false).Header().Get("ETag")
+	if candidate == "" || get(candidate, false).Code != 304 {
+		t.Fatal("candidate cannot revalidate by ETag")
+	}
+	must(os.WriteFile(file, []byte("old"), 0644))
+	old := newer.Add(-time.Hour)
+	must(os.Chtimes(file, old, old))
+	for _, tag := range []string{"", candidate} {
+		w := get(tag, true)
+		if w.Code != 200 || w.Body.String() != "old" || w.Header().Get("ETag") != contentTag([]byte("old")) {
+			t.Fatalf("stale validator %q: %d %v", tag, w.Code, w.Header())
+		}
+	}
+}
+
+// The handler first accesses response headers after selecting the generation,
+// before it opens the compressed representation.
+type rollbackOnHeader struct {
+	*httptest.ResponseRecorder
+	rollback func()
+}
+
+func (w *rollbackOnHeader) Header() http.Header {
+	if w.rollback != nil {
+		w.rollback()
+		w.rollback = nil
+	}
+	return w.ResponseRecorder.Header()
+}
+
+func TestWebAppManagedAdminAndBrotliCannotBypassGeneration(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "web")
+	embedded := fstest.MapFS{"index.html": {Data: []byte("built-in")}, "admin/index.html": {Data: []byte("admin")}}
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".web-managed", "")
+	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept-Encoding", "br")
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := get(webFrom(dir, embedded), "/admin"); w.Code != 404 {
+		t.Fatal("missing managed tree exposed embedded admin")
+	}
+	index := `<script type="module" src="./assets/main-12345678.js"></script>`
+	script, compressed := "export {}", "encoded"
+	write("web/index.html", index)
+	write("web/assets/main-12345678.js", script)
+	write("web/assets/main-12345678.js.br", compressed)
+	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	write("web/"+webbuild.GenerationFile, fmt.Sprintf(`{"index":"%s","manifest":"","entry":"%s","brotli":{"assets/main-12345678.js":["%s","%s"]}}`, sum(index), sum(script), sum(script), sum(compressed)))
+	h := webFrom(dir, embedded)
+	if w := get(h, "/admin"); w.Code != 404 {
+		t.Fatal("managed client exposed embedded admin")
+	}
+	if w := get(h, "/assets/main-12345678.js"); w.Code != 200 || w.Body.String() != compressed || w.Header().Get("Content-Encoding") != "br" {
+		t.Fatalf("valid copy: %d %v", w.Code, w.Header())
+	}
+	write("web/assets/main-12345678.js.br", "corrupt")
+	if w := get(h, "/assets/main-12345678.js"); w.Code != 500 || strings.Contains(w.Header().Get("Cache-Control"), "immutable") || w.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("damaged copy: %d %v", w.Code, w.Header())
+	}
+
+	write("web/assets/main-12345678.js.br", compressed)
+	// A rollback retains this same hashed asset as plain bytes only.
+	write("previous/index.html", index)
+	write("previous/assets/main-12345678.js", script)
+	write("previous/"+webbuild.GenerationFile, fmt.Sprintf(`{"index":"%s","manifest":"","entry":"%s"}`, sum(index), sum(script)))
+	w := &rollbackOnHeader{ResponseRecorder: httptest.NewRecorder(), rollback: func() {
+		if err := os.Rename(dir, filepath.Join(home, "candidate")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(home, "previous"), dir); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	r := httptest.NewRequest("GET", "/assets/main-12345678.js", nil)
+	r.Header.Set("Accept-Encoding", "br")
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "br" || w.Body.String() != compressed {
+		t.Fatalf("in-flight Brotli response: %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+	if next := get(h, r.URL.Path); next.Code != http.StatusOK || next.Body.String() != script || next.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("next request did not use the rollback: %d %v", next.Code, next.Header())
+	}
+}

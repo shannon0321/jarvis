@@ -1,4 +1,9 @@
 /// <reference types="vitest/config" />
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { brotliDecompressSync } from "node:zlib";
+import { init, parse, ImportType } from "es-module-lexer";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Logger, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -62,6 +67,51 @@ const showcaseImages: Plugin = {
   },
 };
 
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+function cachedBrotli(path: string, data: Buffer) {
+  if (!existsSync(path)) return;
+  const compressed = readFileSync(path);
+  try {
+    if (brotliDecompressSync(compressed).equals(data)) return compressed;
+  } catch {
+    // A damaged copy is a miss. The release encoder replaces it below.
+  }
+}
+
+// The encoder (including its quality and size hint) lives in startup-preload.
+// The publisher checks both sides of each compressed representation.
+async function compressStartup(dir: string, files: string[]) {
+  const recipe = sha256(readFileSync(new URL("./src/startup-preload.ts", import.meta.url)));
+  const cache = join("node_modules/.cache/brotli", process.versions.brotli!, recipe);
+  mkdirSync(cache, { recursive: true });
+  const sizes = new Map<string, number>();
+  const missing = new Map<string, string>();
+  const copies: Record<string, string[]> = {};
+  for (const file of files) {
+    const data = readFileSync(join(dir, file));
+    const key = sha256(data);
+    const compressed = cachedBrotli(join(cache, key), data);
+    if (compressed) {
+      writeFileSync(join(dir, file + ".br"), compressed);
+      sizes.set(file, compressed.length);
+      copies[file] = [key, sha256(compressed)];
+    } else {
+      missing.set(file, key);
+    }
+  }
+  for (const [file, size] of await brotliCopies(dir, [...missing.keys()])) {
+    sizes.set(file, size);
+    const copy = join(dir, file + ".br");
+    if (!existsSync(copy)) continue;
+    const key = missing.get(file)!;
+    copyFileSync(copy, join(cache, key));
+    copies[file] = [key, sha256(readFileSync(copy))];
+  }
+  writeFileSync(join(dir, ".vite/brotli.json"), JSON.stringify(copies) + "\n");
+  return sizes;
+}
+
 // Build only: main.tsx loads the language catalog, then React, then App, each a dynamic import that starts only when
 // the one before is in, so a cold first load waits for them one after another. This lets the client page's <head>
 // start fetching all of them at once (modulepreload fetches and parses, it does not run them: App still runs after
@@ -111,7 +161,7 @@ function startupPreload(): Plugin {
     async writeBundle({ dir }) {
       if (!startup) this.error("startup-preload: index.html was not transformed, so the first screen's files are unknown");
       if (!release) return;
-      const sizes = await brotliCopies(dir!, startup);
+      const sizes = await compressStartup(dir!, startup);
       const idleBytes = await gzipBytes(dir!, idleFiles);
       for (const { level, line } of startupBudgets(screens, sizes, idleBytes)) {
         if (level === "error") this.error(line);
@@ -123,8 +173,8 @@ function startupPreload(): Plugin {
       handler(html, ctx) {
         if (!ctx.bundle || ctx.chunk?.name !== "main") return html; // not admin/index.html
         const chunks = Object.values(ctx.bundle).filter((c) => c.type === "chunk");
-        // react-dom/client shares a chunk with other modules (no facade): look a module up by the chunk holding it.
-        const byModule = (path: string) => chunks.find((c) => c.moduleIds.some((id) => id.endsWith(path)));
+        // Count the entry facade as well as its dependencies when the module lives in a shared chunk.
+        const byModule = (path: string) => chunks.find(c => c.facadeModuleId?.endsWith(path)) ?? chunks.find((c) => c.moduleIds.some((id) => id.endsWith(path)));
         const find = (path: string) => {
           const chunk = byModule(path);
           if (!chunk) throw new Error(`startup-preload: no chunk holds ${path}`);
@@ -147,21 +197,21 @@ function startupPreload(): Plugin {
         const meta = (lang: string) => fileURLToPath(new URL(`./src/i18n/locales/${lang}/_meta.json`, import.meta.url));
         const catalogs = (kind: "client-startup" | "client-rest") =>
           Object.fromEntries(Object.keys(langs).map((lang) => [lang, find(catalogId(kind, meta(lang))).fileName]));
-        const main = new Set([ctx.chunk.fileName, ...ctx.chunk.imports]);
+        const main = new Set<string>();
         // main, what it imports statically and their CSS: the page's own tags (Vite preloads the whole static closure)
-        const entry = group([ctx.chunk], new Set());
-        const shared = group(["/react-dom/client.js", "/src/lib/pwa.ts"].map(find), main);
+        const entry = group([ctx.chunk], main);
+        const shared = group(startupRoots.shared.map(find), main);
         const page = (roots: string[]) => group(roots.map(find), new Set([...main, ...shared]));
         const files = {
           shared,
-          app: page(["/src/App.tsx"]),
-          screen: page(["/src/screen/ScreenView.tsx"]),
+          app: page(startupRoots.app),
+          screen: page(startupRoots.screen),
           catalogs: catalogs("client-startup"),
           matches: Object.fromEntries(Object.entries(langs).flatMap(([lang, ms]) => ms.map((m) => [m.toLowerCase(), lang]))),
         };
         const script = preloadScript(files);
-        // What runs before the rest of the catalog is in: the groups, and main.tsx's other imports (not preloaded).
-        const first = new Set([...entry, ...shared, ...files.app, ...files.screen, ...group(["/src/lib/back-close.ts", "/src/lib/error-reports-start.ts"].map(find), new Set())]);
+        // What runs before the rest of the catalog is in: the static closure of each startup root.
+        const first = new Set([...entry, ...shared, ...files.app, ...files.screen]);
         const gaps = startupGaps(chunks.filter((c) => first.has(c.fileName)).map((c) => c.code), clientKeys(meta("en")), startupEntries(meta("en")));
         if (gaps.length) {
           throw new Error(`startup-preload: the first screen's code names ${gaps.join(", ")}, which the page reads before the rest of the catalog is in: add them to src/i18n/startup-namespaces.json (a key there takes every key that begins with it, a namespace all of it; list a namespace whole only when the first screen reads most of it)`);
@@ -177,8 +227,7 @@ function startupPreload(): Plugin {
 }
 
 // Build only: when this build was made, in .build.json beside index.html (SOURCE_DATE_EPOCH when set, for a
-// reproducible build). The hub reads it to tell whether its data dir's copy is older than the one built into personad,
-// which then serves instead (server/internal/hub/web.go `webFrom`). A dot file: never served.
+// reproducible build). Only unmanaged installs compare it with the embedded build. A dot file, never served.
 const buildStamp: Plugin = {
   name: "build-stamp",
   apply: "build",
@@ -190,12 +239,20 @@ const buildStamp: Plugin = {
 };
 
 // Build only: sw.js must not import anything (src/sw-entry-check.ts); the build fails, saying why and how to fix it.
-const classicWorker: Plugin = {
-  name: "classic-worker",
+const entryBoundaries: Plugin = {
+  name: "entry-boundaries",
   apply: "build",
   generateBundle(_, bundle) {
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== "chunk" || chunk.fileName.startsWith("admin/")) continue;
+      if (chunk.moduleIds.some(id => id.includes("/src/admin/")) ||
+          [...chunk.imports, ...chunk.dynamicImports].some(name => name.startsWith("admin/"))) {
+        this.error(`Client chunk ${chunk.fileName} exposes admin code`);
+      }
+    }
     const sw = bundle["sw.js"];
-    const problem = sw?.type === "chunk" ? classicWorkerProblem(sw.code, [...sw.imports, ...sw.dynamicImports]) : undefined;
+    if (sw?.type !== "chunk") this.error("Missing classic worker sw.js");
+    const problem = classicWorkerProblem(sw.code, [...sw.imports, ...sw.dynamicImports]);
     if (problem) this.error(problem);
   },
 };
@@ -222,14 +279,88 @@ const katexFonts: Plugin = {
 const holdLazyImports: Plugin = {
   name: "hold-lazy-imports",
   apply: "build",
-  renderDynamicImport({ moduleId, targetModuleId }) {
-    if (moduleId.endsWith("/src/main.tsx") || moduleId.includes("/src/admin/") || targetModuleId?.startsWith("\0i18n-catalog:")) return null;
-    return { left: "Promise.resolve(globalThis.__personaI18nRest?.()).then(()=>import(", right: "))" };
+  async renderChunk(code, chunk) {
+    if (!chunk.dynamicImports.length || chunk.moduleIds.some(id =>
+      id.endsWith("/src/main.tsx") || id.endsWith("/src/i18n/index.ts") || id.includes("/src/admin/"))) return;
+    await init;
+    const [imports] = parse(code);
+    const parts: string[] = [];
+    let start = 0;
+    for (const { t, ss, se } of imports) {
+      if (t !== ImportType.Dynamic) continue;
+      parts.push(code.slice(start, ss), "Promise.resolve(globalThis.__personaI18nRest?.()).then(()=>", code.slice(ss, se), ")");
+      start = se;
+    }
+    return { code: parts.join("") + code.slice(start), map: null };
   },
 };
 
+// This module only exports functions. Its re-export from the dock has no startup
+// consumer. Let the bundler drop that edge and keep the functions on the card.
+const pureCard = /\/src\/views\/chat\/interaction-attribution\.ts$/;
+
+const startupRoots = {
+  main: ["/src/main.tsx"],
+  shared: ["/node_modules/react/index.js", "/react-dom/client.js", "/src/lib/pwa.ts", "/src/lib/back-close.ts"],
+  app: ["/src/app-root.ts", "/src/lib/error-reports-start.ts"],
+  screen: ["/src/screen/ScreenView.tsx"],
+  admin: ["/src/admin/main.tsx"],
+};
+
+// A lazy import starts a separate traversal. Once a module belongs to startup,
+// another use on a deferred page cannot split that startup chunk.
+function startupChunks(): Plugin {
+  const groups = new Map<string, string>();
+  return {
+    name: "startup-chunks",
+    apply: "build",
+    buildEnd() {
+      groups.clear();
+      const ids = [...this.getModuleIds()].sort();
+      const consumers = new Map<string, Set<string>>();
+      const visit = (id: string, root: string) => {
+        const roots = consumers.get(id) ?? new Set<string>();
+        if (roots.has(root) || groups.has(id)) return;
+        roots.add(root);
+        consumers.set(id, roots);
+        for (const dependency of this.getModuleInfo(id)!.importedIds) visit(dependency, root);
+      };
+      for (const [root, entries] of Object.entries(startupRoots)) {
+        for (const id of ids) if (entries.some(entry => id.endsWith(entry))) visit(id, root);
+      }
+      for (const [id, roots] of consumers) {
+        if (!pureCard.test(id)) groups.set(id, [...roots].join("-"));
+      }
+
+      consumers.clear();
+      const lazy = ids.filter(id => this.getModuleInfo(id)!.dynamicImporters.length);
+      for (const id of lazy) visit(id, relative(process.cwd(), id));
+      for (const [id, roots] of consumers) {
+        if (roots.size > 1) groups.set(id, "lazy-" + createHash("sha256").update([...roots].join("\n")).digest("hex").slice(0, 12));
+        else if (roots.has("src/admin/App.tsx")) groups.set(id, "admin-app");
+      }
+      // Keep facades and entry-only modules with their entries. In particular,
+      // Vite inlines a JS entry containing only imports into the page itself.
+      for (const id of lazy) groups.delete(id);
+    },
+    outputOptions(options) {
+      options.codeSplitting = {
+        includeDependenciesRecursively: false,
+        groups: [{
+          debugName: "consumers",
+          name(id) {
+            const group = groups.get(id);
+            return group === "main" || group === "admin" ? null : group;
+          },
+        }],
+      };
+      return options;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [testWorkerLimit(), katexFonts, i18nCatalogs, react(), tailwindcss(), adminFallback, showcaseImages, startupPreload(), holdLazyImports, classicWorker, buildStamp, thirdPartyLicenses,
+  plugins: [testWorkerLimit(), katexFonts, i18nCatalogs, react(), tailwindcss(), adminFallback, showcaseImages, startupChunks(), startupPreload(), holdLazyImports, entryBoundaries, buildStamp, thirdPartyLicenses,
     compatBootstrap(fileURLToPath(new URL("./public/compatibility-bootstrap.js", import.meta.url)))],
   server: {
     host: "127.0.0.1",
@@ -249,18 +380,18 @@ export default defineConfig({
   test: { globalSetup: ["scripts/installed-deps.mjs"], setupFiles: ["src/test-support/setup.ts"], execArgv: ["--no-experimental-webstorage"], testTimeout: 20_000, hookTimeout: 30_000 },
   build: {
     manifest: true,
+    reportCompressedSize: false,
     target: "es2022",
     sourcemap: false,
     chunkSizeWarningLimit: 900,
-    rollupOptions: {
+    rolldownOptions: {
+      preserveEntrySignatures: "allow-extension",
+      treeshake: { moduleSideEffects: [{ test: pureCard, sideEffects: false }] },
       // The service worker (src/sw.ts) is its own entry at a fixed /sw.js: its scope is the folder it's served from.
       input: { main: "index.html", admin: "admin/index.html", sw: "src/sw.ts" },
       output: {
-        // Keep the shared atoms in one chunk after splitting their source. Dependencies keep their own loading boundaries.
-        onlyExplicitManualChunks: true,
-        manualChunks: (id) => id.endsWith("/src/ui/atoms.tsx") || id.includes("/src/ui/atoms/") ? "atoms" : undefined,
         entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : chunk.name === "admin" ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js"),
-        chunkFileNames: (chunk) => (adminOnly(chunk.moduleIds) ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js"),
+        chunkFileNames: (chunk) => (chunk.name === "admin-app" || adminOnly(chunk.moduleIds) ? "admin/assets/[name]-[hash].js" : "assets/[name]-[hash].js"),
         assetFileNames: (asset) => ((asset.names ?? []).some((n) => n.startsWith("admin")) ? "admin/assets/[name]-[hash][extname]" : "assets/[name]-[hash][extname]"),
       },
     },

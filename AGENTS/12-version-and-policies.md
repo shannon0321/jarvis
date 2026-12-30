@@ -13,7 +13,7 @@
 | Trunk | `main`, the only long-lived branch. The repository configured as `origin` is the shared remote. The project this one was forked from (`NOTICE`) is not tracked |
 | Your branch | `task/<short-slug>` cut from local `refs/heads/main`, in a worktree of its own. One task per branch |
 | While working | Keep commits on your task branch. Hand off the revision and test evidence to the integrator |
-| Verify | Follow [Single-Pass Test Ownership](design/agent-harness.md#single-pass-test-ownership) on the build machine (`09`). The integrated commit goes straight to the release gate, with an optional quick build only for an edited conflict |
+| Verify | Follow [Single-Pass Test Ownership](design/agent-harness.md#single-pass-test-ownership) on the build machine (`09`). The integrated commit goes straight to `release-gate.sh --mode fast`, with an optional quick build only for an edited conflict |
 | Publish | Push only to `origin`, and only when the owner asks. Releasing, which is fast-forwarding `main`, pushing it and deploying, also requires the owner's request and is one command (`10`). So does deleting branches |
 | Afterwards | Once merged, remove the worktree and the branch. Leftover branches and worktrees are clutter the owner has to clean |
 
@@ -64,7 +64,15 @@ Enable the repository hooks with `git config core.hooksPath scripts/hooks` once 
 scans the index and runs `check-fast.sh` (which needs Go, Node and `web/node_modules`), `commit-msg` scans only the
 proposed message, and `pre-push` scans the outgoing range and, for `main` on the public origin, wants a passing release
 gate for that code (`09`). Both the hooks
-and the self-check are mandatory. Never use `--no-verify`, disable a hook, or weaken the scan to get a commit through.
+and the self-check are mandatory.
+
+**Rule.** The public main push needs a full pass or a bounded fast pass with full verification running on
+the exact tree. The tested interval must cover the previous remote tip. Shared protocol, migrations, database,
+Hub core, lifecycle, gate, toolchain, dependency and concurrency escalations require full verification first.
+**Reject** stale, failed or partial evidence and any fast pass outside its tested interval. Optional signed
+tags do not grant publication rights or impose a consumer prerequisite.
+
+Never use `--no-verify`, disable a hook, or weaken the scan to get a commit through.
 
 `.gitignore` already covers build outputs: `web/dist/`, `web/node_modules/`,
 `server/internal/hub/webdist/*`, generated WebAssembly under `web/public/pake/`, Python caches. If `git status` shows

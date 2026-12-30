@@ -2,6 +2,7 @@
 import contextlib
 import io
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -34,16 +35,103 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(cs.default_base(), base)
                 self.assertEqual(run.call_args.args[0][-1], "refs/remotes/origin/main^{commit}")
 
-    def test_a_changed_file_stands_for_the_package_above_it(self):
-        for relative in ("server/internal/db/db.go", "server/internal/db/dbtest/dbtest.go",
-                         "server/internal/prompts/prompts.go", "server/cmd/tool/main.go"):
-            self.write(relative)
-        files = ["server/internal/db/migrations/manager/0002_x.sql", "server/internal/db/dbtest/dbtest_test.go",
-                 "server/internal/prompts/templates/a/b.tmpl", "server/internal/db/testdata/x/main.go",
-                 "server/internal/gone/gone.go", "server/cmd/tool/main.go", "server/go.mod", "server/build-tags.txt",
-                 "web/src/App.tsx", "scripts/test/tier1.sh"]
-        self.assertEqual(cs.go_packages(files, self.root / "server"),
-                         ["./cmd/tool", "./internal/db", "./internal/db/dbtest", "./internal/prompts"])
+    def test_reverse_production_edges_and_imports_into_test_variants(self):
+        server = self.root / "server"
+
+        def pkg(name, **fields):
+            return dict(ImportPath=name, Dir=str(server / name.split()[0]), GoFiles=["src.go"], **fields)
+
+        graph = [pkg("lib", EmbedFiles=["templates/a"]), pkg("mid", Imports=["lib"]),
+                 pkg("app", Imports=["mid"], TestGoFiles=["src_test.go"]),
+                 pkg("api", XTestImports=["alias"], ImportMap={"alias": "app [api.test]"}),
+                 pkg("tool", Imports=["api"]), pkg("watch"), pkg("watch.test", Imports=["app"]),
+                 pkg("other"), pkg("other_test [other.test]", ForTest="other", Imports=["mid"])]
+
+        def affected(name):
+            found, selected, _ = cs.affected_packages(graph, server, {"server/" + name})
+            self.assertEqual(found, {"server/" + name})
+            return selected
+
+        for path in ("lib/src.go", "lib/templates/a"):
+            self.assertEqual(affected(path), {"./lib", "./mid", "./app", "./api", "./watch", "./other"})
+        for path in ("app/src_test.go", "app/testdata/example/input.txt"):
+            self.assertEqual(affected(path), {"./app"})
+
+    def test_changed_go_files_in_either_graph_and_only_surviving_tests(self):
+        graphs = [({"server/new/file.go"}, {"./new", "./old", "./caller"}, {"./new", "./old", "./caller"})] * 2
+        self.write("server/new/file.go")
+        graphs += [({"server/new/file.go"}, {"./new"}, {"./caller", "./new", "./internal/lazyre"})] * 2
+        with mock.patch.object(cs, "ROOT", self.root), mock.patch.object(cs, "git", return_value="base"), \
+                mock.patch.object(cs.layers, "go_snapshot", return_value=contextlib.nullcontext(self.root)), \
+                mock.patch.object(cs, "affected_packages", side_effect=graphs), \
+                mock.patch.object(cs.layers, "go_list") as listing, mock.patch.object(cs.machine_limits, "cpu_count", return_value=1):
+            self.assertEqual(cs.go_packages(["server/new/file.go"], "base"),
+                             ["./caller", "./internal/lazyre", "./new"])
+            self.assertEqual(sum("-race" in c.args for c in listing.call_args_list), 2)
+
+    def test_escalations_and_bounded_changes(self):
+        for path in ("server/internal/hub/web.go", "server/internal/proto/hello.go", "server/internal/nodeproto/rpc.go",
+                     "server/internal/db/migrations/hub/x.sql", "server/internal/node/runnergen/state.go",
+                     "server/internal/assistant/lifecycle/run.go", "scripts/test/tier0.sh", "scripts/hooks/pre-push",
+                     "server/go.sum", "server/build-tags.txt", "web/package-lock.json", "web/src/deleted.ts",
+                     "server/internal/assistant/planwire/plandecode/decode.go", "web/src/lib/rows/wire.ts",
+                     "server/internal/teamdocs/store.sql", "server/internal/node/machine/update.go",
+                     "server/internal/devices/deployment/activation.go", "server/internal/noderunner/runner.go",
+                     "server/internal/managerconf/database.go",
+                     "server/internal/x/deleted_test.go", "server/internal/x/schema_gen.go",
+                     "schema/wire/sample.json", "sdk/go/ext/a.go"):
+            with self.subTest(path=path):
+                if "deleted" not in path:
+                    self.write(path)
+                self.assertIn(path, cs.full_reason([path], self.root))
+        self.write("web/src/View.ts", "export const page = 1")
+        self.write("server/internal/node/ports/p.go")
+        self.assertFalse(cs.full_reason(["web/src/View.ts", "server/internal/node/ports/p.go"], self.root))
+        with mock.patch.object(cs, "git", return_value="M\0scripts/hooks/pre-push\0"):
+            self.assertIn("pre-push", cs.fast_plan([], "base", self.root))
+        with mock.patch.object(cs, "git", return_value=""), mock.patch.object(cs, "release_race", return_value="lock"):
+            self.assertEqual(cs.fast_plan([], "base", self.root), "lock")
+
+    def test_merge_only_risk_survives_a_later_merge_that_undoes_it(self):
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.com")
+        self.write("server/x/a.sql", "select 0")
+        self.write("server/x/a.go")
+        git("add", "server")
+        original = git("write-tree")
+        base = git("commit-tree", original, "-m", "base")
+        side = git("commit-tree", original, "-p", base, "-m", "side")
+        for path, data, reason in (("server/x/a.sql", "select 1", "a.sql"),
+                                   ("server/x/a.go", "package x\nfunc f(){ go work() }", "go work()")):
+            self.write(path, data)
+            git("add", path)
+            merge = git("commit-tree", git("write-tree"), "-p", base, "-p", side, "-m", "merge")
+            tip = git("commit-tree", original, "-p", merge, "-p", side, "-m", "restore")
+            git("update-ref", "HEAD", tip)
+            git("restore", "--source=HEAD", "--staged", "--worktree", "--", path)
+            with mock.patch.object(cs, "ROOT", self.root):
+                self.assertEqual(cs.changed_files(base), [])
+                self.assertIn(reason, cs.fast_plan([], base, self.root))
+
+    def test_deleted_or_unmapped_guard_forces_full_despite_other_surviving_packages(self):
+        for old in ("server/x/guard_test.go", "server/x/production.go",
+                    "server/internal/assistantskills/builtin/sample/SKILL.md"):
+            with self.subTest(old=old):
+                self.assertIn(old, cs.full_reason([old], self.root))
+                # --no-renames exposes the old path even after a later commit brings it back.
+                history = f"D\0{old}\0A\0server/y/new.go\0A\0{old}\0"
+                with mock.patch.object(cs, "git", return_value=history):
+                    self.assertEqual(cs.fast_plan([], "base", self.root), "deleted input " + old)
+        self.write("server/y/guard_test.go")
+        graph = (set(), {"./x"}, {"./x"})
+        with mock.patch.object(cs, "ROOT", self.root), mock.patch.object(cs, "git", return_value=""), \
+                mock.patch.object(cs.layers, "go_snapshot", return_value=contextlib.nullcontext(self.root)), \
+                mock.patch.object(cs, "affected_packages", return_value=graph):
+            self.assertIn("unmapped", cs.fast_plan(["server/y/guard_test.go"], "base", self.root))
 
     def test_concurrent_packages_are_raced_except_the_large_packages(self):
         self.write("server/internal/pure/pure.go", "package pure\n\nimport \"sync\"\n\nvar mu sync.Mutex\n")
@@ -79,7 +167,8 @@ class ScopeTests(unittest.TestCase):
         self.write("server/internal/busy/busy.go", "package busy\n\nfunc f() { go f() }\n")
         self.write("server/internal/pure/pure.go")
         files = ["server/internal/busy/busy.go", "server/internal/pure/pure.go"]
-        with mock.patch.object(cs, "ROOT", self.root), mock.patch.object(cs, "changed_files", return_value=files):
+        with mock.patch.object(cs, "ROOT", self.root), mock.patch.object(cs, "changed_files", return_value=files), \
+                mock.patch.object(cs, "go_packages", return_value=["./internal/busy", "./internal/pure"]):
             for kind, printed in (("go-race", "./internal/busy\n"), ("go-plain", "./internal/pure\n"),
                                   ("web", ""), ("scripts", "")):
                 with self.subTest(kind=kind):
@@ -144,6 +233,49 @@ class WebSelectionTests(unittest.TestCase):
         self.assertEqual(self.selected("web/src/ui/index.ts"), ["src/ui/kit.test.tsx"])
         (self.web / "src/lib/cart.ts").unlink()
         self.assertEqual(self.selected("web/src/lib/cart.ts"), ["src/lib/cart.test.ts"])
+
+    def test_vitest_absolute_and_relative_files_are_unioned_once_with_guards(self):
+        def listed(command, **options):
+            self.assertEqual(command[:4], ["node_modules/.bin/vitest", "list", "--changed=abc", "--filesOnly"])
+            self.assertEqual(options["cwd"], self.web)
+            report = Path(command[-1].split("=", 1)[1])
+            report.write_text(cs.json.dumps([{"file": str(self.web / "src/lib/cart.test.ts")},
+                                             {"file": "src/lib/price.test.ts"}]))
+
+        with mock.patch.object(cs.subprocess, "run", side_effect=listed):
+            result = cs.web_graph(["web/src/lib/price.ts"], self.web, "abc")
+        self.assertEqual(result, sorted(set(result)))
+        self.assertIn("src/lib/cart.test.ts", result)
+        self.assertIn("src/lib/price.test.ts", result)
+        self.assertIn("src/lib/outbox.test.ts", result)
+
+    def test_cross_layer_testdata_selects_its_real_web_readers_and_web_lane(self):
+        name = "server/internal/assistant/testdata/brief_unshipped.json"
+        self.assertIn("src/views/assistant/Brief.test.tsx", cs.web_graph([name], cs.ROOT / "web", "base"))
+        with mock.patch.object(cs, "git", return_value=""), mock.patch.object(cs, "go_packages", return_value=["./internal/assistant"]):
+            self.assertEqual(cs.fast_plan([name], "base", self.web), "")
+            self.assertTrue((self.web / "web").is_file())
+            self.assertFalse((self.web / "bundle").exists())
+
+    def test_prompt_template_selects_the_web_reader_with_an_interpolated_path(self):
+        name = "server/internal/prompts/assistant/supervise_detail.md"
+        self.assertIn("src/lib/supervision-report.test.ts", cs.web_graph([name], cs.ROOT / "web", "base"))
+        with mock.patch.object(cs, "git", return_value=""), mock.patch.object(cs, "go_packages", return_value=["./internal/prompts"]):
+            self.assertEqual(cs.fast_plan([name], "base", self.web), "")
+            self.assertTrue((self.web / "web").exists())
+            self.assertFalse((self.web / "bundle").exists())
+
+    def test_unknown_deleted_and_unresolved_modules_require_the_whole_suite(self):
+        (self.web / "src/new.plugin").touch()
+        for path in ("web/src/new.plugin", "web/src/missing.ts", "web/new.config.ts"):
+            self.assertIn(path, cs.full_reason([path], self.web.parent))
+            self.assertEqual(cs.web_graph([path], self.web, "base"), ["--all"])
+
+        def empty(command, **options):
+            Path(command[-1].split("=", 1)[1]).write_text("[]")
+
+        with mock.patch.object(cs.subprocess, "run", side_effect=empty):
+            self.assertEqual(cs.web_graph(["web/src/lib/price.ts"], self.web, "base"), ["--all"])
 
     def test_a_state_machine_runs_its_whole_suite(self):
         self.assertEqual(self.selected("web/src/lib/store-todos.ts"), ["src/lib/store.extra.test.ts"])

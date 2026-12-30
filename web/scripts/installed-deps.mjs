@@ -7,6 +7,7 @@
 //   Vitest's globalSetup (vite.config.ts)                     stops the run before any test
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,8 +43,31 @@ export function staleMessage(stale) {
   ].join("\n");
 }
 
-export function installKey(dir) {
-  return createHash("sha256").update(readFileSync(join(dir, "package-lock.json"))).digest("hex");
+export function installKey(dir, toolchain = [process.platform, process.arch, process.version, process.env.npm_config_user_agent]) {
+  return createHash("sha256").update(JSON.stringify(toolchain)).update(readFileSync(join(dir, "package-lock.json"))).digest("hex");
+}
+
+// npm can omit optional packages while reporting a successful install.
+// Check the binding Vite actually loads, including the native binary itself.
+function nativeBundler(dir, lock) {
+  const require = createRequire(join(dir, "package.json"));
+  const target = process.platform === "linux" ? (process.report.getReport().header.glibcVersionRuntime ? "-gnu" : "-musl")
+    : process.platform === "win32" ? "-msvc" : "";
+  const name = `@rolldown/binding-${process.platform}-${process.arch}${target}`;
+  try {
+    if (require(name + "/package.json").version !== lock["node_modules/" + name]?.version) return false;
+    require(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function installed(dir) {
+  const stamp = join(dir, "node_modules/.persona-lock-sha256");
+  if (!existsSync(stamp) || readFileSync(stamp, "utf8").trim() !== installKey(dir) || staleDependencies(dir).length) return false;
+  const lock = read(join(dir, "package-lock.json")).packages;
+  return !lock["node_modules/rolldown"] || nativeBundler(dir, lock);
 }
 
 const web = fileURLToPath(new URL("..", import.meta.url));

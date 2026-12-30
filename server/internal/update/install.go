@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -104,6 +105,8 @@ type Pending struct {
 	WebPrev     string                `json:"web_prev,omitempty"`
 	// RecoveryReady means every program preimage was saved before any live replacement.
 	RecoveryReady bool `json:"recovery_ready,omitempty"`
+	// SourceReceipt travels with the pending installation across handoff and watchdog recovery.
+	SourceReceipt *SourcePreimage `json:"source_receipt,omitempty"`
 	// Installing is set until every program is in place. A hub that starts and finds it goes back: the install was cut
 	// short, so some programs may be the old build's and others the new one's.
 	Installing bool `json:"installing,omitempty"`
@@ -113,6 +116,25 @@ type Pending struct {
 	// that runs as persona-hub. Target stays personad, the release's main download, so a build that does not know Run
 	// (an older edge or watchdog) runs personad, which serves the same hub (RunPath).
 	Run string `json:"run,omitempty"`
+}
+
+// SourcePreimage holds the last committed source ownership record. Its bytes
+// must survive installation even if the initiating Hub has already exited.
+type SourcePreimage struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+}
+
+// DetachSource is called only after Save has journaled the preimage.
+func (p Pending) DetachSource() error {
+	if p.SourceReceipt == nil {
+		return nil
+	}
+	if err := os.Remove(p.SourceReceipt.Path); err != nil {
+		return err
+	}
+	syncDir(filepath.Dir(p.SourceReceipt.Path))
+	return nil
 }
 
 // RunPath is the binary the hub runs after the update and again after going back: Run, or Target for a pending
@@ -219,6 +241,21 @@ func RestoreAll(p Pending) error {
 			keep(errors.New("web directory changed during update; previous Web retained"))
 		} else {
 			keep(err)
+		}
+	}
+	// A partial restore cannot advertise a coherent set of installed roles.
+	if receipt := p.SourceReceipt; first == nil && receipt != nil {
+		current, err := os.ReadFile(receipt.Path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return replaceFile(receipt.Path, 0600, func(out *os.File) error {
+				_, err := out.Write(receipt.Data)
+				return err
+			})
+		case err != nil:
+			return err
+		case !bytes.Equal(current, receipt.Data):
+			return errors.New("source ownership changed during rollback")
 		}
 	}
 	return first

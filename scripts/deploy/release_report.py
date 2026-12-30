@@ -27,13 +27,17 @@ def address(listen):
     return f"[{host}]" if ":" in host else host, port
 
 
-def ask(config, path, token=False):
+def request(config, path, token, timeout):
     host, port = address(config.get("listen"))
     headers = {"Authorization": "Bearer " + config.get("token", "")} if token else {}
     # The hub is on this machine: never through the environment's proxy.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(urllib.request.Request(f"http://{host}:{port}{path}", headers=headers), timeout=10) as response:
-        return response.read()
+    with opener.open(urllib.request.Request(f"http://{host}:{port}{path}", headers=headers), timeout=timeout) as response:
+        return response.read(), response.headers
+
+
+def ask(config, path, token=False):
+    return request(config, path, token, 10)[0]
 
 
 def manager(config, version):

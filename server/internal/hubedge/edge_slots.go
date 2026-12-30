@@ -19,6 +19,7 @@ import (
 // proc is one slot: a hub process the edge started.
 type proc struct {
 	name, binary string
+	image        os.FileInfo
 	cmd          *exec.Cmd
 	out          *lineWriter
 	msgs         chan Msg // closed once the slot's pipe ends
@@ -76,6 +77,11 @@ func (e *edge) spawn(binary string, standby bool) (*proc, error) {
 		}
 		socks += port + "=" + path
 	}
+	image, err := os.Stat(binary)
+	if err != nil {
+		return nil, err
+	}
+	p.image = image
 	toSlotR, toSlotW, err := os.Pipe()
 	if err != nil {
 		return nil, err

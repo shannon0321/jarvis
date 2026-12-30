@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
-	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devices/inputdelivery"
 	"github.com/shannon0321/jarvis/server/internal/devices/nodestate"
@@ -250,16 +249,15 @@ func (m *Machine) setName(name string) bool {
 
 // snapshot is the machine as the apps get it, but for what the hub adds (computer, browser).
 func (m *Machine) snapshot() proto.Machine {
+	return m.snapshotWith(m.d.nodeOffer)
+}
+
+func (m *Machine) snapshotWith(offer func(proto.NodeInfo) (string, error)) proto.Machine {
 	d := m.d
 	info, online, deploying := m.linkSwitchFacts()
 	// Switching to Persona Link (link_switch.go): before m.mu, as it reads the hub's handover.
 	linkSwitch := d.linkSwitchView(m, info, online, deploying)
-	// The build its platform resolves to (packages.go: the hub's own, or the newest release this manager drives), and
-	// why none can be sent; before m.mu, as they read the hub's handover.
-	version, noPackage := d.hubVersion(), error(nil)
-	if m.cfg.Kind != "local" { // the hub's own machine runs the hub's binary: nothing to look up
-		version, noPackage = d.nodeTarget(info), d.packageBlocked(info)
-	}
+	version, noPackage := offer(info)
 	clipboardOn := d.clipboardOn(m.cfg.ID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -289,7 +287,7 @@ func (m *Machine) snapshot() proto.Machine {
 	if blocked != nil {
 		deployReason = blocked.Error()
 	}
-	// A failed update is moot once the node runs the hub's own build (it was updated by hand, or the try that failed
+	// A failed update is moot once the node runs its target (it was updated by hand, or the try that failed
 	// was made while the machine was away): the card would keep "Last deploy failed" until another deploy (#2868).
 	deployErr := m.deployErr
 	incompatible := ""
@@ -326,7 +324,7 @@ func (m *Machine) snapshot() proto.Machine {
 
 // state is the machine as devices.state reports it.
 func (m *Machine) state() devicewire.State {
-	s := m.d.decorate(m, m.snapshot())
+	s := m.d.decorate(m, m.snapshotWith(m.d.reportedOffer))
 	paths := m.d.pathInfos(m)
 	connected := m.reachable()
 	m.mu.Lock()
@@ -396,25 +394,22 @@ func (m *Machine) execCommand(ctx context.Context) *exec.Cmd {
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", host, bin+" node --stdio")
 }
 
-// localNode is the program the node of the hub's computer runs as: persona-node
-// beside self when it is self's build, else personad beside self when it is self's build (so the node and what it
-// writes into hooks stay off the manager's program), else self. update.SplitEnv 0 keeps self. version is
-// update.BuildOf when nil.
+// localNode selects the same sibling as the manager CLI. A combined personad
+// can run its own node. The standalone manager will report a missing sibling.
 func (m *Machine) localNode(ctx context.Context, self string, version func(context.Context, string) (string, error)) string {
 	if update.SplitOff() {
 		return self
 	}
-	p, note := update.SplitBeside(ctx, self, nodeproto.ProgramPersonaNode, version)
-	name := strings.TrimSuffix(filepath.Base(self), filepath.Ext(self))
-	if p == "" && name != nodeproto.ProgramPersonad && name != compat.DaemonBinary {
-		var also string
-		p, also = update.SplitBeside(ctx, self, nodeproto.ProgramPersonad, version)
-		if also != "" {
-			note = strings.TrimPrefix(note+"; "+also, "; ")
-		}
+	// A managed entry must carry the verified file through exec itself.
+	// Its child also owns stdio relay during a rolling update.
+	if state, err := update.ReadSourceState(filepath.Dir(filepath.Dir(self))); err != nil || state != nil {
+		return self
 	}
-	if p == "" {
-		p = self
+	f, note := update.NodeBeside(ctx, self, version)
+	p := self
+	if f != nil {
+		p = f.Name()
+		f.Close()
 	}
 	if ctx.Err() != nil {
 		// A connection given up while asking (a reconnect) starts no node, so it says nothing about one.
