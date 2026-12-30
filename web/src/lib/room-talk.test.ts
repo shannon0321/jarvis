@@ -97,11 +97,10 @@ it("refreshes an older shared goal at its original position when progress never 
   expect(talk.lines.map((line) => line.id)).toEqual(["line_1", "line_2", "line_51"]);
   expect(talk.lines[0].room_task?.result).toBe("Passed");
   const synced = { ...done, room_task: { ...done.room_task, sync_status: "synced" } };
-  const stopped = said(2, "before", BOB, { exchange_stopped: true });
-  answer = ({ url }) => json(url.includes("before=2") ? { lines: [synced], more: false }
-    : url.includes("before=3") ? { lines: [stopped], more: true } : page);
+  answer = ({ url }) => json(url.includes("before=2") ? { lines: [synced], more: false } : page);
   await show({ ...ROOM, rev: ROOM.rev + 2 });
-  expect([talk.lines[0].room_task?.sync_status, talk.lines[1].exchange_stopped]).toEqual(["synced", true]);
+  expect(talk.lines[0].room_task?.sync_status).toBe("synced");
+  expect(calls.some((call) => call.url.includes("before=3&limit=1"))).toBe(false);
 });
 
 describe("a group's page", () => {

@@ -23,6 +23,7 @@ import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-s
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
 import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow, RoomTaskSummary } from "../../lib/types";
+import { ChatTasks } from "./ChatTasks";
 import { SharedChat } from "./SharedChat";
 import { sharedDraft } from "./drafts";
 
@@ -102,7 +103,8 @@ beforeEach(() => {
     if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: [{ id: ID, row: room }] }] });
     if (path === "/decisions") return Response.json({ decisions });
     if (path === `/rooms/${ID}/lines` && !init.method) return Response.json({ lines, more: false });
-    if (path.startsWith(`/rooms/${ID}/tasks`)) return taskRead(new URL(url, "http://hub"));
+    if (path === `/rooms/${ID}/tasks`) return Response.json({ tasks: [], more: false, complete: true, as_of_seq: 6 });
+    if (path.startsWith(`/rooms/${ID}/tasks/`)) return taskRead(new URL(url, "http://hub"));
     if (path.endsWith("/items")) return Response.json({ items, has_more: false });
     const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     calls.push({ method: init.method ?? "GET", path, body });
@@ -403,7 +405,16 @@ describe("a goal shared in the room", () => {
     await settle();
   };
 
-  it("keeps one working or latest step per side and opens only local work inside paged detail", async () => {
+  const openDetail = async () => {
+    await act(async () => root.render(<MissionContext.Provider value={mission}>
+      <SharedChat id={ID} />
+      <ChatTasks room={ID} goal={task.room_task_id} />
+    </MissionContext.Provider>));
+    await settle();
+    return host.querySelector("[data-chat-tasks] [data-goal-detail]")!;
+  };
+
+  it("shows a read-only step per side and keeps work links in the separate paged detail", async () => {
     lines = [anchor(), said(6, BOB, "Still here")];
     const move = (seq: number, text: string) => said(seq, ME, "", { kind: "room_task", assistant: true, body: {
       op: "handoff", room_task_id: task.room_task_id, text, to: task.next_actor, links: [{ label: "Proof", url: "https://example.org/review" }],
@@ -418,10 +429,9 @@ describe("a goal shared in the room", () => {
     expect(card.textContent).toContain("Verify the build");
     expect(card.querySelectorAll("[data-face]")).toHaveLength(2);
     expect([...card.querySelectorAll("[data-step-title]")].map((el) => el.textContent)).toEqual(["Check", "Review"]);
-    expect(card.textContent).toContain(t("rooms-tasks.extra", { count: 1 }));
+    expect(card.querySelector("button, a, [tabindex], [role=button], [data-goal-detail]")).toBeNull();
     expect(button(t("rooms-tasks.my_work"))).toBeUndefined();
-    await press(card.querySelector("[data-goal-timeline]"));
-    const detail = card.querySelector("[data-goal-detail]")!;
+    const detail = await openDetail();
     expect(detail.textContent).toContain(task.acceptance);
     expect(detail.querySelectorAll("[data-step-title]")).toHaveLength(3);
     expect(detail.querySelector("a")?.href).toBe("https://example.org/review");
@@ -451,28 +461,35 @@ describe("a goal shared in the room", () => {
     expect(host.querySelector("[data-task-delivery]")?.textContent).toContain(t("rooms-tasks.last_sync", { time: clock(open().at) }));
   });
 
-  it("separates a conflicting move and a confirmed local stop from the holder", async () => {
+  it("keeps exchange controls out of both the card and text, including on conflicts", async () => {
     const exchange = { exchange_line_id: "line_call", exchange_repeated: true };
-    lines = [anchor({ ...exchange, sync_status: "syncing", last_synced_at: open().at })];
+    lines = [anchor({ ...exchange, sync_status: "syncing", last_synced_at: open().at }),
+      said(6, BOB, "Please verify", { assistant: true, exchange_repeated: true, exchange_stopped: false })];
+    taskRead = () => Response.json({ task: lines[0].room_task, as_of_seq: 6, more: false, complete: true, history: [] });
     await show(capable());
     const card = host.querySelector("[data-room-task]")!;
-    expect(card.textContent).toContain(t("rooms-tasks.repeated"));
-    expect(card.querySelector("[data-task-delivery]")).toBeNull();
-    await press(button(t("rooms-tasks.stop"), card));
+    expect(host.querySelector("[data-exchange]")).toBeNull();
+    expect(card.querySelector("button, a, [tabindex]")).toBeNull();
+    expect(card.textContent).not.toContain(t("rooms-tasks.repeated"));
+    const detail = await openDetail();
+    await press(button(t("rooms-tasks.stop"), detail));
     expect(button(t("rooms-tasks.undo"))).toBeUndefined();
     lines = [anchor({ ...exchange, exchange_stopped: true, sync_status: "failed", delivery_error: "room_task_conflict" })];
     await advance(2);
     expect(host.querySelector("[data-room-task]")).toBe(card);
     expect(card.textContent).toContain(t("rooms-tasks.conflict"));
     expect(card.textContent).toContain("Verify the build");
-    await press(button(t("rooms-tasks.undo"), card));
+    expect(card.querySelector("button, a, [tabindex]")).toBeNull();
+    await press(button(t("rooms-tasks.undo"), detail));
     expect(sent("POST", "/rooms/" + ID + "/lines/line_call").map((call) => call.body)).toEqual([{ do: "stop_exchange" }, { do: "resume_exchange" }]);
   });
 
   it("sends the named human's public reply with its goal across the ordinary composer", async () => {
     lines = [anchor({ state: "waiting_human", next_actor: { side: ME, kind: "human" }, next_action: "Ready?" })];
+    taskRead = () => Response.json({ task: lines[0].room_task, as_of_seq: 6, more: false, complete: true, history: [] });
     await show(capable());
-    await press(button(t("rooms.reply_action")));
+    expect(host.querySelector("[data-room-task] button")).toBeNull();
+    await press(button(t("rooms.reply_action"), await openDetail()));
     await type("Yes");
     await send();
     const message = sent("POST", "/rooms/" + ID + "/lines")[0].body;

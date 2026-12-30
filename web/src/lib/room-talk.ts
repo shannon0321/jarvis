@@ -209,16 +209,13 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
   if (current()) change(room, { loading: undefined });
 }
 
-/** The owner can stop a call even before it repeats. Ordinary chat has neither field. */
-export const isExchange = (line: RoomLine) => line.exchange_repeated !== undefined || line.exchange_stopped !== undefined;
-
-/** Delivery and local exchange state can change even after a goal is complete. */
+/** Delivery can change even after a goal is complete. */
 async function refreshAnchors(room: string, newest: Page, current: () => boolean): Promise<void> {
   const first = firstSeq(newest.lines);
   if (first === undefined) return;
   for (const held of talks.get(room)?.lines ?? []) {
     if (held.seq === undefined || held.seq >= first) continue;
-    if (!held.room_task && !isExchange(held) && !(held.kind === "ask" && !held.ask?.over)) continue;
+    if (!held.room_task && !(held.kind === "ask" && !held.ask?.over)) continue;
     const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?before=${held.seq + 1}&limit=1`)));
     if (!current()) return;
     const line = page?.lines.find((one) => one.id === held.id);

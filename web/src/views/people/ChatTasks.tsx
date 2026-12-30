@@ -2,7 +2,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import { leaveColumn } from "../../lib/panel";
 import { waitsForOwner, type MissionRow } from "../../lib/mission";
 import { TasksOf } from "../../lib/room-task";
 import { setRoomMuted } from "../../lib/room-talk";
@@ -20,7 +19,7 @@ import type { AgentRef } from "../cockpit/rail-context";
 import { ReminderRow } from "../cockpit/Reminders";
 import { Zone } from "../cockpit/Row";
 import { TaskRow } from "../cockpit/TaskRow";
-import { GoalDetail } from "./SharedGoal";
+import { GoalDetail } from "./GoalDetail";
 import { SharedGoals } from "./SharedGoals";
 import { RoomAvatar, RoomFace } from "./parts";
 
@@ -54,7 +53,7 @@ export function ChatTasks({ room: id, agent, goal }: { room: string; agent?: Age
     <section data-chat-tasks={id} aria-label={t("rooms-tasks.tasks_in_chat")} className="flex min-h-0 flex-1 flex-col">
       <PageHead><h2 ref={heading} tabIndex={-1} className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink outline-none">{t(goal ? "rooms-tasks.detail" : "rooms-tasks.tasks_in_chat")}</h2></PageHead>
       {goal && room && <div data-task-scroll="" className="min-h-0 flex-1 scroll-p-ring overflow-y-auto overscroll-contain px-4 pt-3 pb-6">
-        <GoalDetail key={goal} room={room} id={goal} onReply={leaveColumn} />
+        <GoalDetail key={goal} room={room} id={goal} />
       </div>}
       <div ref={list} className={goal ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
         <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">

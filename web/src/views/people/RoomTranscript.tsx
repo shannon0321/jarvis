@@ -8,7 +8,7 @@ import { clock } from "../../lib/format";
 import { useMissionPart } from "../../lib/mission-store";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { roomMentionTargets } from "../../lib/room-mentions";
-import { isExchange, questionOf, readOlder, saidText, markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
+import { questionOf, readOlder, saidText, markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
 import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
@@ -22,7 +22,6 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
 import { eventWords, Fold, Note, Now, PrivateBox, Said, type PrivateHandles } from "./ChatRows";
 import { setRoomReply } from "./drafts";
-import { Exchange } from "./Exchange";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
 import { RoomAnswer } from "./RoomAnswer";
 import { SharedGoal } from "./SharedGoal";
@@ -105,7 +104,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const onEnd = useCallback(() => {
     if (visible && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room.id, newest);
   }, [visible, newest, room.id, room.unread]);
-  const { onScroll, atEnd, hold } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
+  const { onScroll, atEnd } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
   // The shell can uncover a mounted conversation without changing the room.
   useEffect(() => { if (atEnd.current) onEnd(); });
 
@@ -213,7 +212,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const what = row.line.body.what;
         return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}{room.paused === row.line.id && <RoomAnswer room={room.id} line={row.line.id} resume />}</Note>;
       }
-      case "goal": return <SharedGoal key={row.key} room={room} task={row.task} hold={hold} />;
+      case "goal": return <SharedGoal key={row.key} room={room} task={row.task} />;
       case "ask": return <Fragment key={row.key}><RollCall room={room} line={row.line} />{peerActivity(row.line.id)}</Fragment>;
       case "said": {
         const person = personOf(room, row.line.side);
@@ -232,7 +231,6 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const mentions = line.human_mentions !== undefined ? roomMentionTargets(room, line.human_mentions) : baseMentions;
         return person && <Fragment key={row.key}>
           <Said room={room.id} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} mentions={mentions} onReply={replyHandler} onJump={jumpToLine} narrow={narrow} waitsFor={away && keeper?.name} />
-          {isExchange(line) && <Exchange room={room} line={line.id} state={line} />}
           {peerActivity(line.id)}
         </Fragment>;
       }
