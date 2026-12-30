@@ -193,8 +193,10 @@ and any track's local `SPACE.md`. The marked block and text appended at EOF are 
 edits against the notes version last rendered there. The Manager saves an uncontested proposal as About me, then
 the existing receipt and compaction rules apply. A live conversation keeps its legacy layout until its hold releases.
 The Node recreates a missing `AGENTS.md` and saves unexpected edits to `AGENTS.md.bak` before restoring the managed
-text. Main can send while a refresh reports a conflict. Keep track-only instructions in `SPACE.md` and keep the
-generated Claude import intact.
+text. Main can send while a refresh reports a conflict. A new Main or automatic continuation may use a
+prepared directory when an About me edit conflicts. Preserve both edits and report the conflict on refresh.
+Reject starting without a prepared directory or treating a managed-file failure as a notes conflict.
+Keep track-only instructions in `SPACE.md` and keep the generated Claude import intact.
 Extension instructions require a tool owned by the enabled extension in the main session's Persona MCP catalog.
 The first turn of a runtime conversation adds a command mapping
 only when gated CLI commands are installed. The model reads the shared memory directory on demand.

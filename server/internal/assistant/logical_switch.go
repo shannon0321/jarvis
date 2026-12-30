@@ -21,7 +21,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 const conversationSegmentsKey = "assistant.segments"
@@ -450,14 +449,8 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			}
 			row, _ := s.session(ctx, c.MachineID, c.SessionID)
 			cwd, err := s.prepareSpace(ctx, p.MachineID, row.Space)
-			// Continuing Main in its own prepared directory does not require
-			// merging two edits to About me. The conflict notice and both edits
-			// stay intact. A directory or managed-file failure supplies no cwd.
-			if err != nil {
-				conflict := rpc.ErrorFrom(err)
-				if !automaticSwitch(op) || cwd == "" || conflict == nil || conflict.Code != assistantwire.CodeInstructionFileConflict {
-					return s.rejectPreparation(ctx, st, c, "preparation unavailable", err)
-				}
+			if err != nil && !(automaticSwitch(op) && preparedNotesConflict(cwd, err)) {
+				return s.rejectPreparation(ctx, st, c, "preparation unavailable", err)
 			}
 			// Claim only the irreversible start. A restart during directory
 			// preparation cannot leave us waiting on a nonexistent node receipt.

@@ -145,6 +145,44 @@ func TestInstructionSyncDivergedNotesAllowSendAndNotifyMainOnce(t *testing.T) {
 	}
 }
 
+func TestInstructionSyncNewMainKeepsBothNotesAndStartsOnce(t *testing.T) {
+	ctx := t.Context()
+	s, hub := ruleService(t, &planMemStore{memStore: &memStore{}})
+	s.devs = instructionSyncDevs{ruleNodes()}
+	edit := editFrom(assistantwire.NotesVersion{Text: "Original notes"}, "Local notes")
+	setSettings(t, s, func(v *Settings) { v.Main = "" })
+	ruleNotes(t, s, "Profile notes")
+	stubInstructionPrepare(hub, func(_ string, in *assistantwire.InstructionSync) *assistantwire.InstructionResult {
+		if in.AcceptedFile != "" {
+			t.Fatal("acknowledged a conflicting edit")
+		}
+		return &assistantwire.InstructionResult{Edit: &edit}
+	})
+	sess, err := s.Start(ctx, StartParams{Main: true, Text: "First message", Untitled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.SessionID == "" || s.settings(ctx).Main != sess.SessionID || s.notes(ctx) != "Profile notes" ||
+		len(hub.sends) != 1 || hub.sends[0]["text"] != "First message" || hub.sends[0]["cwd"] != "/home/me/.persona/assistant" {
+		t.Fatalf("Main did not start in the prepared directory: %+v, sends=%v", sess, hub.sends)
+	}
+	s.refreshInstructions(ctx)
+	if feed := closeoutFeed(t, s, sess.SessionID); len(feed) != 1 || feed[0].Kind != feedNotice {
+		t.Fatalf("conflict notice missing or duplicated: %+v", feed)
+	}
+}
+
+func TestInstructionSyncNewMainRequiresPreparedDirectory(t *testing.T) {
+	s, hub := ruleService(t, &memStore{})
+	s.devs = instructionSyncDevs{ruleNodes()}
+	stubInstructionPrepare(hub, func(string, *assistantwire.InstructionSync) *assistantwire.InstructionResult {
+		return &assistantwire.InstructionResult{Conflict: &assistantwire.InstructionConflict{File: "AGENTS.md", Reason: "managed_file_changed"}}
+	})
+	if _, err := s.Start(t.Context(), StartParams{Main: true, Text: "First message"}); err == nil || len(hub.sends) != 0 {
+		t.Fatalf("started without a prepared directory: err=%v, sends=%v", err, hub.sends)
+	}
+}
+
 func TestInstructionSyncConcurrentRevisionsAllowOneWriter(t *testing.T) {
 	ctx := t.Context()
 	store := &memStore{}

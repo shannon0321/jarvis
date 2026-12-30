@@ -329,6 +329,13 @@ func (s *Service) refreshSpaceInstructions(ctx context.Context, machine, space s
 	return nil
 }
 
+// preparedNotesConflict requires the Node's prepared directory. Only a notes edit that lost the
+// profile comparison returns both a directory and a conflict. Managed-file failures return no path.
+func preparedNotesConflict(cwd string, err error) bool {
+	conflict := rpc.ErrorFrom(err)
+	return cwd != "" && conflict != nil && conflict.Code == assistantwire.CodeInstructionFileConflict
+}
+
 // startOn starts a new conversation on machine: the directory prepared, the model configuration of p.Purpose ("" is
 // the main chat's) applied, then the node's assistant.send (headless: no herdr tab, streamed tokens, any launcher per message).
 func (s *Service) startOn(ctx context.Context, machine string, p StartParams, main bool) (proto.Session, error) {
@@ -363,7 +370,8 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	} else {
 		cwd, _, err = s.prepareSpaceIf(ctx, machine, "", false, !main)
 	}
-	if err != nil {
+	// Main starts with both edits intact. The next refresh reports the conflict to its new feed.
+	if err != nil && !(main && preparedNotesConflict(cwd, err)) {
 		return proto.Session{}, err
 	}
 	params := map[string]any{"cwd": cwd, "launcher": p.Launcher, "text": p.Text, "images": p.Images, "permission_mode": p.PermissionMode,
