@@ -242,7 +242,7 @@ func TestAQuestionToEverybody(t *testing.T) {
 	p.say(p.alice, "SG database change tonight at 22:00. Does anything speak against it?")
 	before := p.turns()
 	out := p.ask(p.alice, rooms.Asking{Question: "Can the change start tonight at 22:00?", IfYes: "Start at 22:00"})
-	if out.Line == "" || out.Seq == 0 || len(out.Question.Missing) != 4 || out.Question.Over || !out.Question.Mine || out.Stopped {
+	if out.Line == "" || out.Seq == 0 || len(out.Question.Missing) != 4 || out.Question.Over || !out.Question.Mine {
 		t.Fatalf("asked: %+v", out)
 	}
 	if got := p.woken(before); len(got) != 0 {
@@ -340,8 +340,8 @@ func TestWhoALineWakes(t *testing.T) {
 	for _, m := range out.Wakes {
 		wakes = append(wakes, m.Name)
 	}
-	if !slices.Equal(wakes, []string{"Otto", "Milo"}) || out.Stopped {
-		t.Fatalf("Friday was told it wakes %v (stopped %v)", wakes, out.Stopped)
+	if !slices.Equal(wakes, []string{"Otto", "Milo"}) {
+		t.Fatalf("Friday was told it wakes %v", wakes)
 	}
 	before = p.turns()
 	out = p.send(p.alice, "Done with that.")
@@ -458,28 +458,23 @@ func TestCatchingUp(t *testing.T) {
 	}
 }
 
-func TestTheAssistantsStopInAGroup(t *testing.T) {
+func TestGroupCallsKeepWakingTheNamedAssistant(t *testing.T) {
 	p := five(t)
-	for round := range 2 {
-		p.say(p.alice, "Go ahead.")
-		for _, s := range []*roomstest.Side{p.bob, p.dan, p.eve} {
-			before := p.turns()
-			p.send(s, "@Friday check")
-			if got := p.woken(before); !slices.Equal(got, []string{"Alice"}) {
-				t.Fatal(got)
-			}
-		}
+	ring := []*roomstest.Side{p.alice, p.bob, p.carol}
+	for i := range 6 {
+		from, to := ring[i%len(ring)], ring[(i+1)%len(ring)]
 		before := p.turns()
-		if out := p.send(p.carol, "@Kira one more"); !out.Stopped || len(p.woken(before)) != 0 {
-			t.Fatal(out)
+		out := p.send(from, "@"+to.Profile.Assistant+" check")
+		if got := p.woken(before); !slices.Equal(got, []string{to.Name}) || p.last(to).Call.ID != out.Line {
+			t.Errorf("call %d woke %v, want %s", i+1, got, to.Name)
 		}
-		for _, s := range p.all() {
-			if count := strings.Count(strings.Join(said(t, s, p.group), "\n"), ": stopped"); count != round+1 {
-				t.Fatalf("stopped %d times", count)
-			}
+		if len(out.Wakes) != 1 || out.Wakes[0].Name != to.Profile.Assistant {
+			t.Errorf("call %d reported %v, want %s", i+1, out.Wakes, to.Profile.Assistant)
 		}
-		p.ask(p.alice, rooms.Asking{Question: "Ready?", People: []string{p.alice.SideOf(p.eve)}})
-		p.n.Advance(25 * time.Hour)
-		p.n.Sync()
+	}
+	for _, s := range p.all() {
+		if lines := s.Lines(p.group); len(lines) != 7 || row(t, s, p.group).Paused != "" {
+			t.Errorf("%s expected only the start and six messages, got %d lines", s.Name, len(lines))
+		}
 	}
 }

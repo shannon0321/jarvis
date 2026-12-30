@@ -44,10 +44,8 @@ func talk(who string) (out []roomstore.Line) {
 }
 
 func TestRoomEventIdentity(t *testing.T) {
-	if id := lastPersonLine(talk("abAB")); id != "b_1" {
-		t.Errorf("last person: %q", id)
-	}
-	if eventID("room_1", "stopped:x") == eventID("room_1", "stopped:y") || eventID("room_1", "k") != eventID("room_1", "k") {
+	t.Parallel()
+	if eventID("room_1", "closed:x") == eventID("room_1", "closed:y") || eventID("room_1", "k") != eventID("room_1", "k") {
 		t.Error("an event's id is one per room and key")
 	}
 }

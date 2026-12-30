@@ -101,11 +101,11 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 		out.Cards = append(out.Cards, d.line(ctx, c))
 	}
 	for _, l := range page.Lines {
-		if l.Kind == assistantwire.RoomKindEvent {
+		out.Next = max(out.Next, l.Seq)
+		if l.Kind == assistantwire.RoomKindEvent || l.Kind == assistantwire.RoomKindContinue {
 			continue
 		}
 		out.Lines = append(out.Lines, d.line(ctx, l))
-		out.Next = max(out.Next, l.Seq)
 	}
 	return prompts.RenderRoomRead(out), nil
 }
@@ -185,7 +185,7 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 		return "", errors.New("room_send: this call already has its reply")
 	}
 	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away,
-		Group: room.Group(), Stopped: said.Stopped}
+		Group: room.Group()}
 	for _, m := range said.Wakes {
 		out.Wakes = append(out.Wakes, m.Name)
 	}

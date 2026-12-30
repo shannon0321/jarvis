@@ -100,7 +100,7 @@ const (
 // What an event line says.
 const (
 	RoomConnected = "connected" // both owners agreed
-	RoomStopped   = "stopped"   // the assistants stopped answering each other
+	RoomStopped   = "stopped"   // historical pause from an older host
 	RoomStarted   = "started"   // a group's first line
 	RoomLeft      = "left"      // a side is out of a group
 	RoomAskClosed = "closed"    // a question is over
@@ -227,7 +227,7 @@ type RoomLine struct {
 	Body        json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
 }
 
-// RoomContinue grants the paused call another three calls.
+// RoomContinue identifies the pause acknowledged by an older client.
 type RoomContinue struct {
 	Pause string `json:"pause"`
 }
@@ -293,7 +293,7 @@ type RoomRow struct {
 	Attachments bool         `json:"attachments,omitempty"`
 	Calls       bool         `json:"calls,omitempty"`
 	Prompts     []RoomPrompt `json:"prompts,omitempty"`
-	Paused      string       `json:"paused,omitempty"`
+	Paused      string       `json:"paused,omitempty"` // only older managers advertise a pause
 	// Local to the owner. Only an open room advertises a default and accepts changes.
 	PermissionMode        string `json:"permission_mode,omitempty"`
 	DefaultPermissionMode string `json:"default_permission_mode,omitempty"`
