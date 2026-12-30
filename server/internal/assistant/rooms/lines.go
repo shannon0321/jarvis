@@ -72,6 +72,7 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 	}
 	st := d.store()
 	line := saidLine(in.ID, r.ID, me, text, false)
+	line.ReplyTo = in.ReplyTo
 	line.At, line.Held = d.now(), assistantwire.RoomHeldFiveSeconds
 	if d.deps.Guard(text) != "" {
 		line.Held = assistantwire.RoomHeldSecret
@@ -289,7 +290,7 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 		}
 	}
 	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
-	line := roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
+	line := roomstore.Line{ID: id, Room: r.ID, ReplyTo: in.ReplyTo, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
 	line.At, line.Assistant = d.now(), true
 	return d.utter(ctx, r, me, line)
 }

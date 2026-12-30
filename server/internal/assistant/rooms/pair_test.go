@@ -152,6 +152,59 @@ func TestConnecting(t *testing.T) {
 	}
 }
 
+func TestHumanMentionsAndQuoteAcrossAPair(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	alice.Told, bob.Told = nil, nil
+	target := say(t, n, alice, bob, room, "@Bob hello")
+	if len(alice.Told)+len(bob.Told) != 0 || len(bob.Notified) != 1 {
+		t.Fatalf("human-only calls %d, notifications %d", len(alice.Told)+len(bob.Told), len(bob.Notified))
+	}
+	path := "/api/v1/rooms/" + room + "/lines"
+	id := roomstest.ID("line_")
+	status, _, raw := bob.Route(http.MethodPost, path, map[string]string{"id": id, "text": "@Alice @Friday check this", "reply_to": target})
+	var posted assistantwire.RoomLineView
+	if status != http.StatusOK || json.Unmarshal(raw, &posted) != nil || posted.ReplyTo != target {
+		t.Fatalf("post %d: %s", status, raw)
+	}
+	n.Advance(6 * time.Second)
+	n.Sync()
+	if len(alice.Told) != 1 || alice.Told[0].Call.ID != id || len(bob.Told) != 0 {
+		t.Fatalf("mixed calls %d/%d", len(alice.Told), len(bob.Told))
+	}
+	for _, side := range []*roomstest.Side{alice, bob} {
+		for _, person := range row(t, side, room).People {
+			if person.HumanMention != "@"+person.Name {
+				t.Errorf("%s missing address: %+v", side.Name, person)
+			}
+		}
+		lines := side.Lines(room)
+		if len(lines) != 3 || lines[2].ReplyTo != target || !slices.Equal(lines[1].HumanMentions, []string{alice.SideOf(bob)}) || !slices.Equal(lines[2].HumanMentions, []string{bob.SideOf(alice)}) {
+			t.Errorf("%s missing quote or mentions: %+v", side.Name, lines)
+		}
+	}
+}
+
+func TestLegacyHostNumbersAReplyWithoutItsReference(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	target := say(t, n, alice, bob, room, "first")
+	n.Tamper = func(answer bool, sync *assistantwire.RoomSync) {
+		for _, frame := range sync.Rooms {
+			for i := range frame.Lines {
+				frame.Lines[i].ReplyTo = "" // An older peer decodes only the original fields.
+			}
+		}
+	}
+	sent, err := bob.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "quoted", ReplyTo: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	host, member := alice.Lines(room)[2], bob.Lines(room)[2]
+	if host.ID != sent.Line || host.ReplyTo != "" || member.Seq != host.Seq || member.ReplyTo != target || !slices.Equal(host.Body, member.Body) {
+		t.Fatalf("legacy host %+v, writer %+v", host, member)
+	}
+}
+
 // Lines cross both ways after their five seconds, numbered by the host, and wake the other assistant.
 func TestLinesBothWays(t *testing.T) {
 	n, alice, bob, room := pair(t)

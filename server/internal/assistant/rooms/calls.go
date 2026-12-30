@@ -25,6 +25,15 @@ type conversation struct {
 	resumed map[string]bool
 }
 
+// Only the names this installation pinned at release can decide who is addressed.
+func addressed(l roomstore.Line, text string) addresses {
+	var names []assistantwire.RoomPerson
+	if len(l.Names) == 0 || json.Unmarshal(l.Names, &names) != nil || len(names) == 0 {
+		return addresses{plain: text}
+	}
+	return addressesIn(text, l.Side, l.Assistant, names)
+}
+
 func classify(t []roomstore.Line) conversation {
 	c := conversation{
 		calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{},
@@ -57,11 +66,7 @@ func classify(t []roomstore.Line) conversation {
 			} else if l.Seq != 0 && c.calls[body.Answers] != nil {
 				c.answers[body.Answers] = append(c.answers[body.Answers], l)
 			}
-			var names []assistantwire.RoomPerson
-			if len(l.Names) == 0 || json.Unmarshal(l.Names, &names) != nil {
-				continue
-			}
-			recipients := Calls(body.Text, l.Side, l.Assistant, names)
+			recipients := addressed(l, body.Text).calls
 			if len(recipients) == 0 {
 				continue
 			}

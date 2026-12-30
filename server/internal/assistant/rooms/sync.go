@@ -563,8 +563,11 @@ func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line)
 		d.deps.Logf("rooms: %s: %v", r.ID, err)
 		return
 	}
-	if room.Group() && len(Named(lineText(l), []assistantwire.RoomPerson{{Side: me, Name: room.Me.Name}})) == 0 {
-		return
+	if room.Group() {
+		to := addressed(l, lineText(l))
+		if !slices.Contains(to.humans, me) && !namedBy(fold(to.plain), room.Me.Name) {
+			return
+		}
 	}
 	line, ok := publicLine(l, false, d.deps.Guard)
 	if ok {

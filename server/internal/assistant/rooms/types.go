@@ -202,6 +202,7 @@ func (r Room) Group() bool { return r.Name != "" }
 
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
+	ReplyTo   string
 	ID        string
 	Seq       int64 // 0: it has no number yet
 	Kind      string
@@ -224,7 +225,8 @@ type Turn struct {
 	Session   string // our conversation for this chat; "": make one
 	OnceID    string // the same turn keeps it, so that a retry is not typed twice
 	Result    string
-	Call      LineOf // The addressed line, or the question or call whose result has arrived.
+	Call      LineOf  // The addressed line, or the question or call whose result has arrived.
+	Quote     *LineOf // The public message quoted by the call, even outside the unread lines.
 	First     bool
 	Returned  bool
 	Resumed   bool
@@ -269,6 +271,7 @@ type Page struct {
 
 // Say is the assistant's line.
 type Say struct {
+	ReplyTo             string
 	Room, Text, Session string
 	OnceID, Answers     string
 	Decided             bool // the owner's answer to a decision started this turn

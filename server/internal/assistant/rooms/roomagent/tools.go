@@ -135,9 +135,10 @@ func (d *Domain) list(ctx context.Context) (string, error) {
 
 func (d *Domain) send(ctx context.Context, session string, args json.RawMessage) (string, error) {
 	var in struct {
-		RoomID string `json:"room_id"`
-		Text   string `json:"text"`
-		Track  string `json:"track"`
+		RoomID  string `json:"room_id"`
+		Text    string `json:"text"`
+		Track   string `json:"track"`
+		ReplyTo string `json:"reply_to"`
 	}
 	if err := decode(assistantwire.RoomSendTool, args, &in); err != nil {
 		return "", err
@@ -166,7 +167,7 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	chats := d.deps.Rooms()
 	d.say(session, assistantwire.RoomWriting)
 	// An explicit reply and the automatic final answer address the same public input.
-	say := rooms.Say{Room: room.ID, Session: session, Text: text, Decided: d.deps.Decided(session)}
+	say := rooms.Say{Room: room.ID, Session: session, Text: text, ReplyTo: in.ReplyTo, Decided: d.deps.Decided(session)}
 	if id := d.deps.PublicTurn(session); id != "" && room.Session == session {
 		say.OnceID, say.Answers = id, rooms.AnsweredLine(id)
 	}

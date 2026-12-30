@@ -13,11 +13,14 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 // causeRoot begins the root of a turn that a colleague's words caused; Rights reads it wherever that turn's effects
 // go, an Agent's included.
 const causeRoot = "shared-chat:"
+
+const quoteRunes = 280
 
 // Tell is rooms.Dependencies.Tell: it brings the chat's new lines into its conversation, opening one when there is
 // none or the one there was is gone. rooms.ErrBusy while the conversation is at work.
@@ -82,6 +85,12 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 	turn := prompts.RoomTurn{RoomPeople: people(t.Room), ID: t.OnceID, Title: title, Room: t.Room.ID, Opening: opening || t.First, Left: t.Earlier}
 
 	turn.Call = d.line(ctx, t.Call)
+	if t.Quote != nil {
+		quote := *t.Quote
+		quote.Text = textfmt.Clip(quote.Text, quoteRunes)
+		line := d.line(ctx, quote)
+		turn.Quote = &line
+	}
 	turn.Returned = t.Returned
 	for _, q := range t.Questions {
 		turn.Ended = append(turn.Ended, d.question(ctx, t.Room, q))
@@ -131,7 +140,7 @@ func (d *Domain) when(ctx context.Context, t time.Time) string {
 
 // line is l as a prompt shows it.
 func (d *Domain) line(ctx context.Context, l rooms.LineOf) prompts.RoomLine {
-	out := prompts.RoomLine{Seq: l.Seq, At: d.when(ctx, l.At), Name: l.Name, Person: l.Person, Mine: l.Mine,
+	out := prompts.RoomLine{ID: l.ID, Seq: l.Seq, At: d.when(ctx, l.At), Name: l.Name, Person: l.Person, Mine: l.Mine,
 		Assistant: l.Assistant, Ask: l.Kind == assistantwire.RoomKindAsk}
 	if l.Kind == assistantwire.RoomKindTask {
 		out.Card, out.Title, out.State = true, l.Title, l.State
