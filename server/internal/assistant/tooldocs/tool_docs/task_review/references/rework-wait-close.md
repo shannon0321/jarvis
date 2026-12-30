@@ -16,12 +16,12 @@ Use rework on an accepted task to reopen it and send the correction to the origi
 ## `wait`
 
 - **Next progress check while Agents run**: `wait: {"in": "30m", "summary": "Check test run outcome"}`. `summary` is shown to the owner on the task page as your 1-sentence conclusion in their language (Agent messages are not shown there). A worker stop, fault, or question supersedes the check timer.
-- **Parking on an external blocker** (PR review, CI, deploy, third party, payment): name the outside dependency with `label` (short tag), `summary` (what ends the wait), and optional `actor` and `link`:
+- **Parking on an external blocker** (PR review, CI, deploy, third party, payment): first look for a way that doesn't need them. Otherwise name the outside dependency with `label` (short tag), `summary` (what ends the wait), and optional `actor` and `link`:
   ```json
   {
     "todo_id": "todo_0123456789abcdef",
     "wait": {
-      "in": "1d",
+      "in": "30m",
       "label": "Approval",
       "summary": "Waiting for database team to approve the index change",
       "actor": "Database team",

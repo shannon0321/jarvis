@@ -68,7 +68,7 @@ Main creates and closes root goals and asks the owner via decision_request. Supe
           "after": {
             "type": "array",
             "items": {"type": "string", "pattern": "^\\s*(todo_\\S+|#[1-8])\\s*$"},
-            "description": "Wait on todo_/#1-#8."
+            "description": "Only if it can do nothing before these finish."
           },
           "resources": {
             "type": "array",

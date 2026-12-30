@@ -25,3 +25,4 @@ Use `decision_request` (Main only) to place a non-blocking decision card on the 
 - **Provide 1–4 concrete options** (<=500 chars each) and always set `recommend` (option text or 1-based number).
 - **Do not ask again after queueing**: the owner's answer returns automatically as a `<persona-decision-resumed />` message and is recorded on `todo_id` when supplied.
 - **Never put secrets or raw tokens inside a decision card.**
+- One yes covers the goal. Name the steps it covers and what would make you ask again.

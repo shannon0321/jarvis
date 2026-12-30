@@ -18,9 +18,9 @@
 ## Single-Pass Test Ownership
 
 - **Rule.** Assign each check once. Pass the candidate revision, test filters, exit codes and failure evidence
-  along with the change. Coding workers run one red-to-green pass on the narrowest tests for changed files
-  or functions, with one targeted rerun only for code fixed after review. Use Chromium only for visual UI
-  changes. Independent reviewers inspect the diff and existing evidence read-only, with zero test runs.
+  along with the change. Coding workers run the narrowest tests for changed files or functions. Rerun a test
+  only when the code it covers changed. Use Chromium only for visual UI changes. Independent reviewers
+  inspect the diff and existing evidence read-only, with zero test runs.
   One authorized Merge-Test-Deploy agent goes directly to one [release gate](../../scripts/test/release-gate.sh)
   on the integrated commit, then [pushes and deploys](../../scripts/deploy/deploy.sh) on success. Only a
   hand-edited merge conflict permits a quick build first.

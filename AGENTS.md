@@ -165,8 +165,8 @@ Details → [AGENTS/07-frontend-development.md](AGENTS/07-frontend-development.m
 ### 10. Single-Pass Test Ownership
 
 - **Rule.** [Each check has one owner](AGENTS/design/agent-harness.md#single-pass-test-ownership).
-  Coding workers run only the narrowest tests for changed files or functions, one red-to-green pass and one
-  targeted rerun only if review leads to a code fix. Use Chromium only for visual UI changes. Independent
+  Coding workers run only the narrowest tests for changed files or functions. Rerun a test only when the code
+  it covers changed. Use Chromium only for visual UI changes. Independent
   reviewers are read-only and run zero tests. One authorized Merge-Test-Deploy agent takes the integrated
   commit straight to `sh scripts/test/release-gate.sh --mode fast`. It runs affected suites for bounded changes
   and starts full verification of that exact commit before allowing publication. High-risk or unresolved changes
