@@ -597,9 +597,122 @@ class SourceInstall(unittest.TestCase):
                 self.assertIn(record["folder"], kept)
 
 
+class ResidentSourceUpdate(unittest.TestCase):
+    """A Manager rejoins while the resident still owns a headless turn."""
+
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.root = Path(home.name)
+        (self.root / "hub.json").write_text("{}")
+        (self.root / "bin").mkdir()
+        self.executor = source.update.Executor(self.root, source.live(self.root, {}))
+        self.executor.releases.mkdir(parents=True)
+        self.before = self.generation("old")
+        self.after = self.generation("new")
+        self.executor.state["active"] = self.before
+        for role in ("hub", "manager", "node"):
+            record = self.before["roles"][role]
+            (self.root / record["path"]).hardlink_to(self.executor.stored(record))
+        self.resident = True
+        self.serving = "old"
+        self.inventory = "old"
+        self.pong = dict(ok=True, program="personad", machine_id="local", version="old")
+        self.check = dict(version="new", program="personad", os="linux", arch="amd64", resident_handover=True)
+        patches = contextlib.ExitStack()
+        self.addCleanup(patches.close)
+        patches.enter_context(patch.object(Path, "is_socket", side_effect=lambda: self.resident))
+        patches.enter_context(patch.object(self.executor.live, "read", side_effect=self.read))
+        patches.enter_context(patch.object(source.update, "check_target"))
+        patches.enter_context(patch.object(source.update, "database_versions", return_value={"hub": 1}))
+        patches.enter_context(patch.object(source.update, "control", return_value=self.pong))
+        patches.enter_context(patch.object(subprocess, "check_output", side_effect=self.preflight))
+        patches.enter_context(patch.object(source.update.time, "sleep", side_effect=TimeoutError("probe would wait")))
+
+    def generation(self, name):
+        directory = self.executor.releases / name
+        directory.mkdir()
+        roles = {"web": dict(path="web", folder="old")}
+        for role, program in (("hub", "persona-hub"), ("manager", "persona-manager"), ("node", "personad")):
+            if role == "hub" and name == "new":
+                roles[role] = self.before["roles"][role]
+                continue
+            (directory / program).write_text(name)
+            roles[role] = dict(path="bin/" + program, folder=name, version=name, built_from=name,
+                               file_sha256=source.digest(directory / program))
+        return dict(roles=roles, commit=name, managed=True, platform="linux-amd64", min_schema_version={"hub": 1})
+
+    def preflight(self, args, **kwargs):
+        self.assertEqual(args, [self.root / "bin/personad", "node-update-check"])
+        return json.dumps(self.check).encode()
+
+    def read(self, path, deadline):
+        pending = self.executor.state.get("pending", {})
+        phase = pending.get("phase", "active")
+        manager = (self.root / "bin/persona-manager").read_text()
+        version = self.serving if phase == "verifying" else "old"
+        inventory = self.inventory if phase == "verifying" else "old"
+        bodies = {
+            "/api/v1/machines": {"machines": [dict(id="local", kind="local", online=True, node_version=version)]},
+            "/api/v1/managers": {"managers": [dict(builtin=True, online=True, version=manager, since=manager,
+                                                    deploy="service")]},
+            "/api/v1/health?source_probe=1": dict(ok=True, commit="old", version="old", hub_schema=1,
+                                                 source_inventory={"local": inventory},
+                                                 source_update=dict(phase=phase, epoch=pending.get("epoch"), commit=manager)),
+            "/": b"shell", "/api/v1/assistant": {},
+        }
+        return bodies[path], {}
+
+    def test_verified_resident_stages_without_waiting_and_can_roll_back(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.executor.activate(self.after)
+        self.assertIn("pending_reload", output.getvalue())
+        self.assertEqual((self.root / "bin/personad").read_text(), "new")
+        self.assertEqual(json.loads(self.executor.receipt.read_bytes())["active"], self.after)
+        self.executor.activate(self.before, rollback=True)
+        self.assert_restored()
+
+    def assert_restored(self):
+        state = json.loads(self.executor.receipt.read_bytes())
+        self.assertNotIn("pending", state)
+        self.assertEqual(state["active"], self.before)
+        self.executor.verify(self.before, installed=True)
+
+    def test_rejected_candidate_restores_the_installed_roles(self):
+        self.check["resident_handover"] = False
+        with self.assertRaisesRegex(ValueError, "resident"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+
+    def test_inventory_cannot_substitute_a_third_version(self):
+        self.inventory = "unrelated"
+        with self.assertRaisesRegex(TimeoutError, "probe would wait"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+
+    def test_stale_socket_cannot_attest_the_resident(self):
+        self.pong["machine_id"] = "other"
+        with self.assertRaisesRegex(TimeoutError, "probe would wait"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+
+    def test_activated_node_does_not_report_a_pending_reload(self):
+        self.serving = self.inventory = "new"
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.executor.activate(self.after)
+        self.assertNotIn("pending_reload", output.getvalue())
+        self.assertEqual(self.executor.state["active"], self.after)
+
+    def test_temporary_node_must_activate(self):
+        self.resident = False
+        with self.assertRaisesRegex(TimeoutError, "probe would wait"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+
+
 class SourceProbes(unittest.TestCase):
     def test_warm_only_rows_are_never_frozen_as_connected(self):
-        live = source.update.Live({}, {})
+        live = source.update.Live(Path(), {}, {})
         rows = [{"id":"warm", "online":True}, {"id":"joined", "online":True}]
         manager = {"builtin":True,"online":True,"since":"now","deploy":"child"}
         for probe in ({"source_inventory": {"joined":"v"}}, {}):
@@ -614,7 +727,7 @@ class SourceProbes(unittest.TestCase):
 
     def test_old_peers_use_real_roster_and_sleeping_machine_stays_outside_the_cohort(self):
         import time
-        live = source.update.Live({}, {})
+        live = source.update.Live(Path(), {}, {})
         serving = {"id": "live", "online": True, "kind": "local", "node_version": "old"}
         manager = {"builtin": True, "online": True, "since": "joined", "version": "old"}
         bodies = {

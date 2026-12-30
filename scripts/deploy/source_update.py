@@ -239,8 +239,8 @@ def describe(folder, role, name, key, commit):
 class Live:
     """Observe one Hub through loopback with one deadline for all participating services."""
 
-    def __init__(self, config, databases):
-        self.config, self.databases = config, databases
+    def __init__(self, root, config, databases):
+        self.root, self.config, self.databases = root, config, databases
 
     def read(self, path, deadline):
         body, headers = release_report.request(self.config, path, path.startswith("/api/"), min(1, remaining(deadline)))
@@ -278,11 +278,25 @@ class Live:
             pass
         return False
 
+    def verify_staged_node(self, generation, deadline):
+        record = generation["roles"]["node"]
+        program = self.root / record["path"]
+        if digest(program) != record["file_sha256"]:
+            raise ValueError("installed node digest mismatch")
+        check = json.loads(subprocess.check_output([program, "node-update-check"], timeout=remaining(deadline)))
+        if (check.get("resident_handover") is not True or check.get("version") != record["version"]
+                or check.get("program") != program.name
+                or [check.get("os"), check.get("arch")] != generation["platform"].split("-")):
+            raise ValueError("resident replacement identity or handover mismatch")
+
     def smoke(self, generation, pending, deadline):
         roles = generation["roles"]
         hub = roles["hub"]
         manager = roles.get("manager", hub)
         web = roles["web"]
+        local = pending.get("local_node")
+        target = roles["node"]["version"] if local else None
+        resident = pending.get("resident_version") if generation.get("managed") else None
 
         def serving():
             health, headers = self.read("/api/v1/health?source_probe=1", deadline)
@@ -303,9 +317,14 @@ class Live:
                 return  # membership checked the legacy nodes directly
             if not set(pending["machines"]).issubset(inventory):
                 raise RuntimeError("waiting for fresh machine reports")
-            if pending.get("local_node") and generation.get("managed"):
-                if inventory.get(pending["local_node"]) != roles["node"]["version"]:
+            if local and generation.get("managed") and inventory[local] != target:
+                if not resident or inventory[local] != resident or joined_version != resident:
                     raise RuntimeError("waiting for serving node generation")
+                pong = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+                if (pong.get("machine_id") != local or pong.get("version") != resident
+                        or pong.get("program") != Path(roles["node"]["path"]).name):
+                    raise RuntimeError("waiting for resident identity")
+                return resident
 
         def client():
             shell, _ = self.read("/", deadline)
@@ -322,12 +341,14 @@ class Live:
             online, joined = self.roster(deadline)
             if not set(pending["machines"]).issubset(m["id"] for m in online) or joined["version"] != manager["version"]:
                 raise RuntimeError("waiting for manager and frozen fleet")
-            if pending.get("local_node"):
-                if not any(m["id"] == pending["local_node"] and m.get("node_version") == roles["node"]["version"]
-                           for m in online):
-                    raise RuntimeError("waiting for local node")
             if joined["since"] == pending.get("rejoin_after"):
                 raise RuntimeError("waiting for a fresh manager join")
+            if local:
+                node = next(m for m in online if m["id"] == local)
+                version = node.get("node_version")
+                if not version or version not in (target, resident) or node.get("node_incompatible"):
+                    raise RuntimeError("waiting for local node")
+                return version
 
         def core():
             body, _ = self.read("/api/v1/assistant", deadline)
@@ -353,10 +374,14 @@ class Live:
             checks = [pool.submit(schema), pool.submit(observe, client)]
             # A predecessor can still answer while the watcher drains.
             # Only the successor's join authorizes its inventory and API proof.
-            pool.submit(observe, membership).result(timeout=remaining(deadline))
-            checks.extend(pool.submit(observe, check) for check in (serving, core))
+            joined_version = pool.submit(observe, membership).result(timeout=remaining(deadline))
+            report = pool.submit(observe, serving)
+            checks.append(pool.submit(observe, core))
             for check in checks:
                 check.result(timeout=remaining(deadline))
+            if previous := report.result(timeout=remaining(deadline)):
+                self.verify_staged_node(generation, deadline)
+                print(f"pending_reload: {target} staged, serving version {previous}")
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         remaining(deadline)
@@ -699,12 +724,15 @@ class Executor:
         if attempt := os.environ.get("PERSONA_SOURCE_ATTEMPT"):
             pending["attempt"] = json.loads(attempt)
         if "node" in changes:
-            local = [m["id"] for m in online if m["kind"] == "local"]
+            local = [m for m in online if m["kind"] == "local"]
             if len(local) > 1:
                 raise ValueError("cannot identify local node")
             if local:
-                pending["local_node"] = local[0]
-        temporary = pending.get("local_node") and not (self.root / "node-attach.sock").is_socket()
+                pending["local_node"] = local[0]["id"]
+                # A prior release can still be staged. Pin the serving host, not the file it is watching.
+                if (self.root / "node-attach.sock").is_socket():
+                    pending["resident_version"] = local[0].get("node_version")
+        temporary = pending.get("local_node") and "resident_version" not in pending
         # A child goes with the slot. A service watches its executable. A
         # temporary node alone needs its owning Manager to reopen the transport.
         manager_replaced = "hub" in changes if child else "manager" in changes

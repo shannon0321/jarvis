@@ -78,7 +78,7 @@ def live(root, installed):
                 raise RuntimeError("service database directory must be absolute")
             path = Path(directory) / path.name
         paths[part] = path
-    return update.Live(settings, paths)
+    return update.Live(root, settings, paths)
 
 
 def snapshot(executor, target):
