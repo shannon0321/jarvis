@@ -61,6 +61,7 @@ type Store interface {
 	// TakeBack removes a line that has no number; keep leaves a mark of one that may have arrived (roomstore.HeldTaken).
 	TakeBack(ctx context.Context, id string, keep bool) (bool, error)
 	Line(ctx context.Context, id string) (roomstore.Line, bool, error)
+	Attachment(ctx context.Context, room, line string, index int) ([]byte, error)
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
 	PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error)
@@ -200,23 +201,30 @@ type Room struct {
 // Group reports that the room is a group.
 func (r Room) Group() bool { return r.Name != "" }
 
+// Attachment has bytes only on the line that calls the assistant.
+type Attachment struct {
+	assistantwire.RoomAttachment
+	Data []byte
+}
+
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
-	ReplyTo   string
-	ID        string
-	Seq       int64 // 0: it has no number yet
-	Kind      string
-	Side      string
-	Name      string // the writer's: the person's, or their assistant's
-	Person    string // the name of the person whose side it is
-	Assistant bool   // an assistant wrote it
-	Mine      bool   // our side's
-	At        time.Time
-	Text      string // a said line, or the question of an ask line
-	Card      string // a task line, with Title and State
-	Title     string
-	State     string
-	What      string // an event line
+	Attachments []Attachment
+	ReplyTo     string
+	ID          string
+	Seq         int64 // 0: it has no number yet
+	Kind        string
+	Side        string
+	Name        string // the writer's: the person's, or their assistant's
+	Person      string // the name of the person whose side it is
+	Assistant   bool   // an assistant wrote it
+	Mine        bool   // our side's
+	At          time.Time
+	Text        string // a said line, or the question of an ask line
+	Card        string // a task line, with Title and State
+	Title       string
+	State       string
+	What        string // an event line
 }
 
 // Turn is what the assistant is told in a room's conversation.

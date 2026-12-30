@@ -213,6 +213,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/remote-image
 -                    GET /api/v1/resources
 -                    GET /api/v1/rooms/{id}/lines
+-                    GET /api/v1/rooms/{id}/lines/{line}/attachments/{index}
 -                    GET /api/v1/rooms/{id}/photos/{hash}
 -                    GET /api/v1/rows
 agents.read          GET /api/v1/saved-agent-searches
@@ -431,6 +432,7 @@ notify               POST /api/v1/notify
 -                    POST /api/v1/rooms/groups
 -                    POST /api/v1/rooms/join
 -                    POST /api/v1/rooms/{id}/agree
+-                    POST /api/v1/rooms/{id}/attachments
 -                    POST /api/v1/rooms/{id}/leave
 -                    POST /api/v1/rooms/{id}/lines
 -                    POST /api/v1/rooms/{id}/lines/{line}

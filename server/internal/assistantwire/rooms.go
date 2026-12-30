@@ -11,16 +11,18 @@ import (
 
 // The owner's routes of the shared chats.
 const (
-	RoomCreateRoute = "POST /api/v1/rooms"
-	RoomJoinRoute   = "POST /api/v1/rooms/join"
-	RoomAgreeRoute  = "POST /api/v1/rooms/{id}/agree"
-	RoomLeaveRoute  = "POST /api/v1/rooms/{id}/leave"
-	RoomLinesRoute  = "GET /api/v1/rooms/{id}/lines"
-	RoomSayRoute    = "POST /api/v1/rooms/{id}/lines"
-	RoomLineRoute   = "POST /api/v1/rooms/{id}/lines/{line}"
-	RoomPatchRoute  = "PATCH /api/v1/rooms/{id}"
-	RoomPhotoRoute  = "GET /api/v1/rooms/{id}/photos/{hash}"
-	RoomGroupsRoute = "POST /api/v1/rooms/groups" // RoomGroupCreate, answered by RoomJoined
+	RoomCreateRoute     = "POST /api/v1/rooms"
+	RoomJoinRoute       = "POST /api/v1/rooms/join"
+	RoomAgreeRoute      = "POST /api/v1/rooms/{id}/agree"
+	RoomLeaveRoute      = "POST /api/v1/rooms/{id}/leave"
+	RoomLinesRoute      = "GET /api/v1/rooms/{id}/lines"
+	RoomSayRoute        = "POST /api/v1/rooms/{id}/lines"
+	RoomLineRoute       = "POST /api/v1/rooms/{id}/lines/{line}"
+	RoomPatchRoute      = "PATCH /api/v1/rooms/{id}"
+	RoomUploadRoute     = "POST /api/v1/rooms/{id}/attachments"
+	RoomAttachmentRoute = "GET /api/v1/rooms/{id}/lines/{line}/attachments/{index}"
+	RoomPhotoRoute      = "GET /api/v1/rooms/{id}/photos/{hash}"
+	RoomGroupsRoute     = "POST /api/v1/rooms/groups" // RoomGroupCreate, answered by RoomJoined
 )
 
 // RoomSyncRoute is the colleague's hub's call to the host's (RoomSync in, RoomSync out), opened only by a scoped
@@ -29,7 +31,7 @@ const RoomSyncRoute = "POST /api/v1/a2a/rooms/{room_id}/sync"
 
 func init() {
 	Routes = append(Routes, RoomCreateRoute, RoomJoinRoute, RoomAgreeRoute, RoomLeaveRoute, RoomLinesRoute, RoomSayRoute,
-		RoomLineRoute, RoomPatchRoute, RoomPhotoRoute, RoomGroupsRoute, RoomSyncRoute)
+		RoomLineRoute, RoomPatchRoute, RoomUploadRoute, RoomAttachmentRoute, RoomPhotoRoute, RoomGroupsRoute, RoomSyncRoute)
 }
 
 // The codes of a shared chat's refusals, from this side's routes and from a colleague's hub.
@@ -58,11 +60,13 @@ const RoomVersion = 1
 
 // The limits of the exchange.
 const (
-	RoomTextMax   = 8000      // characters of a line's text
-	RoomTitleMax  = 80        // characters of a card's title
-	RoomCallLines = 100       // lines each way in one call
-	RoomCallBytes = 256 << 10 // bytes of line bodies each way in one call
-	RoomWaitMax   = 25        // seconds an answer may wait for news
+	RoomTextMax         = 8000                                      // characters of a line's text
+	RoomTitleMax        = 80                                        // characters of a card's title
+	RoomAttachmentBytes = 8 << 20                                   // decoded files of a line
+	RoomSyncBytes       = (1 << 20) + 4*((RoomAttachmentBytes+2)/3) // one attached line and the regular exchange
+	RoomCallLines       = 100                                       // lines each way in one call
+	RoomCallBytes       = 256 << 10                                 // bytes of line bodies each way in one call
+	RoomWaitMax         = 25                                        // seconds an answer may wait for news
 
 	RoomNameMax      = 80 // characters of a group's name
 	RoomGroupMin     = 3  // people of a group, its host included
@@ -156,6 +160,7 @@ type RoomHello struct {
 
 // RoomProfile is what a colleague sees of a side.
 type RoomProfile struct {
+	Attachments    bool   `json:"attachments,omitempty"`
 	Calls          bool   `json:"calls,omitempty"`
 	Name           string `json:"name"`
 	Assistant      string `json:"assistant"`
@@ -196,16 +201,30 @@ type RoomMember struct {
 	RoomProfile
 }
 
+// RoomFile carries bytes only on the upload and the authenticated exchange.
+type RoomFile struct {
+	Name string `json:"name"`
+	Data []byte `json:"data"`
+}
+
+// RoomAttachment is the descriptor in a page, in the same order as the files.
+type RoomAttachment struct {
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+	Size int    `json:"size"`
+}
+
 // RoomLine is one entry of a room. Its writer gives it its id, so a line that comes twice is the same line.
 type RoomLine struct {
-	ReplyTo   string          `json:"reply_to,omitempty"` // A numbered message in this room.
-	ID        string          `json:"id"`
-	Seq       int64           `json:"seq,omitempty"`
-	Kind      string          `json:"kind"`
-	Side      string          `json:"side"`
-	Assistant bool            `json:"assistant,omitempty"` // the side's assistant wrote it
-	At        time.Time       `json:"at"`
-	Body      json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
+	Attachments []RoomFile      `json:"attachments,omitempty"`
+	ReplyTo     string          `json:"reply_to,omitempty"` // A numbered message in this room.
+	ID          string          `json:"id"`
+	Seq         int64           `json:"seq,omitempty"`
+	Kind        string          `json:"kind"`
+	Side        string          `json:"side"`
+	Assistant   bool            `json:"assistant,omitempty"` // the side's assistant wrote it
+	At          time.Time       `json:"at"`
+	Body        json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
 }
 
 // RoomContinue grants the paused call another three calls.
@@ -215,9 +234,10 @@ type RoomContinue struct {
 
 // RoomSaidBody is the body of a said line.
 type RoomSaidBody struct {
-	Answers string `json:"answers,omitempty"`
-	Text    string `json:"text"`
-	Decided bool   `json:"decided,omitempty"` // the owner's answer caused it
+	Attachments []RoomAttachment `json:"attachments,omitempty"`
+	Answers     string           `json:"answers,omitempty"`
+	Text        string           `json:"text"`
+	Decided     bool             `json:"decided,omitempty"` // the owner's answer caused it
 }
 
 // RoomTaskBody is the body of a task line: the newest line of a card is the card.
@@ -270,9 +290,10 @@ type RoomPrompt struct {
 
 // RoomRow is a shared chat on a page: the row of kind proto.RowsRoom.
 type RoomRow struct {
-	Calls   bool         `json:"calls,omitempty"`
-	Prompts []RoomPrompt `json:"prompts,omitempty"`
-	Paused  string       `json:"paused,omitempty"`
+	Attachments bool         `json:"attachments,omitempty"`
+	Calls       bool         `json:"calls,omitempty"`
+	Prompts     []RoomPrompt `json:"prompts,omitempty"`
+	Paused      string       `json:"paused,omitempty"`
 	// Local to the owner. Only an open room advertises a default and accepts changes.
 	PermissionMode        string `json:"permission_mode,omitempty"`
 	DefaultPermissionMode string `json:"default_permission_mode,omitempty"`
@@ -412,9 +433,10 @@ type RoomJoined struct {
 
 // RoomSay is the owner's line on RoomSayRoute: the page made its id, so a repeat is the same line.
 type RoomSay struct {
-	ReplyTo string `json:"reply_to,omitempty"`
-	ID      string `json:"id"`
-	Text    string `json:"text"`
+	Attachments []RoomFile `json:"attachments,omitempty"`
+	ReplyTo     string     `json:"reply_to,omitempty"`
+	ID          string     `json:"id"`
+	Text        string     `json:"text"`
 }
 
 // Owner actions on a room line.

@@ -620,7 +620,7 @@ func (s *Service) startConversation(ctx context.Context, p startParams) (proto.S
 	if p.modelSource.Role != "" {
 		ctx = context.WithValue(ctx, modelSourceKey{}, p.modelSource.Safe())
 	}
-	return s.startSignedIn(ctx, StartParams{Text: prompts.MessageSourceText(p.Text, p.Source), PermissionMode: p.PermissionMode, Purpose: p.Purpose, Space: p.Space,
+	return s.startSignedIn(ctx, StartParams{Images: p.Images, Text: prompts.MessageSourceText(p.Text, p.Source), PermissionMode: p.PermissionMode, Purpose: p.Purpose, Space: p.Space,
 		Origin: p.Origin, OriginRef: p.OriginRef, MachineID: p.MachineID, Cwd: p.Cwd, TaskExecution: p.TaskExecution,
 		LegacyTaskExecution: p.LegacyTaskExecution, PromptSelections: p.PromptSelections, TaskModel: p.TaskModel, NewSessionID: p.NewSessionID})
 }

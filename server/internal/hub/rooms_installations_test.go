@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -755,5 +756,57 @@ func TestRoomCallsAcrossInstallations(t *testing.T) {
 	n.until("the restarted member has the answer", func() bool { _, _, ok := bob.line(room, "At noon."); return ok })
 	if alice.woken() != 0 || bob.woken() != 1 || len(alice.lines(room)) != 55 || len(bob.lines(room)) != 55 {
 		t.Fatalf("starts %d/%d, lines %d/%d", alice.woken(), bob.woken(), len(alice.lines(room)), len(bob.lines(room)))
+	}
+}
+
+func TestRoomAttachmentsThroughAuthenticatedHubs(t *testing.T) {
+	n := newInstallations(t)
+	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+	room, token := n.connectKeyed(alice, bob)
+	path := "/api/v1/rooms/" + room
+	id := newRoomID("line_")
+	data := bytes.Repeat([]byte{0, 1, 2, 3}, 200000)
+	var posted assistantwire.RoomLineView
+	png := hubTodoPNG(t)
+	alice.ok(&posted, "POST", path+"/attachments", map[string]any{"id": id, "text": "review", "attachments": []any{
+		map[string]any{"name": "report.bin", "data": data}, map[string]any{"name": "photo.png", "data": png}}})
+	get := path + "/lines/" + id + "/attachments/0?inline=1"
+	for _, tok := range []string{"", token} {
+		for method, url := range map[string]string{"POST": path + "/attachments", "GET": get} {
+			req, _ := http.NewRequest(method, alice.app.URL+url, nil)
+			if tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			res, err := alice.app.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != 401 && res.StatusCode != 403 {
+				t.Fatalf("untrusted %s: %d", method, res.StatusCode)
+			}
+		}
+	}
+	n.until("attached line", func() bool { return len(bob.lines(room)) == 2 })
+	req, _ := http.NewRequest("GET", bob.app.URL+get, nil)
+	req.Header.Set("Authorization", "Bearer "+bob.owner)
+	res, err := bob.app.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	got, err := io.ReadAll(res.Body)
+	if err != nil || !bytes.Equal(got, data) || res.Header.Get("Content-Disposition") != "attachment; filename=report.bin" || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("download %d: %v, %d bytes, %v", res.StatusCode, res.Header, len(got), err)
+	}
+	req.URL.Path = path + "/lines/" + id + "/attachments/1"
+	preview, err := bob.app.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer preview.Body.Close()
+	pic, err := io.ReadAll(preview.Body)
+	if err != nil || base64.StdEncoding.EncodeToString(pic) != png || preview.Header.Get("Content-Type") != "image/png" || preview.Header.Get("Content-Disposition") != "inline; filename=photo.png" {
+		t.Fatalf("image preview %d: %v, %d bytes, %v", preview.StatusCode, preview.Header, len(pic), err)
 	}
 }

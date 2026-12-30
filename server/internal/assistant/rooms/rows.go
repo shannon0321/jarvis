@@ -53,6 +53,7 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 				return nil, next, err
 			}
 			row.Calls = true
+			row.Attachments = true
 			row.Paused = classify(talk).pause
 			for i, p := range row.People {
 				row.People[i].HumanMention = humanMention(p, row.People)

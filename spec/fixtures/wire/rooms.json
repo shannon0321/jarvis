@@ -93,6 +93,7 @@
     "derived": true,
     "decoder": "room_row",
     "input": {
+      "attachments": true,
       "calls": true,
       "prompts": [
         {
@@ -151,6 +152,7 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/attachments": true,
         "/default_permission_mode": "default",
         "/groups": true,
         "/host": "side_0000000000000000000000b1",
@@ -274,6 +276,13 @@
           "side": "side_0000000000000000000000a1",
           "at": "2026-01-02T03:04:05Z",
           "body": {
+            "attachments": [
+              {
+                "name": "notes.txt",
+                "mime": "text/plain; charset=utf-8",
+                "size": 2
+              }
+            ],
             "text": "Fine by me."
           },
           "held": "five_seconds",
@@ -287,6 +296,7 @@
       "fields": {
         "/lines/1/human_mentions/0": "side_0000000000000000000000a1",
         "/lines/3/kind": "poll_v2",
+        "/lines/4/body/attachments/0/name": "notes.txt",
         "/lines/4/held": "five_seconds",
         "/lines/4/reply_to": "line_000000000000000000000002",
         "/more": true
@@ -381,6 +391,7 @@
         "side": "side_0000000000000000000000b1"
       },
       "me": {
+        "attachments": true,
         "name": "Bob",
         "assistant": "Kira",
         "hue": "orange",
@@ -392,6 +403,7 @@
       "accepted": true,
       "fields": {
         "/hello/side": "side_0000000000000000000000b1",
+        "/me/attachments": true,
         "/v": 1
       }
     }
@@ -415,6 +427,12 @@
           "have": 2,
           "lines": [
             {
+              "attachments": [
+                {
+                  "name": "notes.txt",
+                  "data": "aGk="
+                }
+              ],
               "reply_to": "line_000000000000000000000002",
               "id": "line_000000000000000000000006",
               "kind": "said",
@@ -434,6 +452,7 @@
       "accepted": true,
       "fields": {
         "/rooms/0/have": 2,
+        "/rooms/0/lines/0/attachments/0/data": "aGk=",
         "/rooms/0/now": "thinking",
         "/wait": 25
       }
@@ -457,6 +476,12 @@
           "have": 6,
           "lines": [
             {
+              "attachments": [
+                {
+                  "name": "notes.txt",
+                  "data": "aGk="
+                }
+              ],
               "reply_to": "line_000000000000000000000002",
               "id": "line_000000000000000000000006",
               "seq": 6,

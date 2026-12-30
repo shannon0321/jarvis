@@ -25,8 +25,7 @@ import (
 )
 
 const (
-	// answerMost is far over what a host answers: at most 256 KB of lines, a profile and the JSON around them.
-	answerMost = 1 << 20
+	answerMost = assistantwire.RoomSyncBytes
 	// connectMost bounds connecting to one address, TLS included: a dead one is soon left for the next.
 	connectMost = 3 * time.Second
 	// spare is how long over its wait a call may take once it is connected.

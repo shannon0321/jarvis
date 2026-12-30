@@ -1200,6 +1200,7 @@ func (s *Service) device(ctx context.Context, id string) (Device, bool) {
 
 // startParams are what a new conversation starts with.
 type startParams struct {
+	Images              []proto.Image `json:"images,omitempty"`
 	modelSource         modelhttp.Source
 	TaskModel           *ModelBinding
 	MachineID           string

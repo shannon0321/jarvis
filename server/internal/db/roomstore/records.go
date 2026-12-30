@@ -5,6 +5,8 @@ package roomstore
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
 
 // HeldTaken marks a line the owner took back that may already have reached the host: no page or reader shows it, and it
@@ -42,10 +44,11 @@ type Person struct {
 
 // Line is one entry of a room.
 type Line struct {
-	ReplyTo   string          // A previous public message in this room.
-	Call      string          // The public request behind this side’s completed check.
-	Names     json.RawMessage // Local names at release, only for lines containing an address.
-	Collected bool            // This side delivered the response to its call.
+	Files     []assistantwire.RoomFile // Insert only. Reads load bytes separately from the page.
+	ReplyTo   string                   // A previous public message in this room.
+	Call      string                   // The public request behind this side’s completed check.
+	Names     json.RawMessage          // Local names at release, only for lines containing an address.
+	Collected bool                     // This side delivered the response to its call.
 	ID        string
 	Room      string
 	Seq       int64 // 0: it has no number yet

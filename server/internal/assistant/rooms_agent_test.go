@@ -1933,3 +1933,29 @@ func TestRoomExplicitReplyBeforeRestartRebind(t *testing.T) {
 		t.Fatalf("replies: %v", got)
 	}
 }
+
+func TestRoomAttachmentsReachTheCalledAssistant(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		r := newRoomFixture(t)
+		if open {
+			r.open()
+		}
+		r.link()
+		files := newFakeFiles(r.f, nil)
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+		raw := fmt.Sprintf(`{"v":1,"key":"k","rooms":[{"id":%q,"lines":[{"kind":"said","id":%q,"body":{"text":"@Friday review"},"attachments":[{"name":"dot.png","data":%q},{"name":"notes.txt","data":"aGk="}]}]}]}`, testRoom, r.lineID(), png)
+		req := httptest.NewRequest("POST", "/api/v1/a2a/rooms/"+testRoom+"/sync", strings.NewReader(raw))
+		req.Header.Set(assistantwire.ScopesHeader, extwire.A2ARoomPrefix+testRoom)
+		res := httptest.NewRecorder()
+		r.s.ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("sync: %d %s", res.Code, res.Body)
+		}
+		r.s.roomRuns.Wait()
+		got := r.f.lastSend(t)
+		imgs, _ := json.Marshal(got["images"])
+		if r.cause(r.session()).Trust != hookwire.TrustExternalUntrusted || !bytes.Contains(imgs, []byte(png)) || !strings.Contains(roomText(got), "ab12-notes.txt") || string(files.wrote["notes.txt"]) != "hi" || len(files.uploads) != 1 || files.uploads[0]["dest"] != proto.UploadDestAttachment {
+			t.Errorf("existing=%v: images=%s files=%v text=%s", open, imgs, files.uploads, roomText(got))
+		}
+	}
+}

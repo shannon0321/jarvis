@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 )
@@ -642,5 +643,32 @@ func TestGroups(t *testing.T) {
 	}
 	if got := ids(s.PageAfter(ctx, group, 3, 10)); got != "line_stopped line_closed line_card" {
 		t.Fatalf("after: %s", got)
+	}
+}
+
+func TestRoomAttachmentBytesFollowTheirLine(t *testing.T) {
+	d, s, ctx := open(t)
+	line := said("file", roomA, host, "file", t0)
+	line.Held = "five_seconds"
+	line.Files = []assistantwire.RoomFile{{Name: "x.txt", Data: []byte("first")}}
+	if _, _, err := s.Write(ctx, line, false); err != nil {
+		t.Fatal(err)
+	}
+	line.Files[0].Data = []byte("replay")
+	if _, added, err := s.Write(ctx, line, false); err != nil || added {
+		t.Fatalf("replay: %t %v", added, err)
+	}
+	if got, err := s.Attachment(ctx, roomA, line.ID, 0); err != nil || string(got) != "first" {
+		t.Fatalf("original: %q %v", got, err)
+	}
+	if got, err := s.Attachment(ctx, roomB, line.ID, 0); err != nil || got != nil {
+		t.Fatalf("wrong room: %q %v", got, err)
+	}
+	if _, err := s.TakeBack(ctx, line.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := d.QueryRow(ctx, "SELECT count(*) FROM room_line_attachments").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("orphaned bytes: %d %v", n, err)
 	}
 }

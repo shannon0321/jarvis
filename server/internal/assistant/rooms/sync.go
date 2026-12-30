@@ -312,7 +312,10 @@ func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantw
 			case <-stopping: // the manager restarts: answer what there is
 			}
 		}
-		reply := compose(out.half, d.deps.Guard)
+		reply, err := d.pack(ctx, out.half)
+		if err != nil {
+			return none, err
+		}
 		other, _ := partner(r, me)
 		d.delivered(room, other.Side, out.half, reply)
 		return reply, nil
@@ -569,7 +572,7 @@ func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line)
 			return
 		}
 	}
-	line, ok := publicLine(l, false, d.deps.Guard)
+	line, ok := publicLine(l, false, false, d.deps.Guard)
 	if ok {
 		d.spawn(func() { d.deps.Notify(d.background(), room, line) })
 	}

@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -706,9 +707,44 @@ func (c roomConversations) Look(ctx context.Context, session string) roomagent.S
 	return roomagent.Seen{Gone: c.s.conversationDeletedOrGone(ctx, session)}
 }
 
+// input puts files on the computer that runs this conversation, exactly as a chat upload does.
+// Only the local message names those paths. The public line keeps the original bytes.
+func (c roomConversations) input(ctx context.Context, machine string, m roomagent.Message) (string, []proto.Image, error) {
+	var images []proto.Image
+	var files handedAttachments
+	for _, f := range m.Attachments {
+		if strings.HasPrefix(f.Mime, "image/") {
+			data, mime := f.Data, f.Mime
+			if len(data) > proto.ImageBytesLimit {
+				fit, err := c.s.remoteImages.Fit(ctx, data, proto.ImageBytesLimit)
+				if err != nil {
+					return "", nil, err
+				}
+				data, mime = fit.Data, fit.Type
+			}
+			images = append(images, proto.Image{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)})
+			continue
+		}
+		path, err := c.s.uploadBytesInto(ctx, machine, f.Name, f.Data, proto.UploadDestAttachment)
+		if err != nil {
+			return "", nil, err
+		}
+		files.Files = append(files.Files, path)
+	}
+	return withAttachments(m.Text, files), images, nil
+}
+
 // Start opens a chat's conversation under id, in the assistant's directory with its instructions, named after the chat.
 func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Message) (string, error) {
-	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{Text: m.Text, Source: &m.Source, Origin: OriginRoom,
+	var machine string
+	if len(m.Attachments) > 0 {
+		machine = c.s.settings(ctx).MachineID
+	}
+	text, images, err := c.input(ctx, machine, m)
+	if err != nil {
+		return "", err
+	}
+	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{MachineID: machine, Text: text, Images: images, Source: &m.Source, Origin: OriginRoom,
 		NewSessionID: id})
 	if err != nil {
 		return "", err
@@ -721,7 +757,14 @@ func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Mes
 func (c roomConversations) Send(ctx context.Context, session string, m roomagent.Message) error {
 	s, ctx := c.s, c.s.roomTurn(ctx, m)
 	machine := s.conversationMachine(ctx, session, "")
-	params := map[string]any{"session_id": session, "text": m.Text, "message_source": &m.Source, "resume_only": true, "once_id": m.OnceID}
+	text, images, err := c.input(ctx, machine, m)
+	if err != nil {
+		return err
+	}
+	params := map[string]any{"session_id": session, "text": text, "message_source": &m.Source, "resume_only": true, "once_id": m.OnceID}
+	if len(images) > 0 {
+		params["images"] = images
+	}
 	pick, kept, err := s.readModelPick(ctx, machine, session)
 	if err != nil {
 		return err
