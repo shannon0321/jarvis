@@ -233,7 +233,13 @@ def _unit_words(text):
 
 
 def _unit_environment(unit, home, keys=HOME_KEYS):
+    return unit_profile(unit, home, keys)[0]
+
+
+def unit_profile(unit, home, keys):
+    """Read the selected environment and effective ExecStart in the same drop-in order."""
     values, environment_files, unset = {}, [], []
+    start = ""
     files = [unit, *sorted(unit.with_name(unit.name + ".d").glob("*.conf"))]
     for file in files:
         try:
@@ -258,6 +264,9 @@ def _unit_environment(unit, home, keys=HOME_KEYS):
             setting, sep, text = line.partition("=")
             setting = setting.strip()
             if not sep:
+                continue
+            if setting == "ExecStart":
+                start = text.strip()
                 continue
             if setting not in ("Environment", "EnvironmentFile", "UnsetEnvironment"):
                 continue
@@ -302,7 +311,7 @@ def _unit_environment(unit, home, keys=HOME_KEYS):
         key, sep, value = entry.partition("=")
         if key in values and (not sep or values[key] == value):
             del values[key]
-    return values
+    return values, start
 
 
 def service_environment(home=None, environment=None, role="auto"):

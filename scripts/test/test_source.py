@@ -23,6 +23,7 @@ class SourceInstall(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name) / "home with spaces"
         self.current = self.root / "bin/personad"
+        self.hub_binary = self.current
         self.calls = []
         self.commit = "a" * 40
         self.serving = None
@@ -83,7 +84,7 @@ class SourceInstall(unittest.TestCase):
 
     def edge(self, root, request, deadline):
         if request["t"] == "status":
-            return {"version": self.serving, "pid": 42}
+            return {"binary": str(self.hub_binary), "version": self.serving, "pid": 42}
         if request["kind"] == "deploy":
             self.assertEqual(request["pid"], 42)
         self.calls.append("switch")
@@ -126,6 +127,10 @@ class SourceInstall(unittest.TestCase):
     def invoke(self, action):
         with contextlib.redirect_stdout(io.StringIO()):
             source.source(action, self.root, self.services)
+
+    def apply(self, action):
+        self.receipt.parent.mkdir(parents=True, exist_ok=True)
+        source.apply(action, source.update.Executor(self.root, None), self.services)
 
     def test_legacy_edge_refuses_child_switch_even_during_recovery(self):
         self.invoke("install")
@@ -202,7 +207,7 @@ class SourceInstall(unittest.TestCase):
         self.assertTrue(0 < states[0][1] < 5)
 
     def test_timed_out_switch_is_ordered_before_restore(self):
-        self.invoke("install")
+        self.apply("install")
         first = self.serving
         self.commit = "b" * 40
         in_flight = []
@@ -210,7 +215,7 @@ class SourceInstall(unittest.TestCase):
 
         def delayed(root, request, deadline):
             if request["t"] == "status":
-                return {"version": first, "pid": 42, "source_barrier": True}
+                return dict(self.edge(root, request, deadline), source_barrier=True)
             seen.append(request["kind"])
             if request["kind"] != "rollback":
                 in_flight.append(self.current.read_text())
@@ -221,7 +226,7 @@ class SourceInstall(unittest.TestCase):
 
         with patch.object(source.update, "edge", delayed):
             with self.assertRaisesRegex(TimeoutError, "standby"):
-                self.invoke("upgrade")
+                self.apply("upgrade")
         self.assertEqual(seen, ["deploy", "rollback"])
         self.assertFalse(in_flight)
         self.assertEqual(self.serving, first)
@@ -277,13 +282,95 @@ class SourceInstall(unittest.TestCase):
         self.assertIn(self.commit, self.serving)
 
     def test_setup_never_overwrites_a_service_or_upgrades_a_split_install(self):
-        self.invoke("install")
+        self.apply("install")
         with self.assertRaisesRegex(RuntimeError, "already installed"):
-            self.invoke("install")
-        (self.root / "bin/persona-hub").touch()
-        with self.assertRaisesRegex(RuntimeError, "split"):
-            self.invoke("upgrade")
+            self.apply("install")
+        self.hub_binary = self.root / "bin/persona-hub"
+        self.hub_binary.write_text(self.serving)
+        before = self.receipt.read_bytes()
+        self.commit = "b" * 40
+        self.builds.clear()
+        with self.assertRaisesRegex(RuntimeError, "split program ownership changed"):
+            self.apply("upgrade")
+        self.assertEqual(self.receipt.read_bytes(), before)
+        self.assertEqual(self.builds, [])
         self.assertEqual(self.calls, ["setup"])
+
+    def test_configured_switch_to_split_hub_is_rejected_before_the_service_restarts(self):
+        self.apply("install")
+        agent = self.root.parent / "Library/LaunchAgents/com.persona.hub.plist"
+        agent.parent.mkdir(parents=True)
+        split = self.current.with_name("persona-hub")
+        split.write_text(self.serving)
+        agent.write_bytes(plistlib.dumps({"ProgramArguments": [str(split), "run"]}))
+        self.services = source.services(self.root.parent, self.root)
+        with self.assertRaisesRegex(RuntimeError, "split program ownership changed"):
+            self.apply("upgrade")
+        self.assertEqual(self.calls, ["setup"])
+
+    def test_unified_hub_takes_over_legacy_deploy_with_unused_split_programs(self):
+        self.current.parent.mkdir(parents=True)
+        (self.root / "hub.json").write_text("{}")
+        self.serving = self.commit
+        self.current.write_text(self.serving)
+        hub, manager = (self.current.with_name(name) for name in ("persona-hub", "persona-manager"))
+        for binary in (hub, manager):
+            binary.write_text(self.serving)
+        health = dict(version=self.serving, commit=self.commit, source_build_url="")
+        unit = self.root / "systemd/user/persona-manager-assistant.service"
+        unit.parent.mkdir(parents=True)
+        unit.write_text(f'[Service]\nExecStart="{self.current}" assistant\n')
+        self.services = source.services(self.root.parent, self.root)
+        self.commit = "b" * 40
+        with patch.object(source.update.Live, "read", return_value=(health, {})):
+            self.apply("upgrade")
+        state = json.loads(self.receipt.read_bytes())
+        for generation in ("active", "previous"):
+            roles = state[generation]["roles"]
+            self.assertEqual(roles["hub"]["path"], "bin/personad")
+            self.assertNotIn("manager", roles)
+        self.assertEqual(self.serving, self.commit)
+        self.assertEqual([hub.read_text(), manager.read_text()], [health["version"]] * 2)
+        self.assertNotIn("pending", state)
+
+    def test_unified_receipt_ignores_an_unused_hub(self):
+        self.apply("install")
+        unused = self.current.with_name("persona-hub")
+        unused.write_text("unused")
+        self.commit = "b" * 40
+        self.apply("upgrade")
+        self.assertEqual(self.serving, self.commit)
+        self.assertEqual(unused.read_text(), "unused")
+
+    def test_child_manager_uses_personad_after_an_interrupted_first_capture(self):
+        self.apply("install")
+        self.current.with_name("persona-hub").write_text("unused")
+        manager = self.current.with_name("persona-manager")
+        manager.write_text(self.serving)
+        # The previous updater saved this unkeyed capture before refusing to stage.
+        state = json.loads(self.receipt.read_bytes())
+        active = state["active"]
+        active.update(partial=True, tree="")
+        folder = self.receipt.parent / active["roles"]["hub"]["folder"]
+        (folder / manager.name).hardlink_to(manager)
+        active["roles"]["manager"] = source.update.describe(folder, "manager", manager.name, None, "")
+        source.update.save(self.receipt, state)
+        self.commit = "b" * 40
+        joined = dict(since="old", deploy="child", version=self.serving)
+
+        def admitted(root, request, deadline):
+            answer = self.edge(root, request, deadline)
+            if request["t"] == "status":
+                return dict(answer, source_barrier=True)
+
+        with patch.object(source.update.Live, "roster", return_value=([], joined)), \
+                patch.object(source.update, "edge", side_effect=admitted):
+            self.apply("upgrade")
+        state = json.loads(self.receipt.read_bytes())
+        self.assertEqual(self.serving, self.commit)
+        self.assertNotIn("manager", state["active"]["roles"])
+        self.assertNotIn("manager", state["previous"]["roles"])
+        self.assertEqual(manager.read_text(), joined["version"])
 
     def test_service_ownership_is_independent_of_the_requested_home(self):
         home = self.root.parent
@@ -498,14 +585,14 @@ class SourceInstall(unittest.TestCase):
         self.assertEqual(self.builds, ["hub"])
 
     def test_adoption_records_only_observed_identities(self):
-        self.invoke("install")
+        self.apply("install")
         self.receipt.unlink()
         executor = source.update.Executor(self.root, source.live(self.root, {}))
         status = {"binary": str(self.current)}
         health = {"commit": self.commit, "version": self.serving, "source_build_url": "https://example.org/updates"}
         with patch.object(source.update, "edge", return_value=status), \
                 patch.object(executor.live, "read", return_value=(health, {})):
-            executor.capture(source.ROOT, {"platform": "linux-amd64", "min_schema_version": self.floor})
+            executor.adopt_programs({}, {"platform": "linux-amd64", "min_schema_version": self.floor})
         active = executor.state["active"]
         self.assertTrue(active["partial"])
         self.assertEqual(active["build_url"], health["source_build_url"])
@@ -533,6 +620,7 @@ class SourceInstall(unittest.TestCase):
     def test_previous_single_binary_pending_is_recovered_before_build(self):
         self.root.mkdir(parents=True)
         self.current.parent.mkdir()
+        self.current.with_name("persona-hub").write_text("unused")
         (self.root / "hub.json").write_text('{"listen":":8800"}')
         legacy = self.root / "releases/source"
         self.receipt.parent.mkdir(parents=True)
