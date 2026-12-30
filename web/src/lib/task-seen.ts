@@ -7,7 +7,7 @@ import { shownManager } from "./manager-choice";
 import { newerFirst, rowTime } from "./session-identity";
 import { closedUndone, type Todo } from "./todos";
 import type { RoomTaskSummary } from "./types";
-import { documentPage } from "./visible-poll";
+import { usePageVisible } from "./use-page-visible";
 
 interface Result { key: string; version: string | number }
 
@@ -48,7 +48,7 @@ export function useTaskUnread(result: Result | undefined) {
 }
 
 export function useTaskSeen(result: Result | undefined, page: RefObject<HTMLElement | null>) {
-  const visible = useSyncExternalStore(documentPage.subscribe, documentPage.visible);
+  const visible = usePageVisible();
   useLayoutEffect(() => {
     if (!visible || !page.current || page.current.closest("[inert]") || !result || !unread(result)) return;
     keepChoice(result.key, String(result.version));

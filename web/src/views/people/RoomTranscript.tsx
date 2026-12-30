@@ -1,7 +1,7 @@
 // The lines of a shared chat without its box, for the chat's page and for the quick look beside another page. It reads them
 // itself, with the owner's private conversation about the chat merged in by time, fills the height it is given, scrolls, and
 // marks what is on screen as read.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { useAway } from "../../lib/decision-echo";
 import { clock } from "../../lib/format";
@@ -13,7 +13,7 @@ import { questionOf, readOlder, saidText, useRoomTalk, type TalkLine } from "../
 import { isGroup, markSeen, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
-import { documentPage } from "../../lib/visible-poll";
+import { usePageVisible } from "../../lib/use-page-visible";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { Button, cx, Spinner, toast } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
@@ -91,7 +91,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
 
   // Only the owner's own lines are excluded. Their assistant also sends unread messages.
   const newest = useMemo(() => talk.lines.reduce((seq, line) => (line.side !== room.me || line.assistant) && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
-  const visible = useSyncExternalStore(documentPage.subscribe, documentPage.visible);
+  const visible = usePageVisible();
   const onEnd = useCallback(() => {
     if (visible && talk.current && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room, newest);
   }, [visible, talk.current, newest, room]);

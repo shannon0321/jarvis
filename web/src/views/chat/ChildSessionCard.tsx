@@ -5,7 +5,7 @@
 // child's own row (lib/use-child-sessions.ts), which the card reads itself (a child's update redraws only its card). The head opens the card in
 // place, remembered per card: what it was asked, its latest words (folded past four lines) and its last tool, read from
 // the child's transcript only while it is open (lib/child-detail.ts).
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { sessionAgent, agentName, codexChildThread } from "../../lib/agent-kind";
 import { codexTaskText } from "../../lib/turn-upcast";
@@ -13,7 +13,7 @@ import { childCall, childCardKey, childStatus } from "../../lib/child-cards";
 import { readChildDetail, type ChildDetail } from "../../lib/child-detail";
 import { effortTitle } from "../../lib/session-actions";
 import { unseen } from "../../lib/seen-outbox";
-import { documentPage } from "../../lib/visible-poll";
+import { usePageVisible } from "../../lib/use-page-visible";
 import { getSession, markResultSeen, useStore } from "../../lib/store";
 import { modelChipLabel } from "../../lib/tasks";
 import { useChildRow } from "../../lib/use-child-sessions";
@@ -101,7 +101,7 @@ function ChildDetails({ card, mid, child, running, instruction }: { card: string
   const sid = child.session_id;
   const version = child.completed_at ?? child.updated_at;
   const detail = useChildDetail(mid, sid, running ? child.updated_at : version, running);
-  const visible = useSyncExternalStore(documentPage.subscribe, documentPage.visible);
+  const visible = usePageVisible();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (visible && !running && detail && detail.version === version && !body.current?.closest("[inert]")) markResultSeen(child);
