@@ -44,6 +44,14 @@ type Person struct {
 
 // Line is one entry of a room.
 type Line struct {
+	// Local exchange state. Only the root stop receipt and pending origin are stored.
+	Task        *assistantwire.RoomTaskSummary
+	Chain       string
+	Origin      string // Session awaiting a numbered proposal verdict.
+	Stopped     bool
+	EvidenceSeq int64
+	Repeated    bool
+
 	Files     []assistantwire.RoomFile // Insert only. Reads load bytes separately from the page.
 	ReplyTo   string                   // A previous public message in this room.
 	Call      string                   // The public request behind this side’s completed check.

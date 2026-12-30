@@ -17,6 +17,8 @@ Use `task_plan` to dispatch one or more coding Agents on tracked deliverables (i
 - Giving what follows to the Agent that already knows the subject (`agent: "todo_…"`), wherever that work ended.
 - Going on with a to-do, open, finished or failed to start (`todo_id`).
 
+For a shared goal, Main supplies `room_id` and a room conversation inherits its room. Use one batch-level `room_task_id` from `room_read` and a safe `public_title` per task. Only the public title and coarse state of each step leave this installation. A team on one to-do shares one step. Each installation supervises its own workers. The named holder joins on its first bound dispatch. Without a shared task ID, each room task keeps its own card.
+
 ## When NOT to use
 
 - **Not for bare peer chat**: use `a2a_send` / `a2a_create` only for peer consultation or warm sessions outside the task ledger; never use bare `a2a_create` for tracked deliverables.

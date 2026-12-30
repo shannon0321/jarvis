@@ -23,9 +23,10 @@ import { column } from "../../lib/entry";
 import { openChatBeside } from "../../lib/panel";
 import { useRoomNeeds } from "../../lib/rooms";
 import { flushRows, resetRows, rowsHello } from "../../lib/rows/store";
+import { stateName } from "../../lib/state-labels";
 import { getState, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
-import type { ExternalDecision, Interaction, RoomRow, Session } from "../../lib/types";
+import type { ExternalDecision, Interaction, RoomRow, RoomTaskSummary, Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
 import { ChatDockCards } from "../chat/ChatDock";
 import { MissionProvider, useMissionPart } from "../cockpit/mission-context";
@@ -40,6 +41,7 @@ import "./ChatPeek";
 import "./ChatTasks";
 import { DisconnectChat } from "./DisconnectChat";
 import { RoomQuestions } from "./RoomQuestions";
+import { SharedGoals } from "./SharedGoals";
 
 function Questions() {
   const keys = useMissionPart((mission) => mission.needs.filter((need) => need.chat === ROOM).map((need) => need.key));
@@ -70,6 +72,7 @@ let host: HTMLDivElement, root: Root;
 let decisions: ExternalDecision[];
 let writes: { method: string; path: string; body: unknown }[];
 let rooms: RoomRow[];
+let readGoals: (url: URL) => Response;
 /** The path whose writes the hub refuses. */
 let fail: string;
 
@@ -105,6 +108,7 @@ beforeEach(() => {
   writes = [];
   fail = "";
   rooms = [{ ...OPEN, muted: false }];
+  readGoals = () => Response.json({ tasks: [], more: false, complete: true, as_of_seq: 0 });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://x").pathname.replace("/api/v1", "");
     if (init?.method && init.method !== "GET") {
@@ -113,6 +117,7 @@ beforeEach(() => {
     }
     if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: rooms.map((room) => ({ id: room.id, row: room })) }] });
     if (path === "/decisions") return Response.json({ decisions });
+    if (path.startsWith(`/rooms/${ROOM}/tasks`)) return readGoals(new URL(url, "http://x"));
     if (path === `/rooms/${ROOM}/lines`) return Response.json({ lines: [card], more: false });
     if (path.includes("/photos/")) return new Response(new Blob(["jpeg"]));
     return Response.json({});
@@ -195,6 +200,82 @@ describe("a task that came from a chat", () => {
 });
 
 describe("the column beside a chat", () => {
+  it("keeps finished work under a disclosure when a downgrade omits readiness and the zero active count", async () => {
+    rooms = [{ ...OPEN, tasks_ready: undefined, active_tasks: undefined }];
+    const closed = { room_task_id: "line_done", creator_side: OPEN.me, title: "Earlier work", goal: "Publish", acceptance: "Pass",
+      state: "done", result: "Released", rev: 5, updated_seq: 5, steps: [] };
+    readGoals = ({ searchParams }) => Response.json({ as_of_seq: 6, complete: true, more: false,
+      tasks: searchParams.get("filter") === "recent" ? [closed] : [] });
+    await draw(<Column chat={ROOM} />);
+    expect(host.querySelector("[data-shared-goal]")).toBeNull();
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Released");
+  });
+
+  it("shows a completed goal once when the live refresh fails and the finished list advances", async () => {
+    const ask: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Publish", acceptance: "Pass",
+      state: "waiting_human", next_actor: { side: OPEN.me, kind: "human" }, next_action: "Confirm", rev: 3, updated_seq: 3, steps: [] };
+    const other = { ...ask, room_task_id: "line_2", title: "Another goal" };
+    const done = { ...ask, state: "done", result: "Released", next_actor: undefined, rev: 5, updated_seq: 5 };
+    const page = (tasks: RoomTaskSummary[], seq: number) => Response.json({ tasks, as_of_seq: seq, more: false, complete: true });
+    readGoals = (url) => page(url.searchParams.get("filter") === "active" ? [ask, other] : [], 4);
+    await act(async () => root.render(<SharedGoals room={{ ...OPEN, rev: 4, active_tasks: 2 }} />));
+    await settle();
+    expect(host.querySelector("[data-shared-goal=line_1]")?.textContent).toContain(stateName("needs_you"));
+    readGoals = (url) => url.searchParams.get("filter") === "recent" ? page([done], 5)
+      : Response.json({ code: "room_task_conflict", error: "Changed" }, { status: 409 });
+    await act(async () => root.render(<SharedGoals room={{ ...OPEN, rev: 5, active_tasks: 1 }} />));
+    await settle();
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    expect(host.querySelectorAll("[data-shared-goal=line_1]")).toHaveLength(1);
+    expect(host.querySelector("[data-shared-goal=line_1]")?.textContent).toContain("Released");
+    expect(host.querySelector("[data-rail-zone=shared] [data-shared-goal=line_2]")).not.toBeNull();
+  });
+
+  it("groups live work and human waits above local tasks and pages finished work without mixing revisions", async () => {
+    const active: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Release", acceptance: "OK",
+      state: "in_progress", next_actor: { side: OPEN.people[1].side, kind: "assistant" }, next_action: "Verify the build", rev: 2, updated_seq: 5, steps: [
+        { side: OPEN.me, step_id: "card_one", public_title: "Check the release", state: "working", version: 1, updated_seq: 5 },
+        { side: OPEN.people[1].side, step_id: "card_one", public_title: "Review changes", state: "done", version: 1, updated_seq: 4 },
+      ] };
+    const wait: RoomTaskSummary = { ...active, room_task_id: "line_3", state: "waiting_human", steps: [], title: "Confirm", next_action: "Check", next_actor: { side: OPEN.me, kind: "human" } };
+    const done: RoomTaskSummary = { ...active, room_task_id: "line_2", title: "Publish", state: "done", next_actor: undefined, result: "Passed" };
+    rooms = [{ ...OPEN, tasks_ready: true, active_tasks: 2 }];
+    readGoals = ({ searchParams: params }) => {
+      const filter = params.get("filter");
+      const page = { as_of_seq: 7, more: false, complete: true };
+      if (params.get("before") === "4") return Response.json({ ...page, as_of_seq: 8, tasks: [active] });
+      if (filter === "recent") return Response.json({ ...page, more: true, complete: false, tasks: [done], next: 4 });
+      return Response.json({ ...page, tasks: [active, wait] });
+    };
+    await draw(<Column chat={ROOM} />);
+    const goals = () => [...host.querySelectorAll<HTMLElement>("[data-shared-goal]")].map((el) => el.dataset.sharedGoal);
+    expect(host.querySelector("[data-shared-goals] :is([role=radio], [role=tab])")).toBeNull();
+    expect(host.querySelector("[data-rail-zone=shared] h2")?.textContent).toBe(t("rooms-tasks.shared") + "2");
+    expect(goals()).toEqual(["line_1", "line_3"]);
+    expect(rows()).toEqual(["t_for", "t_with", "t_answered"]);
+    const next = host.querySelector("[data-shared-goal=line_1] [data-next-action]")!;
+    expect(next.textContent).toContain(t("rooms-tasks.next", { actor: "Kira" }));
+    expect(next.textContent).toContain("Verify the build");
+    const children = host.querySelectorAll("[data-shared-goal=line_1] [data-task-tree] > li");
+    expect([...children].map((child) => [child.querySelector("[data-step-title]")?.textContent, child.querySelector("[data-mark]")?.getAttribute("data-mark")]))
+      .toEqual([["Check the release", "live"], ["Review changes", "done"]]);
+    for (const child of children) expect(child.querySelector("[data-face], img")).not.toBeNull();
+    const request = host.querySelector("[data-shared-goal=line_3]")!;
+    expect(request.querySelector("[data-task-tree] [data-person]")).not.toBeNull();
+    expect(request.querySelector("[data-step-title]")?.textContent).toBe("Check");
+    expect(request.textContent).toContain("Alice");
+    expect(request.textContent).toContain(stateName("needs_you"));
+    expect(host.querySelector("[data-local-tasks]")?.textContent).toBe(t("rooms.only_you"));
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(goals()).toEqual(["line_1", "line_3", "line_2"]);
+    expect(host.querySelector("[data-shared-goal=line_2]")?.textContent).toContain("Passed");
+    await click([...host.querySelectorAll("[data-shared-goals] button")].find((el) => el.textContent === t("rooms-tasks.more")));
+    expect(host.querySelector("[data-shared-goals] [role=alert]")?.textContent).toContain(t("rooms-tasks.changed"));
+    expect(goals()).toEqual(["line_1", "line_3", "line_2"]);
+  });
+
   it("lists the chat's own tasks and who reads it, and leads to all tasks and back", async () => {
     await draw(<Column chat={ROOM} />);
     expect(host.querySelector("[data-chat-tasks]")).not.toBeNull();
@@ -229,7 +310,10 @@ describe("the column beside a chat", () => {
       await draw(<Column chat={ROOM} />);
       const rail = host.querySelector("[data-chat-tasks]")!;
       expect(rows()).toEqual(taskIds);
-      if (taskIds.length === 0) expect(rail.textContent).toContain(t("rooms-tasks.nothing_yet"));
+      if (taskIds.length === 0) {
+        expect(rail.querySelector("[data-local-tasks], [data-rail-zone], [data-shared-goals]")).toBeNull();
+        expect(rail.querySelector("[data-chat-readers]")?.previousElementSibling).toBeNull();
+      }
       expect(rail.querySelector("[data-chat-readers] h3")?.textContent).toBe(t("rooms-tasks.who_reads") + "4");
       expect(rail.textContent).not.toContain(note);
     } finally {

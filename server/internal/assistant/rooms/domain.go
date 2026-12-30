@@ -81,6 +81,7 @@ type delivery struct{ session, id string }
 // peer is another side of a room while the manager runs: what its assistant is at, what it was last told, and for a
 // group's host what it has.
 type peer struct {
+	taskPeer
 	doing string
 	at    time.Time // when doing was heard
 	told  told
@@ -235,6 +236,11 @@ func (d *Domain) Tick(ctx context.Context) (next time.Time) {
 		}
 		if r.Host == me {
 			d.settleDue(ctx, r, me, due)
+			if d.TasksReady(r, me) {
+				if err := d.releaseSteps(ctx, r, me); err != nil {
+					d.deps.Logf("rooms: %s: release steps: %v", r.ID, err)
+				}
+			}
 		}
 		d.mu.Lock()
 		retry := d.live(r.ID).retryAt
@@ -477,6 +483,7 @@ func (d *Domain) touched() {
 	}
 	d.mu.Unlock()
 	d.deps.Changed()
+	d.poke() // A capability change can release held host steps.
 }
 
 // DrainSync wakes waiting calls and makes subsequent calls answer immediately.
@@ -529,11 +536,74 @@ func (d *Domain) background() context.Context {
 
 func (d *Domain) now() time.Time { return d.deps.Clock.Now().UTC() }
 
-func (d *Domain) store() Store {
+// roomStore authorizes queued snapshots against verified domain history
+// before the database limits an outbound page.
+type roomStore struct {
+	Store
+	domain *Domain
+}
+
+func (d *Domain) store() *roomStore {
 	if d.deps.Store == nil {
 		return nil
 	}
-	return d.deps.Store()
+	st := d.deps.Store()
+	if st == nil {
+		return nil
+	}
+	return &roomStore{Store: st, domain: d}
+}
+
+func (s *roomStore) SyncLines(ctx context.Context, room, member string, after int64, tasks bool) ([]roomstore.Line, error) {
+	var anchors []string
+	if tasks && member != "" {
+		pending, err := s.PendingSteps(ctx, room)
+		if err != nil {
+			return nil, err
+		}
+		if pending {
+			r, _, err := s.Room(ctx, room)
+			if err != nil {
+				return nil, err
+			}
+			anchors, err = s.domain.stepAnchors(ctx, r, member)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s.Outgoing(ctx, room, member, after, tasks, anchors)
+}
+
+func (d *Domain) stepAnchors(ctx context.Context, r roomstore.Room, me string) ([]string, error) {
+	book, err := d.taskBook(ctx, r, me, "")
+	if err != nil || book.gap {
+		return nil, err
+	}
+	var ids []string
+	for id, t := range book.tasks {
+		if t.live() {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (d *Domain) releaseSteps(ctx context.Context, r roomstore.Room, me string) error {
+	st := d.store()
+	pending, err := st.PendingSteps(ctx, r.ID)
+	if err != nil || !pending {
+		return err
+	}
+	anchors, err := d.stepAnchors(ctx, r, me)
+	if err != nil || len(anchors) == 0 {
+		return err
+	}
+	changed, err := st.NumberSteps(ctx, r.ID, r.Rev, anchors)
+	if err == nil && changed {
+		d.touched()
+	}
+	return err
 }
 
 // self is this side's id, made at first use and kept.

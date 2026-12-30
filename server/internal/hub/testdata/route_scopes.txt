@@ -215,6 +215,8 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/rooms/{id}/lines
 -                    GET /api/v1/rooms/{id}/lines/{line}/attachments/{index}
 -                    GET /api/v1/rooms/{id}/photos/{hash}
+-                    GET /api/v1/rooms/{id}/tasks
+-                    GET /api/v1/rooms/{id}/tasks/{task}
 -                    GET /api/v1/rows
 agents.read          GET /api/v1/saved-agent-searches
 agents.read          GET /api/v1/sessions

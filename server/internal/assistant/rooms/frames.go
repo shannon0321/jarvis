@@ -20,8 +20,110 @@ type outbound struct {
 	busy bool // somebody is at work in a room of the link
 }
 
+// taskPeer lives only for this Manager process. A link can have a waiting
+// and a sending call in flight. Order their capability observations by issue.
+type taskPeer struct {
+	issued, observed uint64
+	covered          int64 // verified prefix of this host's numbered log
+	tasks            bool  // member support, or the room host's confirmation
+	toldTasks        bool
+}
+
+func (d *Domain) taskExchange(room, side string) uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.live(room).peer(side)
+	p.issued++
+	return p.issued
+}
+
+// observeTasks runs only for an authenticated link and rooms shared over it.
+// A member can advertise support but cannot assert readiness for a room.
+func (d *Domain) observeTasks(r roomstore.Room, side string, order uint64, capable bool, f *assistantwire.RoomFrame) {
+	if r.Host == side {
+		capable = capable && f != nil && f.TasksReady
+	}
+	changed := false
+	d.with(r.ID, func(l *live) {
+		p := l.peer(side)
+		if order < p.observed {
+			return
+		}
+		changed = p.tasks != capable
+		p.observed, p.tasks = order, capable
+	})
+	if changed {
+		d.touched()
+	}
+}
+
+// A peer that no longer speaks groups sends no frames to revoke its group votes.
+func (d *Domain) forgetTaskGroups(link, side string, order uint64) {
+	changed := false
+	d.mu.Lock()
+	for id, l := range d.rooms {
+		if p := l.peers[side]; id != link && p != nil && order >= p.observed {
+			changed = changed || p.tasks
+			p.observed, p.tasks = order, false
+		}
+	}
+	d.mu.Unlock()
+	if changed {
+		d.touched()
+	}
+}
+
+// TasksReady is the shared write gate for frames, owner rows and local tools.
+func (d *Domain) TasksReady(r roomstore.Room, me string) bool {
+	if r.Closed != nil || !opened(r) {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l := d.live(r.ID)
+	if me != r.Host {
+		return l.peer(r.Host).tasks
+	}
+	for _, p := range r.People {
+		if p.Side != me && p.Left == nil && !l.peer(p.Side).tasks {
+			return false
+		}
+	}
+	return true
+}
+
+// have resumes from the last verified prefix even after a delayed response.
+// A restart rebuilds it from the sequence index.
+func (d *Domain) have(ctx context.Context, r roomstore.Room, me string) (int64, error) {
+	if r.Host == me {
+		return d.store().Last(ctx, r.ID)
+	}
+	var prefix int64
+	d.with(r.ID, func(l *live) { prefix = l.peer(r.Host).covered })
+	have, err := d.store().Covered(ctx, r.ID, prefix)
+	if err != nil {
+		return 0, err
+	}
+	d.with(r.ID, func(l *live) { p := l.peer(r.Host); p.covered = max(p.covered, have) })
+	return have, nil
+}
+
+func needsTasks(kind string, raw json.RawMessage) bool {
+	if kind != assistantwire.RoomKindSaid {
+		return kind == assistantwire.RoomKindRoomTask
+	}
+	var b assistantwire.RoomSaidBody
+	return json.Unmarshal(raw, &b) == nil && (b.Outcome != "" || b.RoomTaskID != "")
+}
+
 // outgoing is our half of link, read now. asked are the frames of the call we answer, nil for a call of our own.
-func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, asked []assistantwire.RoomFrame) (outbound, error) {
+func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, request *assistantwire.RoomSync) (outbound, error) {
+	// A later exchange cannot upgrade a waiting caller.
+	var asked []assistantwire.RoomFrame
+	allow := request == nil || request.RoomTasksV1
+	if request != nil {
+		asked = request.Rooms
+	}
 	mine, _ := person(link, me)
 	other, _ := partner(link, me)
 	var profile assistantwire.RoomProfile
@@ -33,7 +135,7 @@ func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, a
 	for _, f := range asked[:min(len(asked), framesMax)] {
 		spoken[f.ID] = f
 	}
-	main, err := d.linkFrame(ctx, link, me, other.Side, spoken[link.ID].Have, mine.Agreed != nil)
+	main, err := d.linkFrame(ctx, link, me, other.Side, spoken[link.ID].Have, mine.Agreed != nil, allow)
 	if err != nil {
 		return out, err
 	}
@@ -53,9 +155,9 @@ func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, a
 		}
 		var f framed
 		if _, isSpoken := spoken[g.ID]; g.Host == me {
-			f, err = d.hostFrame(ctx, g, me, other.Side, isSpoken, &spare)
+			f, err = d.hostFrame(ctx, g, me, other.Side, isSpoken, &spare, allow)
 		} else {
-			f, err = d.memberFrame(ctx, g, me)
+			f, err = d.memberFrame(ctx, g, me, allow)
 		}
 		if err != nil {
 			return out, err
@@ -87,25 +189,27 @@ func (o *outbound) add(f framed) {
 
 // linkFrame is the link's own room as them is to hear it: the host's numbered lines after have, or a member's own that
 // have no number yet, and what our assistant is at.
-func (d *Domain) linkFrame(ctx context.Context, link roomstore.Room, me, them string, have int64, agreed bool) (framed, error) {
+func (d *Domain) linkFrame(ctx context.Context, link roomstore.Room, me, them string, have int64, agreed, allow bool) (framed, error) {
 	st := d.store()
 	f := &frame{room: link.ID}
 	var err error
-	if f.have, err = st.Last(ctx, link.ID); err != nil {
+	if f.have, err = d.have(ctx, link, me); err != nil {
 		return framed{}, err
 	}
+	ready := allow && d.TasksReady(link, me)
 	switch {
 	case !opened(link): // lines cross only once both owners agreed
 	case link.Host == me:
-		f.lines, err = st.After(ctx, link.ID, max(have, 0), assistantwire.RoomCallLines)
+		f.lines, err = st.SyncLines(ctx, link.ID, "", max(have, 0), ready)
 	default:
-		f.lines, err = st.Unsent(ctx, link.ID, me, assistantwire.RoomCallLines)
+		f.lines, err = st.SyncLines(ctx, link.ID, me, 0, ready)
 	}
+	f.tasksReady = link.Host == me && ready
 	out := framed{frame: f}
 	d.with(link.ID, func(l *live) {
 		p := l.peer(them)
 		f.now = l.mine
-		out.news = len(f.lines) > 0 || agreed != p.told.agreed || f.now != p.told.now
+		out.news = f.tasksReady != p.toldTasks || len(f.lines) > 0 || agreed != p.told.agreed || f.now != p.told.now
 		out.busy = f.now != "" || d.doing(p) != ""
 	})
 	return out, err
@@ -114,7 +218,7 @@ func (d *Domain) linkFrame(ctx context.Context, link roomstore.Room, me, them st
 // hostFrame is a group we host as the member them is to hear it: what they were not told of its name and people, what
 // the others are at, and once they said what they have, the lines they lack. A side that is out hears that once, and
 // again whenever it speaks of the group. spare bounds the profiles of the whole call.
-func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them string, spoken bool, spare *int) (framed, error) {
+func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them string, spoken bool, spare *int, allow bool) (framed, error) {
 	member, _ := person(g, them)
 	if g.Closed != nil || member.Left != nil {
 		var told bool
@@ -125,7 +229,7 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 		return framed{frame: &frame{room: g.ID, left: true}, news: !told}, nil
 	}
 	st := d.store()
-	f := &frame{room: g.ID}
+	f := &frame{room: g.ID, tasksReady: allow && d.TasksReady(g, me)}
 	var err error
 	if f.have, err = st.Last(ctx, g.ID); err != nil {
 		return framed{}, err
@@ -140,6 +244,7 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 	facts := factsKey(g.Name, sides)
 	var untold []roomstore.Person // whose profiles they were not told as they are now
 	var told told
+	var canRead bool
 	d.with(g.ID, func(l *live) {
 		for _, p := range g.People {
 			if p.Side != me && p.Side != them && p.Left == nil {
@@ -149,6 +254,8 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 			}
 		}
 		p := l.peer(them)
+		out.news = f.tasksReady != p.toldTasks
+		canRead = allow && p.tasks
 		f.now, have, told.now, told.others, told.group = l.mine, p.have, p.told.now, p.told.others, p.told.group
 		for _, m := range g.People {
 			if m.Side != them && string(m.Profile) != "{}" && p.told.people[m.Side] != string(m.Profile) {
@@ -158,7 +265,7 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 		out.busy = l.mine != "" || len(f.others) > 0 || d.doing(p) != ""
 	})
 	due := facts != told.group || len(untold) > 0
-	out.news = due || f.now != told.now || othersKey(f.others) != told.others
+	out.news = out.news || due || f.now != told.now || othersKey(f.others) != told.others
 	if due && len(facts) <= *spare { // else the next call brings it, which follows at once
 		*spare -= len(facts)
 		f.group, f.sources = &assistantwire.RoomGroup{Name: g.Name, Sides: sides}, map[string]string{}
@@ -174,7 +281,7 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 		}
 	}
 	if have >= 0 && have < f.have {
-		f.lines, err = st.After(ctx, g.ID, have, assistantwire.RoomCallLines)
+		f.lines, err = st.SyncLines(ctx, g.ID, "", have, canRead)
 		out.news = out.news || len(f.lines) > 0
 	}
 	return out, err
@@ -182,7 +289,7 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 
 // memberFrame is a group of theirs as its host is to hear it from us: our lines without a number and what our assistant
 // is at, or that we left, until the host knows that.
-func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string) (framed, error) {
+func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string, allow bool) (framed, error) {
 	var mine string
 	var p peer
 	d.with(g.ID, func(l *live) {
@@ -194,7 +301,7 @@ func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string) (
 		return framed{}, nil
 	}
 	st := d.store()
-	last, err := st.Last(ctx, g.ID)
+	last, err := d.have(ctx, g, me)
 	if err != nil {
 		return framed{}, err
 	}
@@ -202,7 +309,7 @@ func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string) (
 		return framed{frame: &frame{room: g.ID, have: last, left: true}, news: !p.told.left}, nil
 	}
 	f := &frame{room: g.ID, have: last, now: mine}
-	f.lines, err = st.Unsent(ctx, g.ID, me, assistantwire.RoomCallLines)
+	f.lines, err = st.SyncLines(ctx, g.ID, me, 0, allow && d.TasksReady(g, me))
 	return framed{frame: f, news: len(f.lines) > 0 || mine != p.told.now, busy: mine != "" || p.doing != ""}, err
 }
 
@@ -262,6 +369,7 @@ func (d *Domain) delivered(link, them string, h half, sent assistantwire.RoomSyn
 		d.with(f.room, func(l *live) {
 			p := l.peer(them)
 			p.top = max(p.top, top)
+			p.toldTasks = f.tasksReady
 			switch {
 			case f.room == link:
 				p.told.agreed, p.told.now = h.agreed, f.now
@@ -299,7 +407,7 @@ func (d *Domain) forget(them string) {
 
 // applyGroup keeps what them says of a group over link: a member's frame of one we host, the host's frame of one we are
 // in, or a new group of theirs. Only the host says who is in a group, and a side speaks only for itself.
-func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them string, f assistantwire.RoomFrame) error {
+func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them string, f assistantwire.RoomFrame, order uint64, capable bool) error {
 	if !validID(f.ID, roomPrefix) || f.ID == link.ID {
 		return nil
 	}
@@ -308,20 +416,25 @@ func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them s
 	if err != nil {
 		return err
 	}
-	rev, met := g.Rev, false
-	switch {
-	case found && !shares(g, me, them):
-		return nil
-	case found && g.Host == me:
-		err = d.applyMember(ctx, g, me, them, f)
-	case found:
-		err = d.applyHost(ctx, g, me, f)
-	case f.Group != nil && !f.Left:
-		if g, found, err = d.meet(ctx, me, them, f); found {
-			met, err = true, d.applyHost(ctx, g, me, f)
+	rev, met := g.Rev, !found
+	if met {
+		if f.Group == nil || f.Left {
+			return nil
 		}
+		g, found, err = d.meet(ctx, me, them, f)
+		if err != nil || !found {
+			return err
+		}
+	} else if !shares(g, me, them) {
+		return nil
 	}
-	if err != nil || !found {
+	d.observeTasks(g, them, order, capable, &f)
+	if g.Host == me {
+		err = d.applyMember(ctx, g, me, them, f, capable)
+	} else {
+		err = d.applyHost(ctx, g, me, f, capable)
+	}
+	if err != nil {
 		return err
 	}
 	if after, found, err := st.Room(ctx, f.ID); err != nil || !found || !met && after.Rev == rev {
@@ -334,7 +447,7 @@ func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them s
 
 // applyMember keeps a member's frame of a group we host: what they have, what they are at, that they left, or their
 // lines.
-func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them string, f assistantwire.RoomFrame) error {
+func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them string, f assistantwire.RoomFrame, capable bool) error {
 	changed := false
 	d.with(g.ID, func(l *live) {
 		p := l.peer(them)
@@ -356,12 +469,12 @@ func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them str
 		d.removeMember(ctx, g.ID, me, them)
 		return nil
 	}
-	return d.take(ctx, g, me, them, f.Lines, false)
+	return d.take(ctx, g, me, them, f.Lines, false, capable)
 }
 
 // applyHost keeps the host's frame of a group we are in: that we are out, or its people, what everybody is at and its
 // numbered lines.
-func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f assistantwire.RoomFrame) error {
+func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f assistantwire.RoomFrame, capable bool) error {
 	if f.Left {
 		d.with(g.ID, func(l *live) { l.peer(g.Host).knows = true })
 		if g.Closed == nil {
@@ -404,7 +517,7 @@ func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f a
 	if changed {
 		d.touched()
 	}
-	return d.take(ctx, g, me, g.Host, f.Lines, true)
+	return d.take(ctx, g, me, g.Host, f.Lines, true, capable)
 }
 
 // meet makes a group a host speaks of for the first time: it names itself first and us among the others, and we take

@@ -54,7 +54,7 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
     if (stick.current) {
       anchors.current = [];
       latest.current.onEnd();
-    } else if (el.scrollTop < NEAR_TOP || !anchors.current.length) {
+    } else {
       // A prepend can regroup private blocks or fold the first few messages.
       // Keep the visible rows in reading order so the first survivor holds the place.
       const bounds = el.getBoundingClientRect();

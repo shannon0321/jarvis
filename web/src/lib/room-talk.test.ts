@@ -82,6 +82,27 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it("refreshes an older shared goal at its original position when progress never reaches the newest page", async () => {
+  const anchor = { ...said(1, ""), kind: "room_task", assistant: true, body: { op: "create" }, room_task: {
+    room_task_id: "line_1", creator_side: BOB, title: "Check", goal: "Run checks", acceptance: "Green",
+    state: "open", rev: 1, updated_seq: 1, steps: [],
+  } };
+  const page = { lines: [said(51, "after")], more: true };
+  answer = (call) => json(call.url.includes("before=51") ? { lines: [anchor, said(2, "before", BOB, { exchange_repeated: true })], more: false } : page);
+  await show(ROOM);
+  await act(async () => { await talkOf.readOlder(ROOM.id); });
+  const done = { ...anchor, room_task: { ...anchor.room_task, state: "done", result: "Passed", rev: 52, updated_seq: 52 } };
+  answer = (call) => json(call.url.includes("before=2&limit=1") ? { lines: [done], more: false } : page);
+  await show({ ...ROOM, rev: ROOM.rev + 1 });
+  expect(talk.lines.map((line) => line.id)).toEqual(["line_1", "line_2", "line_51"]);
+  expect(talk.lines[0].room_task?.result).toBe("Passed");
+  const synced = { ...done, room_task: { ...done.room_task, sync_status: "synced" } };
+  answer = ({ url }) => json(url.includes("before=2") ? { lines: [synced], more: false } : page);
+  await show({ ...ROOM, rev: ROOM.rev + 2 });
+  expect(talk.lines[0].room_task?.sync_status).toBe("synced");
+  expect(calls.some((call) => call.url.includes("before=3&limit=1"))).toBe(false);
+});
+
 describe("a group's page", () => {
   const asking = (seq: number, patch: Partial<RoomLine["ask"]> = {}): RoomLine => ({ ...said(seq, ""), kind: "ask", assistant: true,
     body: { question: "At 22:00?", people: [BOB] }, ask: { answers: [], missing: [BOB], over: false, agreed: false, ...patch } });

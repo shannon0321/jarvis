@@ -12,8 +12,11 @@ import (
 // Each call can have several recipients. A reply names the original call
 // independently of any new requests in its text.
 type conversation struct {
+	lines   []roomstore.Line
 	calls   map[string][]Mention
 	answers map[string][]roomstore.Line
+	typed   map[string]bool
+	stopped map[string]bool
 }
 
 // Only the names this installation pinned at release can decide who is addressed.
@@ -25,18 +28,30 @@ func addressed(l roomstore.Line, text string) addresses {
 	return addressesIn(text, l.Side, l.Assistant, names)
 }
 
+// FinalOutcome keeps a plain final message terminal unless it explicitly
+// addresses another assistant. Older peers receive the original untyped text.
+func (r Room) FinalOutcome(text string) string {
+	if !r.TasksReady {
+		return ""
+	}
+	if len(addressesIn(taskURLs.ReplaceAllString(text, " "), r.Me.Side, true, append([]assistantwire.RoomPerson{r.Me}, r.Others...)).calls) > 0 {
+		return assistantwire.RoomOutcomeMessage
+	}
+	return assistantwire.RoomOutcomeConclusion
+}
+
 func classify(t []roomstore.Line) conversation {
-	c := conversation{calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{}}
+	c := conversation{lines: t, calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{}, typed: map[string]bool{}, stopped: map[string]bool{}}
 	for _, l := range t {
-		if l.Kind == assistantwire.RoomKindSaid {
-			body := saidBody(l)
-			if l.Assistant && l.Seq != 0 && c.calls[body.Answers] != nil {
-				c.answers[body.Answers] = append(c.answers[body.Answers], l)
-			}
-			recipients := addressed(l, body.Text).calls
-			if len(recipients) == 0 {
-				continue
-			}
+		recipients, answer, _, typed := callOf(l)
+		c.typed[l.ID] = typed
+		if l.Stopped {
+			c.stopped[l.ID] = true
+		}
+		if l.Assistant && l.Seq != 0 && slices.ContainsFunc(c.calls[answer], func(m Mention) bool { return m.Side == l.Side }) {
+			c.answers[answer] = append(c.answers[answer], l)
+		}
+		if len(recipients) > 0 {
 			c.calls[l.ID] = recipients
 		}
 	}
@@ -97,33 +112,47 @@ func (c conversation) callCursor(t []roomstore.Line, heard int64) int64 {
 
 // nextTurn reads the first unhandled request. It leaves later calls on the
 // numbered log, including ones arriving while another turn is busy.
-func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (Turn, int64) {
-	c := classify(t)
+func (c conversation) nextTurn(qs []*question, r roomstore.Room, me string) (Turn, int64) {
+	t := c.lines
 	after := c.callCursor(t, r.Heard)
+	// A cursor cannot cross a queued request. Later, unrelated inputs still
+	// run and have their own admission receipts while this gap is open.
+	var gap int64
 	for i, l := range t {
 		if l.Seq == 0 {
 			continue
 		}
 		calls := c.calls[l.ID]
-		if l.Assistant && l.Side == me && len(calls) > 0 && !l.Collected {
+		requested := slices.ContainsFunc(calls, func(m Mention) bool { return m.Side == me })
+		if l.Stopped || c.stopped[l.Call] {
+			if gap == 0 && !l.Collected && l.Seq > r.Heard && (requested || l.Call != "" && l.Side == me) {
+				gap = l.Seq
+			}
+			continue
+		}
+		if l.Assistant && l.Side == me && len(calls) > 0 && !l.Collected && !c.typed[l.ID] {
 			if answers := c.answersFor(l.ID); answers != nil {
 				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Returned: true, Lines: linesOf(answers, r, me)}, r.Heard
 			}
 		}
-		if l.Seq <= after {
+		if l.Seq <= after || l.Collected {
 			continue
+		}
+		until := max(r.Heard, l.Seq)
+		if gap != 0 {
+			until = gap - 1
 		}
 		if l.Seq > r.Heard {
 			if l.Call != "" && l.Side == me {
-				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo, Answers: l.Call}, l.Seq
+				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo, Answers: l.Call}, until
 			}
 			if ask := closedQuestion(l); ask != "" {
-				if q := find(qs, ask); q != nil && q.line.Side == me && q.closed != nil && q.closed.ID == l.ID {
-					return Turn{Call: linesOf([]roomstore.Line{q.line}, r, me)[0], Questions: []Question{q.view(me, peopleOf(r))}}, l.Seq
+				if q := find(qs, ask); q != nil && !q.line.Collected && q.line.Side == me && q.closed != nil && q.closed.ID == l.ID {
+					return Turn{Call: linesOf([]roomstore.Line{q.line}, r, me)[0], Questions: []Question{q.view(me, peopleOf(r))}}, until
 				}
 			}
 		}
-		if l.Collected || !slices.ContainsFunc(calls, func(m Mention) bool { return m.Side == me }) {
+		if !requested || l.Kind == assistantwire.RoomKindRoomTask && (l.Task == nil || l.Task.ReadOnly || l.Task.Rev != l.Seq) {
 			continue
 		}
 		if slices.ContainsFunc(c.answers[l.ID], func(reply roomstore.Line) bool { return reply.Side == me }) {
@@ -138,9 +167,23 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 		if l.Side == me && !l.Assistant {
 			turn.Owner = &OwnerLine{ID: l.ID, Text: turn.Call.Text}
 		}
-		return turn, max(r.Heard, l.Seq)
+		return turn, until
 	}
 	return Turn{}, r.Heard
+}
+
+func (c conversation) needsReview(answers []roomstore.Line, me string) bool {
+	// A callback covers its own answer only. Other recipients' evidence
+	// may be outside the callback's background, regardless of arrival order.
+	for _, l := range answers {
+		if slices.ContainsFunc(c.calls[l.ID], func(m Mention) bool { return m.Side == me }) {
+			continue
+		}
+		if l.Kind == assistantwire.RoomKindRoomTask || saidBody(l).Outcome == assistantwire.RoomOutcomeMessage {
+			return true
+		}
+	}
+	return false
 }
 
 // answersFor returns the first reply from each recipient once all have answered.

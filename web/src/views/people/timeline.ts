@@ -3,16 +3,12 @@
 import { cardOf, foldCards, questionOf, type RoomCard, type TalkLine } from "../../lib/room-talk";
 import type { OutboxEntry } from "../../lib/outbox";
 import type { AnsweredCard } from "../../lib/store";
-import { stepPosition, type ChatLine, type Step } from "../../lib/timeline-types";
-import { workToolFailed } from "../../lib/tool-outcome";
+import type { ChatLine } from "../../lib/timeline-types";
+import { exchangeSteps } from "../../lib/turn-segments";
 import { isOwnMessage } from "../../lib/turn-input";
-import { personaCall } from "../../lib/turn-labels";
-import type { Item } from "../../lib/types";
-import { workBlocks, type WorkGroupNode, type WorkNode } from "../../lib/work-groups";
+import { isTransparentAnswer } from "../../lib/turn-upcast";
+import type { Item, RoomTaskSummary } from "../../lib/types";
 
-/** The source of the messages that only bring the room's lines into the assistant's conversation (proto.SourceRoom): the
- *  lines themselves are on screen already. */
-const ROOM_SOURCE = "room";
 /** Assistants that go on among themselves longer than this fold into one line, in a chat of two. */
 const CHATTER = 3;
 /** In a group: this many lines in a row by two or more assistants. */
@@ -26,7 +22,6 @@ const KEPT = new Set(["for_assistant", "private", "secret"]);
 export interface Words { by: "owner" | "assistant" | "note"; text: string; images?: Item[] }
 export type Block = { id: string; ts?: string } & (
   | { kind: "words"; words: Words }
-  | { kind: "work"; group: WorkGroupNode }
   | { kind: "kept"; line: TalkLine }
   | { kind: "question"; need: string }
   | { kind: "answered"; card: AnsweredCard }
@@ -35,6 +30,7 @@ export type Block = { id: string; ts?: string } & (
 
 export type Row =
   | { kind: "event"; key: string; line: TalkLine }
+  | { kind: "goal"; key: string; task: RoomTaskSummary }
   /** A line somebody said, or a task's card. */
   | { kind: "said"; key: string; line: TalkLine; mine: boolean; joins: boolean; card?: RoomCard }
   /** A question an assistant asks for a yes from some: the roll call. */
@@ -45,34 +41,26 @@ export type Row =
   | { kind: "fold"; key: string; rows: Row[]; sides: string[]; count: number }
   | { kind: "private"; key: string; blocks: Block[] };
 
-const firstTs = (node: WorkNode): string | undefined =>
-  node.kind === "group" ? node.children.map(firstTs).find(Boolean) : stepPosition(node.step).ts;
-
-/** A call that put words into the chat: they stand in it as the assistant's line, so no step says it again. */
-const saidInChat = (step: Step) => step.kind === "tool" && Boolean(step.result) && !workToolFailed(step.result) && personaCall(step.use)?.tool.did === "chat_change";
-
-/** Room turns contribute only their work, at the time of each group. The call and reply are already public lines. */
+/** Public turns already have a room line. Only text from an owner's own exchange belongs in the private well. */
 export function privateBlocks(lines: readonly ChatLine[]): Block[] {
   return lines.flatMap((line): Block[] => {
     if (line.kind !== "segment") return [];
-    const { seg, live } = line, user = seg.user, out: Block[] = [];
-    if (!user) return [];
-    const roomTurn = user.source?.kind === ROOM_SOURCE && user.source.turn_id;
-    if (!roomTurn) {
-      if (!isOwnMessage(user) || !user.text && !user.images.length) return [];
-      out.push({ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } });
+    const { seg } = line, { user } = seg;
+    if (!user || !isOwnMessage(user) || !user.text && !user.images.length) return [];
+    const out: Block[] = [{ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } }];
+    for (const step of exchangeSteps(seg)) {
+      if (step.kind === "text" && step.item.text && !isTransparentAnswer(step.item)) out.push({ kind: "words", id: step.id, ts: step.item.ts, words: { by: "assistant", text: step.item.text } });
     }
-    for (const node of workBlocks(seg.steps.filter((step) => !saidInChat(step)), { live, turnStart: seg.start })) {
-      if (node.kind === "group") out.push({ kind: "work", id: node.id, ts: firstTs(node), group: node });
-      else if (!roomTurn && node.step.kind === "text" && node.step.item.text) out.push({ kind: "words", id: node.step.id, ts: node.step.item.ts, words: { by: "assistant", text: node.step.item.text } });
-    }
-    if (!roomTurn && seg.answer?.text) out.push({ kind: "words", id: seg.answer.id, ts: seg.answer.ts, words: { by: "assistant", text: seg.answer.text } });
     return out;
   });
 }
 
 function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" }> | undefined {
   if (line.kind === "continue") return undefined;
+  if (line.kind === "room_task") {
+    const task = line.room_task;
+    return task?.room_task_id === line.id ? { kind: "goal", key: line.id, task } : undefined;
+  }
   const mine = line.side === me;
   // that a question is over is said by the question itself
   if (line.kind === "event") return line.body.what === "closed" ? undefined : { kind: "event", key: line.id, line };
@@ -87,12 +75,9 @@ function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" 
 /** A line of an assistant's chatter: said by one, to nobody in particular, and nothing the owner decided or holds. */
 const chatter = (row: Row) => row.kind === "said" && !row.card && Boolean(row.line.assistant) && !row.line.held && !row.line.sending && row.line.body.decided !== true;
 
-/** Folds a run of such lines into one, the last of them left in sight; what the owner's assistant did between them folds
- *  with them. In a chat of two, more than CHATTER lines. In a group, GROUP_CHATTER or more by two or more assistants, and
- *  their cards between them fold too: the strip over the chat shows the open ones. */
+/** In a group, the strip keeps ordinary task cards in sight when they fold with the discussion. */
 function fold(rows: Row[], group: boolean): Row[] {
-  const goesOn = (row: Row) => chatter(row) || row.kind === "private" && row.blocks.every((block) => block.kind === "work" && !block.group.live)
-    || group && row.kind === "said" && Boolean(row.card);
+  const goesOn = (row: Row) => chatter(row) || group && row.kind === "said" && Boolean(row.card);
   const out: Row[] = [];
   for (let i = 0; i < rows.length;) {
     if (!chatter(rows[i])) { out.push(rows[i++]); continue; }
@@ -130,8 +115,7 @@ function joined(rows: Row[]): Row[] {
 export function timeline(lines: readonly TalkLine[], blocks: readonly Block[], me: string, older: boolean, group = false): Row[] {
   const from = older && lines.length ? Date.parse(lines[0].at) : -Infinity;
   const at = (block: Block) => Date.parse(block.ts ?? "") || Infinity;
-  const waiting = blocks.filter((block) => at(block) >= from || block.kind === "question" || block.kind === "unsent"
-    || block.kind === "work" && block.group.live).sort((a, b) => at(a) - at(b));
+  const waiting = blocks.filter((block) => at(block) >= from || block.kind === "question" || block.kind === "unsent").sort((a, b) => at(a) - at(b));
   const rows: Row[] = [];
   let next = 0;
   const place = (block: Block) => {

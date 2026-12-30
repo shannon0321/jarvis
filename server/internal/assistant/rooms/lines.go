@@ -75,7 +75,12 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 		return roomstore.Line{}, err
 	}
 	st := d.store()
-	line := saidLine(in.ID, r.ID, me, assistantwire.RoomSaidBody{Text: text, Attachments: files})
+	if in.RoomTaskID != "" {
+		if err := d.checkContext(ctx, r, me, in.RoomTaskID); err != nil {
+			return roomstore.Line{}, err
+		}
+	}
+	line := saidLine(in.ID, r.ID, me, assistantwire.RoomSaidBody{Text: text, Attachments: files, RoomTaskID: in.RoomTaskID})
 	line.ReplyTo, line.Files = in.ReplyTo, in.Attachments
 	line.At, line.Held = d.now(), assistantwire.RoomHeldFiveSeconds
 	if d.deps.Guard(text) != "" || slices.ContainsFunc(in.Attachments, func(f assistantwire.RoomFile) bool {
@@ -205,6 +210,8 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 	case assistantwire.RoomYes, assistantwire.RoomNo:
 		_, err := d.Answer(ctx, Answering{Room: room, Ask: id, Person: true, Yes: do == assistantwire.RoomYes})
 		return err
+	case assistantwire.RoomStopExchange, assistantwire.RoomResumeExchange:
+		return d.stopExchange(ctx, room, id, do == assistantwire.RoomStopExchange)
 	case assistantwire.RoomProceed:
 		// A page opened before an upgrade can still offer Continue.
 		_, _, err := d.openRoom(ctx, room)
@@ -282,15 +289,69 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 		in.Answers = cmp.Or(call.Call, r.Pending)
 		in.OnceID = DeliveryID(r.ID, r.Pending, in.Answers)
 	}
+	if in.Invocation != "" {
+		in.OnceID = cmp.Or(in.OnceID, in.Session) + ":tool:" + in.Invocation
+	}
 	id := eventID(r.ID, me+":"+in.OnceID)
 	if in.OnceID == "" {
 		id, err = d.newID(linePrefix)
 		if err != nil {
 			return Said{}, err
 		}
+	} else {
+		old, found, err := d.store().Line(ctx, id)
+		if err != nil {
+			return Said{}, err
+		}
+		if found {
+			if old.Side != me || old.Room != r.ID {
+				return Said{}, Fail(assistantwire.CodeRoomTaken, nil)
+			}
+			out := Said{Line: id, Seq: old.Seq}
+			if old.Kind == assistantwire.RoomKindRoomTask {
+				out, err = d.TaskVerdict(ctx, r.ID, id)
+			}
+			out.Repeated = true
+			return out, err
+		}
 	}
-	line := saidLine(id, r.ID, me, assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
-	line.ReplyTo = in.ReplyTo
+	var root string
+	if in.Answers != "" {
+		var stopped bool
+		root, stopped, err = d.exchangeRoot(ctx, r, me, in.Answers)
+		if err != nil {
+			return Said{}, err
+		}
+		if stopped {
+			return Said{}, Fail(assistantwire.CodeRoomTaskConflict, roomstore.ErrExchangeStopped)
+		}
+	}
+	if in.Task != nil || in.RoomTaskID != "" || in.Outcome != "" {
+		if err := d.checkContext(ctx, r, me, in.RoomTaskID); err != nil {
+			return Said{}, err
+		}
+	}
+	if in.Task != nil {
+		if in.RoomTaskID != "" || in.Outcome != "" || in.Track != "" {
+			return Said{}, badRequest(errors.New("conflicting publication fields"))
+		}
+		line := roomstore.Line{ID: id, Room: r.ID, Side: me, Assistant: true, At: d.now(), ReplyTo: in.ReplyTo, Chain: root}
+		if me != r.Host {
+			line.Origin = in.Session
+		}
+		return d.taskMove(ctx, r, me, line, text, in.Answers, *in.Task)
+	}
+	switch in.Outcome {
+	case "", assistantwire.RoomOutcomeMessage:
+	case assistantwire.RoomOutcomeConclusion:
+		if len(roomAddresses(r, me, text).calls) > 0 {
+			return Said{}, badRequest(errors.New("a conclusion cannot call an assistant"))
+		}
+	default:
+		return Said{}, badRequest(errors.New("unknown message outcome"))
+	}
+	line := saidLine(id, r.ID, me, assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers, Outcome: in.Outcome, RoomTaskID: in.RoomTaskID})
+	line.ReplyTo, line.Todo, line.Chain = in.ReplyTo, in.Track, root
 	line.At, line.Assistant = d.now(), true
 	return d.utter(ctx, r, me, line)
 }
@@ -306,12 +367,18 @@ func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line ro
 		}
 	}
 	kept, added, err := d.store().Write(ctx, line, r.Host == me)
+	if errors.Is(err, roomstore.ErrExchangeStopped) {
+		return Said{}, Fail(assistantwire.CodeRoomTaskConflict, err)
+	}
+	if errors.Is(err, roomstore.ErrRoomClosed) {
+		return Said{}, Fail(assistantwire.CodeRoomClosed, err)
+	}
 	if err != nil {
 		return Said{}, err
 	}
 	out := Said{Line: kept.ID, Seq: kept.Seq, Cursor: max(cursor, kept.Seq), Repeated: !added}
-	if r.Name != "" {
-		out.Wakes = classify([]roomstore.Line{kept}).calls[kept.ID]
+	if kept.Kind == assistantwire.RoomKindSaid {
+		out.Wakes, _, _, _ = callOf(kept)
 	}
 	if added {
 		d.left(ctx, r, me, kept)
@@ -352,8 +419,22 @@ func (d *Domain) Task(ctx context.Context, c Card) error {
 		return err
 	}
 	body, _ := json.Marshal(assistantwire.RoomTaskBody{Card: card, Title: title, State: c.State})
+	check := func(a assistantwire.RoomTaskAction, history []roomstore.Line) error {
+		if !ValidRoomTaskAction(a, d.deps.Guard) {
+			return Fail(assistantwire.CodeRoomLineSecret, nil)
+		}
+		var pending roomstore.Line
+		for _, l := range history {
+			if l.ID == a.RoomTaskID {
+				pending = l
+				break
+			}
+		}
+		_, err := planTask(foldTasks(r, history), me, a.RoomTaskID, pending)
+		return err
+	}
 	kept, written, err := d.store().WriteCard(ctx, roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindTask,
-		Side: me, Assistant: true, Body: body, Todo: c.Todo, Call: c.Call, At: d.now()}, r.Host == me)
+		Side: me, Assistant: true, Body: body, Todo: c.Todo, Call: c.Call, At: d.now()}, r.Host == me, d.TasksReady(r, me), check)
 	if err == nil && written {
 		d.left(ctx, r, me, kept)
 	}

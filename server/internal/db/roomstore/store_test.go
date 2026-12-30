@@ -452,7 +452,7 @@ func TestCards(t *testing.T) {
 		n++
 		l := Line{ID: fmt.Sprintf("line_%d", n), Room: roomA, Kind: "task", Side: host, Assistant: true, Todo: todo, At: t0,
 			Body: json.RawMessage(fmt.Sprintf(`{"card":"card_%d","title":%q,"state":%q}`, n, title, state))}
-		kept, written, err := s.WriteCard(ctx, l, true)
+		kept, written, err := s.WriteCard(ctx, l, true, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -585,10 +585,11 @@ func TestGroups(t *testing.T) {
 	meet(bob(`{}`, &at), true)
 	meet(bob(`{}`, nil), false) // who left stays left
 	meet(Person{Side: other, Profile: json.RawMessage(`{}`)}, true)
-	if ok, err := s.Leave(ctx, group, other, at); err != nil || !ok {
+	departure := Line{ID: "line_depart", Room: group, Side: host, At: at, Kind: "event", Body: json.RawMessage(`{"what":"left","side":"side_other"}`)}
+	if ok, err := s.Depart(ctx, other, departure); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if ok, err := s.Leave(ctx, group, other, at); err != nil || ok {
+	if ok, err := s.Depart(ctx, other, departure); err != nil || ok {
 		t.Fatal("left twice", err)
 	}
 	r := room(t, s, ctx, group)
@@ -631,7 +632,7 @@ func TestGroups(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if got := ids(s.Questions(ctx, group)); got != "line_ask line_left line_answer line_closed line_mine" {
+	if got := ids(s.Questions(ctx, group)); got != "line_depart line_ask line_left line_answer line_closed line_mine" {
 		t.Fatalf("questions: %s", got)
 	}
 	if got := ids(s.Tasks(ctx, group)); got != "line_card" {
@@ -641,7 +642,7 @@ func TestGroups(t *testing.T) {
 	if got := ids(page, err); strings.Contains(got, "answer") || strings.Contains(got, "mine") {
 		t.Fatalf("a page holds answers: %s", got)
 	}
-	if got := ids(s.PageAfter(ctx, group, 3, 10)); got != "line_stopped line_closed line_card" {
+	if got := ids(s.PageAfter(ctx, group, 4, 10)); got != "line_stopped line_closed line_card" {
 		t.Fatalf("after: %s", got)
 	}
 }

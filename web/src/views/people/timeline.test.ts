@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { chatLines } from "../../lib/chat-lines";
 import type { TalkLine } from "../../lib/room-talk";
 import type { Item } from "../../lib/types";
-import type { WorkNode } from "../../lib/work-groups";
 import { privateBlocks, timeline, type Block, type Row } from "./timeline";
 
 const ME = "side_a", BOB = "side_b";
@@ -24,7 +23,7 @@ const shape = (rows: Row[]): string[] => rows.map((row) =>
 describe("the owner's private conversation", () => {
   const item = (n: number, role: string, kind: string, more: Partial<Item> = {}) => ({ id: `i${n}`, seq: n, ts: at(n), role, kind, ...more }) as Item;
 
-  it("keeps room work without repeating public words alongside a private exchange", () => {
+  it("shows only the private exchange alongside public messages", () => {
     const items = [
       item(1, "user", "text", { text: "the room's lines", source: { kind: "room", turn_id: "room:test:call" } as Item["source"] }),
       item(2, "assistant", "tool_use", { tool_name: "mcp__persona__knowledge_search", tool_use_id: "t1", tool_input: { query: "x" } }),
@@ -37,23 +36,40 @@ describe("the owner's private conversation", () => {
       item(8, "assistant", "text", { text: "I have seen to it." }),
     ];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["work", "owner:Can we promise it?", "assistant:Yes."]);
+    const rows = timeline([], blocks, ME, false);
+    expect(shape(rows)).toEqual(["private(Can we promise it?,Yes.)"]);
+    expect(rows[0].kind === "private" && rows[0].blocks.map((block) => block.kind === "words" && block.words.by)).toEqual(["owner", "assistant"]);
   });
 
-  it("does not say again as a step what the assistant wrote into the chat; what it read and what failed stay", () => {
-    const used = (n: number, id: string, tool: string, result: Partial<Item> = {}) => [
-      item(n, "assistant", "tool_use", { tool_name: `mcp__persona__${tool}`, tool_use_id: id, tool_input: { text: "Both done." } }),
-      item(n + 1, "user", "tool_result", { tool_use_id: id, text: "ok", ...result }),
+  it("drops live, failed and completed calls and thinking without hiding private text", () => {
+    const privateInput = item(1, "user", "text", { text: "When?" });
+    const work = [
+      item(2, "assistant", "thinking", { text: "Hidden summary" }),
+      item(3, "assistant", "tool_use", { tool_name: "mcp__persona__room_read", tool_use_id: "read", tool_input: {} }),
+      item(4, "user", "tool_result", { tool_use_id: "read", text: "Error", outcome: { status: "failed" } as Item["outcome"] }),
+      item(5, "assistant", "tool_use", { tool_name: "mcp__persona__room_send", tool_use_id: "send", tool_input: {} }),
     ];
+    const fromRoom = { ...privateInput, source: { kind: "room", turn_id: "room:test:call" } as Item["source"] };
+    for (const input of [privateInput, fromRoom]) {
+      const items = [input, ...work];
+      const blocks = (live: boolean) => privateBlocks(chatLines(items, { live, role: "assistant" }));
+      expect(blocks(true).map((b) => b.id)).toEqual(input === privateInput ? ["i1"] : []);
+      items.push(item(6, "user", "tool_result", { tool_use_id: "send", text: "Sent" }), item(7, "assistant", "text", { text: "At noon." }));
+      expect(blocks(false).map((b) => b.id)).toEqual(input === privateInput ? ["i1", "i7"] : []);
+    }
+  });
+
+  it("keeps private answers but omits commentary, legacy narration and quiet heartbeats live and on replay", () => {
     const items = [
-      item(1, "user", "text", { text: "the room's lines", source: { kind: "room", turn_id: "room:test:call" } as Item["source"] }),
-      ...used(2, "r1", "room_read"),
-      ...used(4, "s1", "room_send", { outcome: { status: "failed" } as Item["outcome"] }),
-      ...used(6, "s2", "room_send"),
+      item(1, "user", "text", { text: "Check the plan." }),
+      item(2, "assistant", "text", { text: "Starting", narration: true }),
+      item(3, "assistant", "text", { text: "Tick", codex_heartbeat_quiet: true }),
+      item(4, "assistant", "text", { text: "Checking", facets: { progress: { phase: "commentary" } } }),
     ];
-    const names = (node: WorkNode): string[] => node.kind === "group" ? node.children.flatMap(names) : node.step.kind === "tool" ? [node.step.use.tool_use_id!] : [];
-    const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.flatMap((block) => block.kind === "work" ? names(block.group) : [block.kind])).toEqual(["r1", "s1"]);
+    const visible = (live: boolean) => privateBlocks(chatLines(items, { live, role: "assistant" })).map((b) => b.id);
+    expect(visible(true)).toEqual(["i1"]);
+    items.push(item(5, "assistant", "text", { text: "Ready." }));
+    expect(visible(false)).toEqual(["i1", "i5"]);
   });
 
   it("omits an internal continuation with no private owner input", () => {
@@ -82,6 +98,18 @@ describe("the owner's private conversation", () => {
 });
 
 describe("the chat's rows", () => {
+  it("keeps the shared create anchor between two runs of chatter, never showing internal moves or folding it", () => {
+    const anchor = bot(4, ME, { id: "line_goal", kind: "room_task", body: { op: "create" }, room_task: {
+      room_task_id: "line_goal", creator_side: ME, title: "Check", goal: "Verify rollout", acceptance: "Passed",
+      state: "in_progress", rev: 4, updated_seq: 10, steps: [],
+    } });
+    const run = [bot(1, ME), bot(2, BOB), bot(3, ME)];
+    const rows = timeline([...run, anchor, bot(5, ME, { kind: "room_task", body: { op: "step", room_task_id: anchor.id } }),
+      bot(6, BOB), bot(7, ME), bot(8, BOB)], [], ME, false, true);
+    expect(rows.map((row) => row.kind)).toEqual(["fold", "said", "goal", "fold", "said"]);
+    expect(rows[2].key).toBe(anchor.id);
+  });
+
   it("put the private words where their time is, those next to each other in one frame", () => {
     seq = 0;
     const lines = [line(1, BOB), line(5, BOB), line(9, ME)];

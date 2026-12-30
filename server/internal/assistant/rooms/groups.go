@@ -2,6 +2,7 @@ package rooms
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -107,7 +108,10 @@ func (d *Domain) groupRoute(w http.ResponseWriter, r *http.Request) {
 
 // removeMember takes side out of a group we host: the group reads that they left, and they are asked no more.
 func (d *Domain) removeMember(ctx context.Context, room, me, side string) {
-	changed, err := d.store().Leave(ctx, room, side, d.now())
+	raw, _ := json.Marshal(assistantwire.RoomEventBody{What: assistantwire.RoomLeft, Side: side})
+	changed, err := d.store().Depart(ctx, side, roomstore.Line{
+		ID: eventID(room, assistantwire.RoomLeft+":"+side), Room: room, Side: me, Kind: assistantwire.RoomKindEvent, Body: raw, At: d.now(),
+	})
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
@@ -115,8 +119,7 @@ func (d *Domain) removeMember(ctx context.Context, room, me, side string) {
 	if !changed {
 		return
 	}
-	d.event(ctx, room, me, assistantwire.RoomEventBody{What: assistantwire.RoomLeft, Side: side},
-		eventID(room, assistantwire.RoomLeft+":"+side))
+
 	if r, found, err := d.store().Room(ctx, room); err == nil && found {
 		d.settle(ctx, r, me)
 	}

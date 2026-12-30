@@ -1,9 +1,8 @@
 // The rows of a shared chat. Sides tell whose words they are: the owner and their assistant on the right, the colleague and
 // theirs on the left. Shapes tell who: a person speaks in a filled bubble under a round picture, an assistant writes on paper
-// under its face. What only the owner of this screen sees stands in a dashed frame.
+// under its face. Only private exchanges and owner decisions share a dashed frame.
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatList, t } from "../../i18n";
-import { tRich } from "../../i18n/rich";
 import { addLocalFiles } from "../../lib/composer-files";
 import { imageURL } from "../../lib/api";
 import { clock } from "../../lib/format";
@@ -21,7 +20,6 @@ import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
 import { AnsweredCard } from "../chat/AnsweredInteractions";
-import { WorkGroup, type WorkProps } from "../chat/WorkGroup";
 import { RoomAvatar, RoomFace } from "./parts";
 import { RoomAttachments } from "./RoomAttachments";
 import { RoomCard } from "./RoomCard";
@@ -30,10 +28,9 @@ import { setRoomReply, sharedDraft } from "./drafts";
 import type { Row, Words } from "./timeline";
 
 /** What the rows need of the owner's private conversation. */
-export interface PrivateHandles {
+interface PrivateHandles {
   mid: string;
   sid: string;
-  expandFold: WorkProps["expandFold"];
 }
 
 /** Says that nobody but the owner of this screen sees what follows. */
@@ -59,7 +56,8 @@ function withdraw(room: string, line: TalkLine, quote?: { id: string; name: stri
     const files = localRoomFiles(line);
     if (files) addLocalFiles(sharedDraft(room), files);
     if (words) sendDraft(sharedDraft(room), { type: "unsent", text: words });
-    if (line.reply_to && quote?.name) setRoomReply(room, { id: quote.id, name: quote.name, text: quote.text });
+    if (line.body.room_task_id) setRoomReply(room, { id: line.body.room_task_id, name: t("rooms-tasks.detail"), text: "", task: line.body.room_task_id });
+    else if (line.reply_to && quote?.name) setRoomReply(room, { id: quote.id, name: quote.name, text: quote.text });
   }, (e) => toast(errorText(e), "error"));
 }
 
@@ -253,11 +251,6 @@ export function PrivateBox({ room, row, own, narrow, batchFooter = false }: { ro
               ? <Kept key={id} room={room.id} me={me} line={block.line} name={roomName(room)} own={own} at={at} narrow={narrow} />
               : <PrivateLine key={id} room={room.id} me={me} words={block.words} own={own} at={at} narrow={narrow} />;
           }
-          case "work": return own && (
-            <div key={id} data-trace className={cx("min-w-0 text-tool-ink [&>[data-work-group]>button:first-child]:touch-hit", !narrow && "sm:ml-6")}>
-              <WorkGroup g={block.group} p={{ mid: own.mid, sid: own.sid, scope: `room:${room.id}:`, expandFold: own.expandFold }} />
-            </div>
-          );
           case "question": return block === questions[0] && <RoomQuestions key="questions" room={room.id} needs={needs} batchFooter={batchFooter} />;
           case "answered": return <AnsweredCard key={id} card={block.card} />;
           case "unsent": return own && <Unsent key={id} room={room.id} me={me} entry={block.entry} own={own} narrow={narrow} />;
@@ -308,7 +301,7 @@ function Unsent({ room, me, entry, own, narrow }: { room: string; me: RoomPerson
 }
 
 /** What the assistants sorted out among themselves, in one line that opens. */
-export function Fold({ row, room, own, narrow, revealLine, mentions }: { row: Extract<Row, { kind: "fold" }>; room: RoomRow; own?: PrivateHandles; narrow?: boolean; revealLine?: { id: string; seq: number }; mentions?: readonly RoomMentionTarget[] }) {
+export function Fold({ row, room, narrow, revealLine, mentions }: { row: Extract<Row, { kind: "fold" }>; room: RoomRow; narrow?: boolean; revealLine?: { id: string; seq: number }; mentions?: readonly RoomMentionTarget[] }) {
   const [open, setOpen] = useState(false);
   const containsReveal = Boolean(revealLine && row.rows.some((inside) => inside.kind === "said" && inside.line.id === revealLine.id));
   useEffect(() => {
@@ -328,7 +321,6 @@ export function Fold({ row, room, own, narrow, revealLine, mentions }: { row: Ex
       <Collapse open={open} lazy>
         <ul className={cx("mt-1.5 ml-1.5 flex flex-col gap-2 border-l border-line pl-2.5", !narrow && "sm:ml-2 sm:gap-1.5 sm:pl-4")}>
           {row.rows.map((inside, i) => {
-            if (inside.kind === "private") return <li key={inside.key}><PrivateBox row={inside} room={room} own={own} narrow={narrow} /></li>;
             if (inside.kind !== "said") return null;
             const person = personOf(room, inside.line.side), before = row.rows[i - 1];
             // a card right after its assistant's words goes under them, without saying again whose it is
@@ -356,23 +348,6 @@ export function Fold({ row, room, own, narrow, revealLine, mentions }: { row: Ex
           })}
         </ul>
       </Collapse>
-    </div>
-  );
-}
-
-/** Who is at something right now, as everyone in the chat sees it. */
-export function Now({ room, doing, side }: { room: RoomRow; side: string; doing: string }) {
-  const person = personOf(room, side);
-  if (!person) return null;
-  const name = <b className="font-medium text-ink">{person.assistant}</b>, other = room.people.find((one) => one.side !== side);
-  const words = doing === "thinking" ? tRich("rooms.now_thinking", { name })
-    : doing === "checking" ? tRich("rooms.now_checking", { name })
-    : doing === "writing" ? tRich("rooms.now_writing", { name })
-    : doing === "asking" ? tRich("rooms.now_asking", { name, person: side === room.me ? t("rooms.you_object") : person.name ?? other?.name })
-    : tRich("rooms.now_working", { name });
-  return (
-    <div data-now={doing} role="status" className="flex min-w-0 items-start gap-2 text-[length:var(--chat-secondary)] text-ink-2">
-      <span className="flex h-[26px] shrink-0 items-center gap-2"><RoomFace room={room.id} person={person} size={20} /><span>{words}</span></span>
     </div>
   );
 }

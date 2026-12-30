@@ -18,10 +18,13 @@ import { resetCachedDecisions } from "../../lib/decisions";
 import { storedValue } from "../../lib/compatibility";
 import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
+import { clock } from "../../lib/format";
+import { stateName } from "../../lib/state-labels";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
-import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow } from "../../lib/types";
+import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow, RoomTaskSummary } from "../../lib/types";
+import { ChatTasks } from "./ChatTasks";
 import { SharedChat } from "./SharedChat";
 import { sharedDraft } from "./drafts";
 
@@ -49,6 +52,7 @@ class Socket {
 }
 
 let room: RoomRow, lines: RoomLine[], calls: { method: string; path: string; body?: Record<string, unknown> }[];
+let taskRead: (url: URL) => Response;
 let items: Item[];
 let decisions: ExternalDecision[];
 let mission: ReturnType<typeof missionStore>;
@@ -88,6 +92,7 @@ beforeEach(() => {
   history.replaceState(null, "", `/chat/${ID}`);
   calls = [];
   lines = [];
+  taskRead = () => Response.json({});
   items = [];
   decisions = [];
   mission = missionStore({ ...EMPTY_MISSION, fresh: [], online: true, known: true, reading: false, hold: () => {} });
@@ -99,6 +104,8 @@ beforeEach(() => {
     if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: [{ id: ID, row: room }] }] });
     if (path === "/decisions") return Response.json({ decisions });
     if (path === `/rooms/${ID}/lines` && !init.method) return Response.json({ lines, more: false });
+    if (path === `/rooms/${ID}/tasks`) return Response.json({ tasks: [], more: false, complete: true, as_of_seq: 6 });
+    if (path.startsWith(`/rooms/${ID}/tasks/`)) return taskRead(new URL(url, "http://hub"));
     if (path.endsWith("/items")) return Response.json({ items, has_more: false });
     const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     calls.push({ method: init.method ?? "GET", path, body });
@@ -382,6 +389,120 @@ describe("room permissions", () => {
   });
 });
 
+describe("a goal shared in the room", () => {
+  const step = { step_id: "card_1", version: 1, public_title: "Check", state: "working", updated_seq: 3, side: ME, local_todo_id: "todo_mine" };
+  const task: RoomTaskSummary = {
+    room_task_id: "line_1", creator_side: ME, title: "Release", goal: "Publish", acceptance: "All checks pass",
+    state: "in_progress", rev: 2, updated_seq: 5, next_actor: { side: BOB, kind: "assistant" }, next_action: "Verify the build",
+    steps: [step, { ...step, side: BOB, public_title: "Review", local_todo_id: "todo_theirs", updated_seq: 4, state: "done" },
+      { ...step, public_title: "Prepare", updated_seq: 5, state: "done", step_id: "card_2", local_todo_id: undefined }],
+  };
+  const anchor = (patch: Partial<RoomTaskSummary> = {}) => said(1, ME, "", {
+    kind: "room_task", assistant: true, body: { op: "create", room_task_id: task.room_task_id }, room_task: { ...task, ...patch },
+  });
+  const capable = (rev = 1) => open({ tasks_ready: true, active_tasks: 2, rev });
+  const advance = async (rev: number) => {
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d" + (rev - 1), digest: "d" + rev, rows: [{ id: ID, row: capable(rev) }] });
+    await settle();
+  };
+
+  const openDetail = async () => {
+    await act(async () => root.render(<MissionContext.Provider value={mission}>
+      <SharedChat id={ID} />
+      <ChatTasks room={ID} goal={task.room_task_id} />
+    </MissionContext.Provider>));
+    await settle();
+    return host.querySelector("[data-chat-tasks] [data-goal-detail]")!;
+  };
+
+  it("opens the shared goal from one short status line and keeps the steps in its paged detail", async () => {
+    lines = [anchor(), said(6, BOB, "Still here")];
+    const move = (seq: number, text: string) => said(seq, ME, "", { kind: "room_task", assistant: true, body: {
+      op: "handoff", room_task_id: task.room_task_id, text, to: task.next_actor, links: [{ label: "Proof", url: "https://example.org/review" }],
+    } });
+    taskRead = (url) => url.searchParams.get("after") === "2"
+      ? Response.json({ task, as_of_seq: 6, more: false, complete: true, history: [move(5, "Second")] })
+      : Response.json({ task, as_of_seq: 6, more: true, complete: false, next: 2, history: [move(2, "First")] });
+    await show(capable());
+    const card = host.querySelector("[data-room-task]")!;
+    expect(host.querySelector("[data-room-goals]")?.textContent).toBe(t("rooms-tasks.count", { count: 2 }));
+    expect(card.textContent).toBe(task.title + stateName("working"));
+    expect(card.querySelector("[data-step-title], [data-face], [data-goal-detail]")).toBeNull();
+    expect(button(t("rooms-tasks.my_work"))).toBeUndefined();
+    await press(card);
+    expect(column().chat).toEqual({ id: ID, view: "tasks", goal: task.room_task_id });
+    const detail = await openDetail();
+    expect(detail.textContent).toContain(task.acceptance);
+    expect(detail.textContent).toContain(t("rooms-tasks.next", { actor: "Kira" }));
+    expect(detail.textContent).toContain("Verify the build");
+    expect(detail.querySelectorAll("[data-step-title]")).toHaveLength(3);
+    expect(detail.querySelector("a")?.href).toBe("https://example.org/review");
+    await press(button(t("rooms-tasks.more"), detail));
+    expect([...detail.querySelectorAll("ol li p")].map((el) => el.textContent)).toEqual(["First", "Second"]);
+    taskRead = (url) => url.searchParams.get("after") === "2"
+      ? Response.json({ task, as_of_seq: 7, more: false, complete: true, history: [move(5, "Second"), move(7, "Third")] })
+      : Response.json({ task, as_of_seq: 7, more: true, complete: false, next: 2, history: [move(2, "First")] });
+    await advance(2);
+    expect([...detail.querySelectorAll("ol li p")].map((el) => el.textContent)).toEqual(["First", "Second", "Third"]);
+    expect(detail.querySelectorAll(".room-private button")).toHaveLength(1);
+    await press(button(t("rooms-tasks.my_work"), detail));
+    expect(column().task?.id).toBe("todo_mine");
+  });
+
+  it("shows last sync only on a disrupted connection, never during healthy publication", async () => {
+    lines = [anchor({ sync_status: "synced", last_synced_at: open().at })];
+    taskRead = () => Response.json({ task: lines[0].room_task, as_of_seq: 6, more: false, complete: true, history: [] });
+    await show(capable());
+    await openDetail();
+    expect(host.querySelector("[data-task-delivery]")).toBeNull();
+    lines = [anchor({ sync_status: "syncing", last_synced_at: open().at })];
+    await advance(2);
+    expect(host.querySelector("[data-task-delivery]")).toBeNull();
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d2", digest: "d3",
+      rows: [{ id: ID, row: { ...capable(3), away_since: open().at } }] });
+    await settle();
+    expect(host.querySelector("[data-task-delivery]")?.textContent).toContain(t("rooms-tasks.syncing"));
+    expect(host.querySelector("[data-task-delivery]")?.textContent).toContain(t("rooms-tasks.last_sync", { time: clock(open().at) }));
+  });
+
+  it("keeps exchange controls out of both the card and text, including on conflicts", async () => {
+    const exchange = { exchange_line_id: "line_call", exchange_repeated: true };
+    lines = [anchor({ ...exchange, sync_status: "syncing", last_synced_at: open().at }),
+      said(6, BOB, "Please verify", { assistant: true, exchange_repeated: true, exchange_stopped: false })];
+    taskRead = () => Response.json({ task: lines[0].room_task, as_of_seq: 6, more: false, complete: true, history: [] });
+    await show(capable());
+    const card = host.querySelector("[data-room-task]")!;
+    expect(host.querySelector("[data-exchange]")).toBeNull();
+    expect(card.querySelector("button, a, [tabindex]")).toBeNull();
+    expect(card.textContent).not.toContain(t("rooms-tasks.repeated"));
+    const detail = await openDetail();
+    await press(button(t("rooms-tasks.stop"), detail));
+    expect(button(t("rooms-tasks.undo"))).toBeUndefined();
+    lines = [anchor({ ...exchange, exchange_stopped: true, sync_status: "failed", delivery_error: "room_task_conflict" })];
+    await advance(2);
+    expect(host.querySelector("[data-room-task]")).toBe(card);
+    expect(detail.textContent).toContain(t("rooms-tasks.conflict"));
+    expect(detail.textContent).toContain("Verify the build");
+    expect(card.textContent).toBe(task.title + stateName("working"));
+    expect(card.querySelector("button, a, [tabindex]")).toBeNull();
+    await press(button(t("rooms-tasks.undo"), detail));
+    expect(sent("POST", "/rooms/" + ID + "/lines/line_call").map((call) => call.body)).toEqual([{ do: "stop_exchange" }, { do: "resume_exchange" }]);
+  });
+
+  it("sends the named human's public reply with its goal across the ordinary composer", async () => {
+    lines = [anchor({ state: "waiting_human", next_actor: { side: ME, kind: "human" }, next_action: "Ready?" })];
+    taskRead = () => Response.json({ task: lines[0].room_task, as_of_seq: 6, more: false, complete: true, history: [] });
+    await show(capable());
+    expect(host.querySelector("[data-room-task]")?.textContent).toContain(stateName("needs_you"));
+    await press(button(t("rooms.reply_action"), await openDetail()));
+    await type("Yes");
+    await send();
+    const message = sent("POST", "/rooms/" + ID + "/lines")[0].body;
+    expect(message).toMatchObject({ room_task_id: task.room_task_id, text: "Yes" });
+    expect(message).not.toHaveProperty("reply_to");
+  });
+});
+
 describe("direct room actions", () => {
   it("answers the original line, shows who tapped and grants another three calls", async () => {
     const prompt = { line: "line_1", at: open().at, text: "Start now?" };
@@ -409,7 +530,22 @@ describe("direct room actions", () => {
     expect(host.querySelector("[data-private]")).toBeNull();
   });
 
-  it("places room work after intervening lines and before the public reply", async () => {
+  it("keeps a new call and its unpublished draft out of the room", async () => {
+    lines = [said(1, ME, "", { assistant: true, body: { text: "Earlier reply", answers: "previous" } })];
+    items = [
+      { id: "turn", seq: 1, role: "user", kind: "text", text: "New input", source: { kind: "room", turn_id: `room:${ID}:next` } },
+      { id: "draft", seq: 2, role: "assistant", kind: "text", text: "Private draft" },
+    ];
+    await show(open({ now: [{ side: ME, doing: "writing", answers: "next" }] }));
+    await act(async () => Socket.last.push({ type: "session", session: {
+      ...room.session, title: "Room", cwd: "", origin: "room", assistant: true, state: "working", status: "working",
+    } }));
+    await settle();
+    expect(host.querySelector("[data-now], [data-work-group]")).toBeNull();
+    expect(host.textContent).not.toContain("Private draft");
+  });
+
+  it("keeps only the published messages through live room work and completion", async () => {
     const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 11, minute)).toISOString();
     lines = [
       said(1, BOB, "@Friday time?", { at: at(1) }),
@@ -424,22 +560,28 @@ describe("direct room actions", () => {
     await show(open({ now: [{ side: ME, doing: "checking", answers: "line_1" }] }));
     await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "working", state: "working" } }));
     await settle();
-    expect(order()).toEqual(["line_1", "line_2", "live"]);
+    expect(order()).toEqual(["line_1", "line_2"]);
+    expect(host.querySelector("[data-private]")).toBeNull();
+    lines.push(said(3, BOB, "One more thing.", { at: at(4) }));
+    await act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: open({ rev: 2, now: [{ side: ME, doing: "checking" }, { side: BOB, doing: "writing" }] }) }] }));
+    await settle();
+    expect(order()).toEqual(["line_1", "line_2", "line_3"]);
 
     const completed: Item[] = [
       { id: "result", seq: 3, role: "user", kind: "tool_result", ts: at(4), tool_use_id: "read", text: "Room history" },
       { id: "reply", seq: 4, role: "assistant", kind: "text", ts: at(5), text: "At noon." },
     ];
     items.push(...completed);
-    lines.push(said(3, ME, "", { at: at(5), assistant: true, body: { text: "At noon.", answers: "line_1" } }));
+    lines.push(said(4, ME, "", { at: at(5), assistant: true, body: { text: "At noon.", answers: "line_1" } }));
     await act(async () => {
       Socket.last.push({ type: "items", ...room.session, items: completed, from_seq: 3, to_seq: 4 });
-      Socket.last.push({ type: "session", session: { ...conversation, status: "done", state: "idle" } });
-      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: open({ rev: 2 }) }] });
+      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d2", digest: "d3", rows: [{ id: ID, row: open({ rev: 3, now: [{ side: ME, doing: "writing" }] }) }] });
     });
     await settle();
-    expect(order()).toEqual(["line_1", "line_2", "done", "line_3"]);
-    expect(host.querySelector("[data-private] [data-trace]")).not.toBeNull();
+    expect(order()).toEqual(["line_1", "line_2", "line_3", "line_4"]);
+    expect(host.textContent).not.toContain("Room history");
+    expect(host.querySelector("[data-private]")).toBeNull();
     expect(host.querySelector("[data-private-words]")).toBeNull();
     expect(host.querySelector("blockquote")?.textContent).toContain("@Friday time?");
   });
@@ -616,11 +758,10 @@ describe("the message box", () => {
       [ME, "assistant"],
       [BOB, "assistant"],
       ["person-" + BOB, "person"],
-      ["person-" + ME, "person"],
     ]);
     expect(rows[2].textContent).toContain("林小满");
     expect(rows[2].textContent).toContain("Billing");
-    expect(rows[3].textContent).toContain(t("rooms.you"));
+    expect(picker()?.querySelector('[data-room-address="person-' + ME + '"]')).toBeNull();
 
     // Substring CJK search matches real human first and selecting dismisses popup cleanly.
     await type("@小满");
@@ -631,7 +772,7 @@ describe("the message box", () => {
 
     // Continuing to type never flashes an empty "No matching items" popup.
     await type("@林小满 麻烦看一下，顺便叫 @");
-    expect(picker()?.querySelectorAll("[data-room-address]")).toHaveLength(4);
+    expect(picker()?.querySelectorAll("[data-room-address]")).toHaveLength(3);
     await type("@林小满 麻烦看一下，顺便叫 @Ki");
     await press(document.querySelector('[data-room-address="' + BOB + '"]'));
     expect(box().value).toBe("@林小满 麻烦看一下，顺便叫 @Kira ");
@@ -647,9 +788,11 @@ describe("the message box", () => {
     expect(picker()).toBeNull();
     await type("@Alice,");
     expect(picker()).toBeNull();
-    // Backspacing back to a valid prefix immediately reopens the picker.
+    // Searching the owner's name cannot bring their own human address back.
     await type("@Alice");
-    expect(picker()?.querySelector('[data-room-address="person-' + ME + '"]')).not.toBeNull();
+    expect(document.querySelector('[data-room-address="person-' + ME + '"]')).toBeNull();
+    await type("@Ki");
+    expect(picker()?.querySelector('[data-room-address="' + BOB + '"]')).not.toBeNull();
   });
 
   it("highlights human and assistant @-mentions in rendered room messages without touching code", async () => {
@@ -867,6 +1010,29 @@ describe("what the owner has read", () => {
 });
 
 describe("the private side of a shared chat", () => {
+  it("never displays public-turn tool receipts or thinking, including on replay", async () => {
+    const at = (s: number) => new Date(Date.UTC(2030, 0, 1, 11, 0, s)).toISOString();
+    items = [
+      { id: "prompt", seq: 1, role: "user", kind: "text", ts: at(1), text: "Room input", source: { kind: "room", turn_id: ID } },
+      { id: "summary", seq: 2, role: "assistant", kind: "thinking", ts: at(2), text: "Private thought" },
+      { id: "send", seq: 3, role: "assistant", kind: "tool_use", ts: at(3), tool_name: "mcp__persona__agent_send", tool_use_id: "notice", tool_input: { session_id: "main", text: "Secret preview" } },
+      { id: "sent", seq: 4, role: "user", kind: "tool_result", ts: at(10), tool_use_id: "notice",
+        work_receipt: { v: 1, tool: "agent_send", machine_id: "server", session_id: "main", input_id: "notice", delivery: "delivered" } },
+    ];
+    lines = [said(1, BOB, "Can you check?", { at: at(0) }), said(2, ME, "All set.", { at: at(11), assistant: true })];
+    await show();
+    const clean = () => {
+      expect(host.querySelector("[data-work-group], [data-activity], [data-thinking], [data-work-detail], [data-private]")).toBeNull();
+      expect(host.innerHTML).not.toMatch(/Private thought|Secret preview|agent_send|Room input/);
+      expect(host.querySelector('[data-line="line_2"]')?.textContent).toContain("All set.");
+    };
+    clean();
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
+    await settle();
+    clean();
+  });
+
   it("keeps only the owner's private exchange across historical and live room notices", async () => {
     const notice = (name: string) => injections.cases.find((sample) => sample.name === name)!;
     const item = (seq: number, role: Item["role"], text: string, extra: Partial<Item> = {}): Item => ({
@@ -901,7 +1067,7 @@ describe("the private side of a shared chat", () => {
   });
 
   it.each([["en", "Only you see this"], ["zh-Hans", "只有你看得到"]] as const)(
-    "keeps live and completed private work, approval and reply together in %s",
+    "keeps approvals and private messages together without live or completed tool activity in %s",
     async (language, heading) => {
       await initI18n(language);
       try {
@@ -923,10 +1089,9 @@ describe("the private side of a shared chat", () => {
         const [frame] = frames();
         expect(frame.textContent).toContain(heading);
         expect(frame.querySelector('[data-private-words="owner"]')?.textContent).toContain("Can we ship today?");
-        expect(frame.querySelector('[data-work-group="live"]')).not.toBeNull();
-        expect(host.querySelector("[data-trace]")?.closest("[data-private]")).toBe(frame);
+        expect(host.querySelector("[data-work-group], [data-trace], [data-thinking]")).toBeNull();
         expect(host.querySelector('[data-line="line_2"]')?.closest("[data-private]")).toBeNull();
-        expect(host.querySelector('[data-now="checking"]')).not.toBeNull();
+        expect(host.querySelector("[data-now]")).toBeNull();
         const interaction: Interaction = { id: "check", ...conversation, kind: "permission", created_at: at(3), tool_name: "Bash", tool_input: { command: "ls" } };
         await act(async () => {
           mission.publish({ ...mission.read(), needs: [{
@@ -955,7 +1120,8 @@ describe("the private side of a shared chat", () => {
         await settle();
         expect(frames()).toHaveLength(2);
         expect(frames()[0]).toBe(frame);
-        expect(frame.querySelector('[data-work-group="done"] button')?.getAttribute("aria-expanded")).toBe("false");
+        expect(host.querySelector("[data-work-group], [data-trace]")).toBeNull();
+        expect(frame.textContent).not.toContain("One page");
         expect(frame.querySelector('[data-answered="check"]')).not.toBeNull();
         expect(frame.querySelector("[data-open-need]")).toBeNull();
         expect([...frame.querySelectorAll("[data-private-words]")].map((row) => row.querySelector(".prose-j")?.textContent)).toEqual([

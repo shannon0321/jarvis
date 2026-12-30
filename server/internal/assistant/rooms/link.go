@@ -212,6 +212,7 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 	if err != nil {
 		return false, err
 	}
+	order := d.taskExchange(room, host.Side)
 	out, err := d.call(ctx, link.to(room), sent)
 	if err != nil {
 		if slices.Contains(ends, CodeOf(err)) {
@@ -219,6 +220,10 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 			return true, nil
 		}
 		if ctx.Err() == nil {
+			if CodeOf(err) != assistantwire.CodeRoomBusy {
+				d.observeTasks(r, host.Side, order, false, nil)
+				d.forgetTaskGroups(room, host.Side, order)
+			}
 			d.failed(room, host.Side, err)
 		}
 		return false, err
@@ -233,7 +238,7 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 		// The host learns that this side heard it, so the link's credential can end now.
 		_, _ = d.call(ctx, link.to(room), compose(half{mine: me, key: link.Key, closed: true}, d.deps.Guard))
 	}
-	if err := d.apply(ctx, r, host.Side, out, true); err != nil {
+	if err := d.apply(ctx, r, host.Side, out, true, order); err != nil {
 		return false, err
 	}
 	return out.Closed, nil

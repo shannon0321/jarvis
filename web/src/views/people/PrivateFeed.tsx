@@ -8,15 +8,18 @@ import { presentChat } from "../../lib/chat-lines";
 import { getSession, useStore } from "../../lib/store";
 import { projectInputs, type LocalInput } from "../../lib/timeline-inputs";
 import type { ChatLine } from "../../lib/timeline-types";
+import type { Item } from "../../lib/types";
 import { isOwnMessage } from "../../lib/turn-input";
-import { useTranscript, type Transcript } from "../chat/useTranscript";
+import { useTranscript } from "../chat/useTranscript";
 import { privateBlocks, type Block } from "./timeline";
 
 export interface PrivateChat {
+  mid: string;
+  sid: string;
   blocks: Block[];
+  oldest?: Item;
   more: boolean;
   older: () => void;
-  expandFold: Transcript["expandFold"];
 }
 
 const NO_OUTBOX: OutboxEntry[] = [];
@@ -41,13 +44,14 @@ export function PrivateFeed({ mid, sid, report }: { mid: string; sid: string; re
     settleOutbox(mid, sid, [...seen(lines), ...taggedSeen(tr.items)]);
   }, [mid, sid, tr.items, tr.authoritative, lines]);
   const chat = useMemo((): PrivateChat => ({
+    mid, sid,
     blocks: [
       ...privateBlocks(lines),
       ...outbox.flatMap((entry): Block[] => entry.state === "failed" ? [{ kind: "unsent", id: entry.id, ts: new Date(entry.at).toISOString(), entry }] : []),
       ...answered.map((card): Block => ({ kind: "answered", id: card.ix.id, ts: card.ix.created_at, card })),
     ],
-    more: tr.hasMore, older: () => void tr.loadEarlier(), expandFold: tr.expandFold,
-  }), [lines, outbox, answered, tr.hasMore, tr.loadEarlier, tr.expandFold]);
+    oldest: tr.items[0], more: tr.hasMore, older: () => void tr.loadEarlier(),
+  }), [mid, sid, lines, outbox, answered, tr.items, tr.hasMore, tr.loadEarlier]);
   useEffect(() => report(chat), [chat, report]);
   return null;
 }

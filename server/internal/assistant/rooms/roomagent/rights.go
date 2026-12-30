@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
@@ -119,7 +120,7 @@ func (p planArgs) joined() []string {
 
 // PlanRoom is the chat a task_plan of session is for, "" for none: the conversation's own, else the one named. titles
 // are the tasks' public_title, what the others read about each.
-func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []string) (string, error) {
+func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []string, shared bool) (string, error) {
 	chats := d.deps.Rooms()
 	named = strings.TrimSpace(named)
 	room, chat, err := chats.OfSession(ctx, session)
@@ -163,6 +164,12 @@ func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []s
 			err = fmt.Errorf("public_title has at most %d characters", assistantwire.RoomTitleMax)
 		case d.deps.Guard(t) != "":
 			err = errors.New("public_title holds a password, a key or a private path, which never leave; say it without")
+		}
+		if err == nil {
+			titles[i], err = d.deps.Outgoing(ctx, session, room.ID, t)
+			if err == nil && (utf8.RuneCountInString(titles[i]) > assistantwire.RoomTitleMax || d.deps.Guard(titles[i]) != "" || shared && !rooms.ValidStepTitle(titles[i], d.deps.Guard)) {
+				err = errors.New("rewritten public_title is unsafe or too long")
+			}
 		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("task %d: %w", i+1, err))

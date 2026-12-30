@@ -13,6 +13,8 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+	"github.com/shannon0321/jarvis/server/internal/dlp"
+	"github.com/shannon0321/jarvis/server/internal/egressguard"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
@@ -30,6 +32,7 @@ const (
 )
 
 var (
+	taskURLs    = lazyre.New(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]<>"]+`)
 	wordPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`) // a kind, a card's state or an event, of this version or a newer
 	lookPattern = lazyre.New(`^[a-z0-9-]{0,40}$`)
 	hues        = []string{"red", "orange", "amber", "green", "teal", "blue", "purple", "pink"}
@@ -119,7 +122,7 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 	if len(l.Attachments) != 0 && (l.Kind != assistantwire.RoomKindSaid || l.Assistant) {
 		return roomstore.Line{}, false
 	}
-	body, ok := theirBody(l.Kind, l.Body, l.Attachments)
+	body, ok := theirBody(l)
 	if !ok {
 		return roomstore.Line{}, false
 	}
@@ -136,19 +139,21 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 		}
 	}
 	line := roomstore.Line{Files: l.Attachments, ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}
-	if l.Kind == assistantwire.RoomKindSaid && validID(l.ReplyTo, linePrefix) {
+	if (l.Kind == assistantwire.RoomKindSaid || l.Kind == assistantwire.RoomKindRoomTask) && validID(l.ReplyTo, linePrefix) {
 		line.ReplyTo = l.ReplyTo
 	}
 	return line, true
 }
 
 // theirBody keeps a known kind's fields only, within their limits, and a kind of a newer version as it is.
-func theirBody(kind string, raw json.RawMessage, files []assistantwire.RoomFile) (json.RawMessage, bool) {
+func theirBody(l assistantwire.RoomLine) (json.RawMessage, bool) {
+	kind, raw, files := l.Kind, l.Body, l.Attachments
 	var object map[string]json.RawMessage
 	if json.Unmarshal(raw, &object) != nil || object == nil {
 		return nil, false
 	}
 	var body any
+	var opaque bool
 	switch kind {
 	case assistantwire.RoomKindContinue:
 		var b assistantwire.RoomContinue
@@ -161,7 +166,8 @@ func theirBody(kind string, raw json.RawMessage, files []assistantwire.RoomFile)
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, false
 		}
-		if b.Answers != "" && !validID(b.Answers, linePrefix) {
+		if b.Answers != "" && !validID(b.Answers, linePrefix) || b.RoomTaskID != "" && !validID(b.RoomTaskID, linePrefix) ||
+			b.Outcome != "" && (!l.Assistant || !wordPattern.MatchString(b.Outcome)) {
 			return nil, false
 		}
 		var err error
@@ -170,6 +176,17 @@ func theirBody(kind string, raw json.RawMessage, files []assistantwire.RoomFile)
 			return nil, false
 		}
 		body = b
+	case assistantwire.RoomKindRoomTask:
+		for _, key := range []string{"author", "side", "assistant", "state", "next_actor", "creator_side"} {
+			if _, forged := object[key]; forged {
+				return nil, false
+			}
+		}
+		action, ok := taskAction(raw, l.ID, l.Assistant, dlp.Scan)
+		if !ok {
+			return nil, false
+		}
+		body, opaque = action, !action.Known()
 	case assistantwire.RoomKindTask:
 		var b assistantwire.RoomTaskBody
 		if json.Unmarshal(raw, &b) != nil || !validID(b.Card, cardPrefix) || !wordPattern.MatchString(b.State) {
@@ -212,7 +229,141 @@ func theirBody(kind string, raw json.RawMessage, files []assistantwire.RoomFile)
 		return raw, true
 	}
 	kept, err := json.Marshal(body)
-	return kept, err == nil
+	if err != nil || len(kept) > bodyBytes {
+		return nil, false
+	}
+	// Keep future evidence only after checking the escaped public projection.
+	if opaque {
+		return raw, true
+	}
+	return kept, true
+}
+
+// Room task clocks cross the JavaScript wire as exact integers.
+const maxTaskNumber = 1<<53 - 1
+
+// ValidRoomTaskAction checks the public shape. The reducer checks authorship,
+// membership, references and revisions against the preceding numbered history.
+func ValidRoomTaskAction(a assistantwire.RoomTaskAction, guard func(string) string) bool {
+	if !validID(a.RoomTaskID, linePrefix) || !wordPattern.MatchString(a.Op) ||
+		a.IfRev < 0 || a.IfRev > maxTaskNumber || a.IfUpdatedSeq < 0 || a.IfUpdatedSeq > maxTaskNumber {
+		return false
+	}
+	// A link pasted into prose is subject to the same policy as a structured link.
+	safe := func(text string) bool {
+		for _, u := range taskURLs.FindAllString(text, -1) {
+			if !publicTaskURL(u, guard) {
+				return false
+			}
+		}
+		return guard(text) == ""
+	}
+	title := func(s string) bool { return s == clean(s, assistantwire.RoomTitleMax) && safe(s) }
+	words := func(s string, limit int) bool {
+		return s == cleanText(s) && utf8.RuneCountInString(s) <= limit && safe(s)
+	}
+	if !title(a.Title) || !words(a.Text, assistantwire.RoomTextMax) ||
+		!words(a.Goal, assistantwire.RoomQuestionMax) || !words(a.Acceptance, assistantwire.RoomQuestionMax) {
+		return false
+	}
+	for _, link := range a.Links {
+		if link.Label == "" || !title(link.Label) || !publicTaskURL(link.URL, guard) {
+			return false
+		}
+	}
+	if a.Answers != "" && !validID(a.Answers, linePrefix) ||
+		a.StepID != "" && !validID(a.StepID, cardPrefix) ||
+		a.HumanReply != "" && !validID(a.HumanReply, linePrefix) {
+		return false
+	}
+	if a.To != nil && (!validID(a.To.Side, sidePrefix) || !wordPattern.MatchString(a.To.Kind)) {
+		return false
+	}
+	if step := a.Step; step != nil && (!validID(step.StepID, cardPrefix) || step.Version <= 0 || step.Version > maxTaskNumber ||
+		step.PublicTitle == "" || !title(step.PublicTitle) || !wordPattern.MatchString(step.State)) {
+		return false
+	}
+	if !a.Known() {
+		return true
+	}
+	if a.Op == assistantwire.RoomTaskStepOp {
+		s := a.Step
+		if s == nil {
+			return false
+		}
+		switch s.State {
+		case assistantwire.RoomCardWaiting, assistantwire.RoomCardWorking, assistantwire.RoomCardBlocked, assistantwire.RoomCardDone, assistantwire.RoomStepWithdrawn:
+		default:
+			return false
+		}
+		if a.Answers != "" || a.Text != "" || len(a.Links) > 0 {
+			return false
+		}
+	} else if a.Step != nil || a.Text == "" {
+		return false
+	}
+	if a.Op == assistantwire.RoomTaskCreate {
+		if a.Title == "" || a.Goal == "" || a.Acceptance == "" {
+			return false
+		}
+	} else if a.Title != "" || a.Goal != "" || a.Acceptance != "" {
+		return false
+	}
+	if a.HumanReply != "" && a.Op != assistantwire.RoomTaskJoin || a.StepID != "" && a.Op != assistantwire.RoomTaskUpdate {
+		return false
+	}
+	switch a.Op {
+	case assistantwire.RoomTaskCreate, assistantwire.RoomTaskUpdate, assistantwire.RoomTaskStepOp:
+		if a.IfRev != 0 {
+			return false
+		}
+	default:
+		if a.IfRev <= 0 {
+			return false
+		}
+	}
+	if a.Op == assistantwire.RoomTaskDone {
+		if a.IfUpdatedSeq < a.IfRev {
+			return false
+		}
+	} else if a.IfUpdatedSeq != 0 {
+		return false
+	}
+	if a.To == nil {
+		return a.Op != assistantwire.RoomTaskHandoff && a.Op != assistantwire.RoomTaskWaitHuman
+	}
+	switch a.Op {
+	case assistantwire.RoomTaskCreate, assistantwire.RoomTaskHandoff:
+		return a.To.Kind == assistantwire.RoomActorAssistant
+	case assistantwire.RoomTaskWaitHuman:
+		return a.To.Kind == assistantwire.RoomActorHuman
+	}
+	return false
+}
+
+func publicTaskURL(raw string, guard func(string) string) bool {
+	if strings.ContainsAny(raw, "?#@\\%") || guard(raw) != "" {
+		return false
+	}
+	u, err := egressguard.CheckURL(raw, egressguard.Options{RequireHTTPS: true})
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return strings.ContainsAny(host, ".:") && !strings.HasSuffix(host, ".localhost") && !strings.HasSuffix(host, ".local") && guard(u.Path) == ""
+}
+
+// taskAction projects only public fields, even when relaying a member's line.
+// Future operations remain read-only until the reducer understands them.
+func taskAction(raw json.RawMessage, id string, assistant bool, guard func(string) string) (assistantwire.RoomTaskAction, bool) {
+	var a assistantwire.RoomTaskAction
+	if !assistant || len(raw) > bodyBytes || json.Unmarshal(raw, &a) != nil {
+		return a, false
+	}
+	if a.Known() && (a.Op == assistantwire.RoomTaskCreate) != (id == a.RoomTaskID) {
+		return a, false
+	}
+	return a, ValidRoomTaskAction(a, guard)
 }
 
 // bounded is a text of at most limit characters without control characters but line ends; false for a longer one.
@@ -238,6 +389,12 @@ func publicLine(l roomstore.Line, ours, files bool, guard func(string) string) (
 		}
 		b.Attachments = nil
 		body, text = b, b.Text
+	case assistantwire.RoomKindRoomTask:
+		a, ok := taskAction(l.Body, l.ID, l.Assistant, guard)
+		if !ok {
+			return assistantwire.RoomLine{}, false
+		}
+		body = a
 	case assistantwire.RoomKindTask:
 		b := taskBody(l)
 		body, text = b, b.Title
@@ -256,7 +413,7 @@ func publicLine(l roomstore.Line, ours, files bool, guard func(string) string) (
 		return assistantwire.RoomLine{}, false
 	}
 	raw, err := json.Marshal(body)
-	return assistantwire.RoomLine{Attachments: attachments, ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil
+	return assistantwire.RoomLine{Attachments: attachments, ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil && (l.Kind != assistantwire.RoomKindRoomTask || len(raw) <= bodyBytes)
 }
 
 // half is one side's half of an exchange before it leaves.
@@ -274,13 +431,14 @@ type half struct {
 
 // frame is one room's part of a half.
 type frame struct {
-	room   string
-	have   int64
-	now    string
-	left   bool
-	lines  []roomstore.Line
-	group  *assistantwire.RoomGroup // a group's host's: what of the group the member was not told
-	others []assistantwire.RoomNow  // and what the other members' assistants are at
+	tasksReady bool
+	room       string
+	have       int64
+	now        string
+	left       bool
+	lines      []roomstore.Line
+	group      *assistantwire.RoomGroup // a group's host's: what of the group the member was not told
+	others     []assistantwire.RoomNow  // and what the other members' assistants are at
 
 	// What delivered notes of it, and never leaves: the stored profiles group carries, by side, and whether the room
 	// is one we do not have.
@@ -291,7 +449,7 @@ type frame struct {
 // compose is the one way anything of this side leaves it: only public fields, our texts and names past the guard, and
 // at most RoomCallLines lines of RoomCallBytes in all, a frame's lines in their order.
 func compose(h half, guard func(string) string) assistantwire.RoomSync {
-	out := assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: h.key, Hello: h.hello, Groups: true, Agreed: h.agreed,
+	out := assistantwire.RoomSync{V: assistantwire.RoomVersion, RoomTasksV1: len(h.frames) > 0, Key: h.key, Hello: h.hello, Groups: true, Agreed: h.agreed,
 		Closed: h.closed, Wait: h.wait}
 	if h.me != nil {
 		p := ownProfile(*h.me, guard)
@@ -304,7 +462,7 @@ func compose(h half, guard func(string) string) assistantwire.RoomSync {
 	attached := false
 	lines, size := 0, 0
 	for _, f := range h.frames {
-		frame := assistantwire.RoomFrame{ID: f.room, Have: f.have, Now: theirNow(f.now), Left: f.left}
+		frame := assistantwire.RoomFrame{ID: f.room, TasksReady: f.tasksReady, Have: f.have, Now: theirNow(f.now), Left: f.left}
 		for _, l := range f.lines {
 			line, ok := publicLine(l, l.Side == h.mine, h.files || refresh, guard)
 			if !ok {

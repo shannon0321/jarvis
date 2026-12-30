@@ -32,8 +32,8 @@ type Store interface {
 	Delete(ctx context.Context, room string) error
 	// SetGroups notes whether the side of a link takes part in groups.
 	SetGroups(ctx context.Context, room, side string, groups bool) (bool, error)
-	// Leave marks side as out of a group.
-	Leave(ctx context.Context, room, side string, at time.Time) (bool, error)
+	// Depart records a departure and the numbered membership event together.
+	Depart(ctx context.Context, side string, event roomstore.Line) (bool, error)
 	// Meet keeps a side of a group as its host told of it; an empty profile changes none.
 	Meet(ctx context.Context, room string, p roomstore.Person) (bool, error)
 	// Questions are a room's ask and answer lines and closed and left events, numbered ones first, then ours without a
@@ -65,15 +65,16 @@ type Store interface {
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
 	PeerMessagesAfter(ctx context.Context, room, side string, seq int64) (roomstore.PeerMessages, error)
-	// After is up to limit numbered lines after seq, oldest first.
-	After(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
-	// PageAfter is After without answers, which are no lines of a page.
+	// Covered advances only through contiguous numbered history.
+	Covered(ctx context.Context, room string, after int64) (int64, error)
+	Outgoing(ctx context.Context, room, member string, after int64, tasks bool, anchors []string) ([]roomstore.Line, error)
+	PendingSteps(ctx context.Context, room string) (bool, error)
+	NumberSteps(ctx context.Context, room string, rev int64, anchors []string) (bool, error)
+	// PageAfter returns numbered page lines after seq, excluding answers.
 	PageAfter(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
-	// Unsent is side's lines that have no number and are not held, in the order they were written.
-	Unsent(ctx context.Context, room, side string, limit int) ([]roomstore.Line, error)
 	// Page is up to limit numbered lines before a number (0: the newest) and, when before is 0, the unnumbered ones, oldest
 	// first, answers left out; more says there are older ones.
-	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)
+	Page(ctx context.Context, room string, before int64, limit int, anchors ...string) (lines []roomstore.Line, more bool, err error)
 	// Talk returns pending dialogue, or the last n lines of context when n is positive.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
 	SetSession(ctx context.Context, room, session string) error
@@ -83,8 +84,16 @@ type Store interface {
 	Waiting(ctx context.Context) ([]roomstore.Line, error)
 	// Cards is the newest line of each task card.
 	Cards(ctx context.Context, room string) ([]roomstore.Line, error)
+	LocalSteps(ctx context.Context, room string) (map[string]string, error)
+	TaskLog(ctx context.Context, room, task string, through int64) ([]roomstore.Line, error)
+	BindSteps(ctx context.Context, room, task string, rev int64, bindings []roomstore.Binding) error
+	StopExchange(ctx context.Context, room, root string, stop bool) error
+	DropReservations(ctx context.Context, room, task string, todos []string) error
+	PendingJoins(ctx context.Context, room string) ([]string, error)
+	UnsettledProposals(ctx context.Context, room, me string) ([]roomstore.Line, error)
+	SettleProposal(ctx context.Context, room, line string) error
 	// WriteCard writes our to-do's card line when its title or state differ from what the card says.
-	WriteCard(ctx context.Context, l roomstore.Line, number bool) (roomstore.Line, bool, error)
+	WriteCard(ctx context.Context, l roomstore.Line, number, ready bool, check roomstore.StepCheck) (roomstore.Line, bool, error)
 	// Unread is how many said and ask lines side's owner did not write after seen, and when the newest line was written.
 	Unread(ctx context.Context, room, side string, seen int64) (int, time.Time, error)
 }
@@ -167,6 +176,7 @@ var errNameless = errors.New("the owner or the assistant has no name")
 // Failure is a refusal with one of the contract's codes (assistantwire.CodeRoom…): the domain's own, or what Call made
 // of the colleague's hub's answer.
 type Failure struct {
+	Task  *assistantwire.RoomTaskSummary
 	Code  string
 	Err   error         // what happened, for the log
 	After time.Duration // not to be tried again sooner than this; 0: as after any failure
@@ -195,6 +205,8 @@ func CodeOf(err error) string {
 
 // Room is a shared chat as this side knows it.
 type Room struct {
+	TasksReady bool
+
 	ID    string
 	Name  string // a group's; "" for a chat of two
 	State string // assistantwire.RoomState…
@@ -228,6 +240,13 @@ type Attachment struct {
 
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
+	Progress                 *assistantwire.RoomTaskAction
+	Links                    []assistantwire.RoomTaskLink
+	Task                     *assistantwire.RoomTaskSummary
+	Outcome, RoomTaskID      string
+	RepeatedRequest, Stopped bool
+	Replies                  []LineOf
+
 	Files     *FileRef
 	ReplyTo   string
 	ID        string
@@ -246,11 +265,16 @@ type LineOf struct {
 	What      string // an event line
 }
 
+// LocalReceipt identifies a private review or proposal conflict. Neither
+// requests an automatic public response.
+type LocalReceipt struct{ Track, Conflict string }
+
 // Turn is what the assistant is told in a room's conversation.
 type Turn struct {
 	// Bind moves the armed wait to a replacement before lookup, then reserves
 	// the delivery before the runtime can call a tool.
 	Bind      func(session, delivery string) error
+	Local     *LocalReceipt
 	Room      Room
 	Session   string // our conversation for this chat; "": make one
 	OnceID    string // the same turn keeps it, so that a retry is not typed twice
@@ -291,6 +315,7 @@ const (
 // Page is what room_read answers: who is there, the cards and the lines.
 type Page struct {
 	Cursor    int64 // highest numbered line covered by this read
+	Tasks     assistantwire.RoomTaskList
 	Room      Room
 	Lines     []LineOf   // oldest first; our own that have not left last
 	Cards     []LineOf   // the newest line of every card that is not gone
@@ -301,6 +326,9 @@ type Page struct {
 
 // Say is the assistant's line.
 type Say struct {
+	Task                *assistantwire.RoomTaskInput
+	Outcome, RoomTaskID string
+	Invocation, Track   string // Local tool occurrence and private waiting to-do.
 	ReplyTo             string
 	Room, Text, Session string
 	OnceID, Answers     string
@@ -310,7 +338,8 @@ type Say struct {
 // Said is what came of a Say.
 type Said struct {
 	Cursor   int64 // last observed sequence when posting, even before the host assigns a number
-	Repeated bool  // this public call already has a reply
+	Task     *assistantwire.RoomTaskSummary
+	Repeated bool // this public call already has a reply
 	Line     string
 	Seq      int64     // 0 until the host numbered it
 	Away     bool      // the other side cannot be reached now: it goes when they are back
