@@ -132,7 +132,11 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 			body, _ = json.Marshal(ask)
 		}
 	}
-	return roomstore.Line{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}, true
+	line := roomstore.Line{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}
+	if l.Kind == assistantwire.RoomKindSaid && validID(l.ReplyTo, linePrefix) {
+		line.ReplyTo = l.ReplyTo
+	}
+	return line, true
 }
 
 // theirBody keeps a known kind's fields only, within their limits, and a kind of a newer version as it is.
@@ -238,7 +242,7 @@ func publicLine(l roomstore.Line, ours bool, guard func(string) string) (assista
 		return assistantwire.RoomLine{}, false
 	}
 	raw, err := json.Marshal(body)
-	return assistantwire.RoomLine{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil
+	return assistantwire.RoomLine{ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil
 }
 
 // half is one side's half of an exchange before it leaves.

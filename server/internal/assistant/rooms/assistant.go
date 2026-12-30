@@ -89,7 +89,7 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 	out := make([]LineOf, 0, len(lines))
 	for _, l := range lines {
 		who := people[l.Side]
-		v := LineOf{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Person: who.Name, Assistant: l.Assistant,
+		v := LineOf{ID: l.ID, ReplyTo: l.ReplyTo, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Person: who.Name, Assistant: l.Assistant,
 			Mine: l.Side == me, At: l.At}
 		if l.Assistant {
 			v.Name = who.Assistant
@@ -421,6 +421,17 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
+	}
+	if id := turn.Call.ReplyTo; id != "" && !turn.Returned {
+		target, found, err := st.Line(ctx, id)
+		if err != nil {
+			d.deps.Logf("rooms: %s: quote: %v", room, err)
+			return
+		}
+		if found && target.Room == room {
+			turn.Quote = &linesOf([]roomstore.Line{target}, r, me)[0]
+			turn.Lines = slices.DeleteFunc(turn.Lines, func(l LineOf) bool { return l.ID == id })
+		}
 	}
 	if turn.Result != "" {
 		turn.Result = d.deps.CheckResult(turn.Result)

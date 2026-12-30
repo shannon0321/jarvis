@@ -9,8 +9,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
 
-// Who a text names: the one rule for who a line of a group is for.
-
 // Named is which of people text names, in their order, each by the person's name or their assistant's: the whole name,
 // or the first word of a name of several. Case does not count. A name in ASCII letters must stand as a word of its
 // own; any other counts wherever it stands.
@@ -71,64 +69,134 @@ func fold(s string) []rune {
 
 func callMark(r rune) bool { return r == '@' || r == '\uFF20' }
 
-// Calls resolves the visible address against full assistant names. A shared
-// name without an owner belongs to the writer, even in an assistant's text.
-func Calls(text, writer string, assistant bool, people []assistantwire.RoomPerson) []Mention {
-	var out []Mention
+// An older assistant-only parser must also read a human address as a non-call.
+func humanMention(p assistantwire.RoomPerson, people []assistantwire.RoomPerson) string {
+	if p.Left || p.Name == "" {
+		return ""
+	}
+	mark, name := "@", p.Name
+	for _, other := range people {
+		if other.Left {
+			continue
+		}
+		if matchesName(p.Name, other.Assistant) || matchesName(other.Assistant, p.Name) {
+			mark = "@ "
+		}
+		if other.Side != p.Side && strings.EqualFold(other.Name, p.Name) {
+			if strings.EqualFold(p.Assistant, other.Assistant) {
+				return "@ " + p.Name + " (" + p.Side + ")"
+			}
+			name = p.Name + " (" + p.Assistant + ")"
+		}
+	}
+	return mark + name
+}
+
+func matchesName(tail, name string) bool {
+	if name == "" || len(tail) < len(name) || !strings.EqualFold(tail[:len(name)], name) {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(tail[len(name):])
+	return !word(next)
+}
+
+type address struct {
+	side, name, qualifier string
+	human                 bool
+}
+
+// The longest full name wins. At equal length the existing assistant address
+// wins unless a space after the mark explicitly selects a person.
+func addressAt(tail, writer string, people []assistantwire.RoomPerson) (address, int) {
+	tail, personOnly := strings.CutPrefix(tail, " ")
+	var matches []address
+	for _, p := range people {
+		if p.Left {
+			continue
+		}
+		for _, a := range [...]address{{p.Side, p.Name, p.Assistant, true}, {p.Side, p.Assistant, p.Name, false}} {
+			if personOnly && !a.human || !matchesName(tail, a.name) {
+				continue
+			}
+			if len(matches) > 0 {
+				best := matches[0]
+				if len(a.name) < len(best.name) || len(a.name) == len(best.name) && a.human && !best.human {
+					continue
+				}
+				if len(a.name) > len(best.name) || a.human != best.human {
+					matches = nil
+				}
+			}
+			matches = append(matches, a)
+		}
+	}
+	if len(matches) == 0 {
+		return address{}, 0
+	}
+	n := len(matches[0].name)
+	rest := tail[n:]
+	if personOnly {
+		n++
+	}
+	if strings.HasPrefix(rest, " (") && (!matches[0].human || len(matches) > 1) {
+		qualifier, _, ok := strings.Cut(rest[2:], ")")
+		if !ok {
+			return address{}, n
+		}
+		matches = slices.DeleteFunc(matches, func(a address) bool {
+			return !strings.EqualFold(a.qualifier, qualifier) && !(a.human && a.side == qualifier)
+		})
+		if len(matches) == 1 {
+			n += len(qualifier) + 3
+		}
+	} else if len(matches) > 1 {
+		matches = slices.DeleteFunc(matches, func(a address) bool { return a.human || a.side != writer })
+	}
+	if len(matches) != 1 {
+		return address{}, n
+	}
+	return matches[0], n
+}
+
+type addresses struct {
+	humans []string
+	calls  []Mention
+	plain  string // Words outside addresses still count for a personal group push.
+}
+
+func addressesIn(text, writer string, assistant bool, people []assistantwire.RoomPerson) addresses {
+	var out addresses
+	var plain strings.Builder
+	end := 0
 	for i, mark := range text {
-		if !callMark(mark) {
+		if i < end || !callMark(mark) {
 			continue
 		}
 		prev, _ := utf8.DecodeLastRuneInString(text[:i])
 		if word(prev) {
 			continue
 		}
-		tail := text[i+utf8.RuneLen(mark):]
-		var matches []assistantwire.RoomPerson
-		longest := 0
-		for _, p := range people {
-			if p.Assistant == "" || p.Left {
-				continue
-			}
-			end := len(p.Assistant)
-			if end < longest || end > len(tail) || !strings.EqualFold(tail[:end], p.Assistant) {
-				continue
-			}
-			next, _ := utf8.DecodeRuneInString(tail[end:])
-			if word(next) {
-				continue
-			}
-			if end > longest {
-				matches = nil
-				longest = end
-			}
-			matches = append(matches, p)
-		}
-		if len(matches) == 0 {
+		start := i + utf8.RuneLen(mark)
+		a, n := addressAt(text[start:], writer, people)
+		if n == 0 {
 			continue
 		}
-		rest := tail[longest:]
-		var pick assistantwire.RoomPerson
-		for _, p := range matches {
-			if strings.HasPrefix(rest, " (") {
-				owner, _, ok := strings.Cut(rest[2:], ")")
-				if !ok || !strings.EqualFold(owner, p.Name) {
-					continue
-				}
-			} else if len(matches) > 1 && p.Side != writer {
-				continue
-			}
-			if pick.Side != "" {
-				pick = assistantwire.RoomPerson{}
-				break
-			}
-			pick = p
-		}
-		if pick.Side == "" || assistant && pick.Side == writer || slices.ContainsFunc(out, func(m Mention) bool { return m.Side == pick.Side }) {
+		plain.WriteString(text[end:i])
+		plain.WriteByte(' ')
+		end = start + n
+		if a.side == "" {
 			continue
 		}
-		out = append(out, Mention{Side: pick.Side, Name: pick.Assistant})
+		if a.human {
+			if !slices.Contains(out.humans, a.side) {
+				out.humans = append(out.humans, a.side)
+			}
+		} else if !(assistant && a.side == writer) && !slices.ContainsFunc(out.calls, func(m Mention) bool { return m.Side == a.side }) {
+			out.calls = append(out.calls, Mention{Side: a.side, Name: a.name})
+		}
 	}
+	plain.WriteString(text[end:])
+	out.plain = plain.String()
 	return out
 }
 

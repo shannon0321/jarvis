@@ -241,6 +241,56 @@ func TestRoomsAndPeople(t *testing.T) {
 	}
 }
 
+func TestOnlyEarlierPublicMessagesInTheSameRoomCanBeQuoted(t *testing.T) {
+	t.Parallel()
+	_, s, ctx := open(t)
+	private := said("private", roomA, host, "private", t0)
+	private.Held = "private"
+	for _, l := range []Line{private, said("other", roomB, host, "another room", t0)} {
+		if _, _, err := s.Write(ctx, l, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := said("first", "", host, "first", t0)
+	first.Seq = 1
+	reply := said("reply", "", host, "reply", t0)
+	reply.Seq, reply.ReplyTo = 3, first.ID
+	earlier := said("earlier", "", host, "earlier", t0)
+	earlier.Seq, earlier.ReplyTo = 2, reply.ID
+	added, err := s.Follow(ctx, roomA, member, []Line{first, reply, earlier})
+	if err != nil || len(added) != 3 || added[1].ReplyTo != first.ID || added[2].ReplyTo != "" {
+		t.Fatalf("same frame: %+v %v", added, err)
+	}
+	for _, target := range []string{"private", "other", "unknown", "itself"} {
+		line := said(target+"-reply", roomA, member, "still delivered", t0)
+		line.ReplyTo = target
+		if target == "itself" {
+			line.ReplyTo = line.ID
+		}
+		got, added, err := s.Write(ctx, line, true)
+		if err != nil || !added || got.ReplyTo != "" || !slices.Equal(got.Body, line.Body) {
+			t.Fatalf("invalid quote %s: %+v %v", target, got, err)
+		}
+	}
+}
+
+func TestOlderLineWritesStillHaveNoQuote(t *testing.T) {
+	t.Parallel()
+	d, s, ctx := open(t)
+	_, err := d.Exec(ctx, `INSERT INTO room_lines (id,room_id,seq,kind,side_id,by_assistant,body,at)
+		VALUES ('legacy',$1,1,'said',$2,0,'{"text":"hello"}',$3)`, roomA, host, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply string
+	if err := d.QueryRow(ctx, "SELECT reply_to FROM room_lines WHERE id='legacy'").Scan(&reply); err != nil || reply != "" {
+		t.Fatalf("old write reply_to = %q, %v", reply, err)
+	}
+	if l, ok, err := s.Line(ctx, "legacy"); err != nil || !ok || l.Seq != 1 {
+		t.Fatalf("reading old write: %+v %v", l, err)
+	}
+}
+
 // The host numbers each room's lines in the order they are written; a held line has no number until it is let go.
 func TestWritingAndReleasing(t *testing.T) {
 	_, s, ctx := open(t)

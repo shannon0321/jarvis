@@ -713,8 +713,12 @@ func TestRoomCallsAcrossInstallations(t *testing.T) {
 	kira := n.chat(bob, room)
 	local, _ := alice.row(room)
 	st, _ := roomstore.Of(alice.db)
+	var first string
 	for i := range 51 {
 		l := roomstore.Line{ID: newRoomID("line_"), Room: room, Side: local.Me, Assistant: i >= 12, At: n.clock.Now(), Kind: assistantwire.RoomKindSaid}
+		if i == 0 {
+			first = l.ID
+		}
 		if i >= 22 {
 			l.Kind = assistantwire.RoomKindTask
 			l.Body, _ = json.Marshal(assistantwire.RoomTaskBody{Card: "card_000000000000000000000001", Title: "Review the checklist", State: assistantwire.RoomCardWorking})
@@ -730,8 +734,16 @@ func TestRoomCallsAcrossInstallations(t *testing.T) {
 	if alice.woken()+bob.woken() != 0 {
 		t.Fatal("plain conversation started an assistant")
 	}
-	alice.say(room, "@Kira what time is it?")
-	n.readsIn(bob, kira, "@Kira what time is it?")
+	alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines", assistantwire.RoomSay{
+		ID: newRoomID("line_"), Text: "@Bob @Kira what time is it?", ReplyTo: first})
+	m := n.readsIn(bob, kira, "@Kira what time is it?")
+	if !strings.Contains(m.text, "Quoted message for context only") || !strings.Contains(m.text, "Alice:\n> Kira and Friday, item 0") || strings.Count(m.text, "item 0") != 1 {
+		t.Fatalf("quoted call: %s", m.text)
+	}
+	call, _, ok := bob.line(room, "@Kira what time is it?")
+	if !ok || call.ReplyTo != first || !slices.Equal(call.HumanMentions, []string{local.People[1].Side}) {
+		t.Fatalf("member page: %+v", call)
+	}
 	bob.turn(kira, func() { bob.reply(kira, "At noon.") })
 	n.until("one attributed answer on the host", func() bool {
 		call, _, ok := alice.line(room, "@Kira what time is it?")
