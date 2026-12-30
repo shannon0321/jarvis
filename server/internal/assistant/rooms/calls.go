@@ -48,7 +48,7 @@ func classify(t []roomstore.Line) conversation {
 		if l.Stopped {
 			c.stopped[l.ID] = true
 		}
-		if l.Assistant && l.Seq != 0 && slices.ContainsFunc(c.calls[answer], func(m Mention) bool { return m.Side == l.Side }) {
+		if l.Assistant && len(c.calls[answer]) > 0 {
 			c.answers[answer] = append(c.answers[answer], l)
 		}
 		if len(recipients) > 0 {
@@ -78,36 +78,60 @@ func (c conversation) callCursor(t []roomstore.Line, heard int64) int64 {
 		return heard
 	}
 
-	// Legacy peers counted all assistant calls, even without a host stop.
-	// Each matching Continue spent its allowance on the oldest calls first.
+	q := c.legacyQueue(t[:end])
+	// A host pause can also be evidence of a missed incoming call when
+	// the two sides did not recognize the same names.
+	if q.stop != nil {
+		heard = q.stop.Seq
+	}
+	if len(q.pending) > 0 {
+		heard = min(heard, q.pending[0].Seq-1)
+	}
+	return heard
+}
+
+type legacyQueue struct {
+	stop    *roomstore.Line
+	pending []*roomstore.Line
+	blocked map[string]bool
+}
+
+// legacyQueue reconstructs the limited caller's queue from the numbered
+// prefix. A host stop identified a Continue, but only locally recognized
+// calls spent the allowance. A person cleared the queue without releasing it.
+func (c conversation) legacyQueue(t []roomstore.Line) legacyQueue {
 	const batch = 3
 	free := batch
-	var stop string
-	var pending []int64
-	for _, l := range t[:end] {
+	q := legacyQueue{blocked: map[string]bool{}}
+	for i, l := range t {
 		switch {
+		case l.Seq == 0:
+			return q
 		case personsLine(l):
-			free, stop, pending = batch, "", nil
+			free, q.stop, q.pending = batch, nil, nil
 		case l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomStopped:
-			free, stop = 0, l.ID
-		case stop != "" && l.Kind == assistantwire.RoomKindContinue:
+			q.stop = &t[i]
+		case q.stop != nil && l.Kind == assistantwire.RoomKindContinue:
 			var action assistantwire.RoomContinue
-			if json.Unmarshal(l.Body, &action) == nil && action.Pause == stop {
-				n := min(batch, len(pending))
-				free, stop, pending = batch-n, "", pending[n:]
+			if json.Unmarshal(l.Body, &action) == nil && action.Pause == q.stop.ID {
+				n := min(batch, len(q.pending))
+				for _, released := range q.pending[:n] {
+					delete(q.blocked, released.ID)
+				}
+				free, q.stop, q.pending = batch-n, nil, q.pending[n:]
 			}
 		case l.Assistant && len(c.calls[l.ID]) > 0:
 			if free > 0 {
 				free--
 			} else {
-				pending = append(pending, l.Seq)
+				q.pending = append(q.pending, &t[i])
+				if l.Limited {
+					q.blocked[l.ID] = true
+				}
 			}
 		}
 	}
-	if len(pending) > 0 {
-		return pending[0] - 1
-	}
-	return heard
+	return q
 }
 
 // nextTurn reads the first unhandled request. It leaves later calls on the
@@ -118,24 +142,36 @@ func (c conversation) nextTurn(qs []*question, r roomstore.Room, me string) (Tur
 	// A cursor cannot cross a queued request. Later, unrelated inputs still
 	// run and have their own admission receipts while this gap is open.
 	var gap int64
+	var blocked map[string]bool
 	for i, l := range t {
 		if l.Seq == 0 {
 			continue
 		}
 		calls := c.calls[l.ID]
+		// A local reply can commit before Admit and before the host assigns
+		// it a number. It settles either direction of delivery.
+		if l.Collected || slices.ContainsFunc(c.answers[l.ID], func(reply roomstore.Line) bool { return reply.Side == me }) {
+			continue
+		}
 		requested := slices.ContainsFunc(calls, func(m Mention) bool { return m.Side == me })
 		if l.Stopped || c.stopped[l.Call] {
-			if gap == 0 && !l.Collected && l.Seq > r.Heard && (requested || l.Call != "" && l.Side == me) {
+			if gap == 0 && l.Seq > r.Heard && (requested || l.Call != "" && l.Side == me) {
 				gap = l.Seq
 			}
 			continue
 		}
-		if l.Assistant && l.Side == me && len(calls) > 0 && !l.Collected && !c.typed[l.ID] {
+		if l.Assistant && l.Side == me && len(calls) > 0 && !c.typed[l.ID] {
+			if l.Limited && blocked == nil {
+				blocked = c.legacyQueue(t).blocked
+			}
+			if blocked[l.ID] {
+				continue
+			}
 			if answers := c.answersFor(l.ID); answers != nil {
 				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Returned: true, Lines: linesOf(answers, r, me)}, r.Heard
 			}
 		}
-		if l.Seq <= after || l.Collected {
+		if l.Seq <= after {
 			continue
 		}
 		until := max(r.Heard, l.Seq)
@@ -153,9 +189,6 @@ func (c conversation) nextTurn(qs []*question, r roomstore.Room, me string) (Tur
 			}
 		}
 		if !requested || l.Kind == assistantwire.RoomKindRoomTask && (l.Task == nil || l.Task.ReadOnly || l.Task.Rev != l.Seq) {
-			continue
-		}
-		if slices.ContainsFunc(c.answers[l.ID], func(reply roomstore.Line) bool { return reply.Side == me }) {
 			continue
 		}
 		start := i
@@ -191,7 +224,7 @@ func (c conversation) answersFor(call string) []roomstore.Line {
 	replies := c.answers[call]
 	var answers []roomstore.Line
 	for _, m := range c.calls[call] {
-		i := slices.IndexFunc(replies, func(l roomstore.Line) bool { return l.Side == m.Side })
+		i := slices.IndexFunc(replies, func(l roomstore.Line) bool { return l.Seq != 0 && l.Side == m.Side })
 		if i < 0 {
 			return nil
 		}
