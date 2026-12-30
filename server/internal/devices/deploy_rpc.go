@@ -74,8 +74,7 @@ func (m *Machine) rpcDeploymentLocked() bool {
 // canDeployLocked: nil when the machine's node can be updated from here, else why not (an i18n.Message, but for
 // the node's own reason, which comes in its words).
 func (m *Machine) canDeployLocked() error {
-	// The hub's machine runs the hub's build: a resident node there takes it as an already installed target (its
-	// updater asks the resident to activate it once the host's own work ends); an older one updates with the hub.
+	// Only the resident can safely activate a local node while work continues.
 	if m.cfg.Kind == "local" && !(nodeHas(m.info, nodeproto.NodeUpdate) && m.info.NodeUpdate) {
 		return i18n.Err("hub-machine.deploy_local")
 	}
@@ -548,7 +547,7 @@ func (m *Machine) confirmNodeDeployment(ctx context.Context, record *nodeDeployR
 // Confirm a healthy replacement even if the hub restarted during transfer. An
 // unconfirmed target must never remain installed just because a worker vanished.
 func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info proto.NodeInfo) {
-	if info.NodeUpdate && (info.Version == m.d.hubVersion() || info.Version == m.d.nodeTarget(info)) {
+	if info.NodeUpdate && info.Version != "" && info.Version == m.d.nodeTarget(info) {
 		confirm, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := peer.Call(confirm, "node.update.confirm", map[string]any{"version": info.Version}, nil)
 		cancel()

@@ -3,7 +3,6 @@ package devices
 import (
 	"bytes"
 	"context"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +28,8 @@ import (
 )
 
 // Node packages: the build a computer's node gets, for its OS, architecture
-// and the kind of program it runs (personad, or persona-node, the device's own). In order:
+// and the kind of program it runs (personad, or persona-node, the device's own).
+// Managed source installations select the confirmed node role. Legacy installations use, in order:
 //
 //  1. the hub's own builds on this machine: the node binary dir (deploy.sh's, a self-updating hub's release, what an
 //     air-gapped hub's owner dropped in) and the bundled dir (the Docker image's own platform), of the hub's version;
@@ -57,7 +57,7 @@ const (
 
 // nodePackage is a node build for a platform.
 type nodePackage struct {
-	// Version is what a node running it reports: the hub's version for its own builds, the release's otherwise.
+	// Version is what a node running it reports, including a source role's input key.
 	Version string
 	Program string // nodeproto.ProgramPersonad or ProgramPersonaNode, or programConnector (connector_package.go): what it is
 	// Fallback: not of the hub's version (the newest release this manager drives).
@@ -79,7 +79,12 @@ type nodePackage struct {
 	stale bool
 }
 
-type packageKey struct{ goos, arch, program, hub, base string }
+type packageKey struct {
+	goos, arch, program string
+	hub, base           string // legacy packages and connector releases
+	managed             bool
+	role                update.SourceRole
+}
 
 type packageResult struct {
 	pkg nodePackage
@@ -125,11 +130,22 @@ func localNodeDirs() []string {
 var safeVersion = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 func (d *Devices) packageKey(goos, arch, program string) packageKey {
-	cfg := d.config()
 	if program != nodeproto.ProgramPersonaNode {
-		program = nodeproto.ProgramPersonad // personad, or an older node that does not say
+		program = nodeproto.ProgramPersonad // before the node reported its program
 	}
-	return packageKey{goos: goos, arch: arch, program: program, hub: cfg.HubVersion, base: cfg.NodePackagesURL}
+	k := packageKey{goos: goos, arch: arch, program: program}
+	root := identity.HomeDir()
+	state, err := update.ReadSourceState(root)
+	if err != nil || state != nil {
+		k.managed = true
+		if state != nil {
+			k.role = state.Active.Program(root, "node", goos, arch, program)
+		}
+		return k
+	}
+	cfg := d.config()
+	k.hub, k.base = cfg.HubVersion, cfg.NodePackagesURL
+	return k
 }
 
 // cachedPackage is the lookup remembered for k, if it is still fresh.
@@ -245,66 +261,69 @@ func (d *Devices) lookupSoon(k packageKey) {
 	}()
 }
 
-// nodeTarget is the build the node with info should run: the version of the build its platform resolves to once
-// that is known (the hub's own, or the fallback's), the hub's version until then and when there is none. Never
-// blocks: an unknown platform is looked up in the background.
+// nodeTarget projects the same desired generation used by deployment. An
+// unprepared source role has no target, even when the Hub has a build stamp.
 func (d *Devices) nodeTarget(info proto.NodeInfo) string {
-	hub := d.hubVersion()
-	if info.OS == "" || info.Arch == "" {
-		return hub
+	version, _ := d.nodeOffer(info)
+	return version
+}
+
+func (d *Devices) nodeOffer(info proto.NodeInfo) (string, error) {
+	return d.offer(d.packageKey(info.OS, info.Arch, info.Program))
+}
+
+func (d *Devices) offer(k packageKey) (string, error) {
+	if k.managed {
+		if k.role.InputKey == "" {
+			return "", k.unprepared()
+		}
+		return k.role.InputKey, nil
 	}
-	k := d.packageKey(info.OS, info.Arch, info.Program)
+	if k.goos == "" || k.arch == "" {
+		return k.hub, nil
+	}
 	r, fresh, ok := d.rememberedPackage(k, false)
 	if !fresh {
-		d.lookupSoon(k) // what was remembered stands until the lookup lands, so a node does not flip out of date meanwhile
+		d.lookupSoon(k)
 	}
 	if !ok || r.err != nil {
-		return hub
+		return k.hub, r.err
 	}
-	return r.pkg.Version
+	return r.pkg.Version, nil
 }
 
-// resolvedTargetKnown is nodeTarget once the lookup is done (it may fetch manifests), and whether it is known: false
-// when the release site did not answer (and nothing found before stands in), so the hub's version is a guess. A lookup
-// that found no build at all leaves the hub's version as the target, which is known.
+func (d *Devices) packageBlocked(info proto.NodeInfo) error {
+	_, err := d.nodeOffer(info)
+	return err
+}
+
+// resolvedTargetKnown waits for legacy manifest resolution when necessary.
 func (d *Devices) resolvedTargetKnown(ctx context.Context, info proto.NodeInfo) (string, bool) {
-	pkg, known := d.resolvedPackageKnown(ctx, info)
-	return pkg.Version, known
-}
-
-// resolvedPackageKnown is the build behind resolvedTargetKnown: its version and whether it is a fallback. A lookup
-// that found no build gives the hub's version, not a fallback.
-func (d *Devices) resolvedPackageKnown(ctx context.Context, info proto.NodeInfo) (nodePackage, bool) {
-	if info.OS == "" || info.Arch == "" {
-		return nodePackage{Version: d.hubVersion()}, true
-	}
 	k := d.packageKey(info.OS, info.Arch, info.Program)
+	if k.managed {
+		return k.role.InputKey, k.role.InputKey != ""
+	}
+	if k.goos == "" || k.arch == "" {
+		return k.hub, true
+	}
 	r, ok := d.cachedPackage(k)
 	if !ok {
 		r.pkg, r.err = d.lookupShared(ctx, k)
 	}
 	if r.err != nil {
-		return nodePackage{Version: d.hubVersion()}, !siteAway(r.err)
+		return k.hub, !siteAway(r.err)
 	}
-	return r.pkg, true
+	return r.pkg.Version, true
+}
+
+func (k packageKey) unprepared() error {
+	return i18n.Err("devices-deploy.no_binary", i18n.Args{"os": k.goos, "arch": k.arch, "name": nodeBinaryName(k.program, k.goos+"-"+k.arch)})
 }
 
 // siteAway: err is the release site not answering (or the lookup cut short), not an answer that there is no build.
 func siteAway(err error) bool {
 	var msg *i18n.Message
 	return errors.As(err, &msg) && msg.Key == "devices-deploy.package_unreachable"
-}
-
-// packageBlocked is why the node with info cannot be sent a build, as the last lookup found (nil: it can, or it is
-// not known yet).
-func (d *Devices) packageBlocked(info proto.NodeInfo) error {
-	if info.OS == "" || info.Arch == "" {
-		return nil
-	}
-	if r, _, ok := d.rememberedPackage(d.packageKey(info.OS, info.Arch, info.Program), false); ok {
-		return r.err // the last lookup's, also while a newer one runs (nodeTarget starts it)
-	}
-	return nil
 }
 
 // lookupPackage finds k's build (see the order above; the connector's: lookupConnector).
@@ -314,6 +333,15 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 	}
 	if k.goos == "" || k.arch == "" {
 		return nodePackage{}, i18n.Err("devices-deploy.os_unknown")
+	}
+	if k.managed {
+		if k.role.InputKey == "" {
+			return nodePackage{}, k.unprepared()
+		}
+		if err := k.role.Verify(k.goos, k.arch, k.program); err != nil {
+			return nodePackage{}, i18n.Err("devices-deploy.package_bad", i18n.Args{"os": k.goos, "arch": k.arch, "err": err.Error()})
+		}
+		return nodePackage{Version: k.role.InputKey, Program: k.program, goos: k.goos, arch: k.arch, path: k.role.Path}, nil
 	}
 	plat := k.goos + "-" + k.arch
 	name := nodeBinaryName(k.program, plat)
@@ -348,7 +376,7 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 					continue
 				}
 			}
-			return nodePackage{Version: version, Program: k.program, goos: k.goos, arch: k.arch, path: path}, nil
+			return nodePackage{Version: version, Program: k.program, goos: k.goos, arch: k.arch, path: path, Fallback: version != k.hub}, nil
 		}
 	}
 	if k.base == "" || k.hub == "dev" || !safeVersion.MatchString(k.hub) {
@@ -848,29 +876,8 @@ func (d *Devices) downloadPackage(ctx context.Context, p nodePackage, bin, entry
 	return nil
 }
 
-// checkPackagePlatform: path's Go build info names the requested OS, architecture and kind of program. Unlike a
-// downloaded build's full check, a local build is never run here: it may be for another machine's platform.
 func checkPackagePlatform(path, goos, goarch, program string) error {
-	info, err := buildinfo.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("not a Go executable: %w", err)
-	}
-	var builtOS, builtArch string
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "GOOS":
-			builtOS = s.Value
-		case "GOARCH":
-			builtArch = s.Value
-		}
-	}
-	if builtOS != goos || builtArch != goarch {
-		return fmt.Errorf("built for %s/%s, not %s/%s", builtOS, builtArch, goos, goarch)
-	}
-	if !strings.HasSuffix(info.Path, "/cmd/"+program) { // the main package: server/cmd/personad, persona-node or persona-link
-		return fmt.Errorf("it is %s, not %s", info.Path, program)
-	}
-	return nil
+	return update.CheckProgram(path, goos, goarch, program)
 }
 
 // checkPackageBuild: the file is a build for p's OS and architecture of p's kind of program, and on this machine's

@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/mcpscript"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
 	"github.com/shannon0321/jarvis/server/internal/nodecmd"
+	"github.com/shannon0321/jarvis/server/internal/nodecmd/dispatch"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/operations/backup"
 	"github.com/shannon0321/jarvis/server/internal/outboxcli"
@@ -90,6 +91,34 @@ const usage = `usage:
                            the watchdog the hub starts over its own update (docs/operations/hub-update.md "Updating")
   personad version [-v]     the version; -v adds the channel and build number`
 
+// commandRole keeps the resident, its runners and its self-check on the
+// executable that owns them. Combined installations without a role receipt
+// continue to serve every command themselves.
+func commandRole(args []string) string {
+	switch args[0] {
+	case "hub":
+		if len(args) > 1 && args[1] == "tailcat-key" {
+			return ""
+		}
+		return "hub"
+	case "assistant", "manager", "extension", "ext", "plugin", "volc", "voice":
+		return "manager"
+	case "node-update-check", "node-update-watch":
+		return ""
+	case "node":
+		if len(args) > 1 {
+			switch args[1] {
+			case "--service", "--attach", "--retire", "runner", "sign-install":
+				return ""
+			}
+		}
+	}
+	if dispatch.NodeCommand(args[0]) {
+		return "node"
+	}
+	return ""
+}
+
 func main() {
 	if filepath.Base(os.Args[0]) == "knowledge" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -105,6 +134,20 @@ func main() {
 	if nodecmd.IsHelpArg(os.Args[1]) || os.Args[1] == "help" { // asked for: stdout and exit 0, as persona-hub and persona-manager
 		fmt.Println(named(usage))
 		return
+	}
+	if role := commandRole(os.Args[1:]); role != "" && !update.SplitOff() {
+		self, err := os.Executable()
+		if err != nil {
+			log.Fatal(err)
+		}
+		path, err := update.ManagedBeside(context.Background(), self, role, "persona-"+role)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if path != "" {
+			finish(osproc.Exec(path, os.Args, os.Environ()))
+			return
+		}
 	}
 	if os.Args[1] == sandbox.ValidationRunCommand {
 		os.Exit(sandbox.RunValidation(os.Args[2:]))

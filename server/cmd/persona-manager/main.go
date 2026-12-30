@@ -1,5 +1,5 @@
 // Command persona-manager is the managers' program: the built-in manager (the assistant), a manager made in the app,
-// their extensions and the computers they connect (and the node of this computer they start), without the hub
+// their extensions and the computers they connect, without the node runtime or the hub
 // (persona-hub). personad, the compatibility entry, runs the same commands as `personad assistant`, `personad manager
 // …`, `personad extension …` (internal/managercli).
 package main
@@ -20,9 +20,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extmgr"
 	"github.com/shannon0321/jarvis/server/internal/managercli"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
-	"github.com/shannon0321/jarvis/server/internal/nodecmd"
-	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/nodecmd/dispatch"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
+	_ "github.com/shannon0321/jarvis/server/internal/startdir/settle"
 	"github.com/shannon0321/jarvis/server/internal/update"
 	"github.com/shannon0321/jarvis/server/internal/voice"
 	"github.com/shannon0321/jarvis/server/internal/volc"
@@ -64,8 +64,7 @@ const usage = `usage:
   persona-manager voice     the built-in voice extension (the manager runs it)
   persona-manager volc      the built-in Volcengine speech extension (the manager runs it)
   persona-manager tailcat-key  print the built-in manager's tailcat key (created the first time)
-  persona-manager node …    this computer's node, when the manager runs it as itself: with no persona-node or
-                           personad of its build beside it, or PERSONA_SPLIT_PROGRAMS=0 (personad node …)
+  persona-manager node …    run the node command through the installed persona-node or personad
   persona-manager version [-v]  the version; -v adds the channel and build number`
 
 func main() {
@@ -86,23 +85,12 @@ func main() {
 	if args[0] == sourcevalidate.Command {
 		os.Exit(sourcevalidate.Run(args[1:], os.Stdin, os.Stdout))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// This computer's node, when the manager starts it as itself (`<self> node --stdio`), and the commands it runs. The
-	// manager starts persona-node or personad of its build beside it instead, and itself only when neither is there or
-	// with PERSONA_SPLIT_PROGRAMS=0 (devices.Machine.localNode).
-	if args[0] == "node" {
-		if restarted, code, elevErr := osproc.EnsureNodeElevation(args, args[1:]); elevErr != nil {
-			finish(elevErr)
-			return
-		} else if restarted {
-			os.Exit(code)
-		}
-	}
-	if handled, err := nodecmd.Run(ctx, stop, args, nodecmd.Build{Version: version, Program: nodeproto.ProgramPersonad}); handled {
-		finish(err)
+	if dispatch.NodeCommand(args[0]) {
+		finish(dispatch.Node(args))
 		return
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if args[0] == "manager" { // persona-manager manager <command>: personad's form
 		if restarted, code, elevErr := osproc.EnsureManagerElevation(args, args[1:]); elevErr != nil {
 			finish(elevErr)

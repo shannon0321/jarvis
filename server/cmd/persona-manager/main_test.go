@@ -15,6 +15,9 @@ func TestPersonaManagerDoesNotLinkTheHub(t *testing.T) {
 	for _, target := range depguard.Platforms {
 		goos, goarch, _ := strings.Cut(target, "/")
 		for _, dep := range depguard.Deps(t, ".", goos, goarch) {
+			if dep == "internal/node" || dep == "internal/nodecmd" {
+				t.Errorf("persona-manager (%s) links the node runtime %s", target, dep)
+			}
 			if slices.ContainsFunc(depguard.HubOwn, func(p string) bool { return depguard.Under(dep, p) }) {
 				t.Errorf("persona-manager (%s) links %s, the hub's", target, dep)
 			}
