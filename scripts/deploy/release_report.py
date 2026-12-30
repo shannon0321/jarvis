@@ -27,12 +27,16 @@ def address(listen):
     return f"[{host}]" if ":" in host else host, port
 
 
-def request(config, path, token, timeout):
+def request(config, path, token, timeout, payload=None):
     host, port = address(config.get("listen"))
     headers = {"Authorization": "Bearer " + config.get("token", "")} if token else {}
     # The hub is on this machine: never through the environment's proxy.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(urllib.request.Request(f"http://{host}:{port}{path}", headers=headers), timeout=timeout) as response:
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode()
+    with opener.open(urllib.request.Request(f"http://{host}:{port}{path}", data=data, headers=headers), timeout=timeout) as response:
         return response.read(), response.headers
 
 
