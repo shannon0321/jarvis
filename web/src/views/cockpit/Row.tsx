@@ -53,15 +53,17 @@ export function Row({ mark, title, tip, end, badge, branch, onOpen, onAsk, ids, 
 }
 
 /** Rows a zone shows before the rest fold into one line; a single one left over is simply shown. */
-const SHOWN: Record<string, number> = { active: 5, waiting: 3, done: 3, reminders: 1 };
+const SHOWN: Record<string, number> = { active: 5, shared: 5, waiting: 3, done: 3, reminders: 1 };
 /** How many more each press on that line shows. */
 const STEP = 10;
 
 /** One zone: its name and how many, then its lines. */
-export function Zone<T>({ id, title, rows, render, home, ground, pinnedCount = 0 }: {
+export function Zone<T>({ id, title, rows, render, home, ground, pinnedCount = 0, total = rows.length }: {
   id: string;
   title: string;
   rows: readonly T[];
+  /** A paged group can have more rows than the ones loaded. */
+  total?: number;
   render: (row: T) => ReactNode;
   /** Work that finishes folds into this heading. */
   home?: boolean;
@@ -85,7 +87,7 @@ export function Zone<T>({ id, title, rows, render, home, ground, pinnedCount = 0
   return (
     <section aria-label={title} data-rail-zone={id} className="mt-3 first:mt-0">
       <h2 data-flip={`heading:${id}`} data-flip-home={home || undefined} className="h-7 px-2.5 text-label font-medium text-ink-3">
-        <span className="flex h-full items-center gap-1.5"><span>{title}</span><RollCount value={rows.length} className="font-normal" /></span>
+        <span className="flex h-full items-center gap-1.5"><span>{title}</span><RollCount value={total} className="font-normal" /></span>
       </h2>
       <ul className={ground ? "ck-ground" : undefined}>{shown.map(render)}</ul>
       {folds && <MoreRow id={id} label={left ? t("cockpit.more_running", { count: left }) : t("cockpit.show_less")} open={!left} onClick={left ? () => setWhole(press(presses), true) : fold} />}

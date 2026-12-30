@@ -1,37 +1,49 @@
 import { useState } from "react";
 import { t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
-import { activeCount, useTaskList, waiting, type TaskFilter } from "../../lib/room-tasks";
-import { stateName } from "../../lib/state-labels";
-import type { RoomRow } from "../../lib/types";
-import { UnderlineTabs } from "../../ui/UnderlineTabs";
-import { GoalHeading } from "./SharedGoal";
+import { activeCount, useTaskList } from "../../lib/room-tasks";
+import type { RoomRow, RoomTaskSummary } from "../../lib/types";
+import { Collapse } from "../../ui/atoms";
+import { Chevron } from "../../ui/icons/IconTurn";
+import { Mark, Row, Zone } from "../cockpit/Row";
+import { actorName, asksMe, goalLook, Participant } from "./GoalParts";
 import { TaskPageEnd } from "./TaskPageEnd";
 
 export function SharedGoals({ room }: { room: RoomRow }) {
-  const [filter, choose] = useState<TaskFilter>("active");
-  const read = useTaskList(room, filter);
-  // A downgraded room still has history. Only an older Manager lacks the owner read route.
-  if (read.unsupported) return null;
-  const page = read.page;
-  const waits = page?.complete && filter !== "recent" ? page.tasks.filter(waiting).length : undefined;
-  return <section data-shared-goals="" className="mb-4">
-    <UnderlineTabs<TaskFilter> ariaLabel={t("rooms-tasks.tasks_in_chat")} className="mx-2 [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:focus-ring-inset"
-      items={[
-        { key: "active", label: t("rooms-tasks.active"), count: activeCount(room) },
-        { key: "waiting", label: stateName("waiting"), count: waits },
-        { key: "recent", label: t("rooms-tasks.recent") },
-      ]} value={filter} onChange={choose} />
-    <ul className="mt-2 space-y-1">
-      {page?.tasks.map((task) => <li key={task.room_task_id}>
-        <button type="button" data-rail-stop="" data-shared-goal={task.room_task_id}
-          className="block min-h-11 w-full rounded-control px-3 py-2 text-left hover:bg-hover focus-visible:bg-hover"
-          onClick={() => openChatBeside(room.id, "tasks", task.room_task_id)}>
-          <GoalHeading room={room} task={task} />
-        </button>
-      </li>)}
-    </ul>
-    {page?.complete && !page.tasks.length && <p className="px-3 py-2 text-meta text-ink-3">{t("rooms-tasks.empty")}</p>}
-    <TaskPageEnd {...read} />
-  </section>;
+  const active = useTaskList(room, "active");
+  const recent = useTaskList(room, "recent");
+  const [expanded, setExpanded] = useState(false);
+  const tasks = active.page?.tasks ?? [], finished = recent.page?.tasks ?? [];
+  const row = (task: RoomTaskSummary) => {
+    const [mark, label] = goalLook(task.state, asksMe({ room, task }));
+    const actor = task.next_actor;
+    const next = actor ? [actorName(room, actor), task.next_action].filter(Boolean).join(" · ") : task.result;
+    return <li key={task.room_task_id} data-shared-goal={task.room_task_id}>
+      <Row mark={<Mark calm state={mark} />} title={task.title} tip={next} end={label} warn={mark === "needs"} faint={!actor}
+        onOpen={() => openChatBeside(room.id, "tasks", task.room_task_id)}
+        branch={next && <span className="ck-holder ck-wait pointer-events-none">
+          {actor && <Participant room={room} actor={actor} size={15} />}
+          <span className="min-w-0 truncate">{next}</span>
+        </span>} />
+    </li>;
+  };
+  // Capability gates writes. An older Manager may lack the owner reads altogether.
+  if (active.unsupported || !tasks.length && !finished.length && !active.error && !recent.error) return null;
+  return <div data-shared-goals="" className="[&_button]:min-h-11">
+    <Zone id="shared" title={t("rooms-tasks.shared")} ground rows={tasks} total={activeCount(room)}
+      pinnedCount={tasks.findLastIndex((task) => asksMe({ room, task })) + 1} render={row} />
+    {!active.loading && <TaskPageEnd {...active} />}
+    {finished.length > 0 && <>
+      <button type="button" data-finished-goals="" data-rail-stop="" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+        className="mt-1 flex min-h-11 w-full items-center gap-1.5 rounded-control px-2.5 text-label font-medium text-ink-3 hover:bg-hover hover:text-ink">
+        <Chevron open={expanded} size={12} />{t("rooms-tasks.finished")}
+        {recent.page?.complete && <span className="font-normal tabular-nums">{finished.length}</span>}
+      </button>
+      <Collapse open={expanded} lazy>
+        <ul>{finished.map(row)}</ul>
+        <TaskPageEnd {...recent} />
+      </Collapse>
+    </>}
+    {!finished.length && recent.error && !recent.unsupported && <TaskPageEnd {...recent} />}
+  </div>;
 }

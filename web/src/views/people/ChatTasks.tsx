@@ -10,6 +10,7 @@ import { isGroup, partnerOf, readersOf, useRoom, whoseAssistant } from "../../li
 import { stateName } from "../../lib/state-labels";
 import type { RoomRow } from "../../lib/types";
 import { Button, Loading, toast } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { lazyDialog } from "../../ui/LazyOverlay";
 import { PageHead } from "../../ui/PageHead";
 import "../cockpit/cockpit.css";
@@ -38,7 +39,7 @@ export function ChatTasks({ room: id, agent, goal }: { room: string; agent?: Age
     else if (selected.current) {
       const rows = list.current?.querySelectorAll<HTMLElement>("[data-shared-goal]");
       const row = Array.from(rows ?? []).find((el) => el.dataset.sharedGoal === selected.current);
-      (row ?? heading.current)?.focus({ preventScroll: true });
+      (row?.querySelector("button") ?? heading.current)?.focus({ preventScroll: true });
     }
     selected.current = goal;
   }, [goal]);
@@ -59,17 +60,17 @@ export function ChatTasks({ room: id, agent, goal }: { room: string; agent?: Age
         <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none">
             <div className="px-2 pt-2 pb-6">
-              {shared && <>
-                <SharedGoals room={room} />
-                <h3 className="border-t border-line px-2.5 pt-4 pb-2 text-meta font-medium text-ink-2">{t("rooms-tasks.local")}</h3>
-              </>}
+              {shared && <SharedGoals room={room} />}
+              {some && shared && <h3 data-local-tasks="" className="mt-3 flex items-center gap-1.5 border-t border-line px-2.5 pt-3 text-label font-medium text-ink-3 first:mt-0 first:border-0 first:pt-0">
+                <Icon name="lock" size={12} />{t("rooms.only_you")}
+              </h3>}
               <TasksOf.Provider value={id}>
                 <Zone id="active" title={t("cockpit.zone_active")} rows={active} pinnedCount={pinned(active)} ground render={line} />
                 <Zone id="waiting" title={stateName("waiting")} rows={waiting} render={line} />
                 <Zone id="done" title={t("cockpit.done_today")} rows={done} pinnedCount={pinned(done)} home render={line} />
                 <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} pinnedCount={pinned(reminders)} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
               </TasksOf.Provider>
-              {!mission.loaded ? <Loading /> : !some && <p className="px-2.5 py-1 text-meta text-ink-3">{t("rooms-tasks.nothing_yet")}</p>}
+              {!mission.loaded && <Loading />}
               {room ? <Chat room={room} /> : here && <p className="px-2.5 pt-4 text-meta text-ink-3">{t("rooms-tasks.gone")}</p>}
             </div>
           </div>
@@ -87,7 +88,7 @@ function Chat({ room }: { room: RoomRow }) {
   const mute = () => void setRoomMuted(room.id, !room.muted).catch((e) => toast(errorText(e), "error"));
   return (
     <>
-      <div data-chat-readers className="mt-4 border-t border-line pt-3">
+      <div data-chat-readers className="mt-4 border-t border-line pt-3 first:mt-0 first:border-0 first:pt-0">
         <h3 className="flex h-7 items-center gap-1.5 px-2.5 text-label font-medium text-ink-3">{t("rooms-tasks.who_reads")}<span className="font-normal tabular-nums">{readers.length * 2}</span></h3>
         <ul>
           {readers.map((person) => (

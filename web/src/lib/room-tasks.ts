@@ -6,9 +6,7 @@ import { isRoomTaskSummary } from "./room-talk";
 import type { RoomLine, RoomRow, RoomTaskAction, RoomTaskDetail, RoomTaskList, RoomTaskPage, RoomTaskSummary } from "./types";
 import { boolean, id, list, oneOf, record, sequence, shape, string } from "./wire-guards";
 
-export type TaskFilter = "active" | "waiting" | "recent";
 export const activeCount = (room: RoomRow) => room.active_tasks ?? 0;
-export const waiting = (task: RoomTaskSummary) => ["waiting_peer", "waiting_human", "blocked"].includes(task.state);
 
 /** Prefer unfinished work over a more recent result. Keep the order of sides stable. */
 export function currentSteps({ steps }: RoomTaskSummary) {
@@ -99,7 +97,7 @@ function usePage(room: RoomRow, query: string, detail: boolean) {
   return { ...read, page, more, refresh: () => setRequest({ path, depth: read.depth }) };
 }
 
-export function useTaskList(room: RoomRow, filter: TaskFilter) {
+export function useTaskList(room: RoomRow, filter: "active" | "recent") {
   const { page, ...read } = usePage(room, "?filter=" + filter, false);
   return { ...read, page: page && "tasks" in page ? page : undefined };
 }

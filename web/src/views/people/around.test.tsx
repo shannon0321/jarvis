@@ -199,18 +199,19 @@ describe("a task that came from a chat", () => {
 });
 
 describe("the column beside a chat", () => {
-  it("keeps Recent readable when a downgrade omits readiness and the zero active count", async () => {
+  it("keeps finished work under a disclosure when a downgrade omits readiness and the zero active count", async () => {
     rooms = [{ ...OPEN, tasks_ready: undefined, active_tasks: undefined }];
     const closed = { room_task_id: "line_done", creator_side: OPEN.me, title: "Earlier work", goal: "Publish", acceptance: "Pass",
       state: "done", result: "Released", rev: 5, updated_seq: 5, steps: [] };
     readGoals = ({ searchParams }) => Response.json({ as_of_seq: 6, complete: true, more: false,
       tasks: searchParams.get("filter") === "recent" ? [closed] : [] });
     await draw(<Column chat={ROOM} />);
-    await click(host.querySelectorAll("[data-shared-goals] [role=radio]")[2]);
+    expect(host.querySelector("[data-shared-goal]")).toBeNull();
+    await click(host.querySelector("[data-finished-goals]"));
     expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Released");
   });
 
-  it("counts shared goals separately, filters waits and pages recent work without mixing revisions", async () => {
+  it("groups live work and human waits above local tasks and pages finished work without mixing revisions", async () => {
     const active: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Release", acceptance: "OK",
       state: "in_progress", next_actor: { side: OPEN.me, kind: "assistant" }, next_action: "Check", rev: 2, updated_seq: 5, steps: [] };
     const wait: RoomTaskSummary = { ...active, room_task_id: "line_3", state: "waiting_human", title: "Confirm", next_actor: { side: OPEN.me, kind: "human" } };
@@ -221,23 +222,24 @@ describe("the column beside a chat", () => {
       const page = { as_of_seq: 7, more: false, complete: true };
       if (params.get("before") === "4") return Response.json({ ...page, as_of_seq: 8, tasks: [active] });
       if (filter === "recent") return Response.json({ ...page, more: true, complete: false, tasks: [done], next: 4 });
-      return Response.json({ ...page, tasks: filter === "waiting" ? [wait] : [active, wait] });
+      return Response.json({ ...page, tasks: [active, wait] });
     };
     await draw(<Column chat={ROOM} />);
     const goals = () => [...host.querySelectorAll<HTMLElement>("[data-shared-goal]")].map((el) => el.dataset.sharedGoal);
-    const tabs = host.querySelectorAll("[data-shared-goals] [role=radio]");
-    expect([tabs[0].textContent, tabs[1].textContent]).toEqual([t("rooms-tasks.active") + "2", stateName("waiting") + "1"]);
+    expect(host.querySelector("[data-shared-goals] :is([role=radio], [role=tab])")).toBeNull();
+    expect(host.querySelector("[data-rail-zone=shared] h2")?.textContent).toBe(t("rooms-tasks.shared") + "2");
     expect(goals()).toEqual(["line_1", "line_3"]);
     expect(rows()).toEqual(["t_for", "t_with", "t_answered"]);
-    await click(tabs[1]);
-    expect(goals()).toEqual(["line_3"]);
-    expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Alice");
-    await click(tabs[2]);
-    expect(goals()).toEqual(["line_2"]);
-    expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Passed");
-    await click(host.querySelector("[data-shared-goals] button:not([role]):not([data-shared-goal])"));
+    const request = host.querySelector("[data-shared-goal=line_3]")!;
+    expect(request.textContent).toContain("Alice");
+    expect(request.textContent).toContain(stateName("needs_you"));
+    expect(host.querySelector("[data-local-tasks]")?.textContent).toBe(t("rooms.only_you"));
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(goals()).toEqual(["line_1", "line_3", "line_2"]);
+    expect(host.querySelector("[data-shared-goal=line_2]")?.textContent).toContain("Passed");
+    await click([...host.querySelectorAll("[data-shared-goals] button")].find((el) => el.textContent === t("rooms-tasks.more")));
     expect(host.querySelector("[data-shared-goals] [role=alert]")?.textContent).toContain(t("rooms-tasks.changed"));
-    expect(goals()).toEqual(["line_2"]);
+    expect(goals()).toEqual(["line_1", "line_3", "line_2"]);
   });
 
   it("lists the chat's own tasks and who reads it, and leads to all tasks and back", async () => {
@@ -274,7 +276,10 @@ describe("the column beside a chat", () => {
       await draw(<Column chat={ROOM} />);
       const rail = host.querySelector("[data-chat-tasks]")!;
       expect(rows()).toEqual(taskIds);
-      if (taskIds.length === 0) expect(rail.textContent).toContain(t("rooms-tasks.nothing_yet"));
+      if (taskIds.length === 0) {
+        expect(rail.querySelector("[data-local-tasks], [data-rail-zone], [data-shared-goals]")).toBeNull();
+        expect(rail.querySelector("[data-chat-readers]")?.previousElementSibling).toBeNull();
+      }
       expect(rail.querySelector("[data-chat-readers] h3")?.textContent).toBe(t("rooms-tasks.who_reads") + "4");
       expect(rail.textContent).not.toContain(note);
     } finally {

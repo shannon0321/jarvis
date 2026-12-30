@@ -2,81 +2,68 @@ import { useRef, useState } from "react";
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
-import { personOf } from "../../lib/rooms";
 import { currentSteps, moveOf, useTaskDetail } from "../../lib/room-tasks";
-import { stateName } from "../../lib/state-labels";
-import type { RoomLine, RoomRow, RoomTaskActor, RoomTaskSummary } from "../../lib/types";
-import { Button, Collapse, cx } from "../../ui/atoms";
+import { useStore } from "../../lib/store";
+import type { RoomLine, RoomRow, RoomTaskSummary } from "../../lib/types";
+import { Button, Collapse } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
-import { Mark, type MarkState } from "../../ui/WorkMark";
 import { setRoomReply } from "./drafts";
 import { Exchange } from "./Exchange";
-import { cardLook } from "./RoomCard";
+import { actorName, asksMe, Participant, Status, type Goal } from "./GoalParts";
 import { TaskPageEnd } from "./TaskPageEnd";
 
-type Goal = { room: RoomRow; task: RoomTaskSummary };
-
-function actorName(room: RoomRow, actor: RoomTaskActor) {
-  const person = personOf(room, actor.side);
-  return (actor.kind === "assistant" ? person?.assistant : person?.name) || stateName("unknown");
-}
-
-function Status({ state, mine }: { state: string; mine?: boolean }) {
-  const [mark, label]: [MarkState, string] = mine ? ["needs", stateName("needs_you")]
-    : state === "open" ? ["not_started", t("rooms-tasks.open")]
-    : state === "cancelled" ? ["undone", t("rooms-tasks.cancelled")]
-    : state === "withdrawn" ? ["undone", t("rooms-tasks.withdrawn")]
-    : cardLook(state === "in_progress" ? "working" : state === "waiting_peer" || state === "waiting_human" ? "waiting" : state);
-  return <span className={cx("inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-label font-medium", mine ? "text-attention" : "text-ink-2")}>
-    <Mark state={mark} inline calm />{label || stateName("unknown")}
-  </span>;
-}
-
-const asksMe = ({ room, task }: Goal) => task.next_actor?.kind === "human" && task.next_actor.side === room.me;
-
-function Delivery({ task }: { task: RoomTaskSummary }) {
-  const last = clock(task.last_synced_at);
+function Delivery({ room, task }: Goal) {
+  const reconnecting = useStore((s) => s.conn === "offline" || s.link.nextTry > 0);
   const failed = task.sync_status === "failed" || task.delivery_error;
-  if (!failed && !last && task.sync_status !== "syncing") return null;
-  return <span data-task-delivery="" className="mt-1 block text-label text-ink-3">
-    {failed ? <span className="mr-2 text-red">{t("rooms-tasks.failed")} {task.delivery_error === "room_task_conflict" && t("rooms-tasks.conflict")}</span>
-      : task.sync_status === "syncing" && <span className="mr-2">{t("rooms-tasks.syncing")}</span>}
+  // A pending snapshot during normal publication isn't a connection problem.
+  if (!failed && !reconnecting && !room.away_since && !room.people.some((p) => !p.left && p.away)) return null;
+  const last = clock(task.last_synced_at);
+  return <span data-task-delivery="" className="mt-2 flex flex-wrap items-center gap-x-2 text-label text-ink-3">
+    {failed ? <span className="text-red">{t("rooms-tasks.failed")} {task.delivery_error === "room_task_conflict" && t("rooms-tasks.conflict")}</span>
+      : t(task.sync_status === "syncing" ? "rooms-tasks.syncing" : "rooms.row_offline")}
     {last && t("rooms-tasks.last_sync", { time: last })}
   </span>;
 }
 
-/** The same public snapshot in the chat, the list and the open detail. */
-export function GoalHeading({ room, task }: Goal) {
-  return <span data-goal-heading="" className="block text-(length:--chat-secondary) [overflow-wrap:anywhere]">
-    <span className="flex items-baseline justify-between gap-2">
-      <span className="min-w-0 text-card-title font-semibold text-ink">{task.title}</span>
-      <Status state={task.state} mine={asksMe({ room, task })} />
-    </span>
-    <span className="mt-1 block whitespace-pre-wrap text-ink-2">
+function GoalHeading({ room, task }: Goal) {
+  return <div data-goal-heading="" className="mb-3 [overflow-wrap:anywhere]">
+    <div className="flex items-start justify-between gap-3">
+      <h3 className="min-w-0 text-section leading-snug font-semibold text-ink">{task.title}</h3>
+      <span className="inline-flex shrink-0 rounded-full bg-inset px-2 py-1">
+        <Status state={task.state} mine={asksMe({ room, task })} />
+      </span>
+    </div>
+    <p className="mt-1.5 text-(length:--chat-secondary) leading-relaxed whitespace-pre-wrap text-ink-2">
       {task.next_actor ? <>
         <span className="font-medium text-ink">{t("rooms-tasks.next", { actor: actorName(room, task.next_actor) })}</span>
-        {" "}{task.next_action}
+        {task.next_action && <><Icon name="arrowRight" size={13} className="mx-1.5 inline-block align-middle text-ink-3" />{task.next_action}</>}
       </> : task.result}
-    </span>
-    <Delivery task={task} />
+    </p>
+    <Delivery room={room} task={task} />
     {task.read_only && <span className="mt-1 block text-meta text-ink-3">{t("rooms-tasks.read_only")}</span>}
-  </span>;
+  </div>;
 }
 
 function StepRows({ room, steps, detail }: { room: RoomRow; steps: RoomTaskSummary["steps"]; detail?: boolean }) {
   if (!steps.length) return null;
-  return <ul className="mt-3 space-y-2.5 border-t border-line/70 pt-2.5">
-    {steps.map((step) => <li key={step.side + ":" + step.step_id}>
-      <div className="flex items-baseline justify-between gap-2 text-meta font-medium text-ink-2">
-        <span>{t("rooms-tasks.worker", { name: actorName(room, { side: step.side, kind: "assistant" }) })}</span>
-        <Status state={step.state} />
-      </div>
-      <p data-step-title="" className="text-(length:--chat-secondary) text-ink">{step.public_title}</p>
-      {detail && step.side === room.me && step.local_todo_id && <div className="room-private mt-1 flex flex-wrap items-center rounded-control px-2">
-        <span className="text-label text-ink-2">{t("rooms.only_you")}</span>
-        <Button tone="quiet" className="min-h-11" onClick={() => openTask(step.local_todo_id!)}>{t("rooms-tasks.my_work")}</Button>
-      </div>}
-    </li>)}
+  return <ul className="@container mt-3 space-y-3 border-t border-line/70 py-3">
+    {steps.map((step) => {
+      const actor = { side: step.side, kind: "assistant" } as const;
+      const local = detail && step.side === room.me && step.local_todo_id;
+      return <li key={step.side + ":" + step.step_id} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 @md:grid-cols-[minmax(0,8rem)_1fr_auto]">
+        <span className="flex min-w-0 items-center gap-2 text-meta font-medium text-ink">
+          <Participant room={room} actor={actor} size={22} />
+          {actorName(room, actor)}
+        </span>
+        <p data-step-title="" className="col-span-full row-start-2 text-(length:--chat-secondary) text-ink-2 @md:col-span-1 @md:col-start-2 @md:row-start-1">{step.public_title}</p>
+        <span className="justify-self-end"><Status state={step.state} /></span>
+        {local && <div className="room-private col-span-full mt-1 flex flex-wrap items-center gap-2 rounded-control px-2">
+          <span className="text-label text-ink-2">{t("rooms.only_you")}</span>
+          <Button tone="quiet" className="min-h-11" onClick={() => openTask(local)}>{t("rooms-tasks.my_work")}</Button>
+        </div>}
+      </li>;
+    })}
   </ul>;
 }
 
@@ -135,15 +122,15 @@ export function SharedGoal({ room, task, hold }: Goal & { hold: (row: Element, c
   const steps = currentSteps(task);
   const extra = task.steps.length - steps.length;
   return <article data-room-task={task.room_task_id} data-line={task.room_task_id} aria-label={task.title}
-    className="w-full min-w-0 rounded-card bg-surface px-3 pt-3 pb-1 shadow-hairline [overflow-wrap:anywhere] sm:px-4 sm:pt-4 sm:pb-2">
+    className="@container/goal w-full min-w-0 rounded-card bg-surface px-3 pt-3 shadow-hairline [overflow-wrap:anywhere] sm:px-4 sm:pt-4">
     <GoalHeading room={room} task={task} />
     <StepRows room={room} steps={steps} />
-    <div className="mt-1 flex flex-wrap items-center justify-between">
-      <Button ref={trigger} expanded={open} tone="quiet" className="-ml-2 min-h-11 px-2!" data-goal-timeline=""
+    <div className="flex flex-wrap items-center justify-between gap-x-2 border-t border-line/70">
+      <Button ref={trigger} expanded={open} tone="quiet" className="min-h-11 px-1! text-ink-2" data-goal-timeline=""
         onClick={() => { hold(trigger.current!, open); setOpen(!open); }}>
         <Chevron open={open} from="right" size={13} />
         {t("rooms-tasks.timeline")}
-        {extra > 0 && <span className="text-label text-ink-3">{t("rooms-tasks.extra", { count: extra })}</span>}
+        {extra > 0 && <span className="ml-1 rounded-chip bg-inset px-1.5 py-0.5 text-label font-normal text-ink-2">{t("rooms-tasks.extra", { count: extra })}</span>}
       </Button>
       <Reply room={room} task={task} />
       {task.exchange_line_id && !task.read_only && <Exchange key={task.exchange_line_id} room={room} line={task.exchange_line_id} state={task} />}

@@ -18,6 +18,7 @@ import { resetCachedDecisions } from "../../lib/decisions";
 import { storedValue } from "../../lib/compatibility";
 import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
+import { clock } from "../../lib/format";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
@@ -413,7 +414,9 @@ describe("a goal shared in the room", () => {
     await show(capable());
     const card = host.querySelector("[data-room-task]")!;
     expect(host.querySelector("[data-room-goals]")?.textContent).toBe(t("rooms-tasks.count", { count: 2 }));
-    expect(card.textContent).toContain(t("rooms-tasks.next", { actor: "Kira" }) + " Verify the build");
+    expect(card.textContent).toContain(t("rooms-tasks.next", { actor: "Kira" }));
+    expect(card.textContent).toContain("Verify the build");
+    expect(card.querySelectorAll("[data-face]")).toHaveLength(2);
     expect([...card.querySelectorAll("[data-step-title]")].map((el) => el.textContent)).toEqual(["Check", "Review"]);
     expect(card.textContent).toContain(t("rooms-tasks.extra", { count: 1 }));
     expect(button(t("rooms-tasks.my_work"))).toBeUndefined();
@@ -434,13 +437,27 @@ describe("a goal shared in the room", () => {
     expect(column().task?.id).toBe("todo_mine");
   });
 
-  it("separates pending sync, a conflicting move and a confirmed local stop from the holder", async () => {
+  it("shows last sync only on a disrupted connection, never during healthy publication", async () => {
+    lines = [anchor({ sync_status: "synced", last_synced_at: open().at })];
+    await show(capable());
+    expect(host.querySelector("[data-task-delivery]")).toBeNull();
+    lines = [anchor({ sync_status: "syncing", last_synced_at: open().at })];
+    await advance(2);
+    expect(host.querySelector("[data-task-delivery]")).toBeNull();
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d2", digest: "d3",
+      rows: [{ id: ID, row: { ...capable(3), away_since: open().at } }] });
+    await settle();
+    expect(host.querySelector("[data-task-delivery]")?.textContent).toContain(t("rooms-tasks.syncing"));
+    expect(host.querySelector("[data-task-delivery]")?.textContent).toContain(t("rooms-tasks.last_sync", { time: clock(open().at) }));
+  });
+
+  it("separates a conflicting move and a confirmed local stop from the holder", async () => {
     const exchange = { exchange_line_id: "line_call", exchange_repeated: true };
     lines = [anchor({ ...exchange, sync_status: "syncing", last_synced_at: open().at })];
     await show(capable());
     const card = host.querySelector("[data-room-task]")!;
     expect(card.textContent).toContain(t("rooms-tasks.repeated"));
-    expect(card.textContent).toContain(t("rooms-tasks.syncing"));
+    expect(card.querySelector("[data-task-delivery]")).toBeNull();
     await press(button(t("rooms-tasks.stop"), card));
     expect(button(t("rooms-tasks.undo"))).toBeUndefined();
     lines = [anchor({ ...exchange, exchange_stopped: true, sync_status: "failed", delivery_error: "room_task_conflict" })];
