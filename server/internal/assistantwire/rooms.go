@@ -60,13 +60,14 @@ const RoomVersion = 1
 
 // The limits of the exchange.
 const (
-	RoomTextMax         = 8000                                      // characters of a line's text
-	RoomTitleMax        = 80                                        // characters of a card's title
-	RoomAttachmentBytes = 8 << 20                                   // decoded files of a line
-	RoomSyncBytes       = (1 << 20) + 4*((RoomAttachmentBytes+2)/3) // one attached line and the regular exchange
-	RoomCallLines       = 100                                       // lines each way in one call
-	RoomCallBytes       = 256 << 10                                 // bytes of line bodies each way in one call
-	RoomWaitMax         = 25                                        // seconds an answer may wait for news
+	RoomTextMax         = 8000    // characters of a line's text
+	RoomTitleMax        = 80      // characters of a card's title
+	RoomAttachmentBytes = 8 << 20 // decoded files of a line
+	RoomSyncBaseBytes   = 1 << 20 // the entire exchange except base64 file data
+	RoomSyncBytes       = RoomSyncBaseBytes + 4*((RoomAttachmentBytes+2)/3)
+	RoomCallLines       = 100       // lines each way in one call
+	RoomCallBytes       = 256 << 10 // bytes of line bodies each way in one call
+	RoomWaitMax         = 25        // seconds an answer may wait for news
 
 	RoomNameMax      = 80 // characters of a group's name
 	RoomGroupMin     = 3  // people of a group, its host included

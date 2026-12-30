@@ -147,3 +147,35 @@ func TestRoomAttachmentBudgetCoversTheWholeExchange(t *testing.T) {
 	n.Sync()
 	fetchFile(t, alice, room, id, []byte("one"))
 }
+
+// Unknown fields count against the original limit even beside a real file.
+func TestRoomAttachmentSyncBodyBudget(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	line := forged(roomstest.ID("line_"), "said", row(t, bob, room).Me, 0, text("files"))
+	key := keyOf(t, n, bob, room)
+	encode := func(data []byte, pad int) string {
+		t.Helper()
+		line.Attachments = []assistantwire.RoomFile{{Name: "first.bin", Data: data[:3]}, {Name: "second.bin", Data: data[3:]}}
+		raw, err := json.Marshal(struct {
+			assistantwire.RoomSync
+			Pad string `json:"pad"`
+		}{assistantwire.RoomSync{V: 1, Key: key, Rooms: frame(room, line)}, strings.Repeat("x", pad)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	small := []byte("abcdef")
+	pad := (1 << 20) - (len(encode(small, 0)) - base64.StdEncoding.EncodedLen(len(small)))
+	full := encode(make([]byte, assistantwire.RoomAttachmentBytes), pad)
+	for name, body := range map[string]string{"regular": encode(small, pad+1), "total": full + " "} {
+		if status, code, _ := alice.Call(room, body); status != http.StatusRequestEntityTooLarge || code != "payload_too_large" {
+			t.Errorf("over %s limit: %d %s", name, status, code)
+		}
+	}
+	fetchFile(t, alice, room, line.ID, nil)
+	if status, code, _ := alice.Call(room, full); status != http.StatusOK {
+		t.Fatalf("at both limits: %d %s", status, code)
+	}
+	fetchFile(t, alice, room, line.ID, make([]byte, 3))
+}
