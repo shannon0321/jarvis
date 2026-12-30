@@ -628,3 +628,42 @@ func TestAnAddressSurvivesRenamingAndLongOfflineHistory(t *testing.T) {
 		t.Fatalf("queued call: %v", alice.Told)
 	}
 }
+
+// A direct answer can commit before admission. A member's answer has no
+// sequence until the host acknowledges it, including across a lost exchange.
+func TestRoomReplyBeforeAdmissionSurvivesReconnect(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	ctx := t.Context()
+	call, err := bob.Domain.Send(ctx, rooms.Say{Room: room, Text: "@Friday check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange(t, bob, room)
+	if _, err := alice.Domain.Send(ctx, rooms.Say{Room: room, Answers: call.Line, Text: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	bob.Tell = func(turn rooms.Turn) (string, error) {
+		if !turn.Returned || turn.Call.ID != call.Line {
+			t.Fatalf("unexpected turn %+v", turn)
+		}
+		reply, err := bob.Domain.Send(ctx, rooms.Say{Room: room, OnceID: turn.OnceID, Answers: call.Line, Text: "noted"})
+		if err != nil || reply.Seq != 0 {
+			t.Fatalf("early reply %+v: %v", reply, err)
+		}
+		return turn.Session, rooms.ErrBusy // no Admit before restart
+	}
+	bob.Told = nil
+	exchange(t, bob, room)
+	if len(bob.Told) != 1 {
+		t.Fatal("missing original return")
+	}
+	bob.Tell, bob.Told = nil, nil
+	bob.Start()
+	bob.Domain.Tick(ctx)
+	exchange(t, bob, room)
+	bob.Start()
+	n.Sync()
+	if len(bob.Told) != 0 {
+		t.Fatalf("replayed %d published turns", len(bob.Told))
+	}
+}

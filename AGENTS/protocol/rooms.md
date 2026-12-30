@@ -139,6 +139,17 @@ See TestUpgradeDeliversAnOvertakenCallOnce and TestLegacyRecoveryKeepsTheUnrelea
 the rest of a queue on a second stop, or counting an unrelated send as an answer.
 See TestRestartKeepsSupersededCallsBehindTheCursor.
 
+**Rule.** The Manager identifies calls written under the legacy limit by local write time
+and migration ledger, including requests still awaiting a host number. Determine returns
+from locally recognized calls and matching continuations in the numbered log. A host stop
+identifies the pause. Only calls spend the local allowance. A local answer settles either
+direction of delivery even before the host numbers it.
+
+**Reject.** Waking on replies to suppressed requests, applying the old allowance to current
+calls, or retiring a request before a delayed continuation can release it. See
+TestUpgradeDoesNotReturnLegacyBacklog, TestLegacyReturnsFollowHostAcknowledgements and
+TestRoomReplyBeforeAdmissionSurvivesReconnect.
+
 ## Groups
 
 A group travels over the links its host has with each member, in whichever direction each link's calls go: one

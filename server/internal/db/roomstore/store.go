@@ -264,14 +264,14 @@ func (s Store) SetMuted(ctx context.Context, room string, muted bool) (bool, err
 
 // ---- lines ----
 
-const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to`
+const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to, legacy_call`
 
 // next is the number after the last one of room $2.
 const next = `(SELECT coalesce(max(seq), 0) + 1 FROM room_lines WHERE room_id = $2)`
 
 func scanLine(row db.CollectableRow) (Line, error) {
 	var l Line
-	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo)
+	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo, &l.Limited)
 	return l, err
 }
 

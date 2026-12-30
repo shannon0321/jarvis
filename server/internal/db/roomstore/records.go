@@ -49,6 +49,7 @@ type Line struct {
 	Call      string                   // The public request behind this side’s completed check.
 	Names     json.RawMessage          // Local names at release, only for lines containing an address.
 	Collected bool                     // This side admitted a peer's call or the replies to its own call.
+	Limited   bool                     // A local request written under the limited-call policy.
 	ID        string
 	Room      string
 	Seq       int64 // 0: it has no number yet
