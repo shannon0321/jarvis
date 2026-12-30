@@ -234,6 +234,7 @@ func TestGoldenPlanParents(t *testing.T) {
 
 func TestGoldenFreshHandoff(t *testing.T) {
 	golden(t, "rollover_request", prompts.RenderSessionRolloverRequest("example", "zh-Hans"))
+	golden(t, "rollover_resume", prompts.RenderSessionRolloverResume())
 	golden(t, "rollover_handoff", prompts.RenderSessionRolloverHandoff(prompts.SessionRolloverHandoff{RolloverID: "example", PreviousSessionID: "main", RolloverAt: "2026-12-15T10:05:00Z", WatermarkSeq: 42, Brief: prompts.SessionRolloverBrief{Notes: "Verify again."}, Recent: []string{"Assistant: Verified once."}, Records: prompts.CompactRecovery{
 		State: []prompts.RecoveryEntry{prompts.RecoveryTodoEntry(prompts.RecoveryTodo{ID: "todo_example", Title: "Fix the retry queue", Stage: "develop", OwnerWait: true, DoneWhen: []string{"Tests pass"}, Agents: []string{"box/example (worker, idle)"}}),
 			{Source: "followup/example", Text: "daily · Nightly check"}},

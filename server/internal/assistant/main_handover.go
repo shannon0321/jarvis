@@ -15,6 +15,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
+	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -423,11 +425,28 @@ func (h rolloverHost) EmitEvent(ctx context.Context, ev rollover.RolloverEvent) 
 	if err == nil && h.s.conversationIDAvailable(ctx, ev.Conversation) == nil {
 		h.s.hub.Broadcast(ctx, Broadcast{Message: raw})
 	}
-	if ev.SegmentPending {
+	waiting := h.s.queuedFor(ev.ToSessionID) // before the drain takes it
+	h.s.drainRelays(ev.MachineID, []proto.Session{{SessionID: ev.ToSessionID, MachineID: ev.MachineID, Status: proto.StatusIdle, Assistant: true}})
+	if !ev.SegmentPending {
+		h.s.wakeUndelivered()
+	} else if waiting == 0 {
+		h.takeUpOwed(ctx, ev)
+	}
+}
+
+// takeUpOwed starts the next segment when the next move on an open to-do is Main's: with nothing queued for it, it
+// would wait until somebody wrote. The switch keeps the input as that segment's first.
+func (h rolloverHost) takeUpOwed(ctx context.Context, ev rollover.RolloverEvent) {
+	if !slices.ContainsFunc(h.s.mainBoardRows(ctx), func(r turnctx.BoardRow) bool { return r.Actor == assistantwire.TodoNextActorMain }) {
 		return
 	}
-	h.s.drainRelays(ev.MachineID, []proto.Session{{SessionID: ev.ToSessionID, MachineID: ev.MachineID, Status: proto.StatusIdle, Assistant: true}})
-	h.s.wakeUndelivered()
+	id := "resume-" + ev.RolloverID
+	if err := h.s.call(ctx, ev.MachineID, DeviceAssistantSend, map[string]any{
+		"session_id": ev.ToSessionID, "once_id": id, "text": prompts.RenderSessionRolloverResume(), "is_main": true, "interject_background": false, holdPushesParam: true,
+		"message_source": &proto.MessageSource{Kind: proto.SourceSupervision, TurnID: id},
+	}, nil); err != nil {
+		h.s.logf("assistant: rollover: start the segment after %s: %v", ev.RolloverID, err)
+	}
 }
 
 // legacyContextPending keeps app-authored provenance from being assigned to injected handoff text.

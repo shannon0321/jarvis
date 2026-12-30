@@ -57,6 +57,11 @@ func (v *Supervision) ControlPhaseFor(t Todo) string {
 	return todorecord.Running
 }
 
+// ReworkedAfter reports whether work was sent back after at: what was reported done by then is not done.
+func (v *Supervision) ReworkedAfter(at time.Time) bool {
+	return slices.ContainsFunc(v.Reviews, func(r todorecord.TaskReview) bool { return r.Verdict == ReviewRework && r.At.After(at) })
+}
+
 // FinishedBy is worker machine/session's done report when its exit ends finished work rather than losing a run: the
 // report was made on this assignment, no rework came after it, and the worker began no turn since (row: its session as
 // listed, zero when its computer does not list it).
@@ -67,7 +72,7 @@ func (t Todo) FinishedBy(machine, session string, row proto.Session) (todorecord
 	r, ok := t.Supervision.Control.Reported[machine+"/"+session]
 	switch {
 	case !ok || !t.HeldBy(machine, session, r.At),
-		slices.ContainsFunc(t.Supervision.Reviews, func(v todorecord.TaskReview) bool { return v.Verdict == ReviewRework && v.At.After(r.At) }),
+		t.Supervision.ReworkedAfter(r.At),
 		row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.StartedAt.After(r.At):
 		return todorecord.DoneReport{}, false
 	}

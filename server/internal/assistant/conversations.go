@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/readsize"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
@@ -273,6 +274,7 @@ type relayState struct {
 }
 
 type relayBook struct {
+	rollover *rollover.Domain // says which conversation hands over (holdLocked)
 	mu       sync.Mutex
 	loaded   bool
 	st       relayState

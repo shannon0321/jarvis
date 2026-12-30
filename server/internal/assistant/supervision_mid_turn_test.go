@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -188,7 +189,7 @@ func TestMainTakesWorkerInputAndCompletionsButNotRoutineChecks(t *testing.T) {
 
 // While the conversation runs, only a native follow-up goes, and a message for its turn when the turn may take one.
 func TestARunningConversationTakesAMessageForItsTurnOnlyWhenItMay(t *testing.T) {
-	b := &relayBook{st: relayState{Queue: map[string][]relayMsg{"conv1": {{Tool: superviseTool, Text: "routine", At: time.Now()},
+	b := &relayBook{rollover: &rollover.Domain{}, st: relayState{Queue: map[string][]relayMsg{"conv1": {{Tool: superviseTool, Text: "routine", At: time.Now()},
 		{Tool: superviseTool, Text: "finished", At: time.Now(), MidTurn: true}}}}}
 	now := time.Now()
 	if i, _ := b.pickLocked("conv1", now, true, false); i != -1 {
@@ -206,7 +207,7 @@ func TestARunningConversationTakesAMessageForItsTurnOnlyWhenItMay(t *testing.T) 
 // working, then joins it; any other message waits for the round to end.
 func TestAMessageForTheTurnJoinsTheOwnersRoundOnceItRuns(t *testing.T) {
 	now := time.Now()
-	b := &relayBook{ownerTurns: map[string]ownerTurn{"conv1": {at: now}}, st: relayState{Spoke: map[string]time.Time{}}}
+	b := &relayBook{rollover: &rollover.Domain{}, ownerTurns: map[string]ownerTurn{"conv1": {at: now}}, st: relayState{Spoke: map[string]time.Time{}}}
 	forTurn := relayMsg{Tool: superviseTool, MidTurn: true, At: now}
 	other := relayMsg{Tool: superviseTool, At: now}
 	if b.holdLocked("conv1", forTurn, now) == 0 {
@@ -236,7 +237,7 @@ func TestADigestThatFindsTheMainTurnRunningGoesIntoIt(t *testing.T) {
 
 func TestWorkerDecisionSkipsPresenceButPreservesOwnerAdmission(t *testing.T) {
 	now := time.Now()
-	b := relayBook{st: relayState{Spoke: map[string]time.Time{"main": now}}}
+	b := relayBook{rollover: &rollover.Domain{}, st: relayState{Spoke: map[string]time.Time{"main": now}}}
 	m := relayMsg{Tool: superviseTool, Urgent: true, MidTurn: true, At: now}
 	if b.holdLocked("main", m, now) != 0 || m.rank() != relayRankDecision {
 		t.Fatal("decision was held behind routine work")

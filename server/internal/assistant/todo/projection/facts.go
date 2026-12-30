@@ -169,6 +169,8 @@ type Supervision struct {
 	Progress     *Progress  `json:"progress,omitempty"`
 	// Escalation: its supervisor Agent's open question or blocker to Main or the owner; it waits on them.
 	Escalation *Escalation `json:"escalation,omitempty"`
+	// WorkerAsked: a worker's question to it is open (the ledger's, which the listed row does not carry).
+	WorkerAsked bool `json:"-"`
 	// NextCheckAt is when its supervisor looks at it again by itself.
 	NextCheckAt *time.Time `json:"next_check_at,omitempty"`
 }

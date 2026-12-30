@@ -57,6 +57,13 @@ func supervisedBy(ref string) *Supervision {
 	return &Supervision{Supervisor: ref, State: "working", UpdatedAt: hours(-5)}
 }
 
+// asked is a to-do supervised by v whose running worker asked a question that is open.
+func asked(v *Supervision) Facts {
+	f := actorTask(proto.Session{State: proto.StateWorking, Status: proto.StatusWorking, StateSince: hours(-1)})
+	f.Supervision, v.WorkerAsked = v, true
+	return f
+}
+
 func parkedBy(ref string, at int) *Supervision {
 	return &Supervision{Supervisor: ref, State: reviewParked, UpdatedAt: hours(at),
 		Parked:  &Parked{Reason: "Waits for the vendor's reply", Until: hours(24), WaitingOn: parkSomeoneElse},
@@ -80,6 +87,28 @@ func TestEveryOpenTodoHasOneNextActor(t *testing.T) {
 			f.Supervision.State = reviewPending
 			return f
 		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, assistantwire.TodoNextActorSupervisor},
+		{"a running worker's question is open under Main", func() Facts {
+			return asked(supervisedBy("conv_main"))
+		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, assistantwire.TodoNextActorMain},
+		{"a running worker's question is open under a supervisor Agent", func() Facts {
+			return asked(supervisedBy("m2/lead"))
+		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, assistantwire.TodoNextActorSupervisor},
+		{"the question was answered", func() Facts {
+			f := asked(supervisedBy("conv_main"))
+			f.Supervision.WorkerAsked = false
+			return f
+		}, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, assistantwire.TodoNextActorSystem},
+		{"a question is open on a parked to-do", func() Facts {
+			f := actorTask(proto.Session{State: proto.StateIdle, StateSince: hours(-4)})
+			f.Supervision = parkedBy("conv_main", -1)
+			f.Supervision.WorkerAsked = true
+			return f
+		}, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonSomeoneElse, assistantwire.TodoNextActorExternal},
+		{"a question is open while a card waits for the owner", func() Facts {
+			f := asked(supervisedBy("conv_main"))
+			f.Interactions = []proto.Interaction{{ID: "ix-bash", MachineID: "m1", SessionID: "w1", Kind: proto.IxPermission, ToolName: "Bash", CreatedAt: hours(-1)}}
+			return f
+		}, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonAgentAsks, assistantwire.TodoNextActorOwner},
 		{"a working worker still has a live permission card", func() Facts {
 			f := actorTask(proto.Session{State: proto.StateWorking, Status: proto.StatusWorking, StateSince: hours(-1)})
 			f.Interactions = []proto.Interaction{{ID: "ix-bash", MachineID: "m1", SessionID: "w1", Kind: proto.IxPermission, ToolName: "Bash", CreatedAt: hours(-1)}}

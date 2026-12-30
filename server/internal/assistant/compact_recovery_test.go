@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 func TestCompactRecoveryAssemblyAndByteBudget(t *testing.T) {
@@ -231,6 +232,23 @@ func TestCompactRecoverySaysWhomATaskWaitsFor(t *testing.T) {
 	waiting("waiting=escalation")
 	s.finishInteraction("ix_held")
 	waiting("")
+	recovery := func() string {
+		return s.Context(t.Context(), ContextParams{MachineID: "server", SessionID: "conv1", RecoveryID: "checkpoint", RecoveryOnly: true}).Recovery
+	}
+	reported := time.Now().UTC()
+	s.keepDoneReport(t.Context(), todoNow(s, todo.ID), worker.MachineID, worker.SessionID, todorecord.DoneReport{At: reported, Text: "The export is written."})
+	if got := recovery(); !strings.Contains(got, "done report: The export is written.") {
+		t.Fatalf("no done report:\n%s", got)
+	}
+	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
+		v.Reviews = append(v.Reviews, todorecord.TaskReview{At: reported.Add(time.Second), Verdict: reviewRework, Note: "Wrong file."})
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := recovery(); strings.Contains(got, "done report:") {
+		t.Fatalf("work sent back still reads as done:\n%s", got)
+	}
 }
 
 func TestCompactRecoveryIncludesNonNegotiableRulesWith16KiBBudget(t *testing.T) {

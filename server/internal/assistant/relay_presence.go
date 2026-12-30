@@ -28,6 +28,8 @@ const (
 	// ownerTurnMax is the hard cap for a gate whose round a list keeps showing working without an end (a reconnect
 	// back to the same turn, a stuck node). The owner speaking again refreshes it.
 	ownerTurnMax = 30 * time.Minute
+	// handoverLook is how soon the queue of a conversation handing over is looked at again.
+	handoverLook = time.Second
 )
 
 // holdLimits are how long the queue waits for the owner: b.limits, else the constants above. b.mu is held.
@@ -35,7 +37,7 @@ func (b *relayBook) holdLimits() conversation.RelayHoldPolicy {
 	if b.limits != nil {
 		return *b.limits
 	}
-	return conversation.RelayHoldPolicy{Presence: ownerPresentFor, DecisionMax: relayDecisionMax, TurnStart: ownerTurnStartWait, TurnMax: ownerTurnMax}
+	return conversation.RelayHoldPolicy{Presence: ownerPresentFor, DecisionMax: relayDecisionMax, TurnStart: ownerTurnStartWait, TurnMax: ownerTurnMax, Handover: handoverLook}
 }
 
 // The ranks of the queue, first to go first; within a rank the one that queued first.
@@ -123,6 +125,7 @@ func (b *relayBook) holdLocked(to string, msg relayMsg, now time.Time) time.Dura
 		TurnAt: turn.at, TurnArmed: armed, TurnWorking: turn.working, MidTurn: msg.MidTurn,
 		BypassPresence: msg.MainReview || msg.Tool == superviseTool && msg.MidTurn && msg.Urgent,
 		SpokeAt:        spoke, Present: present, Decision: msg.decisionWaiting(), DecisionSince: msg.decisionSince(),
+		HandingOver: !msg.Owner && b.rollover.HandingOver(to),
 	})
 	if expired {
 		delete(b.ownerTurns, to)

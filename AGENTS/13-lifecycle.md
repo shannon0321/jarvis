@@ -52,6 +52,12 @@ parent answers its own child. Reject a different caller at claim, even on timeou
 Standalone interactive sessions keep direct owner cards. Secret entry and authenticated system confirmations
 remain owner operations.
 
+### Main handover
+
+**Rule.** While Main hands over, the relay queue holds what is not the owner's. It reads this from the rollover's own
+state (`rollover.Domain.HandingOver`), which ends when the next segment takes over, when the handoff fails or is put
+off, or after three minutes. **Reject** a separate hold flag, a release event or a ledger of owed messages.
+
 ### To-do lifecycle
 
 A to-do is open or closed. Accepted and cancelled are ways to be closed, never positions of an open one. Every close is

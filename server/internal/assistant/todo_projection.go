@@ -107,6 +107,7 @@ func (s *Service) todoFactsOf(ctx context.Context, list []listedTodo) []projecti
 				ref = s.closeoutTarget(ctx, t.Todo)
 			}
 			facts[i].SupervisingConversation = conversation(ref)
+			facts[i].Supervision.WorkerAsked = len(t.WorkerQuestions()) > 0
 		}
 		facts[i].Closeout = closeout[t.ID]
 		facts[i].WaitingOn, facts[i].Unblocks = dependencies.waiting[t.ID], dependencies.unblocks[t.ID]

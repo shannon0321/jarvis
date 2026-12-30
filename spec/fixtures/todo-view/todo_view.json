@@ -5219,6 +5219,76 @@
           }
         }
       }
+    },
+    {
+      "name": "a_workers_open_question_is_its_keepers_move",
+      "description": "A run works on while a question it reported to its supervisor is open: the row reads as before, in Working, and the next move is whoever keeps the to-do, Main here, not the system.",
+      "source": [
+        "AGENTS/fixtures/todo-view.md \"Fields\""
+      ],
+      "input": {
+        "now": "2026-11-10T12:00:00Z",
+        "todo": {
+          "id": "todo_t7",
+          "title": "Tidy the settings page",
+          "notes": "",
+          "done_at": null,
+          "created_at": "2026-11-10T08:00:00Z",
+          "updated_at": "2026-11-10T08:00:00Z",
+          "origin": "conv_main",
+          "spaces": [],
+          "agents": [
+            {
+              "machine_id": "m1",
+              "session_id": "s-settings",
+              "linked_at": "2026-11-10T08:01:00Z",
+              "title": "Settings page",
+              "cwd": "/home/user/project",
+              "agent": "agy",
+              "source": "manual"
+            }
+          ],
+          "quiet": false,
+          "supervision": {
+            "supervisor": "conv_main",
+            "state": "",
+            "reviews": [],
+            "updated_at": "2026-11-10T11:30:00Z"
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "m1",
+            "session_id": "s-settings",
+            "title": "Settings page",
+            "agent": "agy",
+            "status": "working",
+            "state": "working",
+            "state_since": "2026-11-10T11:50:00Z",
+            "updated_at": "2026-11-10T11:58:00Z",
+            "pending_interactions": 0,
+            "last_text": "Going on with the other pages"
+          }
+        ],
+        "worker_asked": true
+      },
+      "expected": {
+        "view": {
+          "phase": "working",
+          "section": "working",
+          "reason": "agent_running",
+          "line": {
+            "key": "working",
+            "args": {
+              "run": "Settings page",
+              "text": "Going on with the other pages"
+            }
+          },
+          "since": "2026-11-10T11:50:00Z",
+          "rank": 0,
+          "next_actor": "main"
+        }
+      }
     }
   ]
 }

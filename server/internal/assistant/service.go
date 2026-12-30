@@ -483,6 +483,7 @@ func New(o Options) *Service {
 	s.rows = s.newRowSync()
 	s.supervisionFlow = s.newSupervisionDomain()
 	s.rollover = s.newRolloverDomain()
+	s.relays.rollover = s.rollover
 	s.conversation = s.newConversationDomain()
 	s.continuity, s.told = s.newContinuity()
 	s.execution = execution.New(time.Now)

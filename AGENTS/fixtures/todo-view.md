@@ -12,7 +12,7 @@ unchanged (`server/internal/assistantwire/todo_view_gen_test.go`).
 
 | File | What it pins | Cases |
 | --- | --- | --- |
-| `todo_view.json` | One to-do, its runs' sessions and pending cards → its view | 55: every phase and section at least once, every reason the hub produces, each kind of ask's risk, whose move each open one is |
+| `todo_view.json` | One to-do, its runs' sessions and pending cards → its view | 56: every phase and section at least once, every reason the hub produces, each kind of ask's risk, whose move each open one is |
 
 ## Format
 
@@ -38,6 +38,8 @@ English.
   sessions are in `input.sessions` too.
 - `input.closeout` (optional, added here): the request's parent closeout state, which the manager works out beyond the
   row; `holding` places it by row 12a.
+- `input.worker_asked` (optional, added here): a worker's question to the to-do is open, which the manager reads off
+  the ledger beyond the row.
 - `input.superseded` (optional, added here): the to-do is a failed start whose work finished in a related to-do, one
   closed without a start error that has the same plan, PR, issue or title
   (related to-dos). The hub works it out over the whole list, as
@@ -135,7 +137,8 @@ no steps.
   parked it after the cut (the park places it). A pending review belongs to its keeper and verified work belongs to Main.
   Reject assigning the review back to the worker just because its turn is still running (`TestEveryOpenTodoHasOneNextActor`).
   The system (`system`) takes other `agent_running` rows and also `starting`, `queued`, `background`,
-  `usage_limit`, `timer` and `command`; `external` for `parked`, `someone_else`, `pr_open`, `deferred` and an open `delivering` (a request
+  `usage_limit`, `timer` and `command`, except that while a worker's question to the to-do is open (`worker_asked` in a case's
+  input) its keeper has these, the worker running on or not; `external` for `parked`, `someone_else`, `pr_open`, `deferred` and an open `delivering` (a request
   holding on a step's delivery); `main` for `persona_working`, or `supervisor` while its supervisor Agent holds the
   question of a run and has not passed it up;
   otherwise its keeper: its supervisor Agent (the owner once it is gone), Main for a to-do a conversation supervises or

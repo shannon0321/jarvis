@@ -6,16 +6,21 @@ import (
 )
 
 type RelayHoldPolicy struct {
-	Presence, DecisionMax, TurnStart, TurnMax time.Duration
+	Presence, DecisionMax, TurnStart, TurnMax, Handover time.Duration
 }
 
 type RelayHoldInput struct {
 	Due, TurnAt, SpokeAt, DecisionSince                                            time.Time
 	OwnerInput, TurnArmed, TurnWorking, MidTurn, BypassPresence, Present, Decision bool
+	// HandingOver: the conversation is being replaced by its next segment, which takes what is not the owner's.
+	HandingOver bool
 }
 
 // RelayHold gives owner input priority over notices while respecting the maximum delay for decisions.
 func RelayHold(now time.Time, policy RelayHoldPolicy, input RelayHoldInput) (wait time.Duration, turnExpired bool) {
+	if input.HandingOver {
+		return policy.Handover, false
+	}
 	if !input.Due.IsZero() && input.Due.After(now) {
 		return input.Due.Sub(now), false
 	}

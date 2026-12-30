@@ -34,6 +34,7 @@ type viewInput struct {
 	Steps        []json.RawMessage   `json:"steps"`
 	Superseded   bool                `json:"superseded"`
 	Closeout     string              `json:"closeout"`
+	WorkerAsked  bool                `json:"worker_asked"`
 
 	WaitingOn []assistantwire.TodoDependency `json:"waiting_on"`
 	Unblocks  []assistantwire.TodoDependency `json:"unblocks"`
@@ -108,6 +109,9 @@ func viewList(t *testing.T, in viewInput) []Facts {
 	f.RestoredAt, f.SomedayUntil, f.Superseded = in.RestoredAt, in.SomedayUntil, in.Superseded
 	f.Closeout = in.Closeout
 	f.WaitingOn, f.Unblocks = in.WaitingOn, in.Unblocks
+	if in.WorkerAsked {
+		f.Supervision.WorkerAsked = true
+	}
 	list := []Facts{f}
 	for _, raw := range in.Steps {
 		list = append(list, decodeFacts(t, raw, in.Sessions, loc))

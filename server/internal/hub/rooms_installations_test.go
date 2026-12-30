@@ -76,6 +76,7 @@ type installation struct {
 	links     map[*installation]string // the chat of two with each colleague
 	older     sync.Map                 // rooms whose callers reach this hub as a version that knows no groups
 	hubLog    *lockedBuffer            // what the hub logged
+	tune      func(*assistant.Options) // what a test adds to the manager's options, from its next start
 }
 
 // lockedBuffer is a log that is written and read from several goroutines.
@@ -283,6 +284,9 @@ func (n *installations) reach(o egressguard.Options) egressguard.Options {
 func (i *installation) start() {
 	testServiceOptions.Store(i.hub, func(o *assistant.Options) {
 		o.RoomClock, o.RoomEgress, o.SecretKey = i.net.clock, i.net.reach, i.secretKey
+		if i.tune != nil {
+			i.tune(o)
+		}
 	})
 	i.manager = dialAssistant(i.net.t, i.hub, i.app.URL, true, func(o *assistant.BusOptions) { o.HTTPClient = i.app.Client() })
 	i.private["manager's credential "+i.manager.token] = i.manager.token

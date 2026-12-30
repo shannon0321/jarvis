@@ -23,7 +23,8 @@ import (
 //     that is the owner's is Main's from when they gave it to Main until Main has answered (Handed); one after that is
 //     theirs again;
 //  3. a question the owner was not asked is with whoever holds it: Main once it was passed up, else its supervisor;
-//  4. system: the hub retries a failure, waits out a usage limit, or an Agent works on it or wakes itself;
+//  4. system: the hub retries a failure, waits out a usage limit, or an Agent works on it or wakes itself; while a
+//     worker's question is open, its keeper's, who has to answer it (keeper);
 //  5. external: it waits on someone else, an outside event, a merge or a date;
 //  6. otherwise whoever keeps it (keeper).
 //
@@ -67,6 +68,9 @@ func (r *reading) actor(p placement) string {
 		return assistantwire.TodoNextActorMain
 	case assistantwire.TodoReasonUsageLimit, assistantwire.TodoReasonBackground, assistantwire.TodoReasonAgentRunning,
 		assistantwire.TodoReasonStarting, assistantwire.TodoReasonQueued, assistantwire.TodoReasonTimer, assistantwire.TodoReasonCommand:
+		if f.Supervision != nil && f.Supervision.WorkerAsked {
+			return keeper(f) // the question is its move, however the worker goes on
+		}
 		return assistantwire.TodoNextActorSystem
 	case assistantwire.TodoReasonParked, assistantwire.TodoReasonSomeoneElse, assistantwire.TodoReasonPrOpen, assistantwire.TodoReasonDelivering,
 		assistantwire.TodoReasonDeferred, assistantwire.TodoReasonComputerOffline, assistantwire.TodoReasonScheduledReport:

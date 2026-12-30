@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
+	"github.com/shannon0321/jarvis/server/internal/todorecord"
 )
 
 func recoveryTodoInScope(t Todo, session string, main bool) bool {
@@ -53,7 +54,7 @@ func (s *Service) recoveryTasks(ctx context.Context, p ContextParams) ([]Todo, b
 	s.fillHolds(held...)
 	pending := func(t Todo) bool {
 		v := t.Supervision
-		return t.DoneAt == nil && v != nil && (v.Escalation != nil || v.State == reviewPending)
+		return t.DoneAt == nil && v != nil && (v.Escalation != nil || v.State == reviewPending || !isWorker && len(t.WorkerQuestions()) > 0)
 	}
 	slices.SortFunc(todos, func(a, b Todo) int {
 		return todoread.RecoveryOrder(pending(a), pending(b), a.UpdatedAt, b.UpdatedAt, a.ID, b.ID)
@@ -69,7 +70,11 @@ func (s *Service) recoveryTasks(ctx context.Context, p ContextParams) ([]Todo, b
 		if t.DoneAt == nil {
 			todos[i] = s.visibleTodoReferences(t)
 		}
-		generation = append(generation, []any{t.ID, t.DoneAt, t.UpdatedAt, changed, t.Supervision.SpecRevision(), rev, epoch, supervisorOf(t), todos[i].Agents, t.Holds})
+		var reports any
+		if v := t.Supervision; v != nil {
+			reports = []any{v.Control.Inputs, v.Control.Reported}
+		}
+		generation = append(generation, []any{reports, t.ID, t.DoneAt, t.UpdatedAt, changed, t.Supervision.SpecRevision(), rev, epoch, supervisorOf(t), todos[i].Agents, t.Holds})
 	}
 	raw, err := json.Marshal(generation)
 	if err != nil {
@@ -91,6 +96,17 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 			r.State, r.NextCheck, r.CheckNote, r.Escalated = v.State, v.NextCheckAt, v.CheckNote, v.Escalation != nil || t.Holds.Card && !t.Holds.Owner
 			if isWorker {
 				r.DoneWhen = v.DoneWhen
+			} else {
+				for _, q := range t.WorkerQuestions() {
+					r.Questions = append(r.Questions, q.Text)
+				}
+				var latest todorecord.DoneReport
+				for _, done := range v.Control.Reported {
+					if done.At.After(latest.At) && !v.ReworkedAfter(done.At) {
+						latest = done
+					}
+				}
+				r.Report = latest.Text
 			}
 			r.OwnerWait = t.Holds.Owner || len(v.Control.Pauses()) > 0
 			for _, c := range managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria) {

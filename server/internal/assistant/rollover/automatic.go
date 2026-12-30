@@ -12,7 +12,21 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-const briefTimeout = 90 * time.Second
+const (
+	briefTimeout = 90 * time.Second
+	// handoverMost bounds how long what is not the owner's waits for a handoff whose turn never ends.
+	handoverMost = 3 * time.Minute
+)
+
+// HandingOver reports that session writes its handoff or is being switched. It ends when the next segment takes over,
+// or when the handoff failed or was put off for a turn under way.
+func (d *Domain) HandingOver(session string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.pending
+	return p != nil && p.PreviousSessionID == session &&
+		(p.CuttingOver || !p.deferred && p.RetryAt.IsZero() && d.now().Sub(p.RequestedAt) < handoverMost)
+}
 
 func quiet(status string) bool { return status == proto.StatusIdle || status == proto.StatusDone }
 

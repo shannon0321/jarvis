@@ -1,8 +1,10 @@
 package todo
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -28,6 +30,23 @@ func (t Todo) HeldBy(machine, session string, at time.Time) bool {
 	return t.DoneAt == nil && (t.ReopenedAt == nil || since(*t.ReopenedAt)) && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
 		return a.Active() && a.MachineID == machine && a.SessionID == session && since(a.LinkedAt)
 	})
+}
+
+// WorkerQuestions are the questions and blocks t's workers wait on their supervisor for, the oldest first.
+func (t Todo) WorkerQuestions() []todorecord.WorkerInput {
+	if t.Supervision == nil {
+		return nil
+	}
+	var out []todorecord.WorkerInput
+	for ref, q := range t.Supervision.Control.Inputs {
+		if machine, session, ok := strings.Cut(ref, "/"); ok && t.HeldBy(machine, session, q.At) {
+			out = append(out, q)
+		}
+	}
+	slices.SortFunc(out, func(a, b todorecord.WorkerInput) int {
+		return cmp.Or(a.At.Compare(b.At), strings.Compare(a.ID, b.ID))
+	})
+	return out
 }
 
 // OpenQuestion is the question or block t's supervisor Agent raised about it and waits on, with the Agent that asked

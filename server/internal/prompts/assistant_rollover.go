@@ -73,6 +73,9 @@ func RenderSessionRolloverHandoff(d SessionRolloverHandoff) string {
 	return render("assistant/session_rollover_handoff", d)
 }
 
+// RenderSessionRolloverResume sets the next segment going when to-dos wait on it and nothing else is on its way.
+func RenderSessionRolloverResume() string { return render("assistant/session_rollover_resume", nil) }
+
 // RenderSessionRolloverRequest asks the outgoing agent for its own continuity brief.
 func RenderSessionRolloverRequest(id, language string) string {
 	return render("assistant/session_rollover_request", struct{ ID, Language string }{id, language})

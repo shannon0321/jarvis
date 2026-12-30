@@ -178,6 +178,7 @@ func (d *Domain) RequestRollover(ctx context.Context, machine, sessionID string,
 	}
 	pending := &PendingRollover{
 		ID:                newRolloverID(),
+		RequestedAt:       now,
 		ContextPercent:    EstimateUsage(target, 0).Percent,
 		Epoch:             target.Epoch,
 		NativeIdentity:    target.NativeIdentity,
@@ -225,11 +226,14 @@ func (d *Domain) OnTurnEnded(ctx context.Context, machine, sessionID string) Cut
 // cutOver switches to the next segment. Its checkpoint is read now that the turn is over, so decisions and task changes
 // made during the closing turn are in it.
 func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome {
-	checkpoint, err := d.host.Checkpoint(ctx, CheckpointRequest{ID: p.ID, MachineID: p.MachineID, SessionID: p.PreviousSessionID,
+	// CuttingOver holds what waits for the conversation: a switch that hangs must end.
+	switching, cancel := context.WithTimeout(ctx, briefTimeout)
+	defer cancel()
+	checkpoint, err := d.host.Checkpoint(switching, CheckpointRequest{ID: p.ID, MachineID: p.MachineID, SessionID: p.PreviousSessionID,
 		Reason: p.Reason, ContextPercent: p.ContextPercent, Brief: p.Brief})
 	var res CutoverResult
 	if err == nil {
-		res, err = d.host.CreateAndSwitchMain(ctx, CutoverRequest{Checkpoint: checkpoint, Epoch: p.Epoch, NativeIdentity: p.NativeIdentity, RolloverID: p.ID,
+		res, err = d.host.CreateAndSwitchMain(switching, CutoverRequest{Checkpoint: checkpoint, Epoch: p.Epoch, NativeIdentity: p.NativeIdentity, RolloverID: p.ID,
 			MachineID: p.MachineID, PreviousSessionID: p.PreviousSessionID, Auto: p.Auto})
 	}
 	if err != nil {
@@ -249,7 +253,7 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 		retry := p.Auto && p.RetryAt.IsZero()
 		if retry {
 			p.RetryAt = d.now().Add(cooldown)
-			if saveErr := d.save(ctx, p); saveErr != nil {
+			if saveErr := d.save(context.WithoutCancel(ctx), p); saveErr != nil {
 				d.logf("assistant: rollover: record failure of %s: %v", p.ID, saveErr)
 			}
 		} else {

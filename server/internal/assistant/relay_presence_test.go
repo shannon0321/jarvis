@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/preempt"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -168,7 +169,7 @@ func TestPresenceHoldsOnlyTheConversationSpokenIn(t *testing.T) {
 // What waits on a decision is held relayDecisionMax at most, counted from when it queued, while the owner keeps
 // talking; the rest keeps waiting.
 func TestDecisionWaitingMessagesAreHeldAtMost(t *testing.T) {
-	b := &relayBook{st: relayState{Queue: map[string][]relayMsg{}}}
+	b := &relayBook{rollover: &rollover.Domain{}, st: relayState{Queue: map[string][]relayMsg{}}}
 	presenceTimes(b, 2*time.Minute, 5*time.Minute)
 	now := time.Now()
 	b.ownerSpokeLocked("conv1", now.Add(-30*time.Second))
@@ -463,7 +464,7 @@ func TestConversationFollowUpReachesRunningRuntimeDuringOwnerTurn(t *testing.T) 
 // conversation; every supervision digest waits for the active turn to end.
 func TestOnlyNativeFollowUpsAreRetriedWhileRecipientIsWorking(t *testing.T) {
 	now := time.Now()
-	book := relayBook{st: relayState{Queue: map[string][]relayMsg{
+	book := relayBook{rollover: &rollover.Domain{}, st: relayState{Queue: map[string][]relayMsg{
 		"conv1": {
 			{Tool: noticeTool, State: "needs", At: now},
 			{Tool: superviseTool, At: now},

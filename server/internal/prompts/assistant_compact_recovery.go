@@ -222,6 +222,9 @@ type RecoveryTodo struct {
 	OwnerWait, Escalated bool
 	NextCheck            *time.Time
 	CheckNote            string
+	// For the main conversation: the workers' open questions, oldest first, and the latest done report.
+	Questions []string
+	Report    string
 }
 
 // The limits of one recovery state entry.
@@ -231,6 +234,7 @@ const (
 	recoveryCriterionRunes  = 80
 	recoveryCriteria        = 4
 	recoveryAgents          = 4
+	recoveryReportRunes     = 600
 )
 
 type recoveryTodo struct {
@@ -240,6 +244,8 @@ type recoveryTodo struct {
 	Met, NotMet                         int
 	OwnerWait, Escalated                bool
 	Check, CheckNote                    string
+	Questions                           []string
+	Report                              string
 }
 
 // RecoveryTodoEntry retains only bounded previews in the prepared recovery cache.
@@ -249,6 +255,10 @@ func RecoveryTodoEntry(t RecoveryTodo) RecoveryEntry {
 		Background: line(firstMeaningfulLine(t.Notes), recoveryBackgroundRunes), Criteria: max(len(t.DoneWhen), len(t.CriterionStates)), MoreAgents: len(t.Agents),
 		OwnerWait: t.OwnerWait, Escalated: t.Escalated,
 		CheckNote: line(t.CheckNote, recoveryBackgroundRunes)}
+	for _, q := range t.Questions {
+		d.Questions = append(d.Questions, line(q, recoveryReportRunes))
+	}
+	d.Report = line(t.Report, recoveryReportRunes)
 	if t.NextCheck != nil {
 		d.Check = t.NextCheck.UTC().Format(time.RFC3339)
 	}
@@ -277,6 +287,25 @@ func (t recoveryTodo) fit(room int) string {
 	if len(renderEntry()) > room {
 		return ""
 	}
+	// What a worker asked or finished is said nowhere else: it takes the room first.
+	addText := func(field *string, text string) {
+		if text == "" {
+			return
+		}
+		*field = text
+		if excess := len(renderEntry()) - room; excess > 0 {
+			*field = textfmt.ClipBytes(text, len(text)-excess)
+		}
+	}
+	for _, q := range t.Questions {
+		d.Questions = append(d.Questions, "")
+		addText(&d.Questions[len(d.Questions)-1], q)
+		if d.Questions[len(d.Questions)-1] == "" {
+			d.Questions = d.Questions[:len(d.Questions)-1]
+			break
+		}
+	}
+	addText(&d.Report, t.Report)
 	for _, a := range t.Agents {
 		// An opaque reference is useful only whole. Reclaimed room belongs to
 		// the task details when an identifier alone exceeds the initial share.
@@ -289,15 +318,6 @@ func (t recoveryTodo) fit(room int) string {
 			d.Agents = d.Agents[:len(d.Agents)-1]
 			d.MoreAgents++
 			break
-		}
-	}
-	addText := func(field *string, text string) {
-		if text == "" {
-			return
-		}
-		*field = text
-		if excess := len(renderEntry()) - room; excess > 0 {
-			*field = textfmt.ClipBytes(text, len(text)-excess)
 		}
 	}
 	addText(&d.Title, t.Title)

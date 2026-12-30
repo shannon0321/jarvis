@@ -33,7 +33,8 @@
 - **Rule.** The Manager owns `next_actor` as the single answer to whose move comes next. The board, routing,
   UI and stall detection consume that answer. Every open task needs active work, a scheduled check, a pending
   wake, or a visible Owner item. An idle Agent with the next move needs a scheduled check or wake. Queue wakes
-  behind active turns. Treat a review owed as pending work and an intentional Supervisor `interrupt: true` as
+  behind active turns. A worker's open question is its supervisor's move even while the worker runs on. Treat a
+  review owed as pending work and an intentional Supervisor `interrupt: true` as
   an expected stop. Cover the transitions in the
   [stall tests](../../server/internal/assistant/zero_stall_test.go) and
   [wake recovery tests](../../server/internal/assistant/supervision_wake_recovery_test.go).

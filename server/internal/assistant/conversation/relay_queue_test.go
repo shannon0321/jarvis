@@ -20,6 +20,24 @@ func TestRelaySelectionLeavesFailedHeadBehindAnotherReadyRelay(t *testing.T) {
 	}
 }
 
+func TestRelayHoldWaitsOutAHandoverFirst(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	policy := RelayHoldPolicy{Handover: time.Second}
+	for name, input := range map[string]RelayHoldInput{
+		"nothing else holds": {},
+		"not due yet":        {Due: now.Add(time.Hour)},
+		"mid-turn notice":    {TurnArmed: true, TurnWorking: true, MidTurn: true, TurnAt: now},
+		"expired owner turn": {TurnArmed: true, TurnAt: now.Add(-time.Hour)},
+		"native follow-up":   {OwnerInput: true},
+	} {
+		input.HandingOver = true
+		if wait, expired := RelayHold(now, policy, input); wait != time.Second || expired {
+			t.Errorf("%s: wait=%v expired=%t", name, wait, expired)
+		}
+	}
+}
+
 func TestRelayHoldExpiresOwnerTurnBeforePresence(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
