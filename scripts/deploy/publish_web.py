@@ -144,8 +144,11 @@ def switch(live, staged):
     # Ownership outlives the active directory. Only the tree being exchanged
     # carries generation identity, so the switch needs no second pointer.
     managed = live.with_name(f".{live.name}-managed")
+    has_record = (staged / GENERATION).is_file()
+    if not has_record and any((staged / path).exists() for path in ("index.html", "admin/index.html", MANIFEST)):
+        raise ValueError("missing Web generation record for staged shell")
     exchange(live, staged)
-    if (live / GENERATION).is_file():
+    if has_record:
         if not managed.exists():
             managed.touch()
     else:

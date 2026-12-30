@@ -678,6 +678,21 @@ func TestWebAppWasmRollbackUsesBytesInsteadOfModificationTime(t *testing.T) {
 	}
 }
 
+// The handler first accesses response headers after selecting the generation,
+// before it opens the compressed representation.
+type rollbackOnHeader struct {
+	*httptest.ResponseRecorder
+	rollback func()
+}
+
+func (w *rollbackOnHeader) Header() http.Header {
+	if w.rollback != nil {
+		w.rollback()
+		w.rollback = nil
+	}
+	return w.ResponseRecorder.Header()
+}
+
 func TestWebAppManagedAdminAndBrotliCannotBypassGeneration(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, "web")
@@ -720,5 +735,28 @@ func TestWebAppManagedAdminAndBrotliCannotBypassGeneration(t *testing.T) {
 	write("web/assets/main-12345678.js.br", "corrupt")
 	if w := get(h, "/assets/main-12345678.js"); w.Code != 500 || strings.Contains(w.Header().Get("Cache-Control"), "immutable") || w.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("damaged copy: %d %v", w.Code, w.Header())
+	}
+
+	write("web/assets/main-12345678.js.br", compressed)
+	// A rollback retains this same hashed asset as plain bytes only.
+	write("previous/index.html", index)
+	write("previous/assets/main-12345678.js", script)
+	write("previous/"+webbuild.GenerationFile, fmt.Sprintf(`{"index":"%s","manifest":"","entry":"%s"}`, sum(index), sum(script)))
+	w := &rollbackOnHeader{ResponseRecorder: httptest.NewRecorder(), rollback: func() {
+		if err := os.Rename(dir, filepath.Join(home, "candidate")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(home, "previous"), dir); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	r := httptest.NewRequest("GET", "/assets/main-12345678.js", nil)
+	r.Header.Set("Accept-Encoding", "br")
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Encoding") != "br" || w.Body.String() != compressed {
+		t.Fatalf("in-flight Brotli response: %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+	if next := get(h, r.URL.Path); next.Code != http.StatusOK || next.Body.String() != script || next.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("next request did not use the rollback: %d %v", next.Code, next.Header())
 	}
 }

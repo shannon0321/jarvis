@@ -2,6 +2,7 @@ package webbuild
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,9 +58,11 @@ func TestBuildFollowsTheCopyServed(t *testing.T) {
 		t.Fatalf("no data dir copy: built-in %v, build %q", builtIn, site.Build())
 	}
 	writeCopy(t, dir, "main-DISK1.js", now)
-	if _, builtIn := site.Current(); builtIn || site.Build() != "/assets/main-DISK1.js" {
+	disk, builtIn := site.Current()
+	if disk == nil || builtIn || site.Build() != "/assets/main-DISK1.js" {
 		t.Fatalf("a newer data dir copy: built-in %v, build %q", builtIn, site.Build())
 	}
+	disk.Close()
 	writeCopy(t, dir, "main-DISK2longer.js", now.Add(time.Minute)) // another size: read again
 	if got := site.Build(); got != "/assets/main-DISK2longer.js" {
 		t.Fatalf("after deploy.sh web swapped a copy in: build %q", got)
@@ -132,11 +135,15 @@ func TestManagedGenerationsBindTheShellAndEntryAcrossExchanges(t *testing.T) {
 	if embedded || first == nil || first.Entry != "/assets/main-AAAA.js" {
 		t.Fatalf("initial generation: %v", first)
 	}
+	defer first.Close()
 	before := filepath.Join(home, "before")
 	must(os.Rename(live, before))
 	prepare(live, "main-BBBB.js")
 	if site.Build() != "/assets/main-BBBB.js" || Entry(first.Index) != first.Entry {
 		t.Fatal("exchange mixed generations")
+	}
+	if body, err := fs.ReadFile(first.Files, "assets/main-AAAA.js"); err != nil || string(body) != "main-AAAA.js" {
+		t.Fatalf("in-flight read followed the exchanged directory: %q, %v", body, err)
 	}
 	must(os.Rename(live, filepath.Join(home, "after")))
 	must(os.Rename(before, live))

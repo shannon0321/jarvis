@@ -46,6 +46,7 @@ func webServe(web *webbuild.Site) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		defer generation.Close()
 		site := generation.Files
 		if adminPath(r.URL.Path) {
 			serveAdminPage(w, r, site)

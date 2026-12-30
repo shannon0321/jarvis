@@ -70,6 +70,7 @@ const GenerationFile = ".web-generation.json"
 // Generation binds the shell bytes and the entry named on HTTP responses.
 type Generation struct {
 	Files    fs.FS
+	root     *os.Root
 	Index    []byte
 	Entry    string
 	ModTime  time.Time // legacy Last-Modified validator
@@ -77,6 +78,13 @@ type Generation struct {
 	proof    struct {
 		Index, Manifest, Entry string
 		Brotli                 map[string][2]string
+	}
+}
+
+// Close releases this request's directory handle. Embedded files have no handle.
+func (g *Generation) Close() {
+	if g.root != nil {
+		g.root.Close()
 	}
 }
 
@@ -142,7 +150,7 @@ func matches(site fs.FS, name, expected string) bool {
 func (s *Site) managed(site fs.FS, marker, index []byte) *Generation {
 	current := s.disk.Load()
 	if current == nil || current.identity != string(marker) || !bytes.Equal(current.Index, index) {
-		current = &Generation{Files: os.DirFS(s.Dir), Index: index, Entry: Entry(index), identity: string(marker)}
+		current = &Generation{Index: index, Entry: Entry(index), identity: string(marker)}
 		if json.Unmarshal(marker, &current.proof) != nil || digest(index) != current.proof.Index || current.Entry == "" {
 			return nil
 		}
@@ -166,8 +174,8 @@ func (s *Site) managedInstall() bool {
 	return !os.IsNotExist(err)
 }
 
-// Current opens the directory once so the generation record, shell and entry
-// cannot cross an atomic exchange. Hashed assets remain addressable at Dir.
+// Current pins a single directory for verification and serving. Callers must
+// close the returned generation after the last read.
 func (s *Site) Current() (*Generation, bool) {
 	root, err := os.OpenRoot(s.Dir)
 	if err != nil {
@@ -176,7 +184,18 @@ func (s *Site) Current() (*Generation, bool) {
 		}
 		return s.embedded, s.embedded != nil
 	}
-	defer root.Close()
+	current, builtIn := s.selectCopy(root)
+	if current == nil || builtIn {
+		root.Close()
+		return current, builtIn
+	}
+	// Only immutable metadata is cached. Each reader owns its own handle.
+	pinned := *current
+	pinned.root, pinned.Files = root, root.FS()
+	return &pinned, false
+}
+
+func (s *Site) selectCopy(root *os.Root) (*Generation, bool) {
 	site := root.FS()
 	marker, err := root.ReadFile(GenerationFile)
 	index, indexErr := root.ReadFile("index.html")
@@ -198,7 +217,7 @@ func (s *Site) Current() (*Generation, bool) {
 		}
 		return nil, false
 	}
-	disk := &Generation{Files: os.DirFS(s.Dir), Index: index, Entry: Entry(index)}
+	disk := &Generation{Index: index, Entry: Entry(index)}
 	if manifestErr == nil {
 		return disk, false
 	}
@@ -222,6 +241,7 @@ func (s *Site) Current() (*Generation, bool) {
 // Build names the selected generation's entry, or nothing if it cannot be served.
 func (s *Site) Build() string {
 	if current, _ := s.Current(); current != nil {
+		defer current.Close()
 		return current.Entry
 	}
 	return ""

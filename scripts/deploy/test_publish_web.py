@@ -147,6 +147,18 @@ class WebPublishTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Brotli digest"):
             prepare(self.live, second, self.root / "damaged", reverse=self.root / "rollback")
 
+    def test_switch_rejects_a_shell_that_lost_its_generation_before_exchange(self):
+        first, _ = self.build(1)
+        second, _ = self.build(2)
+        stage = self.publish(first)
+        prepare(self.live, second, stage)
+        (stage / GENERATION).unlink()
+        with self.assertRaisesRegex(ValueError, "missing Web generation"):
+            switch(self.live, stage)
+        self.assertTrue((self.root / ".web-managed").is_file())
+        self.assertEqual((self.live / "index.html").read_text(), shell(1))
+        self.assertEqual((stage / "index.html").read_text(), shell(2))
+
     def test_going_back_to_no_bundle_takes_the_live_one_away(self):
         dist, _ = self.build(1)
         stage = self.publish(dist)
