@@ -245,6 +245,16 @@ func TestStallWatchSelfChecksAnIdleSupervisorOnceThenEscalatesToMain(t *testing.
 	if esc, ok := pendingFaults(s, todo.ID)[supervision.FaultTaskStalled]; !ok || !esc.SupervisorUp || esc.To != "conv1" {
 		t.Fatalf("second no_effect: %+v, want an escalation to Main", pendingFaults(s, todo.ID))
 	}
+	if _, ok := s.digestEntry(ctx, g, ""); !ok {
+		t.Fatal("a current stall must reach the supervisor")
+	}
+	row := workerRow(w, proto.StatusIdle, now)
+	row.Facets = &proto.SessionFacets{Timers: []proto.TaskFacet{{Status: proto.TaskStatusScheduled,
+		Timer: &proto.TimerSpec{IntervalS: 60, MaxRuns: 1, NextAt: now.Add(time.Minute)}}}}
+	f.setSessions(w.MachineID, row)
+	if _, ok := s.digestEntry(ctx, g, ""); ok {
+		t.Fatal("a worker waiting on its own one-shot timer still raised a stall")
+	}
 }
 
 func TestDeferNeverPutsOffAnExplicitParkForAHealthyLookingWorker(t *testing.T) {
@@ -994,13 +1004,16 @@ func TestWorkerWaitingOnOneShotTimerIsNotStopped(t *testing.T) {
 	}
 
 	// A 90s one-shot timer causes no worker_stopped wake and no stallWatch wake.
-	row := withTimer(&proto.TimerSpec{NextAt: now.Add(90 * time.Second), Prompt: "check build"})
+	row := withTimer(&proto.TimerSpec{NextAt: now.Add(90 * time.Second), IntervalS: 90, MaxRuns: 1, Prompt: "check build"})
 	if s.workerTurnSettledAtNow(ctx, w.MachineID, row, now, now) {
-		t.Fatal("90s one-shot timer triggered worker_stopped")
+		t.Error("90s one-shot timer triggered worker_stopped")
 	}
 	f.setSessions(w.MachineID, row)
 	s.superviseWatch(ctx, now)
 	s.superviseWatch(ctx, now.Add(60*time.Second))
+	if live, known := s.supervise.stalls.Live(todo.ID); !known || live != 1 {
+		t.Errorf("worker on a one-shot timer: live = %d, known = %t", live, known)
+	}
 	if got := pendingFaults(s, todo.ID); len(got) != 0 {
 		t.Fatalf("90s one-shot timer caused stall fault: %+v", got)
 	}

@@ -110,7 +110,8 @@ func (s *Service) todoFactsOf(ctx context.Context, list []listedTodo) []projecti
 		}
 		facts[i].Closeout = closeout[t.ID]
 		facts[i].WaitingOn, facts[i].Unblocks = dependencies.waiting[t.ID], dependencies.unblocks[t.ID]
-		facts[i].Queued = t.LaunchState == assistantwire.TodoLaunchQueued
+		// The system owns admission until the launcher binds a worker. An unconfirmed claim has no live launcher.
+		facts[i].Queued = t.LaunchState == assistantwire.TodoLaunchQueued || t.LaunchState == assistantwire.TodoLaunchStarting
 		facts[i].OwnerCards, facts[i].MainPending, facts[i].Handed = ownerCards[t.ID], mainPending[t.ID], handed[t.ID]
 		actorFacts(&facts[i], t.Supervision, sessions, unlisted, queued[t.ID])
 		if id := briefs[t.ID]; id != "" {

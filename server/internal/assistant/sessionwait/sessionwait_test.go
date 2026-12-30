@@ -268,4 +268,8 @@ func TestHasOneShotTimerDistinguishesOneShotFromRepeatingAndExpired(t *testing.T
 	if HasOneShotTimer(&interval, now) {
 		t.Fatal("repeating interval timer should not count as one-shot")
 	}
+	interval.Facets.Timers[0].Timer.MaxRuns = 2
+	if HasOneShotTimer(&interval, now) {
+		t.Fatal("a bounded repeat is still a repeat")
+	}
 }

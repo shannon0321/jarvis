@@ -29,4 +29,7 @@ func TestTheScheduledRowWaitsForItsTimer(t *testing.T) {
 	if got := Of(&row, doc.Now); !reflect.DeepEqual(got, want) {
 		t.Errorf("the row waits for %+v, want %+v", got, want)
 	}
+	if !HasOneShotTimer(&row, doc.Now) {
+		t.Error("the scheduled delay must hold completion until its only run")
+	}
 }

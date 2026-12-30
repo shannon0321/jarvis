@@ -642,6 +642,10 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 			if !s.workerSignalCurrent(ctx, t, g) {
 				return prompts.SuperviseEntry{}, false
 			}
+		case supervision.StallWorkerOffline, supervision.FaultTaskStalled:
+			if !s.stallFaultCurrent(ctx, t, g) {
+				return prompts.SuperviseEntry{}, false
+			}
 		case "session_gone":
 			if o, ok := s.orphanOf(t.ID); s.archiveCloseRequested(g.Machine, g.Session) || !g.SupervisorUp && (!ok || o.key != g.Key || !s.stillOrphaned(ctx, t)) {
 				return prompts.SuperviseEntry{}, false
@@ -712,6 +716,51 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 	}
 	e.Terminals = s.terminals.Supervision(web, t.ID, g.Machine, g.Session) // tty-exec terminals waiting for the user, never input
 	return e, true
+}
+
+// stallFaultCurrent checks the named worker for a mid-run loss and the whole
+// assignment for a watch signal. A missing row counts only on a complete list.
+func (s *Service) stallFaultCurrent(ctx context.Context, t Todo, g superviseSignal) bool {
+	reason := supervision.Signal(g).WorkerStallReason()
+	if reason == "" {
+		return true
+	}
+	if g.Session != "" {
+		worker, ok := checkWorker(t, g.Machine, g.Session)
+		if !ok {
+			return false
+		}
+		t.Agents = []TodoAgent{worker}
+	} else if !g.At.IsZero() && s.taskStretch(t).After(g.At) {
+		return false
+	}
+	bound := 0
+	for link := range s.activeTaskLinks(t) {
+		if link.Supervisor {
+			continue
+		}
+		if !t.HeldBy(link.Machine, link.Session, g.At) {
+			return false
+		}
+		bound++
+	}
+	lists := machineSessions{}
+	agents := s.taskAgentsIn(ctx, t, lists)
+	for _, on := range lists {
+		if on.unlisted || on.err != nil {
+			return false
+		}
+	}
+	finished := finishedExits(t, agents)
+	agents = slices.DeleteFunc(agents, func(c proto.Session) bool {
+		_, done := finished[c.SessionID]
+		return done
+	})
+	live, lost := stallWorkerFacts(bound-len(finished), 0, agents, time.Now())
+	if reason == supervision.StallWorkerOffline || reason == supervision.StallWorkerInterrupted {
+		return lost == reason
+	}
+	return live == 0
 }
 
 // A transcript hint has one read deadline across a digest. Its I/O never

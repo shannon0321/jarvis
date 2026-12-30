@@ -14,7 +14,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/channels"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
-	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
@@ -1019,17 +1018,10 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		_, done := finished[c.SessionID]
 		return done
 	})
-	f.Live, f.Lost = supervision.WorkerFacts(supervision.CountActive(t.Agents, func(a TodoAgent) bool {
+	f.Live, f.Lost = stallWorkerFacts(supervision.CountActive(t.Agents, func(a TodoAgent) bool {
 		_, done := finished[a.SessionID]
 		return bound(a) && !done
-	}), pending, activeAgents)
-	if f.Live == 0 && f.Lost == "" {
-		for _, c := range activeAgents {
-			if sessionwait.HasOneShotTimer(&c, now) {
-				f.Live++
-			}
-		}
-	}
+	}), pending, activeAgents, now)
 	_, gone := s.orphanOf(t.ID) // its computer has been away for longer than it is waited for: nothing is left unknown
 	// A computer that connected a moment ago lists its Agents once it has found them. Waited for once per loss, not once
 	// per connection: a worker that is gone for good is told on a computer that keeps reconnecting too, and once.

@@ -100,6 +100,7 @@ func EvaluateLiveness(in LivenessInput) LivenessDecision {
 		return LivenessDecision{Reason: "missing_worker_session"}
 	}
 	for _, c := range in.Sessions {
+		background := (c.Status == proto.StatusIdle || c.Status == proto.StatusDone) && c.BackgroundWorking && !c.BackgroundWaiting
 		switch {
 		case silentTurnRow(c):
 			return LivenessDecision{Reason: "silent_turn"}
@@ -111,7 +112,7 @@ func EvaluateLiveness(in LivenessInput) LivenessDecision {
 			return LivenessDecision{Reason: "tool_loop"}
 		case c.State == proto.StateNeedsYou || c.PendingInteractions > 0 || c.AwaitsReply || c.AttentionReason != "":
 			return LivenessDecision{Reason: "worker_input"}
-		case c.Archived || c.Status != proto.StatusWorking:
+		case c.Archived || c.Status != proto.StatusWorking && !background:
 			return LivenessDecision{Reason: "worker_not_working"}
 		}
 	}
