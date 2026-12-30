@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,17 @@ ROOT = Path(__file__).resolve().parents[1]
 class Service(NamedTuple):
     environment: dict
     program: str
+
+
+def service_program(part, argv):
+    if not argv:
+        return ""
+    program = Path(argv[0]).name
+    # Match hub-systemd.sh's refusal of a wrapped split Hub without executing the wrapper.
+    if part == "hub" and program != "persona-hub" and any(
+            re.search(r"""(^|[\s/"'=])persona-hub($|[\s"';])""", arg) for arg in argv[1:]):
+        raise RuntimeError("split program ownership changed")
+    return program
 
 
 def services(home, config):
@@ -45,15 +57,16 @@ def services(home, config):
             if unit.exists() or unit.with_name(unit.name + ".d").exists():
                 env, start = identity.unit_profile(unit, str(home), keys)
                 words = identity._unit_words(start.lstrip("-@:+!"))
-                profiles.append(Service(env, Path(words[0]).name if words else ""))
+                profiles.append(Service(env, service_program(part, words)))
         for name in labels:
             plist = agents / (name + ".plist")
             if plist.exists():
                 job = plistlib.loads(plist.read_bytes())
                 env = job.get("EnvironmentVariables", {})
                 argv = job.get("ProgramArguments", [])
-                program = job.get("Program") or (argv[0] if argv else "")
-                profiles.append(Service({k: env[k] for k in keys if k in env}, Path(program).name))
+                if job.get("Program"):
+                    argv = [job["Program"], *argv[1:]]
+                profiles.append(Service({k: env[k] for k in keys if k in env}, service_program(part, argv)))
         if len(profiles) > 1:
             raise RuntimeError(f"multiple {part} services installed")
         if profiles:

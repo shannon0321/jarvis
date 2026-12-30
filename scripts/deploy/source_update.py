@@ -497,9 +497,10 @@ class Executor:
             _, joined = self.live.roster(deadline)
             if child_manager(joined) or configured.get("manager") == "personad":
                 separate = False
-                # The former updater saved an unkeyed capture before it rejected the unused Hub.
-                if active and active.get("partial") and not active["tree"]:
-                    active["roles"].pop("manager", None)
+                # Repair only the former updater's unkeyed capture. Publish reloads this predecessor.
+                if active and active.get("partial") and not active["tree"] and "manager" in active["roles"]:
+                    del active["roles"]["manager"]
+                    save(self.receipt, self.state)
         if active:
             if separate != ("manager" in active["roles"]):
                 raise RuntimeError("split program ownership changed")

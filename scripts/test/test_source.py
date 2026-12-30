@@ -66,6 +66,8 @@ class SourceInstall(unittest.TestCase):
     def git(self, repo, *args):
         if args[0] == "status":
             return ""
+        if args == ("rev-parse", "HEAD^{tree}"):
+            return self.tree or self.commit
         self.assertEqual(args, ("rev-parse", "HEAD"))
         return self.commit
 
@@ -308,6 +310,20 @@ class SourceInstall(unittest.TestCase):
             self.apply("upgrade")
         self.assertEqual(self.calls, ["setup"])
 
+    def test_wrapped_split_hub_in_a_service_override_is_not_an_unused_sibling(self):
+        self.apply("install")
+        split = self.current.with_name("persona-hub")
+        split.write_text(self.serving)
+        unit = self.root / "systemd/user/personad.service"
+        override = unit.with_name(unit.name + ".d") / "override.conf"
+        override.parent.mkdir(parents=True)
+        unit.write_text(f'[Service]\nExecStart="{self.current}" hub\n')
+        override.write_text(f"""[Service]\nExecStart=\nExecStart=/bin/sh -c '"{split}" run'\n""")
+        with self.assertRaisesRegex(RuntimeError, "split program ownership changed"):
+            self.services = source.services(self.root.parent, self.root)
+            self.apply("upgrade")
+        self.assertEqual(self.calls, ["setup"])
+
     def test_unified_hub_takes_over_legacy_deploy_with_unused_split_programs(self):
         self.current.parent.mkdir(parents=True)
         (self.root / "hub.json").write_text("{}")
@@ -356,21 +372,29 @@ class SourceInstall(unittest.TestCase):
         active["roles"]["manager"] = source.update.describe(folder, "manager", manager.name, None, "")
         source.update.save(self.receipt, state)
         self.commit = "b" * 40
-        joined = dict(since="old", deploy="child", version=self.serving)
+        predecessor = self.serving
+
+        def roster(deadline):
+            return [], dict(since=self.serving, deploy="child", version=self.serving)
 
         def admitted(root, request, deadline):
             answer = self.edge(root, request, deadline)
             if request["t"] == "status":
                 return dict(answer, source_barrier=True)
 
-        with patch.object(source.update.Live, "roster", return_value=([], joined)), \
-                patch.object(source.update, "edge", side_effect=admitted):
-            self.apply("upgrade")
-        state = json.loads(self.receipt.read_bytes())
-        self.assertEqual(self.serving, self.commit)
-        self.assertNotIn("manager", state["active"]["roles"])
-        self.assertNotIn("manager", state["previous"]["roles"])
-        self.assertEqual(manager.read_text(), joined["version"])
+        publisher = dict(PERSONA_OPERATION_DEPLOY_LOCKED="1", PERSONA_DEPLOY_RECEIPT=str(self.root / "verified"))
+        with patch.dict("os.environ", publisher), patch.object(source.update.Live, "roster", side_effect=roster), \
+                patch.object(source.update, "edge", side_effect=admitted), patch.object(source.update.Executor, "stage_packages"):
+            self.invoke("prepare")
+            self.invoke("publish")
+            state = json.loads(self.receipt.read_bytes())
+            self.assertEqual(self.serving, self.commit)
+            self.assertNotIn("manager", state["active"]["roles"])
+            self.assertNotIn("manager", state["previous"]["roles"])
+            self.invoke("revert")
+        self.assertEqual(self.serving, predecessor)
+        self.assertEqual(manager.read_text(), predecessor)
+        self.assertNotIn("pending", json.loads(self.receipt.read_bytes()))
 
     def test_service_ownership_is_independent_of_the_requested_home(self):
         home = self.root.parent
