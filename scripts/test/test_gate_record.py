@@ -23,9 +23,10 @@ if [ "$1 $2" = "-m venv" ]; then mkdir -p .venv/bin; touch .venv/bin/activate; e
 if [ "$1" = scripts/test/gate_lock.py ] || [ "$1 $2" = "-I -" ]; then exec "$PYTHON" "$@"; fi
 [ -z "$TRACE" ] || echo "$GO_TEST_P $*" >>"$TRACE"
 case "$*" in
+  *server_test_env.py*"-- go list "*|*server_test_env.py*"-- go build "*) shift 4; exec "$REAL_GO" "$@" ;;
   *machine_limits.py*go-p*) echo 16; exit 0 ;;
   *overlap-workers*) echo "$WORKERS"; exit 0 ;;
-  *fast-plan*) for plan; do :; done; touch "$plan/go" "$plan/scripts"
+  *fast-plan*) for plan; do :; done; printf '%s' "$GO_TARGETS" > "$plan/go"; touch "$plan/scripts"
     [ -z "$BUNDLE" ] || touch "$plan/bundle"
     [ -z "$UNBOUNDED" ] || touch "$plan/web"
     echo "$RISK"; exit 0 ;;
@@ -234,7 +235,7 @@ class PublisherTests(Repository):
         shutil.copy2(TESTS.parent / "deploy/source-policy.json", self.repo / "scripts/deploy")
         (self.repo / ".gitignore").write_text("__pycache__/\n")
         (self.repo / "scripts/deploy/layer_inputs.py").write_text("""def input_report(repo, rev, base):
-    roles = {role: "a" * 64 for role in ("web", "hub", "manager", "node", "link")}
+    roles = {role: "a" * 64 for role in ("web", "hub", "manager", "node", "link", "personad")}
     targets = {p: roles for p in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")}
     return {"targets": targets, "changed_layers": []}
 """)
@@ -255,6 +256,29 @@ class PublisherTests(Repository):
         self.assertIn("web_shards.py", trace.read_text())
         self.assertIn("-race ./busy ./pure", trace.read_text())
         self.assertEqual(self.check().returncode, 0)
+
+    def test_release_build_excludes_test_only_guards_but_vet_and_race_keep_them(self):
+        shutil.copy2(TESTS / "tier0.sh", self.repo / "scripts/test")
+        server = self.repo / "server"
+        version = next(line for line in (TESTS.parents[1] / "server/go.mod").read_text().splitlines()
+                       if line.startswith("go "))
+        (server / "go.mod").write_text(f"module example.com/server\n\n{version}\n")
+        (server / "build-tags.txt").write_text("demo\n")
+        (server / "cmd/tool").mkdir(parents=True)
+        (server / "cmd/tool/main.go").write_text("package main\nfunc main() {}\n")
+        (server / "internal/tzguard").mkdir(parents=True)
+        (server / "internal/tzguard/guard_test.go").write_text("package tzguard\n")
+        self.commit("test-only guard beside a buildable package")
+        targets = "./cmd/tool ./internal/tzguard"
+        trace = self.root / "calls"
+        result = self.gate("--fast", "--measure", self.base, TRACE=str(trace),
+                           GO_TARGETS=targets, REAL_GO=shutil.which("go"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = trace.read_text()
+        builds = [line.split(" -o /dev/null ")[-1] for line in calls.splitlines() if "-- go build " in line]
+        self.assertEqual(builds, ["example.com/server/cmd/tool"])
+        self.assertIn("-- go vet -tags demo " + targets, calls)
+        self.assertIn("-race " + targets, calls)
 
     def test_unresolved_vitest_scope_cannot_be_measured_as_a_pass(self):
         (self.repo / "web/node_modules/.bin").mkdir(parents=True)
@@ -309,6 +333,28 @@ touch dist/entry
         self.assertEqual(self.check().returncode, 0, fixed.stderr)
         self.assertEqual(self.run_command("sh", self.record, "check-failures", other).returncode, 1)
         self.assertEqual(self.check(self.commit_id).returncode, 1)
+
+    def test_independent_repairs_survive_each_other_until_another_failure(self):
+        def record(*args):
+            done = self.run_command("sh", self.record, *args)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+        record("fail", self.commit_id)
+        repairs = []
+        for branch in ("one", "two"):
+            self.git("checkout", "-q", "--detach", self.commit_id)
+            (self.repo / "server/code.txt").write_text("repair " + branch)
+            self.commit("fix " + branch)
+            fix = self.git("rev-parse", "HEAD")
+            self.assertEqual(self.run_command("sh", self.record, "check-failures", fix).returncode, 1)
+            record("write", self.git("rev-parse", "HEAD^{tree}"), fix)
+            repairs.append(fix)
+        for fix in repairs:
+            self.assertEqual(self.check(fix).returncode, 0)
+        self.assertEqual(self.check(self.commit_id).returncode, 1)
+        record("fail", self.commit_id)
+        for fix in repairs:
+            self.assertEqual(self.check(fix).returncode, 1)
 
     def run_worker(self, failure="", move=False):
         npm = self.root / "bin/npm"
@@ -379,7 +425,7 @@ with open(os.environ["HOLD"]) as f:
         trust.write_text("publisher " + key.with_suffix(".pub").read_text())
         self.git("config", "user.signingkey", str(key))
         message = self.root / "message.json"
-        roles = {k: "a" * 64 for k in ("web", "hub", "manager", "node", "link")}
+        roles = {k: "a" * 64 for k in ("web", "hub", "manager", "node", "link", "personad")}
         payload = dict(format=1, project=Path(PUBLIC).stem, version=self.commit_id, tree=self.tree, base=self.base,
                        policy_blob=self.git("rev-parse", "HEAD:scripts/deploy/source-policy.json"), changed_layers=[],
                        targets={p: roles for p in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")},

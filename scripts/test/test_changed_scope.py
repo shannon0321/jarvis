@@ -58,14 +58,14 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(affected(path), {"./app"})
 
     def test_changed_go_files_in_either_graph_and_only_surviving_tests(self):
-        graphs = [({"server/old/file.go"}, {"./old", "./caller"}, {"./old", "./caller"})] * 2
+        graphs = [({"server/new/file.go"}, {"./new", "./old", "./caller"}, {"./new", "./old", "./caller"})] * 2
         self.write("server/new/file.go")
         graphs += [({"server/new/file.go"}, {"./new"}, {"./caller", "./new", "./internal/lazyre"})] * 2
         with mock.patch.object(cs, "ROOT", self.root), mock.patch.object(cs, "git", return_value="base"), \
                 mock.patch.object(cs.layers, "go_snapshot", return_value=contextlib.nullcontext(self.root)), \
                 mock.patch.object(cs, "affected_packages", side_effect=graphs), \
                 mock.patch.object(cs.layers, "go_list") as listing, mock.patch.object(cs.machine_limits, "cpu_count", return_value=1):
-            self.assertEqual(cs.go_packages(["server/old/file.go", "server/new/file.go"], "base"),
+            self.assertEqual(cs.go_packages(["server/new/file.go"], "base"),
                              ["./caller", "./internal/lazyre", "./new"])
             self.assertEqual(sum("-race" in c.args for c in listing.call_args_list), 2)
 
@@ -76,11 +76,16 @@ class ScopeTests(unittest.TestCase):
                      "server/go.sum", "server/build-tags.txt", "web/package-lock.json", "web/src/deleted.ts",
                      "server/internal/assistant/planwire/plandecode/decode.go", "web/src/lib/rows/wire.ts",
                      "server/internal/teamdocs/store.sql", "server/internal/node/machine/update.go",
+                     "server/internal/devices/deployment/activation.go", "server/internal/noderunner/runner.go",
+                     "server/internal/managerconf/database.go",
                      "server/internal/x/deleted_test.go", "server/internal/x/schema_gen.go",
                      "schema/wire/sample.json", "sdk/go/ext/a.go"):
             with self.subTest(path=path):
+                if "deleted" not in path:
+                    self.write(path)
                 self.assertIn(path, cs.full_reason([path], self.root))
         self.write("web/src/View.ts", "export const page = 1")
+        self.write("server/internal/node/ports/p.go")
         self.assertFalse(cs.full_reason(["web/src/View.ts", "server/internal/node/ports/p.go"], self.root))
         with mock.patch.object(cs, "git", return_value="M\0scripts/hooks/pre-push\0"):
             self.assertIn("pre-push", cs.fast_plan([], "base", self.root))
@@ -94,15 +99,18 @@ class ScopeTests(unittest.TestCase):
         git("init", "-q", "-b", "main")
         git("config", "user.name", "Test")
         git("config", "user.email", "test@example.com")
-        empty = git("write-tree")
-        base = git("commit-tree", empty, "-m", "base")
-        side = git("commit-tree", empty, "-p", base, "-m", "side")
+        self.write("server/x/a.sql", "select 0")
+        self.write("server/x/a.go")
+        git("add", "server")
+        original = git("write-tree")
+        base = git("commit-tree", original, "-m", "base")
+        side = git("commit-tree", original, "-p", base, "-m", "side")
         for path, data, reason in (("server/x/a.sql", "select 1", "a.sql"),
                                    ("server/x/a.go", "package x\nfunc f(){ go work() }", "go work()")):
             self.write(path, data)
             git("add", path)
             merge = git("commit-tree", git("write-tree"), "-p", base, "-p", side, "-m", "merge")
-            tip = git("commit-tree", empty, "-p", merge, "-p", side, "-m", "restore")
+            tip = git("commit-tree", original, "-p", merge, "-p", side, "-m", "restore")
             git("update-ref", "HEAD", tip)
             git("restore", "--source=HEAD", "--staged", "--worktree", "--", path)
             with mock.patch.object(cs, "ROOT", self.root):
@@ -110,8 +118,14 @@ class ScopeTests(unittest.TestCase):
                 self.assertIn(reason, cs.fast_plan([], base, self.root))
 
     def test_deleted_or_unmapped_guard_forces_full_despite_other_surviving_packages(self):
-        with mock.patch.object(cs, "git", return_value="D\0server/x/guard_test.go\0A\0server/y/guard_test.go\0"):
-            self.assertIn("deleted Go test", cs.fast_plan([], "base", self.root))
+        for old in ("server/x/guard_test.go", "server/x/production.go",
+                    "server/internal/assistantskills/builtin/sample/SKILL.md"):
+            with self.subTest(old=old):
+                self.assertIn(old, cs.full_reason([old], self.root))
+                # --no-renames exposes the old path even after a later commit brings it back.
+                history = f"D\0{old}\0A\0server/y/new.go\0A\0{old}\0"
+                with mock.patch.object(cs, "git", return_value=history):
+                    self.assertEqual(cs.fast_plan([], "base", self.root), "deleted input " + old)
         self.write("server/y/guard_test.go")
         graph = (set(), {"./x"}, {"./x"})
         with mock.patch.object(cs, "ROOT", self.root), mock.patch.object(cs, "git", return_value=""), \
@@ -241,6 +255,14 @@ class WebSelectionTests(unittest.TestCase):
         with mock.patch.object(cs, "git", return_value=""), mock.patch.object(cs, "go_packages", return_value=["./internal/assistant"]):
             self.assertEqual(cs.fast_plan([name], "base", self.web), "")
             self.assertTrue((self.web / "web").is_file())
+            self.assertFalse((self.web / "bundle").exists())
+
+    def test_prompt_template_selects_the_web_reader_with_an_interpolated_path(self):
+        name = "server/internal/prompts/assistant/supervise_detail.md"
+        self.assertIn("src/lib/supervision-report.test.ts", cs.web_graph([name], cs.ROOT / "web", "base"))
+        with mock.patch.object(cs, "git", return_value=""), mock.patch.object(cs, "go_packages", return_value=["./internal/prompts"]):
+            self.assertEqual(cs.fast_plan([name], "base", self.web), "")
+            self.assertTrue((self.web / "web").exists())
             self.assertFalse((self.web / "bundle").exists())
 
     def test_unknown_deleted_and_unresolved_modules_require_the_whole_suite(self):

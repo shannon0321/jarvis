@@ -28,6 +28,8 @@ class LayerInputs(unittest.TestCase):
         self.write("server/lib/lib.go", "package lib\n")
         self.write("server/lib/opt_linux.go", "//go:build public\n\npackage lib\n")
         self.write("server/cmd/password-wasm/login_js.go", "package main\nfunc main() {}\n")
+        self.write("server/cmd/personad/main.go", 'package main\nimport _ "example.com/server/cli"\nfunc main() {}\n')
+        self.write("server/cli/cli.go", "package cli\n")
         self.write("web/src/app.ts", "export {}")
         for role, uses in {"node": 'import _ "example.com/server/lib"', "manager": 'import _ "example.com/sdk"',
                            "link": "", "hub": 'import _ "embed"\n//go:embed pages/*\nvar pages string'}.items():
@@ -57,7 +59,7 @@ class LayerInputs(unittest.TestCase):
         self.assertNotEqual(first, mirror)
         keys = self.keys(first)
         self.assertEqual(keys, self.keys(mirror))
-        self.assertEqual(set(keys), {"web", "hub", "manager", "node", "link"})
+        self.assertEqual(set(keys), {"web", "hub", "manager", "node", "link", "personad"})
         self.assertTrue(all(re.fullmatch("[0-9a-f]{64}", key) for key in keys.values()))
         self.write("server/lib/lib_test.go", "package lib\n")
         self.write("web/src/app.test.ts", "test")
@@ -74,6 +76,22 @@ class LayerInputs(unittest.TestCase):
         self.assertEqual(self.keys(last)["web"], self.keys(last, "darwin-arm64")["web"])
         self.git("restore", "--source=" + first, "--", "server", "web")
         self.assertEqual(inputs.changed_layers(self.repo, first, self.commit("undo"), "linux-amd64"), [])
+
+    def test_personad_uses_its_own_command_and_dependency_closure_on_both_histories(self):
+        first = self.git("rev-parse", "HEAD")
+        self.write("server/cmd/personad/main.go", 'package main\nimport _ "example.com/server/cli"\nfunc main() { println(1) }\n')
+        candidate = self.commit("combined command only")
+        mirror = self.git("commit-tree", self.git("rev-parse", "HEAD^{tree}"), "-p", first, "-p", candidate, "-m", "mirror")
+        report = inputs.input_report(self.repo, candidate, first)
+        self.assertEqual(report["changed_layers"], ["server"])
+        self.assertEqual(inputs.input_report(self.repo, mirror, candidate),
+                         {"targets": report["targets"], "changed_layers": []})
+        before = inputs.input_report(self.repo, first)["targets"]
+        for platform, keys in report["targets"].items():
+            self.assertEqual({role for role in keys if keys[role] != before[platform][role]}, {"personad"})
+        self.write("server/cli/cli.go", "package cli\nconst Mode = 2\n")
+        changed = self.keys(self.commit("combined dependency"))
+        self.assertNotEqual(changed["personad"], report["targets"]["linux-amd64"]["personad"])
 
     def test_input_report_pins_the_moving_target_once(self):
         base = self.git("rev-parse", "HEAD")

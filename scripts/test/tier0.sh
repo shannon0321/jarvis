@@ -34,14 +34,26 @@ tags=$(cat server/build-tags.txt)
 plan=${2:-}
 targets=./...
 if [ -n "$plan" ]; then targets=$(cat "$plan/go"); fi
+# The race and vet suites include test-only packages. Ask Go for build inputs under the exact release
+# constraints, including the platform of each cross-build. The ./... pattern already omits test-only packages.
+build_targets() (
+    export CGO_ENABLED=0
+    packages=$targets
+    if [ -n "$plan" ]; then
+        packages=$(gogate list -mod=readonly -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' $targets)
+    fi
+    if [ -n "$packages" ]; then
+        echo "tier0: go build $packages"
+        gogate build ${plan:+-o /dev/null} $packages
+    fi
+)
 if [ -n "$targets" ]; then
-    echo "tier0: go build $targets"
-    (CGO_ENABLED=0 gogate build ${plan:+-o /dev/null} $targets)
+    build_targets
     echo "tier0: go vet $targets"
     gogate vet $targets
     if [ -n "$plan" ] && [ -f "$plan/platforms" ]; then
         for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-            (GOOS=${target%-*} GOARCH=${target#*-} CGO_ENABLED=0 gogate build -o /dev/null $targets)
+            GOOS=${target%-*} GOARCH=${target#*-} build_targets
         done
     fi
 fi

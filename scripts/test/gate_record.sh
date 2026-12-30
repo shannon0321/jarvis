@@ -15,11 +15,12 @@ set -eu
 record_failure() {
     # Failure supersedes the old pass, even if it came from a different commit of the same tree.
     tree=$(git rev-parse --verify "$1^{tree}")
-    git update-ref --stdin <<EOF
-delete refs/release-gate/$tree
-delete refs/release-gate-repaired/$tree
-update refs/release-gate-failed/$tree $1
-EOF
+    repairs=$(git for-each-ref --format='%(refname)' "refs/release-gate-repaired/$tree")
+    {
+        echo "delete refs/release-gate/$tree"
+        for ref in $repairs; do echo "delete $ref"; done
+        echo "update refs/release-gate-failed/$tree $1"
+    } | git update-ref --stdin
 }
 
 case "${1:-}" in
@@ -102,8 +103,9 @@ check-failures|write)
         for failed in $failures; do
             printf '%s\n' "$history" | grep -Fxq "$failed" || continue
             if [ "$failed" != "$tree" ]; then
-                if fix=$(git rev-parse --quiet --verify "refs/release-gate-repaired/$failed") &&
-                   git merge-base --is-ancestor "$fix" "$commit"; then continue; fi
+                fix=$(git for-each-ref --merged="$commit" --count=1 --format='%(objectname)' \
+                    "refs/release-gate-repaired/$failed")
+                [ -z "$fix" ] || continue
                 repairs="$repairs $failed"
             fi
             if [ "$1" = check-failures ]; then
@@ -117,7 +119,7 @@ check-failures|write)
             echo "verify HEAD $commit"
             echo "update refs/release-gate/$tree $tree"
             echo "delete refs/release-gate-failed/$tree"
-            for failed in $repairs; do echo "update refs/release-gate-repaired/$failed $commit"; done
+            for failed in $repairs; do echo "update refs/release-gate-repaired/$failed/$commit $commit"; done
         } | git update-ref --stdin
     fi
     ;;
@@ -215,7 +217,7 @@ require(isinstance(stamp, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-
 datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
 keys = [gate["scope_sha256"], gate["toolchain_sha256"]]
 for roles in targets.values():
-    require(isinstance(roles, dict) and set(roles) == {"web", "hub", "manager", "node", "link"})
+    require(isinstance(roles, dict) and set(roles) == {"web", "hub", "manager", "node", "link", "personad"})
     keys.extend(roles.values())
 require(all(isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key) for key in keys))
 require(len({roles["web"] for roles in targets.values()}) == 1)

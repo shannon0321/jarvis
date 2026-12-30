@@ -16,7 +16,7 @@ import tempfile
 
 POLICY = "scripts/deploy/source-policy.json"
 PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")
-LAYERS = {"web": "web", "hub": "server", "manager": "server", "node": "node", "link": "node"}
+LAYERS = {"web": "web", "hub": "server", "manager": "server", "personad": "server", "node": "node", "link": "node"}
 GO_FILES = ("GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles",
             "SFiles", "SwigFiles", "SwigCXXFiles", "SysoFiles", "EmbedFiles")
 TEST_FILE = re.compile(r"\.(?:test|spec|bench)\.[cm]?[jt]sx?$")
@@ -76,7 +76,9 @@ def web_input(name):
 
 def production_files(server, platform, tags):
     wasm = platform == "js-wasm"
-    targets = {"password-wasm": "web"} if wasm else {"persona-" + r: r for r in LAYERS if r != "web"}
+    targets = {"password-wasm": "web"} if wasm else {
+        (role if role == "personad" else "persona-" + role): role for role in LAYERS if role != "web"
+    }
     goos, arch = platform.split("-")
     packages = go_list(server, *([] if wasm else ["-tags", tags]), "-json",
                        *("./cmd/" + cmd for cmd in targets), CGO_ENABLED="0", GOOS=goos, GOARCH=arch, GOFLAGS="")
@@ -142,7 +144,7 @@ def role_keys(repo, tree, platforms):
 
 
 def compute_role_keys(repo_dir, rev, platform):
-    """Return the five input keys for a platform such as linux-amd64."""
+    """Return production input keys for a platform such as linux-amd64."""
     repo = Path(repo_dir).resolve()
     return role_keys(repo, tree_id(repo, rev), (platform,))[platform].copy()
 

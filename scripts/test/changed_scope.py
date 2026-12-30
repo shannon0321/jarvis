@@ -160,6 +160,9 @@ def go_packages(files, base):
     changed = {name for name in files if name.startswith("server/")}
     if not changed:
         return []
+    for name in sorted(changed):
+        if not (ROOT / name).is_file():
+            raise ValueError("deleted server input " + name)
     fork = git("merge-base", base, "HEAD").strip()
     slots = min(machine_limits.limits()["go-p"], machine_limits.cpu_count())
 
@@ -171,11 +174,9 @@ def go_packages(files, base):
     with layers.go_snapshot(ROOT, fork) as before, ThreadPoolExecutor(max_workers=min(4, slots)) as pool:
         jobs = [(server, flags) for server in (before, ROOT / "server") for flags in ([], ["-race"])]
         graphs = list(pool.map(graph, jobs))
-    before, now = graphs[:2], graphs[2:]
+    now = graphs[2:]
     for path in sorted(changed):
-        deleted = not (ROOT / path).is_file()
-        contexts = before if deleted else now
-        if (deleted and path.endswith("_test.go")) or any(path not in mapped for mapped, _, _ in contexts):
+        if any(path not in mapped for mapped, _, _ in now):
             raise ValueError("unmapped Go input " + path)
     current = now[1][2]
     affected = set.union(*(selected for _, selected, _ in graphs)) & current
@@ -286,8 +287,12 @@ def names_file(text, path):
     return re.search(r"""["'`/]%s["'`?]""" % re.escape(posixpath.basename(path)), text) is not None
 
 
+PROMPTS = "server/internal/prompts/"
+
+
 def shared_fixture(name):
-    return name.startswith(("spec/", "schema/")) or (name.startswith("server/") and "/testdata/" in name)
+    return (name.startswith(("spec/", "schema/")) or (name.startswith("server/") and "/testdata/" in name)
+            or (name.startswith(PROMPTS) and name.endswith(".md")))
 
 
 def web_tests(files, web):
@@ -330,8 +335,11 @@ def web_tests(files, web):
     for name in shared:
         path = PurePosixPath(name)
         directory = "/".join(path.parts[:3]) if path.parts[:2] == ("spec", "fixtures") and len(path.parts) > 3 else name
-        if name.startswith("server/"):
-            directory = str(path.parent) + "/"  # Includes readers that construct the file name at runtime.
+        # Template readers can interpolate both the subdirectory and the file name.
+        if name.startswith(PROMPTS):
+            directory = PROMPTS
+        elif name.startswith("server/"):
+            directory = str(path.parent) + "/"
         selected.update(test for test in tests if directory in read(test) or names_file(read(test), name))
     selected.update(path for path in WEB_SENTINELS if path in tests)
     return sorted(selected)
@@ -398,8 +406,8 @@ def script_tests(files, scripts):
 SHARED = re.compile(r"""(?x)
     ^(schema|spec|sdk|integrations|AGENTS|scripts/(test|hooks|ci|gen|deploy)|web/(scripts|vendor|src/test-support))/
     | ^server/(cmd/(persona-hub|persona-manager|password-wasm)|internal/(
-        rpc|db|dbpath|hub[^/]*|manager|nodecmd|residentlock|
-        archguard|depguard|testhome|buildtags|passwordpake|devices/rollout|node/(runnergen|residentrelay|reload)
+        rpc|db|dbpath|hub[^/]*|manager|managerconf|nodecmd|noderunner|residentlock|
+        archguard|depguard|testhome|buildtags|passwordpake|devices/(deployment|rollout)|node/(runnergen|residentrelay|reload)
     ))/
     | ^web/src/lib/(types|compatibility)\.ts$
     | wire|schema|proto|sql|lifecycle|update
@@ -415,8 +423,8 @@ def full_reason(files, root):
         if name.startswith("web/"):
             if unbounded_web(name, root / "web"):
                 return "unresolved web input " + name
-        elif name.endswith("_test.go") and not (root / name).is_file():
-            return "deleted Go test " + name
+        elif name.startswith("server/") and not (root / name).is_file():
+            return "deleted server input " + name
         elif name.startswith("scripts/"):
             if not script_tests([name], root / "scripts") or name in ("scripts/source.py", "scripts/privacy_check.py"):
                 return "unbounded script " + name
@@ -431,8 +439,8 @@ def fast_plan(files, base, plan):
     changes = git(*log, "--name-status", "-z", base + "..HEAD").split("\0")
     history = changes[1::2]
     for status, path in zip(changes[::2], history):
-        if status == "D" and path.endswith("_test.go"):
-            return "deleted Go test " + path
+        if status == "D" and path.startswith(("server/", "web/", "scripts/")):
+            return "deleted input " + path
     reason = full_reason(sorted(set(files).union(history)), ROOT) or release_race(base)
     if not reason and any(p.endswith(".go") for p in history):
         patches = git(*log, "-p", "-U0", base + "..HEAD", "--", "server/*.go")
