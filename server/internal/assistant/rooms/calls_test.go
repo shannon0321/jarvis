@@ -255,3 +255,21 @@ func TestLaterEvidenceAfterCallbackNeedsPrivateReview(t *testing.T) {
 		t.Fatal("callback swallowed later evidence or caused a double wake")
 	}
 }
+
+func TestEarlierTaskEvidenceIsNotCoveredByAnotherRecipientsCallback(t *testing.T) {
+	t.Parallel()
+	names, _ := json.Marshal([]assistantwire.RoomPerson{{Side: us, Assistant: "Blue"}, {Side: them, Assistant: "Green"}, {Side: third, Assistant: "Indigo"}})
+	call := saidLine("call", "room", us, assistantwire.RoomSaidBody{Text: "@Green @Indigo review", Outcome: "message"})
+	call.Names, call.Seq, call.Assistant = names, 1, true
+	body, _ := json.Marshal(assistantwire.RoomTaskAction{Op: "update", Answers: call.ID, Text: "Evidence attached"})
+	note := roomstore.Line{ID: "update", Kind: assistantwire.RoomKindRoomTask, Seq: 2, Side: them, Assistant: true, Body: body}
+	reply := saidLine("callback", "room", third, assistantwire.RoomSaidBody{Text: "@Blue check", Outcome: "message", Answers: call.ID})
+	reply.Names, reply.Seq, reply.Assistant = names, 3, true
+	c := classify([]roomstore.Line{call, note, reply})
+	if !c.needsReview(c.answersFor(call.ID), us) {
+		t.Fatal("lost task evidence outside the callback background")
+	}
+	if turn, _ := c.nextTurn(nil, roomstore.Room{}, us); turn.Call.ID != reply.ID || turn.Returned {
+		t.Fatal("expected only the explicit public callback")
+	}
+}

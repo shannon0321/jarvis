@@ -676,9 +676,17 @@ func (d *Domain) reconcileProposals(ctx context.Context, r roomstore.Room, me st
 	}
 	for _, id := range ids {
 		task := book.tasks[id]
-		if task != nil && task.CreatorSide == me && task.State == assistantwire.RoomTaskOpen && task.live() {
-			if err := d.joinWork(ctx, r.ID, r.Session, task.RoomTaskSummary, "", task.NextAction); err != nil {
-				return err
+		if task == nil || task.CreatorSide != me || task.State != assistantwire.RoomTaskOpen || !task.live() {
+			continue
+		}
+		// A reservation can outlive a failed plan. The first numbered local
+		// step proves admission and supplies the public work label.
+		for _, step := range task.Steps {
+			if step.Side == me && step.State != assistantwire.RoomStepWithdrawn {
+				if err := d.joinWork(ctx, r.ID, r.Session, task.RoomTaskSummary, "", step.PublicTitle); err != nil {
+					return err
+				}
+				break
 			}
 		}
 	}

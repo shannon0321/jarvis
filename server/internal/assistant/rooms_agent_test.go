@@ -2296,8 +2296,16 @@ func TestRoomMemberReconcilesBoundCreateAndLosingProposal(t *testing.T) {
 	if err := b.Domain.JoinPlan(ctx, room, first.Line, "main", "", "Review"); err != nil {
 		t.Fatal(err)
 	}
+	b.Start()
 	n.Sync()
-	if page, err := a.Domain.TaskDetail(ctx, room, first.Line, 0); err != nil || page.Task.State != "in_progress" || len(page.History) != 2 {
+	if page, err := a.Domain.TaskDetail(ctx, room, first.Line, 0); err != nil || page.Task.State != "open" || len(page.History) != 1 {
+		t.Fatalf("reservation joined before any work: %+v %v", page, err)
+	}
+	if err := b.Domain.Task(ctx, rooms.Card{Room: room, Todo: "local", Title: "Review", State: "working"}); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	if page, err := a.Domain.TaskDetail(ctx, room, first.Line, 0); err != nil || page.Task.State != "in_progress" || len(page.History) != 3 {
 		t.Fatalf("deferred join: %+v %v", page, err)
 	}
 	second := create()

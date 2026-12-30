@@ -123,8 +123,14 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	order, err := s.admitPlan(ctx, p, slots, &dispatch)
 	if dispatch.reserved {
 		defer func() {
-			if err != nil {
-				err = errors.Join(err, s.rooms.DropReservations(context.WithoutCancel(ctx), p.Tasks[0].RoomID, dispatch.roomTask, slots))
+			var unused []string
+			for i, task := range p.Tasks {
+				if err != nil || task.Error != "" && task.TodoID == "" {
+					unused = append(unused, slots[i])
+				}
+			}
+			if len(unused) > 0 {
+				err = errors.Join(err, s.rooms.DropReservations(context.WithoutCancel(ctx), p.Tasks[0].RoomID, dispatch.roomTask, unused))
 			}
 		}()
 	}

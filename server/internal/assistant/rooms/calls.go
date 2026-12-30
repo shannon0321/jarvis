@@ -137,15 +137,17 @@ func (c conversation) nextTurn(qs []*question, r roomstore.Room, me string) (Tur
 }
 
 func (c conversation) needsReview(answers []roomstore.Line, me string) bool {
-	var callback, evidence int64
+	// A callback covers its own answer only. Other recipients' evidence
+	// may be outside the callback's background, regardless of arrival order.
 	for _, l := range answers {
 		if slices.ContainsFunc(c.calls[l.ID], func(m Mention) bool { return m.Side == me }) {
-			callback = max(callback, l.Seq)
-		} else if l.Kind == assistantwire.RoomKindRoomTask || saidBody(l).Outcome == assistantwire.RoomOutcomeMessage {
-			evidence = max(evidence, l.Seq)
+			continue
+		}
+		if l.Kind == assistantwire.RoomKindRoomTask || saidBody(l).Outcome == assistantwire.RoomOutcomeMessage {
+			return true
 		}
 	}
-	return evidence > callback
+	return false
 }
 
 // answersFor returns the first reply from each recipient once all have answered.
