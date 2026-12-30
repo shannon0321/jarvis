@@ -126,3 +126,33 @@ func TestRoomTaskNegotiation(t *testing.T) {
 		t.Fatal("host must confirm readiness")
 	}
 }
+
+func TestRoomTaskQuotedURL(t *testing.T) {
+	a := assistantwire.RoomTaskAction{Op: "update", RoomTaskID: "line_000000000000000000000012", Text: "See https://example.org/owner's-report"}
+	if !ValidRoomTaskAction(a, dlp.Scan) {
+		t.Fatal("rejected a public apostrophe in a path")
+	}
+	a.Text += "?signature=abc"
+	if ValidRoomTaskAction(a, dlp.Scan) {
+		t.Fatal("missed a query after an apostrophe")
+	}
+}
+
+func TestRoomTaskEscapedProjection(t *testing.T) {
+	raw := json.RawMessage(`{"op":"future","room_task_id":"line_000000000000000000000001","links":[{"label":"Report","url":"https://example.org/` + strings.Repeat("&", 12000) + `"}]}`)
+	var a assistantwire.RoomTaskAction
+	if err := json.Unmarshal(raw, &a); err != nil || !ValidRoomTaskAction(a, dlp.Scan) {
+		t.Fatal("invalid setup")
+	}
+	projected, err := json.Marshal(a)
+	if err != nil || len(raw) >= bodyBytes || len(projected) <= bodyBytes {
+		t.Fatal("expected only the escaped projection to exceed the limit")
+	}
+	l := assistantwire.RoomLine{ID: "line_000000000000000000000002", Kind: "room_task", Assistant: true, Body: raw}
+	if _, ok := theirLine(l, time.Time{}); ok {
+		t.Fatal("stored an unrelayable operation")
+	}
+	if _, ok := publicLine(roomstore.Line{ID: l.ID, Kind: l.Kind, Assistant: true, Body: raw}, false, false, dlp.Scan); ok {
+		t.Fatal("relayed an oversized projection")
+	}
+}

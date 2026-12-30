@@ -32,7 +32,7 @@ const (
 )
 
 var (
-	taskURLs    = lazyre.New(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]<>"']+`)
+	taskURLs    = lazyre.New(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]<>"]+`)
 	wordPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`) // a kind, a card's state or an event, of this version or a newer
 	lookPattern = lazyre.New(`^[a-z0-9-]{0,40}$`)
 	hues        = []string{"red", "orange", "amber", "green", "teal", "blue", "purple", "pink"}
@@ -153,6 +153,7 @@ func theirBody(l assistantwire.RoomLine) (json.RawMessage, bool) {
 		return nil, false
 	}
 	var body any
+	var opaque bool
 	switch kind {
 	case assistantwire.RoomKindContinue:
 		var b assistantwire.RoomContinue
@@ -185,11 +186,7 @@ func theirBody(l assistantwire.RoomLine) (json.RawMessage, bool) {
 		if !ok {
 			return nil, false
 		}
-		if !action.Known() {
-			// Keep future evidence locally. Relays still project the public fields.
-			return raw, true
-		}
-		body = action
+		body, opaque = action, !action.Known()
 	case assistantwire.RoomKindTask:
 		var b assistantwire.RoomTaskBody
 		if json.Unmarshal(raw, &b) != nil || !validID(b.Card, cardPrefix) || !wordPattern.MatchString(b.State) {
@@ -232,7 +229,14 @@ func theirBody(l assistantwire.RoomLine) (json.RawMessage, bool) {
 		return raw, true
 	}
 	kept, err := json.Marshal(body)
-	return kept, err == nil && len(kept) <= bodyBytes
+	if err != nil || len(kept) > bodyBytes {
+		return nil, false
+	}
+	// Keep future evidence only after checking the escaped public projection.
+	if opaque {
+		return raw, true
+	}
+	return kept, true
 }
 
 // Room task clocks cross the JavaScript wire as exact integers.
@@ -409,7 +413,7 @@ func publicLine(l roomstore.Line, ours, files bool, guard func(string) string) (
 		return assistantwire.RoomLine{}, false
 	}
 	raw, err := json.Marshal(body)
-	return assistantwire.RoomLine{Attachments: attachments, ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil
+	return assistantwire.RoomLine{Attachments: attachments, ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil && (l.Kind != assistantwire.RoomKindRoomTask || len(raw) <= bodyBytes)
 }
 
 // half is one side's half of an exchange before it leaves.
@@ -462,9 +466,6 @@ func compose(h half, guard func(string) string) assistantwire.RoomSync {
 		for _, l := range f.lines {
 			line, ok := publicLine(l, l.Side == h.mine, h.files || refresh, guard)
 			if !ok {
-				if l.Seq != 0 && needsTasks(l.Kind, l.Body) {
-					break
-				}
 				continue
 			}
 			if lines == assistantwire.RoomCallLines || lines > 0 && size+len(line.Body) > assistantwire.RoomCallBytes {

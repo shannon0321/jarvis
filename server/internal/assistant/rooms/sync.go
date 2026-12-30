@@ -508,10 +508,10 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 	ready := capable && (fromHost || d.TasksReady(r, me))
 	now := d.now()
 	for _, in := range lines {
-		if (!ready || !fromHost && in.Side != them) && needsTasks(in.Kind, in.Body) {
-			if fromHost {
-				break
-			}
+		// A downgraded host can replay committed history. Validate those
+		// moves as usual without enabling proposals or advancing over gaps.
+		history := fromHost && in.Seq > 0 && in.Kind == assistantwire.RoomKindRoomTask
+		if !history && (!ready || !fromHost && in.Side != them) && needsTasks(in.Kind, in.Body) {
 			continue
 		}
 		if fromHost && in.Side == me {
@@ -522,9 +522,6 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 		}
 		l, ok := theirLine(in, now)
 		if !ok {
-			if fromHost && needsTasks(in.Kind, in.Body) {
-				break
-			}
 			continue
 		}
 		if fromHost {

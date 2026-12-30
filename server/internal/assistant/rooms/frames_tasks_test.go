@@ -214,3 +214,27 @@ func TestRoomTaskWaitingLegacyRequest(t *testing.T) {
 		t.Fatal("a later request upgraded the legacy reply")
 	}
 }
+
+func TestRoomTaskLegacyHostHistory(t *testing.T) {
+	n, host, member, room := pair(t)
+	id := putTask(t, host, room, assistantwire.RoomTaskAction{})
+	if _, err := host.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "Still here"}); err != nil {
+		t.Fatal(err)
+	}
+	var have int64
+	n.Tamper = func(answer bool, s *assistantwire.RoomSync) {
+		if answer {
+			// The old host forwards unknown numbered lines without a capability.
+			s.RoomTasksV1 = false
+			s.Rooms[0].TasksReady = false
+		} else {
+			have = s.Rooms[0].Have
+		}
+	}
+	exchange(t, member, room)
+	taskReady(t, member, room, false)
+	exchange(t, member, room)
+	if lines := member.Lines(room); have != 3 || len(lines) != 3 || lines[1].ID != id || lines[2].Kind != "said" {
+		t.Fatalf("replayed history through %d: %+v", have, lines)
+	}
+}

@@ -140,7 +140,8 @@ The shared write gate is `Domain.TasksReady`. The row projects it as `tasks_read
 Without support, keep unnumbered task moves and typed messages pending under their original IDs.
 Filter before pagination so ordinary lines can still leave. A waiting request keeps its own
 capability ceiling. Capable members can read already numbered moves during a group downgrade.
-A member's `have` acknowledges only the contiguous prefix, including after restart. Resume from
+A host running a previous version may replay numbered moves alongside ordinary chat. Validate
+and keep this history without enabling new moves. A member's `have` acknowledges only the contiguous prefix, including after restart. Resume from
 the first missing number when support returns. Keep existing history,
 quotes, ordinary cards and local tracking. Explicit unsupported writes fail with `room_tasks_unavailable`.
 Reject stripping routing fields from a typed reply or synthesizing a second legacy card.
@@ -166,6 +167,7 @@ Titles and labels take 80 characters, goal and acceptance 280 each, text 8000, b
 The reducer consumes numbered lines. Check authority and references against the preceding prefix.
 `rev` tracks the last control move, `updated_seq` the last applied move including notes and steps.
 Stale proposals have no effect and yield `room_task_conflict`. Keep a future operation as opaque local history.
+Check the 64 KiB limit on the escaped public body before retaining or relaying a move.
 Only validated public fields are relayed. `RoomTaskAction.Known()` is false, so set `read_only`
 and never apply it or wake anyone. Ignore unknown fields and reject forged actor or state claims.
 
