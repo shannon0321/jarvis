@@ -316,12 +316,15 @@ text to enforce etiquette, or merging two outputs because their words match. A r
 post followed by one final message must leave exactly those two lines in order.
 See TestRoomFinishAfterEarlyPublication.
 
-**Rule.** Confirmed loss without a reply uses the ordinary failure notice. An uncertain reply stays pending.
+**Rule.** Preserve the silent marker in the room turn's source transcript. Read the native reply
+for settlement, including after reload. A stored display page can cover a step while omitting its text.
+Confirmed loss without a reply uses the ordinary failure notice. An uncertain reply stays pending.
 Changed terminal evidence resumes the wait. Incomplete history gets four spaced retries, then the manager
 logs the unresolved delivery and alerts the local owner unless muted.
 
-**Reject.** Reading a later private turn as the answer, treating a lookup error as publication or polling
-on identical idle lists. See TestRoomReplyFollowsInputAcrossPages and TestRoomIdleRecoveryStopsUntilEvidenceChanges.
+**Reject.** Filtering the room receipt as a legacy patrol reply, reading a later private turn as the answer,
+treating a lookup error as publication or polling on identical idle lists. See TestRoomSilentReturnDrainsMentionsAfterReload,
+TestRoomReplyFollowsInputAcrossPages and TestRoomIdleRecoveryStopsUntilEvidenceChanges.
 
 - **Tools** `room_read` looks up earlier lines. `room_send` posts directly. `room_confirm` asks the named
   people a question. Only they can answer it.

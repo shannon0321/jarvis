@@ -7,8 +7,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 )
 
-// legacySilentReply recognizes markers in saved patrol transcripts.
-func legacySilentReply(s string) bool {
+// LegacySilentReply recognizes markers in saved patrol transcripts.
+func LegacySilentReply(s string) bool {
 	s = silentReplyToken(s)
 	// Bound the uppercase copy to the length of the longest reserved token.
 	if len(s) > len("[NOTHING_TO_REPORT]") {
@@ -37,16 +37,8 @@ var (
 	legacyClaim        = lazyre.New(`\s*\[it says (?:not )?(?:merged(?:, (?:not )?deployed)?|deployed)(?:; the hub found [^\]\r\n]+)?\]\s*$`)
 )
 
-// TranscriptProse removes model-only material from an assistant's presentation copy.
+// TranscriptProse strips model-only wrappers but preserves the turn's reply.
 func TranscriptProse(s string) string {
-	s = replyProse(s)
-	if legacySilentReply(s) {
-		return ""
-	}
-	return s
-}
-
-func replyProse(s string) string {
 	s = WithoutModelProse(s)
 	if strings.Contains(s, "[it says ") {
 		s = legacyClaim.ReplaceAllString(s, "")
@@ -104,7 +96,7 @@ func boundInputPreview(line string) string {
 // TranscriptPreview is the readable portion of a stored turn.
 func TranscriptPreview(s string) string {
 	s = ReplyPreview(s)
-	if legacySilentReply(s) {
+	if LegacySilentReply(s) {
 		return ""
 	}
 	return s
@@ -118,5 +110,5 @@ func ReplyPreview(s string) string {
 	if strings.Contains(s, "<closeout") {
 		s = legacyReport.ReplaceAllString(s, "")
 	}
-	return replyProse(s)
+	return TranscriptProse(s)
 }

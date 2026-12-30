@@ -10,8 +10,28 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestRoomFinalSurvivesLegacySilenceFiltering(t *testing.T) {
+	t.Parallel()
+	const id = "room:room_x:line_000000000000000000000001"
+	input := prompts.MessageSourceText("request", &proto.MessageSource{Kind: proto.SourceRoom, TurnID: id})
+	h := empty(Ref{})
+	h.mapSteps([]agyStep{
+		{seq: 1, Type: "USER_INPUT", Content: input, ClientMsgID: "segment-once:" + id},
+	}, time.Time{})
+	// A watched transcript can append the response in a later read.
+	h.mapSteps([]agyStep{
+		{seq: 2, Type: "PLANNER_RESPONSE", Content: "  " + prompts.RoomSilent + "\n"},
+		{seq: 3, Type: "USER_INPUT", Content: "ordinary input"},
+		{seq: 4, Type: "PLANNER_RESPONSE", Content: prompts.RoomSilent},
+	}, time.Time{})
+	if h.Seq() != 4 || len(h.Items()) != 3 || h.Items()[1].Seq != 2 || h.Items()[1].Text != prompts.RoomSilent || h.LastText() != "" {
+		t.Fatalf("tail=%d items=%d preview=%q", h.Seq(), len(h.Items()), h.LastText())
+	}
+}
 
 func TestAgyTranscriptMapping(t *testing.T) {
 	t.Parallel()

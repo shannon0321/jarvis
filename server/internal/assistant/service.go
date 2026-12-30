@@ -657,7 +657,9 @@ func (s *Service) newRoomAgent() *roomagent.Domain {
 				Items []proto.Item `json:"items"`
 				More  bool         `json:"has_more"`
 			}
-			params := map[string]any{"session_id": session, "turns": 1, "lazy_images": true}
+			// A cached page can cover the final step but omit its silent
+			// reply. Reconcile the delivery against the native transcript.
+			params := map[string]any{"session_id": session, "turns": 1, "lazy_images": true, "strict_read": true}
 			if before != 0 {
 				params["before_seq"] = before
 			}

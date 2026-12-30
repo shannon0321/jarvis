@@ -33,6 +33,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/mcpwait"
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -1898,6 +1899,64 @@ func TestManagerReloadDrainsRoomSync(t *testing.T) {
 			t.Fatalf("repeated a delivered line: %+v", ack)
 		}
 	})
+}
+
+func TestRoomSilentReturnDrainsMentionsAfterReload(t *testing.T) {
+	ctx := t.Context()
+	r := newRoomFixture(t)
+	session := r.open()
+	call, err := r.s.rooms.Send(ctx, rooms.Say{Room: testRoom, Text: "@Kira check the draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.roomRuns.Wait()
+	r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "Checked", Answers: call.Line})
+	r.tick()
+	id := rooms.DeliveryID(testRoom, call.Line, "")
+	if got := r.f.lastSend(t)["once_id"]; got != id {
+		t.Fatalf("return delivery=%v, want %s", got, id)
+	}
+
+	// The old reader covered both steps but stored only the input.
+	source := &bareSource{store: t.TempDir()}
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(source.store, "brain", bareConversation, agy.TranscriptPath)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source.said(t, "", "> "+prompts.MessageSourceText("return", roomagent.RoomSource("Bob", id)), prompts.RoomSilent)
+	h, err := agy.New(agy.Dependencies{}).Read(source.ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := r.list(session, proto.StatusIdle)
+	h.Apply(&row, false)
+	if err := r.db.PutConversationPage(ctx, managerstore.ConversationPage{
+		MachineID: row.MachineID, SessionID: session, History: h.History(), Revision: row.Rev,
+		ThroughSeq: h.Seq(), Tail: true, Items: h.Items()[:1],
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first := r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Friday first"})
+	second := r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Friday second"})
+
+	again := newRoomFixtureOn(t, r.db)
+	again.f.known[session] = true
+	again.f.setSessions("server", row)
+	again.f.setItems(h.Items()...)
+	again.tick()
+	for i, line := range []string{first, second} {
+		room, _, err := again.st.Room(ctx, testRoom)
+		if err != nil || room.Pending != line || again.f.sent() != i+1 || len(again.said(testRoom)) != i+1 {
+			t.Fatalf("mention %d: pending=%q sent=%d public lines=%d err=%v", i+1, room.Pending, again.f.sent(), len(again.said(testRoom)), err)
+		}
+		if got := again.f.lastSend(t)["once_id"]; got != rooms.DeliveryID(testRoom, line, "") {
+			t.Fatalf("wrong mention delivery %v", got)
+		}
+		again.end(session)
+	}
+	again.tick()
+	if room, _, err := again.st.Room(ctx, testRoom); err != nil || room.Pending != "" || again.f.sent() != 2 || len(again.said(testRoom)) != 3 {
+		t.Fatalf("after replay: pending=%q sent=%d public lines=%d err=%v", room.Pending, again.f.sent(), len(again.said(testRoom)), err)
+	}
 }
 
 func TestRoomPendingReplySurvivesRestart(t *testing.T) {
