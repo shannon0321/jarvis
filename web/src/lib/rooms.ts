@@ -12,7 +12,7 @@ import { compareListIds, newerFirst, rowTime } from "./session-identity";
 import type { RoomPerson, RoomPrompt, RoomRow } from "./types";
 import { boolean, id, list, record, sequence, shape, string } from "./wire-guards";
 
-const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hue: string }, { look: string, photo: string, assistant_photo: string, team: string, left: boolean, away: boolean });
+const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hue: string }, { look: string, photo: string, assistant_photo: string, team: string, left: boolean, away: boolean, human_mention: string });
 const row = shape<RoomRow>(
   { id, state: (value): value is RoomRow["state"] => id(value), me: id, people: list(person), rev: sequence, at: string, unread: sequence },
   {

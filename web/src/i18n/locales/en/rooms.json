@@ -130,8 +130,17 @@
   "write_calls": "Write to the room… @ to call",
   "write_room": "Write to the room…",
   "assistants": "Assistants",
+  "member": "Member",
+  "mention_list": "People and assistants",
   "continue_calls": "Let them go on",
   "reply_more": "More",
   "reply_less": "Less",
-  "reply_to": "In reply to {name}"
+  "reply_action": "Reply",
+  "replying_to": "Replying to {name}",
+  "replying_to_snippet": "Replying to {name}: {snippet}",
+  "cancel_reply": "Cancel reply",
+  "jump_to_quoted": "Jump to {name}'s message",
+  "quoted_earlier": "Earlier message",
+  "jump_to_earlier": "Jump to earlier message",
+  "quoted_unavailable": "Original message isn't loaded here."
 }

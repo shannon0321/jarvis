@@ -10,6 +10,24 @@
 /* Public & private prose in shared rooms: respect chat reading tokens rather than letting unlayered .prose-sm pin 13px. */
 .room-prose .prose-j { font-size: var(--chat-secondary); line-height: 1.58; }
 
+/* Rendered @-mentions in room messages: crisp flat neutral pill; warm attention tag only when addressing you directly. */
+.room-mention {
+  display: inline;
+  padding: 1px 4px;
+  border-radius: var(--radius-chip);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.dark .room-mention { background: color-mix(in srgb, var(--ink) 11%, transparent); }
+.room-mention[data-mention-me="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--attention); }
+.dark .room-mention[data-mention-me="true"] { background: var(--orange-tint); }
+
+/* Keep bubble corner radius and clean outer offset when a quoted-reply jump highlights a room message. */
+[data-line] .room-prose[data-search-hit] { border-radius: 16px; outline-offset: 2px; }
+
 /* Desktop public assistant replies match Main's editorial serif in non-Chinese UI; private whispers & mobile stay crisp sans. */
 .room-written .prose-j { font-family: var(--font-serif); line-height: 1.6; letter-spacing: -.003em; }
 .room-written .prose-j:lang(zh) { font-family: var(--font-sans); letter-spacing: normal; }
