@@ -41,6 +41,7 @@ import "./ChatPeek";
 import "./ChatTasks";
 import { DisconnectChat } from "./DisconnectChat";
 import { RoomQuestions } from "./RoomQuestions";
+import { SharedGoals } from "./SharedGoals";
 
 function Questions() {
   const keys = useMissionPart((mission) => mission.needs.filter((need) => need.chat === ROOM).map((need) => need.key));
@@ -209,6 +210,27 @@ describe("the column beside a chat", () => {
     expect(host.querySelector("[data-shared-goal]")).toBeNull();
     await click(host.querySelector("[data-finished-goals]"));
     expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Released");
+  });
+
+  it("shows a completed goal once when the live refresh fails and the finished list advances", async () => {
+    const ask: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Publish", acceptance: "Pass",
+      state: "waiting_human", next_actor: { side: OPEN.me, kind: "human" }, next_action: "Confirm", rev: 3, updated_seq: 3, steps: [] };
+    const other = { ...ask, room_task_id: "line_2", title: "Another goal" };
+    const done = { ...ask, state: "done", result: "Released", next_actor: undefined, rev: 5, updated_seq: 5 };
+    const page = (tasks: RoomTaskSummary[], seq: number) => Response.json({ tasks, as_of_seq: seq, more: false, complete: true });
+    readGoals = (url) => page(url.searchParams.get("filter") === "active" ? [ask, other] : [], 4);
+    await act(async () => root.render(<SharedGoals room={{ ...OPEN, rev: 4, active_tasks: 2 }} />));
+    await settle();
+    expect(host.querySelector("[data-shared-goal=line_1]")?.textContent).toContain(stateName("needs_you"));
+    readGoals = (url) => url.searchParams.get("filter") === "recent" ? page([done], 5)
+      : Response.json({ code: "room_task_conflict", error: "Changed" }, { status: 409 });
+    await act(async () => root.render(<SharedGoals room={{ ...OPEN, rev: 5, active_tasks: 1 }} />));
+    await settle();
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    expect(host.querySelectorAll("[data-shared-goal=line_1]")).toHaveLength(1);
+    expect(host.querySelector("[data-shared-goal=line_1]")?.textContent).toContain("Released");
+    expect(host.querySelector("[data-rail-zone=shared] [data-shared-goal=line_2]")).not.toBeNull();
   });
 
   it("groups live work and human waits above local tasks and pages finished work without mixing revisions", async () => {

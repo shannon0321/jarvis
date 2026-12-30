@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
-import { activeCount, useTaskList } from "../../lib/room-tasks";
+import { activeCount, useSharedGoals } from "../../lib/room-tasks";
 import type { RoomRow, RoomTaskSummary } from "../../lib/types";
 import { Collapse } from "../../ui/atoms";
 import { Chevron } from "../../ui/icons/IconTurn";
@@ -10,10 +10,8 @@ import { actorName, asksMe, goalLook, Participant } from "./GoalParts";
 import { TaskPageEnd } from "./TaskPageEnd";
 
 export function SharedGoals({ room }: { room: RoomRow }) {
-  const active = useTaskList(room, "active");
-  const recent = useTaskList(room, "recent");
+  const { active, recent, tasks, finished } = useSharedGoals(room);
   const [expanded, setExpanded] = useState(false);
-  const tasks = active.page?.tasks ?? [], finished = recent.page?.tasks ?? [];
   const row = (task: RoomTaskSummary) => {
     const [mark, label] = goalLook(task.state, asksMe({ room, task }));
     const actor = task.next_actor;

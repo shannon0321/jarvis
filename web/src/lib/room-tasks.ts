@@ -97,9 +97,25 @@ function usePage(room: RoomRow, query: string, detail: boolean) {
   return { ...read, page, more, refresh: () => setRequest({ path, depth: read.depth }) };
 }
 
-export function useTaskList(room: RoomRow, filter: "active" | "recent") {
+function useTaskList(room: RoomRow, filter: "active" | "recent") {
   const { page, ...read } = usePage(room, "?filter=" + filter, false);
   return { ...read, page: page && "tasks" in page ? page : undefined };
+}
+
+/** A completed goal can arrive before the live list refreshes, or while that read
+ * is failing. Only a newer snapshot of the same goal supersedes a visible row. */
+export function useSharedGoals(room: RoomRow) {
+  const active = useTaskList(room, "active");
+  const recent = useTaskList(room, "recent");
+  const live = new Map(active.page?.tasks.map((task) => [task.room_task_id, task]));
+  const finished: RoomTaskSummary[] = [];
+  for (const task of recent.page?.tasks ?? []) {
+    const current = live.get(task.room_task_id);
+    if (current && current.updated_seq > task.updated_seq) continue;
+    live.delete(task.room_task_id);
+    finished.push(task);
+  }
+  return { active, recent, tasks: [...live.values()], finished };
 }
 
 export function useTaskDetail(room: RoomRow, task: string) {
