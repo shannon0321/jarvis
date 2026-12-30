@@ -599,3 +599,45 @@ func flushParentCloseoutDigest(s *Service) {
 	b.mu.Unlock()
 	s.sendDigest(context.Background())
 }
+
+func TestParentCloseoutDefersAdmissionAndDeliveryDuringExternalWait(t *testing.T) {
+	s, f := newTodoReadyService(t, &memStore{})
+	holdDigests(s)
+	ctx := t.Context()
+	parent := createRequestAndPiece(t, s, "conv1", "Parent", "", "", nil)
+	child := createRequestAndPiece(t, s, "conv1", "Child", "", parent.ID, nil)
+	wait := func(parked, outside bool) {
+		edit := s.todos.Edit()
+		p := edit.Item(parent.ID)
+		p.Holds.Outside = outside
+		p.Supervision = &Supervision{Supervisor: "conv1"}
+		if parked {
+			p.Supervision.State = reviewParked
+			p.Supervision.Reviews = []TaskReview{{Verdict: reviewParked, WaitingOn: "external", Until: time.Now().Add(time.Hour)}}
+		}
+		edit.Close()
+	}
+	wait(true, false)
+	if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := pendingParentCloseout(s, parent.ID); ok {
+		t.Error("queued first wake during park")
+	}
+	wait(false, false)
+	s.evaluateParentCloseout(ctx, parent.ID)
+	if _, ok := pendingParentCloseout(s, parent.ID); !ok {
+		t.Fatal("missing wake after park ended")
+	}
+	wait(false, true)
+	flushParentCloseoutDigest(s)
+	if got := len(sendsToConversation(f, "conv1")); got != 0 {
+		t.Errorf("sent %d wakes during outside hold", got)
+	}
+	wait(false, false)
+	s.evaluateParentCloseout(ctx, parent.ID)
+	flushParentCloseoutDigest(s)
+	if got := len(sendsToConversation(f, "conv1")); got != 1 {
+		t.Fatalf("got %d wakes after wait ended", got)
+	}
+}

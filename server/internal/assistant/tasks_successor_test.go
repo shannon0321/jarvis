@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -324,5 +326,139 @@ func TestTaskSeatRespectsPrerequisitesOfFinishedCard(t *testing.T) {
 	got := todoNow(s, task.ID)
 	if got.DoneAt != nil || len(got.After) != 1 || got.After[0] != dependency.ID {
 		t.Fatalf("reopened task lost its prerequisite: %+v", got)
+	}
+}
+
+func TestReworkReplacementReceiptSurvivesLostLaunchReply(t *testing.T) {
+	db := todoTestDB(t)
+	s, f, task := newSupervisedServiceOn(t, db)
+	holdDigests(s)
+	requestTestIdle(t, s)
+	old := task.Agents[0]
+	f.setSessions("box", proto.Session{MachineID: "box", SessionID: old.SessionID, Cwd: "/code/app", Agent: "codex", Launcher: "codex", Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{StopCause: proto.StopUser}})
+	var start struct {
+		Session string `json:"session_id"`
+		Input   string `json:"client_msg_id"`
+	}
+	f.answerNode(DeviceSessionStart, func(_ string, raw json.RawMessage) (any, error) {
+		if err := json.Unmarshal(raw, &start); err != nil {
+			return nil, err
+		}
+		return nil, relayedDeadline
+	})
+	before := len(taskStartMachines(f))
+	if _, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Check the latest result")); err == nil {
+		t.Fatal("lost launch reply was confirmed")
+	}
+	v := storedReworkLedger(t, s, task.ID)
+	launch, err := db.TaskSeatLaunch(t.Context(), task.ID)
+	if err != nil || start.Session == "" || start.Input == "" || launch.LaunchID != start.Input || v.LastReview().Handoff.ID != start.Input || v.Round != 0 {
+		t.Fatalf("launch %+v, input %+v, review %+v, err %v", launch, start, v.LastReview(), err)
+	}
+	f.setSessions("box", proto.Session{MachineID: "box", SessionID: start.Session, Cwd: "/code/app", Agent: "codex", Launcher: "codex", Status: proto.StatusIdle})
+	restarted := newServiceOn(t, f, db)
+	if err := restarted.ensureTodosLoaded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Loading must leave the reservation to the Manager's seat settlement pass.
+	restarted.settleSeatLaunches(t.Context())
+	got := storedReworkLedger(t, restarted, task.ID)
+	if got.Round != 1 || len(got.Reviews) != 1 || got.LastReview().Handoff.Session != start.Session || len(taskStartMachines(f)) != before+1 || sessionSends(f) != 0 {
+		t.Fatalf("replacement: %+v, starts %d, sends %d", got.LastReview(), len(taskStartMachines(f))-before, sessionSends(f))
+	}
+	requireSeat(t, restarted, db, task.ID, old.SessionID, start.Session)
+}
+
+func TestExpiredReworkReservationSettlesOnExplicitRetry(t *testing.T) {
+	ctx, db := t.Context(), todoTestDB(t)
+	s, f, task := newSupervisedServiceOn(t, db)
+	holdDigests(s)
+	requestTestIdle(t, s)
+	old := task.Agents[0]
+	args := reworkOneGap(task.ID, "Verify the result")
+	f.setSessions("box", proto.Session{MachineID: "box", SessionID: old.SessionID, Cwd: "/code/app", Agent: "codex", Launcher: "codex", Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{StopCause: proto.StopUser}})
+	f.answerNode(DeviceSessionStart, func(string, json.RawMessage) (any, error) { return nil, relayedDeadline })
+	if _, err := reviewErr(s, task.ID, args); err == nil {
+		t.Fatal("lost launch reply was confirmed")
+	}
+	launch, err := db.TaskSeatLaunch(ctx, task.ID)
+	if err != nil || launch.Agent.SessionID == "" {
+		t.Fatalf("launch %+v, %v", launch, err)
+	}
+	agent := proto.Session{MachineID: "box", SessionID: launch.Agent.SessionID, Cwd: "/code/app", Agent: "codex", Status: proto.StatusIdle}
+	f.setSessions("box", agent)
+	// The first Manager linked the replacement but never recorded the round.
+	_, pt, err := s.launchedTask(ctx, todoNow(s, task.ID), launch, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.linkPlanAgent(ctx, pt, "box", agent.SessionID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EndTaskSeatLaunch(ctx, launch); err != nil {
+		t.Fatal(err)
+	}
+	launch.CanSettleAt = time.Now().Add(-seatSettleWindow - time.Minute)
+	if err := db.BeginTaskSeatLaunch(ctx, launch); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newServiceOn(t, f, db)
+	setSettings(t, restarted, func(cfg *Settings) { cfg.Main = "conv1" })
+	holdDigests(restarted)
+	restarted.settleSeatLaunches(ctx)
+	before := len(taskStartMachines(f))
+	if _, err := reviewErr(restarted, task.ID, args); err != nil {
+		t.Fatal(err)
+	}
+	v := storedReworkLedger(t, restarted, task.ID)
+	if v.Round != 1 || len(v.Reviews) != 1 || v.LastReview().Handoff.Session != agent.SessionID || len(taskStartMachines(f)) != before || sessionSends(f) != 0 {
+		t.Fatalf("expired launch replayed: %+v", v.Reviews)
+	}
+	requireSeat(t, restarted, db, task.ID, old.SessionID, agent.SessionID)
+}
+
+func TestPreparedReplacementKeepsTheReworkInput(t *testing.T) {
+	ctx, db := t.Context(), todoTestDB(t)
+	s, f := newQuietServiceOn(t, db)
+	holdDigests(s)
+	task, err := s.createTodo(ctx, "Release", "Review the result", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const input = "rework-input"
+	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
+		v.Supervisor, v.State = "conv1", reviewRework
+		v.Reviews = []TaskReview{{Verdict: reviewRework, At: time.Now(), Round: 1, Handoff: &supervision.TaskHandoff{ID: input, Machine: "box", Session: "old"}}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task = todoNow(s, task.ID)
+	pt := PlanTask{TodoID: task.ID, ReuseTodo: task.ID, Role: roleLeader, Title: task.Title}
+	pt.seatLaunch.LaunchID = input
+	if err := s.prepareTaskSession(ctx, &pt, "box", map[string]any{"prompt": "Verify the result"}, "managed-", false); err != nil {
+		t.Fatal(err)
+	}
+	b := pt.preparedSession
+	if b.Intent.ID != input || b.LaunchID == input || b.LaunchID != b.LogicalID {
+		t.Fatalf("wrong binding: %+v", b)
+	}
+	agent := proto.Session{MachineID: "box", SessionID: b.LogicalID, Agent: "codex", Status: proto.StatusIdle}
+	f.setSessions("box", agent)
+	launch := s.seatLaunchRecord(ctx, pt, "box", agent.SessionID, agent.Agent)
+	if err := db.BeginTaskSeatLaunch(ctx, launch); err != nil {
+		t.Fatal(err)
+	}
+	// The prepared input was accepted before the Manager recorded the rework round.
+	b.State, b.NativeID = assistantwire.SessionAccepted, agent.SessionID
+	if err := db.UpdateTaskSession(ctx, *b, assistantwire.SessionPrepared); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.fillLaunchedSeat(ctx, task, launch, agent); err != nil {
+		t.Fatal(err)
+	}
+	v := storedReworkLedger(t, s, task.ID)
+	if v.Round != 1 || v.LastReview().Handoff.ID != input || v.LastReview().Handoff.Session != agent.SessionID || sessionSends(f) != 0 || len(f.sentOnce) != 0 {
+		t.Fatalf("lost or repeated the prepared input: %+v", v.LastReview())
 	}
 }

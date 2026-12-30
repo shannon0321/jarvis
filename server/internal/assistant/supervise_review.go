@@ -225,10 +225,13 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		return "", fmt.Errorf("task %s did not start (%s): start it again with task_plan todo_id, or close it", t.ID, clip(oneLine(t.StartError), 80))
 	}
 	var member string
+	var rework *supervision.TaskHandoff
 	if a.Verdict == reviewRework {
 		if member, err = s.memberFor(t, a.Member); err != nil {
 			return "", err
 		}
+		target, _ := workerAgent(onlyMember(t, member))
+		rework = &supervision.TaskHandoff{Session: member, Machine: target.MachineID}
 	}
 
 	if t.DoneAt != nil && t.DoneBy == managerstore.DoneByReview && a.Verdict == reviewAccepted {
@@ -304,11 +307,40 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		// For manually delegated workers only the current supervisor may park them.
 		return "", fmt.Errorf("task %s is supervised by a task leader agent: parking applies to tasks a conversation supervises", t.ID)
 	}
+	if r := pendingRework(t); r != nil && verdict != reviewAccepted && verdict != reviewCancelled {
+		// Authority was checked above. A handover does not change the worker input.
+		sameRequest := rework != nil && r.Note == note && slices.Equal(r.Checks, checks)
+		sameMember := sameRequest && r.Handoff.Session == member && r.Handoff.Machine == rework.Machine
+		confirmed, err := s.reconcileRework(ctx, t, r)
+		if err == errReworkLaunch {
+			// An explicit retry can settle even after automatic seat checks expired.
+			s.settleTaskSeat(ctx, t.ID)
+			current, _ := s.todoNow(t.ID)
+			confirmed = reworkConfirmed(current.Supervision, r.Handoff.ID)
+		}
+		if err != nil && !confirmed {
+			return "", err
+		}
+		if confirmed {
+			t, _ = s.todoNow(t.ID)
+			if sameMember || sameRequest && t.Supervision.LastReview().Handoff.Session == member {
+				return reworkResult(t, "confirmed"), nil
+			}
+		} else if sameMember {
+			return s.deliverRework(ctx, self, t)
+		} else {
+			return "", fmt.Errorf("task %s has an unconfirmed rework for %s. Retry that delivery before another verdict", t.ID, r.Handoff.Session)
+		}
+	}
+	if rework != nil {
+		rework.ID = newTurnID()
+	}
 	running := false
 	judgedDone := false                 // it was waiting for review: the judge had found it done
 	var ruledOn supervision.VerdictTurn // the worker turn a supervisor Agent's verdict speaks of
 	var criteriaErr, stale error
 	var v Supervision
+	var receipts []supervision.DeliveryReceipt
 	var question *supervision.Escalation
 	var asked, approvedAbove, reopened bool
 	// A final verdict and the close it gives are one write; what comes of the close waits until the verdict is reported.
@@ -369,11 +401,11 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			reviewTodo = current
 			return check == nil || check(current)
 		}
-		receipts := s.supervise.runs.AppliedReceipts(s.sessionKey(reviewerRef.Machine, reviewerRef.Session), t.ID)
+		receipts = s.supervise.runs.AppliedReceipts(s.sessionKey(reviewerRef.Machine, reviewerRef.Session), t.ID)
 		if machine, session, ok := parseLeaderRef(self); ok {
 			receipts = s.supervise.runs.AppliedReceipts(s.sessionKey(machine, session), t.ID)
 		}
-		covered := s.reviewedTurn(ctx, t)
+		covered := s.reviewedTurn(ctx, onlyMember(t, member))
 		if a.lead != nil {
 			ruledOn = s.verdictTurn(t, a.lead.SessionID)
 		}
@@ -441,7 +473,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			at := s.supervisionFlow.ApplyReview(&state, supervision.ReviewEffect{
 				Verdict: verdict, Note: note, By: reviewBy, Reviewer: reviewer, Checks: checks,
 				Covered: covered, Receipts: receipts, Revision: v.Revision, SpecRevision: v.SpecRev,
-				Park: parkEffect, CloseoutPR: t.PRURL, AlsoDone: a.AlsoDone,
+				Park: parkEffect, Rework: rework, CloseoutPR: t.PRURL, AlsoDone: a.AlsoDone,
 			})
 			applyReviewChecks(v, checks, at, by)
 			v.State, v.CheckNote, v.NextCheckAt = state.State, state.CheckNote, state.NextCheckAt
@@ -472,6 +504,7 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if criteriaErr != nil {
 		return "", criteriaErr
 	}
+	s.retireReviewedPending(t.ID, v.Control, receipts)
 	if reopened {
 		t, _ = s.todoNow(t.ID)
 		s.linksChanged(ctx)
@@ -509,13 +542,15 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 	if verdict == reviewRework || cannot {
 		s.setTaskStageKind(ctx, t.ID, "unverified", "", "", false)
 	}
-	s.takePending(t.ID, sigWorkerStopped, sigWorkerFault, sigCheckDue)
 	// How it ended against what was asked (task_brief_result.go): each criterion of the brief, as scope changes left them.
 	var result *BriefResult
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		result = s.recordBriefResult(ctx, t, checks, a.AlsoDone, "", verdict)
 	}
 	body := reviewFeedBody{Title: t.Title, Verdict: verdict, Round: v.Round, Note: note, Checks: checks, Result: result}
+	if verdict == reviewRework {
+		body.Round = v.LastReview().Round
+	}
 	if verdict == reviewParked { // what it waits for is what the line says; an older app shows it as the note
 		body.Note, body.Until, body.WaitingOn = cmp.Or(note, park.Reason), park.Until, park.WaitingOn
 	}
@@ -605,16 +640,94 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 		}
 		return fmt.Sprintf("Task %s (%q) will be checked at %s%s.", t.ID, t.Title, park.Until.In(s.location(ctx)).Format(toolTimeLayout), early), nil
 	}
-	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Checks: reworkChecks(checks), Note: note})
+	t.Supervision = &v
+	return s.deliverRework(ctx, self, t)
+}
+
+func pendingRework(t Todo) *TaskReview {
+	v := t.Supervision
+	if r := v.LastReview(); t.DoneAt == nil && r != nil && r.Verdict == reviewRework && r.Handoff != nil && r.Round == v.Round+1 &&
+		(t.ReopenedAt == nil || !r.At.Before(*t.ReopenedAt)) {
+		return r
+	}
+	return nil
+}
+
+func reworkConfirmed(v *Supervision, input string) bool {
+	r := v.LastReview()
+	return r != nil && r.Handoff != nil && r.Handoff.ID == input && r.Round == v.Round
+}
+
+// confirmRework spends the reserved round once, on the actual recipient.
+// A replacement's creation receipt is committed before its reservation is released.
+func (s *Service) confirmRework(ctx context.Context, id, input string, agent proto.Session) error {
+	v, changed, err := s.updateSupervisionGuarded(context.WithoutCancel(ctx), id, func(t Todo) bool {
+		r := pendingRework(t)
+		return r != nil && r.Handoff.ID == input
+	}, func(v *Supervision) bool {
+		r := v.LastReview()
+		r.Handoff.Machine, r.Handoff.Session = agent.MachineID, agent.SessionID
+		v.Round = r.Round
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if !reworkConfirmed(&v, input) {
+		return managerstore.ErrTodoChanged
+	}
+	if changed {
+		current, _ := s.todoNow(id)
+		s.reworkMember(ctx, current, agent.SessionID)
+	}
+	return nil
+}
+
+var errReworkLaunch = i18n.Err("assistant-tasks.route_waited_unconfirmed")
+
+// reconcileRework checks the receipt owned by the launch or the original
+// worker. An open launch must settle before another input can be admitted.
+func (s *Service) reconcileRework(ctx context.Context, t Todo, r *TaskReview) (bool, error) {
+	h := r.Handoff
+	ctx, cancel := context.WithTimeout(ctx, agentStartListTimeout)
+	defer cancel()
+	launch, err := s.taskWorkflow.SeatLaunch(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	if launch.Agent.SessionID != "" {
+		// The seat settlement pass owns this receipt. Loading the ledger can run
+		// inside snapshot publication, which linking a replacement also requires.
+		return false, errReworkLaunch
+	}
+	if state, err := s.sessionDriver(h.Machine).InspectReceipt(ctx, h.Session, h.ID); err == nil && state == proto.EchoSeen {
+		err := s.confirmRework(ctx, t.ID, h.ID, proto.Session{MachineID: h.Machine, SessionID: h.Session})
+		return err == nil, err
+	}
+	return false, nil
+}
+
+func (s *Service) deliverRework(ctx context.Context, self string, t Todo) (string, error) {
+	r := t.Supervision.LastReview()
+	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: r.Round, Checks: reworkChecks(r.Checks), Note: r.Note})
+	sent, err := s.sendToMember(agentguard.WithFeedConversation(ctx, self), t, r.Handoff.Session, text, seatReplace)
+	if err != nil {
+		current, _ := s.todoNow(t.ID)
+		if reworkConfirmed(current.Supervision, r.Handoff.ID) {
+			s.logf("task %s: after rework confirmation: %v", t.ID, err)
+			return reworkResult(current, "confirmed"), nil
+		}
+		return "", fmt.Errorf("rework delivery for task %s is unconfirmed: %w (repeat task_review to retry the same delivery)", t.ID, err)
+	}
+	return reworkResult(t, sent), nil
+}
+
+func reworkResult(t Todo, sent string) string {
 	hint := ""
-	if repeated := supervision.RepeatedCriteria(v.Reviews); len(repeated) > 0 {
+	if repeated := supervision.RepeatedCriteria(t.Supervision.Reviews); len(repeated) > 0 {
 		hint = prompts.RenderReworkHint(repeated)
 	}
-	sent, err := s.sendToMember(agentguard.WithFeedConversation(ctx, self), t, member, text, seatReplace)
-	if err != nil {
-		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)%s", v.Round, err, hint)
-	}
-	return fmt.Sprintf("Rework round %d of task %s (%q) is %s. When the agent stops again you get a supervision message to review it again.", v.Round, t.ID, t.Title, sent) + hint, nil
+	return fmt.Sprintf("Rework round %d of task %s (%q) is %s. When the agent stops again you get a supervision message to review it again.", t.Supervision.LastReview().Round, t.ID, t.Title, sent) + hint
 }
 
 func (s *Service) newReworkQuestion(cfg Settings, t Todo, self, gaps string, round int, previous *supervision.Escalation) *supervision.Escalation {
@@ -690,14 +803,22 @@ func (s *Service) askReworkOwner(ctx context.Context, todo string, e *supervisio
 	return prompts.RenderDecisionQueued(prompts.DecisionQueued{ID: res.Decision.ID, Todo: todo, Created: res.Created}), nil
 }
 
-// restoreReworkQuestions reconnects an open budget question to its original
-// delivery identity if the Manager stopped between writing it and queueing it.
+// restoreReworkQuestions reconciles worker receipts and restores open budget questions.
 func (s *Service) restoreReworkQuestions(ctx context.Context) {
 	tasks := s.openTodos(ctx, func(t *Todo) bool {
-		return t.Supervision != nil && t.Supervision.Escalation != nil && t.Supervision.Escalation.ReworkRound != 0
+		return pendingRework(*t) != nil || t.Supervision != nil && t.Supervision.Escalation != nil && t.Supervision.Escalation.ReworkRound != 0
 	})
 	for _, t := range tasks {
-		if q, _ := openTodoEscalation(t); q != nil {
+		if r := pendingRework(t); r != nil {
+			if confirmed, err := s.reconcileRework(ctx, t, r); err != nil {
+				s.logf("task %s: restore rework receipt: %v", t.ID, err)
+			} else if !confirmed {
+				h := r.Handoff
+				s.signal(superviseSignal{Todo: t.ID, Kind: sigWorkerFault, FaultKind: supervision.FaultTaskStalled, Key: h.ID,
+					Machine: h.Machine, Session: h.Session, Detail: r.Note})
+			}
+		}
+		if q, _ := openTodoEscalation(t); q != nil && q.ReworkRound != 0 {
 			if _, err := s.sendReworkQuestion(ctx, t.ID, q); err != nil {
 				s.logf("task %s: restore rework question: %v", t.ID, err)
 			}
@@ -774,7 +895,11 @@ func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, 
 }
 
 func (s *Service) sendToMember(ctx context.Context, t Todo, member, text string, mode taskSeatMode) (string, error) {
-	res, err := s.deliverTaskInput(withMember(ctx, member), onlyMember(t, member), text, false, mode, "", nil)
+	var inputID string
+	if mode == seatReplace {
+		inputID = t.Supervision.LastReview().Handoff.ID
+	}
+	res, err := s.deliverTaskInput(withMember(ctx, member), onlyMember(t, member), text, inputID != "", mode, inputID, nil)
 	if err != nil {
 		return "", err
 	}
@@ -795,6 +920,12 @@ func (s *Service) deliverTaskInput(ctx context.Context, t Todo, text string, wai
 	}
 	var sent proto.ToolResult
 	guard := func(current Todo) bool {
+		if mode == seatReplace {
+			r := pendingRework(current)
+			if r == nil || r.Handoff.ID != inputID {
+				return false
+			}
+		}
 		return current.DoneAt == nil && sameSeatRound(t, current)
 	}
 	result, err := s.seat(ctx, t, taskSeatRequest{text: text, inputID: inputID, binding: binding, mode: mode, guard: guard, why: "rework of this task",
@@ -812,9 +943,9 @@ func (s *Service) deliverTaskInput(ctx context.Context, t Todo, text string, wai
 		return sent, err
 	}
 	c := result.agent
-	if member, _ := ctx.Value(memberKey{}).(string); mode == seatReplace && member != "" {
-		if current, ok := s.todoNow(t.ID); ok {
-			s.reworkMember(ctx, current, c.SessionID)
+	if mode == seatReplace && !result.new {
+		if err := s.confirmRework(ctx, t.ID, inputID, c); err != nil {
+			return sent, err
 		}
 	}
 	if len(sent.Content) != 0 && len(result.receipt.Content) == 0 {
@@ -883,7 +1014,13 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 			return managerstore.ErrTodoCompleted
 		}
 		var sent agentSendReply
-		if err := s.call(ctx, c.MachineID, DeviceSessionSend, params, &sent); err != nil {
+		r := pendingRework(t)
+		rework := r != nil && r.Handoff.ID == inputID
+		if rework {
+			if err := supervision.DeliverWithReceipt(ctx, s.sessionDriver(c.MachineID), DeviceSessionSend, params); err != nil {
+				return err
+			}
+		} else if err := s.call(ctx, c.MachineID, DeviceSessionSend, params, &sent); err != nil {
 			return err
 		}
 		delivery = "delivered"
@@ -896,6 +1033,10 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 		}
 		_, err := s.appendFeed(ctx, agentguard.RoutedFeedTarget(t.Origin, sup, agentguard.FeedConversationOf(ctx), observerRef), feedRouted, t.ID, map[string]string{"text": text, "from": routedFromAssistant,
 			"machine_id": c.MachineID, "session_id": c.SessionID}) // the run it told (#10465)
+		if rework && err != nil {
+			s.logf("task %s: record delivered rework in feed: %v", t.ID, err)
+			return nil
+		}
 		return err
 	}
 	if c.Status == proto.StatusOffline && wait {

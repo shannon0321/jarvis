@@ -112,7 +112,7 @@ func SameSet(a, b string) bool {
 // Evaluate requests review as soon as the pieces finish. An unanswered wake can be repeated a bounded
 // number of times. After that the stall watch takes over, unless delivery is still on hold.
 func Evaluate(now time.Time, p Parent, pieces []Piece, m *Marker) Verdict {
-	if !p.Open || !finished(pieces) {
+	if !p.Open || p.Parked || !finished(pieces) {
 		return Verdict{}
 	}
 	v := Verdict{Key: Key(pieces, p.Reopened), State: StateAwaiting}
@@ -126,7 +126,7 @@ func Evaluate(now time.Time, p Parent, pieces []Piece, m *Marker) Verdict {
 		if v.State != StateHolding {
 			v.State = ""
 		}
-	case !p.Parked && now.Sub(m.At) >= ReraiseAfter:
+	case now.Sub(m.At) >= ReraiseAfter:
 		v.Wake, v.Key = true, v.Key+"#"+strconv.Itoa(m.attempts()+1)
 	}
 	return v

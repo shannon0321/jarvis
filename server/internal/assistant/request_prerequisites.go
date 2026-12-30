@@ -13,17 +13,26 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
 const requestGateKey = supervision.RequestGateKey
 
+// A fresh dependency start under this claim must reserve a seat before calling the node.
+// Earlier plans could launch a new task directly, leaving no reservation to reconcile.
+const requestSeatClaim = "assistant-tasks.request_unconfirmed"
+
 func (t PlanTask) prerequisiteGated() bool { return len(t.After) != 0 }
 
 // waitsToStart: t starts only once its prerequisites are met and the Agent it names is free. Its start is claimed first,
 // and never repeated by itself.
-func (t PlanTask) waitsToStart() bool { return t.prerequisiteGated() || t.Agent != nil }
+func (t PlanTask) waitsToStart() bool {
+	// A prerequisite added after dispatch lives on the to-do. Its queue still
+	// needs the start lock even when the original plan had no After entries.
+	return t.prerequisiteGated() || t.Agent != nil || t.Queue != nil && (t.Queue.Key == requestGateKey || t.Queue.Key == requestSeatClaim)
+}
 
 // requestBlockers are the to-dos task still waits for: its prerequisites, then the one the Agent it names is on. queued are
 // the plans that wait for a start, as the caller read them.
@@ -229,7 +238,11 @@ func (s *Service) requestStartQueue(ctx context.Context, todo Todo) *TaskQueue {
 // requestStartQueued: todo's planned start waits in a queue (for capacity or its prerequisites), not on an Agent.
 func (s *Service) requestStartQueued(ctx context.Context, todo Todo) bool {
 	plan, index, err := s.currentPlanAssignment(ctx, todo)
-	return todo.PlanID != "" && err == nil && plan.Tasks[index].Queue != nil
+	if err != nil || todo.PlanID == "" {
+		return false
+	}
+	q := plan.Tasks[index].Queue
+	return q != nil && s.tasks.launches.State(todo.ID, nil, true, q) != assistantwire.TodoLaunchUnconfirmed
 }
 
 // awaitingPrerequisites: t has no worker Agent, its start waiting for open prerequisites (WaitsForPrerequisites).
@@ -314,7 +327,10 @@ func (s *Service) claimRequestStart(ctx context.Context, task *PlanTask) bool {
 	}
 	claimed := *task.Queue
 	claimed.Claimed, claimed.ClaimedAt, claimed.Blockers, claimed.AwaySince = true, time.Now().UTC(), nil, time.Time{}
-	claimed.Reason = i18n.T(s.lang(ctx), "assistant-tasks.request_unconfirmed")
+	claimed.Reason = i18n.T(s.lang(ctx), requestSeatClaim)
+	if task.Agent == nil && task.ReuseTodo == "" && claimed.Key == requestGateKey {
+		claimed.Key = requestSeatClaim
+	}
 	if !s.replaceTaskQueue(ctx, *task, &claimed, queueCAS) {
 		return false
 	}

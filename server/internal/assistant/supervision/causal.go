@@ -130,6 +130,16 @@ func Superseded(g Signal, last *TaskReview, parked bool) bool {
 	if last == nil || g.At.IsZero() || !g.At.Before(last.At) || g.NativeWorkerQuestion() || g.Handoff {
 		return false
 	}
+	// A rework targets one member. Its timestamp cannot speak for another
+	// member or turn, even when that occurrence was waiting before the verdict.
+	if h := last.Handoff; last.Verdict == "rework" && h != nil && g.Session != "" {
+		if g.Session != h.Session || g.Machine != "" && g.Machine != h.Machine {
+			return false
+		}
+		if g.WorkerTurn != "" && g.WorkerTurn != last.WorkerTurn {
+			return false
+		}
+	}
 	if g.Kind == "worker_fault" && g.FaultKind == FaultTaskStalled {
 		return true
 	}

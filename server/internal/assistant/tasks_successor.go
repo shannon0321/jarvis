@@ -189,6 +189,11 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 	if err != nil {
 		return seated{}, err
 	}
+	// The replacement receives this rework as its opening prompt. Its reservation
+	// carries the same input identity until the review ledger confirms delivery.
+	if r := pendingRework(t); r != nil && r.Handoff.ID == req.inputID {
+		task.seatLaunch.LaunchID = req.inputID
+	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskStartTimeout)
 	defer cancel()
 	result, err = s.launchTaskSeat(sctx, t, c, previous, &task, false)
@@ -216,8 +221,19 @@ func (s *Service) fillTaskSeat(ctx context.Context, t Todo, task PlanTask, agent
 		s.reopenSeatedTask(ctx, t, agent)
 	}
 	s.ensureSupervisor(ctx, t.ID)
-	if err := s.deliverTaskFirstInput(ctx, t.ID, agent.MachineID, agent.SessionID, task.preparedSession); err != nil {
-		return unconfirmedTaskSeat(err)
+	input := task.seatLaunch.LaunchID
+	if b := task.preparedSession; b != nil {
+		input = b.Intent.ID
+		if b.State != assistantwire.SessionAccepted {
+			if err := s.deliverTaskFirstInput(ctx, t.ID, agent.MachineID, agent.SessionID, b); err != nil {
+				return unconfirmedTaskSeat(err)
+			}
+		}
+	}
+	if r := pendingRework(t); r != nil && r.Handoff.ID == input {
+		if err := s.confirmRework(ctx, t.ID, r.Handoff.ID, agent); err != nil {
+			return unconfirmedTaskSeat(err)
+		}
 	}
 	if err := s.taskWorkflow.EndSeatLaunch(ctx, task.seatLaunch); err != nil {
 		return unconfirmedTaskSeat(err)
@@ -580,9 +596,11 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 	return result.agent.MachineID, result.agent.SessionID, err
 }
 
-// fillsSeat: t goes to an Agent that is there already, or into the place of one. Its start is claimed and what it
-// launches reserved, so that nothing is sent or launched twice.
-func (t PlanTask) fillsSeat() bool { return t.ReuseTodo != "" || t.Agent != nil }
+// fillsSeat includes queued dependencies from the outset. The start lock must
+// cover both the durable queue claim and settlement of the creation receipt.
+func (t PlanTask) fillsSeat() bool {
+	return t.ReuseTodo != "" || t.Agent != nil || t.Queue != nil && t.waitsToStart()
+}
 
 func (s *Service) sendSeatedPlan(ctx context.Context, c proto.Session, todoID, text, inputID string) error {
 	params := sendParamsWithInputID(c.SessionID, s.withTodoDecisions(ctx, todoID, text), inputID)
@@ -633,7 +651,7 @@ func (s *Service) seatLaunchRecord(ctx context.Context, task PlanTask, machine, 
 	launch := managerstore.TaskSeatLaunch{
 		Agent: managerstore.TodoAgentRow{TodoID: task.TodoID, MachineID: machine, SessionID: session, Agent: agent,
 			Title: task.Title, Cwd: task.Cwd, Source: source, Via: via},
-		PlanID: task.planID, PlanIndex: task.planIndex, Causal: managerstore.CausalFrom(ctx),
+		LaunchID: task.seatLaunch.LaunchID, PlanID: task.planID, PlanIndex: task.planIndex, Causal: managerstore.CausalFrom(ctx),
 		Role: task.AssignedRole, ClosedAt: task.seatClosedAt, CanSettleAt: time.Now().Add(nodeStartBudget),
 	}
 	if b := task.preparedSession; b != nil {
@@ -796,7 +814,8 @@ func (s *Service) launchedTask(ctx context.Context, t Todo, launch managerstore.
 		if err != nil {
 			return "", task, err
 		}
-		if binding != nil && (binding.State == assistantwire.SessionReady || binding.State == assistantwire.SessionPrepared) {
+		if binding != nil && (binding.State == assistantwire.SessionReady || binding.State == assistantwire.SessionPrepared ||
+			launch.PlanID == "" && binding.State == assistantwire.SessionAccepted) {
 			task.preparedSession = binding
 		}
 	}

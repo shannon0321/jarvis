@@ -41,9 +41,11 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 	if len(ready.Retry) > 0 {
 		effects.Restore(ready.Retry)
 	}
-	effects.Retire(ctx, ready.Moot, DigestMoot)
+	if len(ready.Moot) != 0 {
+		effects.Retire(ctx, ready.Moot, DigestMoot)
+		effects.Retire(ctx, ready.Moot, DigestOutboxAck)
+	}
 	if len(ready.Entries) == 0 {
-		effects.Retire(ctx, list, DigestOutboxAck)
 		return false
 	}
 	entries, kept := ready.Entries, ready.Kept
@@ -55,7 +57,7 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 		return false
 	}
 	if len(entries) == 0 {
-		effects.Retire(ctx, list, DigestOutboxAck) // already covered by the deduplication history
+		effects.Retire(ctx, holds, DigestOutboxAck) // already covered by the deduplication history
 		effects.RecordTold(ctx, holds, holds)
 		return false
 	}
@@ -70,7 +72,7 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 			rollback()
 			return
 		}
-		effects.Retire(ctx, list, DigestOutboxAck)
+		effects.Retire(ctx, holds, DigestOutboxAck)
 		d.ConfirmDigest(ctx, effects.LedgerSignals(delivered), ackKeys)
 		effects.RecordTold(ctx, kept, holds)
 	}()
@@ -92,7 +94,8 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 				allEntries = append(allEntries, e)
 			}
 		}
-		if len(allEntries) > 0 && effects.Send(ctx, to, allEntries, all, now, true) { // none left: no replacing wake
+		// A partial render cannot replace the queued delivery or confirm omitted occurrences.
+		if len(allEntries) == len(all) && effects.Send(ctx, to, allEntries, all, now, true) {
 			delivered, accepted = all, true
 			return true
 		}

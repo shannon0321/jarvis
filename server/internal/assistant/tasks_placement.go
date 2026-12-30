@@ -450,10 +450,13 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	if t.fillsSeat() {
 		launch := s.seatLaunchRecord(ctx, *t, m.ID, expectID, fit.agent)
+		if t.preparedSession == nil && launch.LaunchID != "" {
+			params["client_msg_id"] = launch.LaunchID
+		}
 		// A prepared launch is known to its computer by its own ID already (SeparateFirstIntent): its first input finds
 		// the session by it.
 		if nodes, ok := s.physicalDevices().(nodeAnnouncer); ok && t.preparedSession == nil && nodes.NodeAnnounced(m.ID, nodeproto.CreationReceipt) {
-			params["creation_id"], params["incarnation"] = expectID, expectID
+			params["creation_id"], params["incarnation"] = cmp.Or(launch.LaunchID, expectID), expectID
 		}
 		if err := s.taskWorkflow.BeginSeatLaunch(ctx, launch); err != nil {
 			if errors.Is(err, managerstore.ErrBindingChanged) {

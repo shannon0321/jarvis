@@ -69,6 +69,9 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 }
 
 func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *TaskQueue) TaskQueue {
+	if before != nil && before.Key == requestSeatClaim {
+		before = nil // the prerequisite wait does not spend the capacity budget
+	}
 	return supervision.AdmissionQueueEntry(now, reason, key, retry, before)
 }
 
@@ -147,7 +150,10 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				s.endQueuedStart(cctx, p, i, pt, q, i18n.T(s.lang(ctx), "assistant-tasks.workspace_queue_ended"))
 				continue
 			}
-			if pt.waitsToStart() || len(todo.After) != 0 || q.Key == requestGateKey {
+			if len(todo.After) != 0 {
+				pt.After = todo.After
+			}
+			if pt.waitsToStart() {
 				if len(s.unmetPrerequisites(cctx, pt)) == 0 && slices.Equal(q.Blockers, []string{s.agentBehind(cctx, pt, queued)}) {
 					continue // it still waits behind the same one for its Agent
 				}
@@ -163,15 +169,29 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 	}
 }
 
-// resumeLostClaim gives planned task t its place back when a manager claimed its start and ended before the Agent it names
-// was put on the to-do. That comes before anything is sent (seatNamed), so starting over repeats nothing.
+// resumeLostClaim releases only an unadmitted start. A named Agent is linked before
+// its input. A new Agent reserves a durable seat before creation and keeps it until
+// the link is recorded or the node confirms that nothing started.
 func (s *Service) resumeLostClaim(ctx context.Context, t *PlanTask) bool {
-	todo, ok := s.todoNow(t.TodoID)
-	if !ok || t.Agent == nil || reachedSince(todo, t.Queue.QueuedAt) ||
-		s.tasks.launches.State(t.TodoID, nil, true, t.Queue) != assistantwire.TodoLaunchUnconfirmed {
+	if s.tasks.launches.State(t.TodoID, nil, true, t.Queue) != assistantwire.TodoLaunchUnconfirmed {
 		return false
 	}
 	next := *t.Queue
+	if t.Agent == nil {
+		if next.Key == requestSeatClaim {
+			next.Key = requestGateKey
+		} else if t.ReuseTodo == "" {
+			return false
+		}
+		launch, err := s.taskWorkflow.SeatLaunch(ctx, t.TodoID)
+		if err != nil || launch.Agent.SessionID != "" {
+			return false
+		}
+	}
+	todo, ok := s.todoNow(t.TodoID)
+	if !ok || reachedSince(todo, next.QueuedAt) {
+		return false
+	}
 	next.Claimed, next.ClaimedAt = false, time.Time{}
 	if !s.replaceTaskQueue(ctx, *t, &next, queueCAS) {
 		return false

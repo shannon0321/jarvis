@@ -59,6 +59,7 @@ type ReviewEffect struct {
 	Receipts                    []DeliveryReceipt
 	Revision, SpecRevision      int
 	Park                        *ReviewPark
+	Rework                      *TaskHandoff
 	CloseoutPR                  string
 	AlsoDone                    []string
 }
@@ -83,8 +84,8 @@ func (d *Domain) ApplyReview(v *ReviewState, e ReviewEffect) time.Time {
 	r := TaskReview{At: at, Verdict: e.Verdict, Checks: e.Checks, Note: e.Note, By: e.By, Reviewer: e.Reviewer, WorkerTurn: e.Covered.Turn}
 	v.Control.Cover(e.Covered, e.Verdict, at)
 	if e.Verdict == "rework" {
-		v.Round++
-		r.Round = v.Round
+		// The verdict reserves the next round. Only its worker's receipt spends it.
+		r.Round, r.Handoff = v.Round+1, e.Rework
 	}
 	if e.Park != nil {
 		p := e.Park
