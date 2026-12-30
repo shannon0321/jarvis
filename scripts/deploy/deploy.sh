@@ -330,7 +330,10 @@ $command")
 # Returns 3, as machine_platform does, when ssh did not reach it.
 stage_node() {
   local id=$1 bin=$2 root out plat digest status=0
-  plat=${bin##*/personad-}
+  case "$bin" in
+    */personad) plat=${bin%/*}; plat=${plat##*/} ;;
+    *) plat=${bin##*/}; plat=${plat#personad-} ;;
+  esac
   digest=$(sha256_of "$bin") || return 1
   if is_here "$id"; then
     root=$(state_root node) || return 1
@@ -536,24 +539,32 @@ switch_hub() {
   on_hub 'bash -s' < ../scripts/deploy/hub-systemd.sh
 }
 
+# Keep the source receipt with the programs it describes in both directions.
+exchange_source() {
+  on_hub 'set -eu
+cd "$PERSONA_HOME/releases/hub"
+if [ -f source-state.json ]; then
+  python3 -c "import json,sys; sys.exit(bool(json.load(open(\"source-state.json\")).get(\"pending\")))"
+  test ! -e next/source-state.json
+  mv source-state.json next/source-state.json
+elif [ -f next/source-state.json ]; then
+  mv next/source-state.json source-state.json
+fi'
+}
+
 # go_live: what is staged takes the place of what is installed: the programs, which the hub switches to, then the web
 # client. When the hub does not take them, all is as before. What was replaced stays as releases/hub/previous, with the
 # version that replaced it.
 go_live() {
   local folder
-  # A different publisher cannot leave a source receipt claiming these files.
-  # The remote operation already holds the installation's publication lock.
-  on_hub 'cd "$PERSONA_HOME/releases/hub" && if [ -f source-state.json ]; then
-    python3 -c "import json,sys; sys.exit(bool(json.load(open(\"source-state.json\")).get(\"pending\")))" &&
-    mv source-state.json source-before-publish.json
-  fi' || return 1
+  exchange_source || return 1
   if on_hub '[ -d "$PERSONA_HOME/releases/hub/next/bin" ]'; then
     exchange || { echo "deploy: the programs did not all go in place; the hub was not switched, and releases/hub/next has the rest" >&2; return 1; }
     for folder in bin bin/nodes; do # the names from before the product was renamed; without one nothing new breaks
       on_hub 'python3 - --alias-binaries "$PERSONA_HOME/'"$folder"'"' < ../scripts/persona_identity.py || true
     done
     if ! switch_hub; then
-      exchange && echo "deploy: the hub did not take the build; the one before is back in place" >&2
+      exchange && exchange_source && echo "deploy: the hub did not take the build; the one before is back in place" >&2
       return 1
     fi
   fi
@@ -593,9 +604,12 @@ SOURCE_PUBLISH=
 if [ -n "$HUB_HERE" ] && [ -n "$WEB$ROLLBACK" ] && on_hub '[ -S "$PERSONA_HOME/run/hub-edge.sock" ] || [ -f "$PERSONA_HOME/releases/hub/source-state.json" ]'; then
   LOCAL_SOURCE=1
   if [ -n "$ROLLBACK" ]; then
-    exec python3 -I ../scripts/source.py revert
-  fi
-  if [ -n "$HUB_TOO" ]; then
+    if on_hub 'cd "$PERSONA_HOME/releases/hub" && test -f source-state.json &&
+      python3 -c "import json,sys; s=json.load(open(\"source-state.json\")); sys.exit(not (s.get(\"previous\") or s.get(\"pending\")))"'; then
+      exec python3 -I ../scripts/source.py revert
+    fi
+    # The edge predates source ownership. Its verified previous/ pair is still authoritative.
+  elif [ -n "$HUB_TOO" ]; then
     SOURCE_PUBLISH=1
     PERSONA_UPDATE_URL="${PERSONA_UPDATE_URL:-${PERSONA_PUBLISH_URL:+$PERSONA_PUBLISH_URL/dl}}" python3 -I ../scripts/source.py prepare
   else

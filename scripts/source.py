@@ -15,7 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deploy import publish_web, release_report, source_update as update  # noqa: E402
-from deploy.release_gc import digest  # noqa: E402
+from deploy.release_gc import digest, finish_backup  # noqa: E402
 import persona_identity as identity  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,7 +113,7 @@ def install(executor, installed, host):
     target = state["pending"]["candidate"]
     executor.verify(target)
     program = target["roles"]["hub"]
-    update.require_eligible(target["commit"])
+    update.check_target(target, refresh=True)
     if current.exists() and digest(current) != program["file_sha256"]:
         raise RuntimeError("another installation owns this program")
     if "node" in target["roles"]:
@@ -131,7 +131,7 @@ def install(executor, installed, host):
         if not web.exists() or not any(web.iterdir()):
             publish_web.switch(web, staged)
         executor.verify(dict(roles={"web": target["roles"]["web"]}), installed=True)
-    update.require_eligible(target["commit"])
+    update.check_target(target)
     subprocess.run([executor.stored(program), "hub", "setup"], check=True)
     executor.verify(target, installed=True)
     executor.live = live(root, installed)
@@ -175,9 +175,14 @@ def apply(action, executor, installed):
     target = executor.stage(ROOT, revision, names)
     if action == "prepare":
         executor.stage_packages(ROOT, target)
+    elif action == "upgrade":
+        platforms = target["packages"].keys() | executor.live.fleet_platforms()
+        if platforms:
+            executor.stage_packages(ROOT, target, platforms)
     if target["roles"]["hub"] != active["roles"]["hub"] or target["roles"].get("manager") != active["roles"].get("manager"):
         snapshot(executor, target)
     if action in ("prepare", "prepare-web"):
+        update.check_target(target, refresh=True)
         update.save(Path(os.environ["PERSONA_DEPLOY_RECEIPT"]).with_suffix(".source"), target)
         return
     executor.activate(target)
@@ -200,7 +205,11 @@ def source(action, root, installed):
         return
     with (releases / ".publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        apply(action, update.Executor(root, None), installed)
+        executor = update.Executor(root, None)
+        apply(action, executor, installed)
+        if action == "upgrade":
+            active = executor.state["active"]
+            finish_backup(root, lock, f"source {active['commit']} {active['tree']}")
 
 
 def main():

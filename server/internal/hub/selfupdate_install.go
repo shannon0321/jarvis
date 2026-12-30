@@ -146,6 +146,13 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 			if u.h.stopping.Load() {
 				return // the successor consumes the durable result
 			}
+			if errors.Is(err, errUpdateBusy) {
+				u.mu.Lock()
+				u.running, u.now = false, false
+				u.mu.Unlock()
+				u.setState("available")
+				return
+			}
 			if err != nil {
 				fail(err)
 				return
@@ -311,6 +318,11 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 		return
 	}
 	defer unlock()
+	p.SourceReceipt, err = sourcePreimage(root)
+	if err != nil {
+		fail(err)
+		return
+	}
 	if err := update.SavePreimages(&p); err != nil {
 		fail(err)
 		return
@@ -319,8 +331,7 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 		fail(err)
 		return
 	}
-	restoreSource, err := detachSourceState(root)
-	if err != nil {
+	if err := p.DetachSource(); err != nil {
 		_ = os.Remove(journal)
 		fail(err)
 		return
@@ -329,10 +340,6 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 	restore := func() {
 		if err := update.RestoreAll(p); err != nil {
 			u.h.logf("update: restore failed, recovery retained: %v", err)
-			return
-		}
-		if err := restoreSource(); err != nil {
-			u.h.logf("update: restore source receipt: %v", err)
 			return
 		}
 		swapped = false
@@ -568,13 +575,12 @@ func agentTitle(s proto.Session) string {
 	return clip(oneLine(t), 24)
 }
 
-// detachSourceState transfers ownership to the release installer. A return to
-// source after a successful transfer adopts the installed files from scratch.
-func detachSourceState(root string) (func() error, error) {
+// sourcePreimage joins the release installer's existing rollback journal.
+func sourcePreimage(root string) (*update.SourcePreimage, error) {
 	path := filepath.Join(root, "source-state.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return func() error { return nil }, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -583,9 +589,5 @@ func detachSourceState(root string) (func() error, error) {
 	if json.Unmarshal(data, &state) != nil || state.Pending != nil {
 		return nil, errUpdateBusy
 	}
-	held := filepath.Join(root, "source-before-install.json")
-	if err := os.Rename(path, held); err != nil {
-		return nil, err
-	}
-	return func() error { return os.Rename(held, path) }, nil
+	return &update.SourcePreimage{Path: path, Data: data}, nil
 }

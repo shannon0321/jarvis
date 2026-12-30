@@ -589,14 +589,54 @@ func TestSourceSwitchRequiresCurrentPredecessor(t *testing.T) {
 }
 
 func TestSourceRollbackCannotSkipQueuedCandidate(t *testing.T) {
-	e := &edge{active: &proc{hello: Msg{Version: "A"}}}
+	path := filepath.Join(t.TempDir(), "persona-hub")
+	if err := os.WriteFile(path, []byte("A"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	image, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &edge{active: &proc{hello: Msg{Version: "A"}, binary: path, image: image}}
 	// Only the serialized edge can conclude that a refused switch left A in place.
-	request := switchReq{m: Msg{SourceFrom: "B", Version: "A", Kind: KindRollback}}
+	request := switchReq{m: Msg{SourceFrom: "B", Version: "A", Kind: KindRollback, Binary: path}}
 	if err := e.switchTo(request); err != nil {
 		t.Fatal(err)
 	}
 	e.active.hello.Version = "C"
 	if err := e.switchTo(request); err == nil {
 		t.Fatal("superseding generation displaced")
+	}
+}
+
+func TestSourceFailureRestoresCanonicalImageOnly(t *testing.T) {
+	root := t.TempDir()
+	current, previous := filepath.Join(root, "persona-hub"), filepath.Join(root, "previous")
+	for path, build := range map[string]string{current: "B", previous: "A"} {
+		if err := os.WriteFile(path, []byte(build), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selected, err := os.Stat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreSourceBinary(current, previous, selected); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.Stat(previous)
+	live, _ := os.Stat(current)
+	if !os.SameFile(old, live) {
+		t.Fatal("predecessor not restored beside manager")
+	}
+	other := filepath.Join(root, "other")
+	if err := os.WriteFile(other, []byte("C"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreSourceBinary(current, previous, selected); err == nil {
+		t.Fatal("overwrote a newer generation")
 	}
 }

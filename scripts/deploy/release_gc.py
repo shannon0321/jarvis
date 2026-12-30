@@ -102,8 +102,10 @@ def pinned(directory, names):
     for entry in directory.iterdir():
         if entry.is_symlink():
             pins |= read(str(entry.resolve(strict=True)))
-        elif entry.name == "source-state.json":
-            state = json.loads(entry.read_bytes())
+        elif entry.name == "source-state.json" or (
+                entry.name == "previous" and (entry / "source-state.json").is_file()):
+            receipt = entry / "source-state.json" if entry.name == "previous" else entry
+            state = json.loads(receipt.read_bytes())
             if state.get("pending") or not state.get("active"):
                 return None
             for generation in (state["active"], state.get("previous")):

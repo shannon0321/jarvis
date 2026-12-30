@@ -140,6 +140,7 @@ type updater struct {
 	newestImage   string // a Docker hub: the newest release tag of its image
 	lastCheck     time.Time
 	busy          []busyItem
+	sourceExpired atomic.Bool // reconcile a late executor result on the next check or status read
 	partialSource atomic.Bool // a web-only deployment cannot cover a backend change
 	running       bool
 	checking      bool
@@ -394,6 +395,7 @@ func (u *updater) start(ctx context.Context) {
 }
 
 func (u *updater) load(ctx context.Context) error {
+	u.reconcileLateSource(ctx)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.loadLocked(ctx)
@@ -729,6 +731,7 @@ func su(l i18n.Lang, name string, args ...i18n.Args) string {
 func (u *updater) setState(state string) { u.set(state, "", "") }
 
 func (u *updater) isConfirmed() bool {
+	u.reconcileLateSource(context.Background())
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.confirmed
@@ -800,6 +803,7 @@ func (u *updater) view() updateView { return u.viewIn(u.h.userLang()) }
 
 // viewIn is the view with its texts for people in l.
 func (u *updater) viewIn(l i18n.Lang) updateView {
+	u.reconcileLateSource(context.Background())
 	var sourceState map[string]any
 	if u.h.cfg != nil {
 		sourceState = sourceStatus(u.h.cfg.dir)
@@ -932,6 +936,18 @@ func (u *updater) sourceSettled(ctx context.Context) bool {
 	return state.Pending == nil
 }
 
+func (u *updater) reconcileLateSource(ctx context.Context) {
+	if !u.sourceExpired.Load() || !u.sourceSettled(ctx) {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.sourceExpired.Swap(false) {
+		u.confirmed = true
+		u.state = "idle"
+	}
+}
+
 func (u *updater) awaitSource(ctx context.Context) {
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
@@ -942,6 +958,7 @@ func (u *updater) awaitSource(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-deadline.C:
+			u.sourceExpired.Store(true)
 			u.setState("failed")
 			return
 		case <-tick.C:

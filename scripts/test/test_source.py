@@ -41,7 +41,8 @@ class SourceInstall(unittest.TestCase):
                 (source.update, "build_role", self.build),
                 (source.update, "require_eligible", self.eligible),
                 (source.update, "edge", self.edge),
-                (source.update.Live, "roster", lambda _: ([], {"since": "before", "version": self.serving})),
+                (source.update.Live, "roster", lambda _: ([], {"since": "before", "deploy": "service", "version": self.serving})),
+                (source.update.Live, "fleet_platforms", lambda: set()),
                 (source.update.Live, "smoke", self.smoke),
                 (source.update, "database_versions", lambda _: {"hub": 1, "manager": 1})):
             stub = patch.object(target, method, side_effect=result)
@@ -123,6 +124,94 @@ class SourceInstall(unittest.TestCase):
     def invoke(self, action):
         with contextlib.redirect_stdout(io.StringIO()):
             source.source(action, self.root, self.services)
+
+    def test_legacy_edge_holds_child_reservation_until_ack(self):
+        self.invoke("install")
+        self.commit = "b" * 40
+        busy = []
+        calls = []
+
+        @contextlib.contextmanager
+        def reserve(path, request, deadline):
+            self.assertEqual(path, self.root / "run/manager-handover.sock")
+            self.assertEqual(request, {"op": "reserve", "parent": 42})
+            busy.append(True)
+            try:
+                yield
+            finally:
+                busy.pop()
+
+        def checked(root, request, deadline):
+            if request["t"] == "switch":
+                self.assertTrue(busy)
+                calls.append(request["kind"])
+            return self.edge(root, request, deadline)
+
+        joined = {"since": "old", "deploy": "child", "version": self.serving}
+        with patch.object(source.update.Live, "roster", return_value=([], joined)), \
+                patch.object(source.update, "control_request", reserve), \
+                patch.object(source.update, "edge", checked):
+            self.invoke("upgrade")
+        self.assertEqual(calls, ["deploy"])
+        self.assertFalse(busy)
+
+    def test_busy_legacy_child_refusal_issues_no_switch(self):
+        self.invoke("install")
+        self.commit = "b" * 40
+        joined = {"since": "old", "deploy": "child", "version": self.serving}
+        with patch.object(source.update.Live, "roster", return_value=([], joined)), \
+                patch.object(source.update, "control_request", side_effect=RuntimeError("busy")):
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                self.invoke("upgrade")
+        self.assertNotIn("switch", self.calls)
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+        self.assertEqual(self.current.read_text(), self.serving)
+
+    def test_ordinary_upgrade_refreshes_known_and_registered_platforms_then_retires(self):
+        self.invoke("install")
+        from types import SimpleNamespace
+        self.commit = "b" * 40
+        state = json.loads(self.receipt.read_text())
+        state["active"]["packages"] = {"darwin-arm64": {}}
+        source.update.save(self.receipt, state)
+        platforms = ("linux-amd64", "darwin-arm64")
+        inputs = {plat: {"node": "b" * 64, "personad": "b" * 64, "link": "c" * 64} for plat in platforms}
+        graph = SimpleNamespace(PLATFORMS=platforms, role_keys=lambda *_: inputs)
+
+        def build(repo, directory, role, name, key, commit, url, platform=None):
+            if platform:
+                (directory / name).write_text(key)
+            else:
+                self.build(repo, directory, role, name, key, commit)
+
+        with patch.dict(sys.modules, {"deploy.layer_inputs": graph}), \
+                patch.object(source.update, "build_role", build), \
+                patch.object(source.update.Live, "fleet_platforms", return_value={"linux-amd64"}), \
+                patch.object(source, "finish_backup") as retain:
+            self.invoke("upgrade")
+        active = json.loads(self.receipt.read_text())["active"]
+        self.assertEqual(set(active["packages"]), set(platforms))
+        for files in active["packages"].values():
+            self.assertEqual(set(files), {"personad", "persona-node", "persona-link"})
+        self.assertEqual(retain.call_args.args[2], "source " + self.commit + " " + active["tree"])
+
+    def test_receipt_finish_is_inside_recovery_deadline(self):
+        import signal
+        self.invoke("install")
+        self.commit = "b" * 40
+        self.failure = "health"
+        states = []
+        original = source.update.Executor.finish
+
+        def finish(executor):
+            states.append((executor.state["pending"]["phase"], signal.getitimer(signal.ITIMER_REAL)[0]))
+            original(executor)
+
+        with patch.object(source.update.Executor, "finish", finish):
+            with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+                self.invoke("upgrade")
+        self.assertEqual(states[0][0], "reverting")
+        self.assertTrue(0 < states[0][1] < 5)
 
     def test_timed_out_switch_is_ordered_before_restore(self):
         self.invoke("install")
@@ -472,8 +561,19 @@ class SourceInstall(unittest.TestCase):
         self.serving = self.current.read_text()
         shutil.copytree(legacy / keys["active"] / "web", self.root / "web")
         executor = source.update.Executor(self.root, source.live(self.root, {}))
-        executor.adopt_single("linux-amd64")
-        executor.recover()
+        joined = {"since":"before", "deploy":"child", "version":self.serving}
+        with patch.object(executor.live, "roster", return_value=([], joined)):
+            executor.adopt_single("linux-amd64")
+        self.assertTrue(executor.state["pending"]["child"])
+        switches = []
+        def admitted(root, request, deadline):
+            if request["t"] == "status":
+                return {"source_barrier": True, "version": self.serving, "pid": 42}
+            switches.append(request)
+            return self.edge(root, request, deadline)
+        with patch.object(source.update, "edge", side_effect=admitted):
+            executor.recover()
+        self.assertTrue(switches[0]["child"])
         self.assertEqual(source.digest(self.current), keys["active"])
         self.assertNotIn("pending", json.loads(self.receipt.read_text()))
 
@@ -512,6 +612,20 @@ class SourceInstall(unittest.TestCase):
 
 
 class SourceProbes(unittest.TestCase):
+    def test_warm_only_rows_are_never_frozen_as_connected(self):
+        live = source.update.Live({}, {})
+        rows = [{"id":"warm", "online":True}, {"id":"joined", "online":True}]
+        manager = {"builtin":True,"online":True,"since":"now","deploy":"child"}
+        for probe in ({"source_inventory": {"joined":"v"}}, {}):
+            responses = {"/api/v1/machines":{"machines":rows}, "/api/v1/managers":{"managers":[manager]},
+                         "/api/v1/health?source_probe=1":probe, "/api/v1/machines/joined/stat":{"stats":[]}}
+            def read(path, _):
+                if path.endswith("warm/stat"):
+                    raise TimeoutError()
+                return responses[path], {}
+            with patch.object(live, "read", side_effect=read):
+                self.assertEqual(live.roster(1)[0], [rows[1]])
+
     def test_old_peers_use_real_roster_and_sleeping_machine_stays_outside_the_cohort(self):
         import time
         live = source.update.Live({}, {})
@@ -521,7 +635,7 @@ class SourceProbes(unittest.TestCase):
             "/api/v1/machines": {"machines": [serving, {"id": "sleeping", "online": False}]},
             "/api/v1/managers": {"managers": [manager]},
             "/api/v1/health?source_probe=1": {"ok": True, "version": "old", "commit": "old"},
-            "/api/v1/hub/update": {"release": [{"id": "live", "reachable": True}]},
+            "/api/v1/machines/live/stat": {"stats": []},
             "/api/v1/assistant": {"conversations": []}, "/": b"shell",
         }
         roles = {"hub": {"built_from": "old", "version": "old"}, "web": {}, "node": {"version": "old"}}
@@ -534,6 +648,18 @@ class SourceProbes(unittest.TestCase):
             with patch.object(source.update.time, "sleep", side_effect=TimeoutError("old stdio")):
                 with self.assertRaisesRegex(TimeoutError, "old stdio"):
                     live.smoke(generation, {"machines": ["live"], "local_node": "live"}, time.monotonic() + 1)
+
+    def test_legacy_web_fingerprint_ignores_only_unattested_compressed_copies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "assets").mkdir()
+            js = root / "assets/main-abcdefgh.js"
+            js.write_bytes(b"verified plain file")
+            before = source.update.web_files(root)
+            js.with_suffix(".js.br").write_bytes(b"old compressed bytes")
+            self.assertEqual(source.update.web_files(root), before)
+            js.write_bytes(b"changed")
+            self.assertNotEqual(source.update.web_files(root), before)
 
     def test_cold_build_keeps_go_settings_and_update_source(self):
         with tempfile.TemporaryDirectory() as home:
@@ -548,6 +674,15 @@ class SourceProbes(unittest.TestCase):
 
 
 class SourcePolicy(unittest.TestCase):
+    def test_a_late_signed_failure_trumps_a_clean_local_marker(self):
+        target = {"commit": "c" * 40, "tree": "d" * 40, "signed": True}
+        signed = {"tree": target["tree"], "gate_receipt": {"result": "fail"}}
+        with patch.object(source.update, "require_eligible"), patch.object(source.update, "git", return_value="signers") as git, \
+                patch.object(subprocess, "check_output", return_value=json.dumps(signed)):
+            with self.assertRaisesRegex(ValueError, "signed receipt"):
+                source.update.check_target(target, refresh=True)
+            self.assertEqual(git.call_args_list[0].args[1], "fetch")
+
     def test_no_signer_needed_and_opt_in_checks_the_receipt(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

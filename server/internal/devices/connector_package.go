@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
@@ -24,6 +25,14 @@ const programConnector = "persona-link"
 // into the cache and checked like a node build. path is a file on this machine; version what it reports.
 // A switch to Persona Link (link_switch.go) sends it over ssh. errNoConnector: none anywhere.
 func (d *Devices) connectorPackage(ctx context.Context, goos, arch string) (path, version string, err error) {
+	if file, version, err := sourceConnector(identity.HomeDir(), goos, arch); err != nil {
+		return "", "", err
+	} else if file != "" {
+		if err := checkPackagePlatform(file, goos, arch, programConnector); err != nil {
+			return "", "", err
+		}
+		return file, version, nil
+	}
 	pkg, err := d.lookupShared(ctx, d.connectorKey(goos, arch))
 	if err != nil {
 		return "", "", err
@@ -108,4 +117,35 @@ func (d *Devices) lookupConnector(ctx context.Context, k packageKey) (nodePackag
 		return pkg, nil
 	}
 	return nodePackage{}, i18n.Err("devices-deploy.package_unreachable", i18n.Args{"os": k.goos, "arch": k.arch, "err": err.Error()})
+}
+
+// A source publication pins the connector and its version independently of
+// the Hub build. Read the confirmed package on each explicit installation.
+func sourceConnector(root, goos, arch string) (string, string, error) {
+	type program struct {
+		Path    string
+		Version string
+		Key     string `json:"input_key"`
+		Digest  string `json:"file_sha256"`
+	}
+	var state struct {
+		Active struct{ Packages map[string]map[string]program }
+	}
+	ok, err := update.Load(filepath.Join(root, "releases", "hub", "source-state.json"), &state)
+	if err != nil || !ok {
+		return "", "", err
+	}
+	file, ok := state.Active.Packages[goos+"-"+arch][programConnector]
+	if !ok {
+		return "", "", nil // a pre-fleet source installation still uses its local packages
+	}
+	if !filepath.IsLocal(file.Path) || file.Version == "" || file.Version != file.Key {
+		return "", "", errNoConnector
+	}
+	path := filepath.Join(root, file.Path)
+	sum, err := fileSHA256(path)
+	if err != nil || sum != file.Digest {
+		return "", "", errNoConnector
+	}
+	return path, file.Version, nil
 }

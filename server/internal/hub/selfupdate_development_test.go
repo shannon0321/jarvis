@@ -866,7 +866,7 @@ func TestReleaseTransferRejectsPendingAndRestoresOwnershipOnFailure(t *testing.T
 		if err := os.WriteFile(path, []byte(state), 0600); err != nil {
 			t.Fatal(err)
 		}
-		restore, err := detachSourceState(dir)
+		prior, err := sourcePreimage(dir)
 		if strings.Contains(state, "pending") {
 			if !errors.Is(err, errUpdateBusy) {
 				t.Fatalf("pending accepted: %v", err)
@@ -875,10 +875,17 @@ func TestReleaseTransferRejectsPendingAndRestoresOwnershipOnFailure(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
+			p := update.Pending{SourceReceipt: prior, ToBuild: 2, RecoveryReady: true}
+			if err := update.Save(update.PendingPath(dir), p); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.DetachSource(); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("stale ownership visible")
 			}
-			if err := restore(); err != nil {
+			if _, restored, err := restoreUpdateIn(dir, 2, nil); err != nil || !restored {
 				t.Fatal(err)
 			}
 		}
@@ -886,5 +893,48 @@ func TestReleaseTransferRejectsPendingAndRestoresOwnershipOnFailure(t *testing.T
 		if err != nil || string(data) != state {
 			t.Fatal("lost source state")
 		}
+	}
+}
+
+func TestSourceRecoveryAfterObserverDeadline(t *testing.T) {
+	h := newTestHub(t)
+	file := filepath.Join(h.cfg.dir, "releases/hub/source-state.json")
+	if err := update.Save(file, map[string]any{"pending": map[string]string{"phase": "rollback_blocked"}}); err != nil {
+		t.Fatal(err)
+	}
+	h.upd.confirmed = false
+	h.upd.sourceExpired.Store(true)
+	if h.upd.isConfirmed() {
+		t.Fatal("blocked source transaction was confirmed")
+	}
+	if err := update.Save(file, map[string]any{"active": map[string]string{"commit": "restored"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.upd.isConfirmed() || !h.upd.view().Confirmed {
+		t.Fatal("same slot never observed completed recovery")
+	}
+}
+
+func TestSourceBusyDefersWithoutExcludingAutoCandidate(t *testing.T) {
+	h := newTestHub(t)
+	u := h.upd
+	commit := strings.Repeat("a", 40)
+	h.build.Commit = commit
+	m := newMachine(h, MachineConfig{ID: "busy", Name: "busy"})
+	h.machines = []*Machine{m}
+	setSessions(m, proto.Session{SessionID: "working", Status: proto.StatusWorking})
+	u.settings.Source = "web-dev"
+	u.settings.DevelopmentAuto = true
+	u.running = true
+	u.devRun = func(_ context.Context, _ *update.DevelopmentConfig, _, op string, _ map[string]any, out any) error {
+		if op != "source_checkout" {
+			t.Fatalf("unexpected operation %s", op)
+		}
+		out.(*struct{ Ancestors []string }).Ancestors = []string{commit}
+		return nil
+	}
+	u.installCandidate(t.Context(), true, &update.Published{Manifest: &update.Manifest{Commit: commit, Build: 2, Version: "candidate"}, Development: &update.DevelopmentCandidate{Commit: commit}})
+	if u.running || u.state != "available" || len(u.settings.DevelopmentBad) > 0 || len(u.settings.History) > 0 {
+		t.Fatalf("busy candidate became failed: %+v", u.settings.History)
 	}
 }

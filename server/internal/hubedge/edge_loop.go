@@ -142,12 +142,19 @@ func (e *edge) switchTo(r switchReq) error {
 	if m.PID != 0 && (old == nil || m.PID != old.cmd.Process.Pid) {
 		return errors.New("serving slot changed before handover")
 	}
+	var selected os.FileInfo
 	if m.SourceFrom != "" {
-		if m.Kind == KindRollback && m.SourceFrom != m.Version && old.hello.Version == m.Version {
-			// This is a queue barrier, not an out-of-band status observation.
+		var err error
+		selected, err = os.Stat(m.Binary)
+		if err != nil {
+			return err
+		}
+		restored := m.Kind == KindRollback && old.hello.Version == m.Version
+		if restored && old.binary == m.Binary && old.image != nil && os.SameFile(old.image, selected) {
+			// The queue barrier observed the actual canonical predecessor inode.
 			return nil
 		}
-		if old.hello.Version != m.SourceFrom {
+		if !restored && old.hello.Version != m.SourceFrom {
 			return errors.New("source predecessor changed")
 		}
 	}
@@ -206,6 +213,12 @@ func (e *edge) switchTo(r switchReq) error {
 	if err := e.await(green, MsgReady, e.o.ActivateWait); err != nil {
 		e.kill(green)
 		back := m.Prev
+		if selected != nil {
+			if restoreErr := restoreSourceBinary(m.Binary, m.Prev, selected); restoreErr != nil {
+				return fmt.Errorf("%w: %w", errUpdateRecovery, restoreErr)
+			}
+			back = m.Binary
+		}
 		if m.Kind == KindUpdate && e.o.RestoreUpdate != nil {
 			b, ok, restoreErr := e.o.RestoreUpdate(m.Expect, err)
 			if restoreErr != nil {
@@ -307,4 +320,33 @@ func validBinary(path string) error {
 		return fmt.Errorf("%s is not an executable file", path)
 	}
 	return nil
+}
+
+// restoreSourceBinary restores the executable beside its Manager. Executing a
+// generation file directly would change the sibling directory on every respawn.
+func restoreSourceBinary(live, previous string, selected os.FileInfo) error {
+	current, err := os.Stat(live)
+	if err != nil {
+		return err
+	}
+	old, err := os.Stat(previous)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(old, current) {
+		return nil // the executor already restored it after a lost reply
+	}
+	if !os.SameFile(selected, current) {
+		return errors.New("source program changed during activation")
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(live), ".restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, "hub")
+	if err := os.Link(previous, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, live)
 }
