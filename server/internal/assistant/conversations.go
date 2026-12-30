@@ -707,44 +707,61 @@ func (c roomConversations) Look(ctx context.Context, session string) roomagent.S
 	return roomagent.Seen{Gone: c.s.conversationDeletedOrGone(ctx, session)}
 }
 
-// input puts files on the computer that runs this conversation, exactly as a chat upload does.
-// Only the local message names those paths. The public line keeps the original bytes.
-func (c roomConversations) input(ctx context.Context, machine string, m roomagent.Message) (string, []proto.Image, error) {
+// The manager supplies this reference outside node parameters. A caller cannot nominate a room line.
+type roomFilesKey struct{}
+
+func roomFiles(ctx context.Context, method string) *rooms.FileRef {
+	if method != DeviceAssistantSend {
+		return nil
+	}
+	ref, _ := ctx.Value(roomFilesKey{}).(*rooms.FileRef)
+	return ref
+}
+
+// attachRoomFiles runs after receipt lookup on the actual execution machine.
+// Only the physical message contains file paths and image bytes.
+func (s *Service) attachRoomFiles(ctx context.Context, machine string, p map[string]any, ref *rooms.FileRef) error {
+	if ref == nil {
+		return nil
+	}
+	attachments, err := s.rooms.Files(ctx, *ref)
+	if err != nil {
+		return err
+	}
 	var images []proto.Image
 	var files handedAttachments
-	for _, f := range m.Attachments {
+	for _, f := range attachments {
 		if strings.HasPrefix(f.Mime, "image/") {
 			data, mime := f.Data, f.Mime
 			if len(data) > proto.ImageBytesLimit {
-				fit, err := c.s.remoteImages.Fit(ctx, data, proto.ImageBytesLimit)
+				fit, err := s.remoteImages.Fit(ctx, data, proto.ImageBytesLimit)
 				if err != nil {
-					return "", nil, err
+					return err
 				}
 				data, mime = fit.Data, fit.Type
 			}
 			images = append(images, proto.Image{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)})
 			continue
 		}
-		path, err := c.s.uploadBytesInto(ctx, machine, f.Name, f.Data, proto.UploadDestAttachment)
+		path, err := s.uploadBytesInto(ctx, machine, f.Name, f.Data, proto.UploadDestAttachment)
 		if err != nil {
-			return "", nil, err
+			return err
 		}
 		files.Files = append(files.Files, path)
 	}
-	return withAttachments(m.Text, files), images, nil
+	if len(files.Files) > 0 {
+		text, _ := p["text"].(string)
+		p["text"] = withAttachments(text, files)
+	}
+	if len(images) > 0 {
+		p["images"] = images
+	}
+	return nil
 }
 
 // Start opens a chat's conversation under id, in the assistant's directory with its instructions, named after the chat.
 func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Message) (string, error) {
-	var machine string
-	if len(m.Attachments) > 0 {
-		machine = c.s.settings(ctx).MachineID
-	}
-	text, images, err := c.input(ctx, machine, m)
-	if err != nil {
-		return "", err
-	}
-	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{MachineID: machine, Text: text, Images: images, Source: &m.Source, Origin: OriginRoom,
+	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{Text: m.Text, Source: &m.Source, Origin: OriginRoom,
 		NewSessionID: id})
 	if err != nil {
 		return "", err
@@ -757,14 +774,7 @@ func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Mes
 func (c roomConversations) Send(ctx context.Context, session string, m roomagent.Message) error {
 	s, ctx := c.s, c.s.roomTurn(ctx, m)
 	machine := s.conversationMachine(ctx, session, "")
-	text, images, err := c.input(ctx, machine, m)
-	if err != nil {
-		return err
-	}
-	params := map[string]any{"session_id": session, "text": text, "message_source": &m.Source, "resume_only": true, "once_id": m.OnceID}
-	if len(images) > 0 {
-		params["images"] = images
-	}
+	params := map[string]any{"session_id": session, "text": m.Text, "message_source": &m.Source, "resume_only": true, "once_id": m.OnceID}
 	pick, kept, err := s.readModelPick(ctx, machine, session)
 	if err != nil {
 		return err
@@ -855,6 +865,9 @@ func (s *Service) chatConversation(ctx context.Context, id string) bool {
 func (s *Service) roomTurn(ctx context.Context, m roomagent.Message) context.Context {
 	if m.OnceID == "" {
 		return ctx
+	}
+	if m.Files != nil {
+		ctx = context.WithValue(ctx, roomFilesKey{}, m.Files)
 	}
 	in := turnctx.Input{ID: m.OnceID, Origin: turnctx.System, Kind: proto.SourceRoom, Title: m.Source.Title}
 	if m.Owner != nil {

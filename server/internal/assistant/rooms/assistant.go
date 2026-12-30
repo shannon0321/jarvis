@@ -98,8 +98,8 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 		case assistantwire.RoomKindSaid:
 			body := saidBody(l)
 			v.Text = body.Text
-			for _, f := range body.Attachments {
-				v.Attachments = append(v.Attachments, Attachment{RoomAttachment: f})
+			if len(body.Attachments) > 0 {
+				v.Files = &FileRef{Room: l.Room, Line: l.ID}
 			}
 		case assistantwire.RoomKindTask:
 			b := taskBody(l)
@@ -425,13 +425,6 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
-	}
-	for i := range turn.Call.Attachments {
-		turn.Call.Attachments[i].Data, err = d.file(ctx, room, turn.Call.ID, i)
-		if err != nil {
-			d.deps.Logf("rooms: %s: attachment: %v", room, err)
-			return
-		}
 	}
 	if id := turn.Call.ReplyTo; id != "" && !turn.Returned {
 		target, found, err := st.Line(ctx, id)

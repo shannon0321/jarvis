@@ -43,11 +43,11 @@ type Seen struct {
 
 // Message is what goes into a chat's conversation.
 type Message struct {
-	Attachments []rooms.Attachment
-	Text        string
-	Title       string // a new conversation's name
-	OnceID      string // the same message keeps it, so that a retry is not typed twice
-	Source      proto.MessageSource
+	Files  *rooms.FileRef
+	Text   string
+	Title  string // a new conversation's name
+	OnceID string // the same message keeps it, so that a retry is not typed twice
+	Source proto.MessageSource
 	// Owner is set when the turn the message starts is the owner's: every new line is their own. Otherwise Cause says
 	// that a colleague's words are behind it; a zero Cause is Persona's own message, about nothing anyone said.
 	Owner *rooms.OwnerLine

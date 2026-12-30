@@ -47,7 +47,11 @@ func TestRoomAttachmentsAcrossGroup(t *testing.T) {
 	fetchFile(t, p.dan, p.links[p.dan], id, nil)
 	turns := p.carol.Turns(p.group)
 	call := turns[len(turns)-1].Call
-	if call.ID != id || len(call.Attachments) != 1 || !bytes.Equal(call.Attachments[0].Data, data) {
+	if call.ID != id || call.Files == nil {
+		t.Fatal("no attachment reference on the call")
+	}
+	files, err := p.carol.Domain.Files(t.Context(), *call.Files)
+	if err != nil || len(files) != 1 || !bytes.Equal(files[0].Data, data) {
 		t.Fatal("the addressed assistant never got the line")
 	}
 	p.carol.Leave(p.group)
@@ -122,4 +126,24 @@ func TestRoomAttachmentValidationAndWithdrawal(t *testing.T) {
 	if got := len(bob.Lines(room)); got != 1 {
 		t.Fatalf("held or withdrawn attachments crossed: %d", got)
 	}
+}
+
+func TestRoomAttachmentBudgetCoversTheWholeExchange(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	id := postFiles(t, bob, room, "first", []byte("one"))
+	n.Advance(6 * time.Second)
+	n.Tamper = func(answer bool, msg *assistantwire.RoomSync) {
+		if !answer {
+			msg.Rooms = append(msg.Rooms, assistantwire.RoomFrame{ID: roomstest.ID("room_"), Lines: []assistantwire.RoomLine{{
+				ID: roomstest.ID("line_"), Kind: "said", Body: json.RawMessage(`{"text":"second"}`), Attachments: []assistantwire.RoomFile{{Name: "more.txt", Data: []byte("two")}},
+			}}})
+		}
+	}
+	if _, err := bob.Exchange(room); err == nil {
+		t.Fatal("accepted two attached lines in separate frames")
+	}
+	fetchFile(t, alice, room, id, nil)
+	n.Tamper = nil
+	n.Sync()
+	fetchFile(t, alice, room, id, []byte("one"))
 }

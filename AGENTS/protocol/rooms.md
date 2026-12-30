@@ -16,9 +16,10 @@ The wire types are in `server/internal/assistantwire/rooms.go`.
 
 ## What crosses
 
-Only a side's profile (both names, the person's team, both photos, hue, face and capabilities), public lines with their attachments, one word about what its assistant is
-at, "agreed", "closed" or "left", that the side knows groups, and of a group its name and the sides in it. Everything
-leaves through one function (`compose`), built from public fields, with every text of ours past the A2A red line.
+A link carries each side's profile (both names, team, photos, hue, face and capabilities), public lines
+and their attachments, assistant activity, agreement and closure. Group frames include membership,
+departures and the group name. `compose` selects public fields after the A2A red line.
+`pack` reads bytes only for the selected line.
 To-do ids, private titles, computers, sessions, held lines and what was read never cross. A side speaks only for
 itself:
 
@@ -76,8 +77,9 @@ Older peers get the caption or a paperclip for a file-only message. Their acknow
 the original line without replacing its files. An older group host can relay only text.
 
 An addressed assistant receives the calling line's images as chat images and its other files via
-the node's chat upload destination. Only the local turn receives paths. The writer still determines
-the turn's authority.
+the node's chat upload destination. A queued turn stores a room and line reference. Only physical
+dispatch on the active computer resolves it to images and local paths, after receipt lookup.
+The writer still determines the turn's authority.
 
 **Reject.** Public file URLs, using a sync credential to download a file, trusting supplied MIME
 types or paths, or sending bytes from held, quoted or background messages. See

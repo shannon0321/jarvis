@@ -112,6 +112,26 @@ func (d *Domain) file(ctx context.Context, room, line string, index int) ([]byte
 	return data, err
 }
 
+// Files loads only the published call identified by the room manager.
+func (d *Domain) Files(ctx context.Context, ref FileRef) ([]Attachment, error) {
+	line, found, err := d.store().Line(ctx, ref.Line)
+	if err != nil {
+		return nil, err
+	}
+	if !found || line.Room != ref.Room || line.Seq == 0 || !personsLine(line) {
+		return nil, errors.New("room attachment line unavailable")
+	}
+	var files []Attachment
+	for i, meta := range saidBody(line).Attachments {
+		data, err := d.file(ctx, ref.Room, ref.Line, i)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, Attachment{RoomAttachment: meta, Data: data})
+	}
+	return files, nil
+}
+
 // pack loads only the bytes of the public line admitted to this exchange.
 func (d *Domain) pack(ctx context.Context, h half) (assistantwire.RoomSync, error) {
 	out := compose(h, d.deps.Guard)

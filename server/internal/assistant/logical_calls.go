@@ -171,7 +171,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	}
 	delete(p, "supervision_instructions") // Older nodes still interpret this retired field.
 	id, _ := p["session_id"].(string)
-	if id == "" {
+	files := roomFiles(ctx, method)
+	if id == "" && files == nil {
 		return nil, false, nil
 	}
 	fork := method == nodeproto.MethodSessionFork
@@ -181,11 +182,18 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	st, ok := s.store().(logicalConversationStore)
 	var c *managerstore.LogicalConversation
 	var err error
-	if ok {
+	if ok && id != "" {
 		c, err = s.physicalLogicalConversation(ctx, st, machine, id)
 		if err != nil {
 			return nil, true, err
 		}
+	}
+	if c == nil && files != nil {
+		if err := s.attachRoomFiles(ctx, machine, p, files); err != nil {
+			return nil, true, rpc.NotSent(err)
+		}
+		out, err := s.logicalPhysical(ctx, machine, method, p)
+		return out, true, err
 	}
 	if c == nil {
 		return s.sendLegacyInput(ctx, machine, id, method, p, func(params map[string]any) (json.RawMessage, error) {
@@ -342,6 +350,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			}
 		}
 		physical := cloneLogicalParams(p, active)
+		if err := s.attachRoomFiles(ctx, active.MachineID, physical, files); err != nil {
+			return rpc.NotSent(err)
+		}
 		for _, key := range []string{"at_item_id", "answer_again_after"} {
 			if ref, _ := physical[key].(string); ref != "" {
 				source, err := activeLogicalItemID(active, ref)
@@ -404,7 +415,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (json.RawMessage, error) {
 	params := maps.Clone(p)
 	delete(params, "supervision_instructions")
-	queued := logicalInput{Method: method, Params: params}
+	queued := logicalInput{Method: method, Params: params, RoomFiles: roomFiles(ctx, method)}
 	if original, ok := ctx.Value(logicalTransportKey{}).(devicewire.NodeCall); ok {
 		original.Params, original.Fallback = nil, nil
 		original.Request = ""

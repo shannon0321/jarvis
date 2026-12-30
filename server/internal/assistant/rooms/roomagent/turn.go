@@ -105,7 +105,7 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 	if t.Call.Kind == assistantwire.RoomKindTask {
 		text = prompts.RenderRoomResult(prompts.RoomResult{Title: t.Call.Title, Note: t.Result})
 	}
-	m := Message{Attachments: t.Call.Attachments, Text: text, Title: title, OnceID: t.OnceID,
+	m := Message{Files: t.Call.Files, Text: text, Title: title, OnceID: t.OnceID,
 		Source: *RoomSource(name, t.OnceID)}
 	if t.Owner != nil {
 		m.Owner = t.Owner

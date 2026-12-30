@@ -201,7 +201,13 @@ type Room struct {
 // Group reports that the room is a group.
 func (r Room) Group() bool { return r.Name != "" }
 
-// Attachment has bytes only on the line that calls the assistant.
+// FileRef identifies an immutable, released line. It survives a change of execution computer.
+type FileRef struct {
+	Room string `json:"room"`
+	Line string `json:"line"`
+}
+
+// Attachment is read on demand for the computer that takes the turn.
 type Attachment struct {
 	assistantwire.RoomAttachment
 	Data []byte
@@ -209,22 +215,22 @@ type Attachment struct {
 
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
-	Attachments []Attachment
-	ReplyTo     string
-	ID          string
-	Seq         int64 // 0: it has no number yet
-	Kind        string
-	Side        string
-	Name        string // the writer's: the person's, or their assistant's
-	Person      string // the name of the person whose side it is
-	Assistant   bool   // an assistant wrote it
-	Mine        bool   // our side's
-	At          time.Time
-	Text        string // a said line, or the question of an ask line
-	Card        string // a task line, with Title and State
-	Title       string
-	State       string
-	What        string // an event line
+	Files     *FileRef
+	ReplyTo   string
+	ID        string
+	Seq       int64 // 0: it has no number yet
+	Kind      string
+	Side      string
+	Name      string // the writer's: the person's, or their assistant's
+	Person    string // the name of the person whose side it is
+	Assistant bool   // an assistant wrote it
+	Mine      bool   // our side's
+	At        time.Time
+	Text      string // a said line, or the question of an ask line
+	Card      string // a task line, with Title and State
+	Title     string
+	State     string
+	What      string // an event line
 }
 
 // Turn is what the assistant is told in a room's conversation.
