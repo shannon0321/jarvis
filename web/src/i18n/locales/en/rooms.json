@@ -127,7 +127,7 @@
   "ended_group_by": "{person} ended this group.",
   "shared_group": "Shared · {count} people",
   "room": "Room",
-  "write_calls": "Write to the room… @ calls an assistant",
+  "write_calls": "Write to the room… @ to call",
   "write_room": "Write to the room…",
   "assistants": "Assistants",
   "continue_calls": "Let them go on",

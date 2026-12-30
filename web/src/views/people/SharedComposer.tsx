@@ -135,14 +135,14 @@ function Tabs({ room, side, onTurn, leftOn }: { room: RoomRow; side: Side; onTur
   const tab = (to: Side, mark: ReactNode, name: string) => (
     <button type="button" role="radio" aria-checked={side === to} data-selected={side === to} data-tab={to} tabIndex={side === to ? 0 : -1}
       onMouseDown={(e) => e.preventDefault()} onClick={() => side !== to && onTurn(to)}
-      className={cx("room-tab touch-hit relative z-[1] flex min-w-0 items-center gap-1.5 rounded-t-[12px] px-3 text-label font-medium focus-ring-inset", to === "own" ? "max-w-[50%] shrink-0" : "shrink", side === to ? "text-ink" : "text-ink-3 hover:text-ink")}>
+      className={cx("room-tab relative z-[1] flex min-w-0 items-center gap-1.5 rounded-t-[10px] px-2.5 text-label font-medium focus-ring-inset sm:rounded-t-[12px] sm:px-3", to === "own" ? "max-w-[50%] shrink-0" : "shrink", side === to ? "text-ink" : "text-ink-3 hover:text-ink")}>
       {mark}<span className="min-w-0 truncate">{name}</span>{leftOn === to && <Icon name="pencil" size={11} className="shrink-0" />}
     </button>
   );
   return (
     <div ref={track} role="radiogroup" aria-label={t("rooms.who_reads")} onKeyDown={keys} className="room-tabs relative z-[1] flex min-w-0">
       {box && <span aria-hidden data-ready={ready} className="room-tab-sheet" style={{ width: box.w, transform: `translateX(${box.x}px)` }} />}
-      {tab("all", <Icon name="users" size={16} className="shrink-0" />, t("rooms.room"))}
+      {tab("all", <Icon name="users" size={14} className="shrink-0" />, t("rooms.room"))}
       {tab("own", <><Icon name="lock" size={12} className="shrink-0" /><span aria-hidden className={cx("flex shrink-0", side === "all" && "opacity-60 grayscale")}><RoomFace room={room.id} person={me} size={16} asleep={side === "all"} /></span></>, t("rooms.only", { assistant: me.assistant }))}
     </div>
   );
