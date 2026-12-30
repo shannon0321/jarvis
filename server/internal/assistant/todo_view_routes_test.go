@@ -61,6 +61,9 @@ func TestTodoStartProjectionFollowsPrerequisiteAdmission(t *testing.T) {
 				if row.ID != dependent.ID || row.LaunchState != want || !slices.Equal(row.PrerequisiteBlockers, blockers) {
 					t.Fatalf("projection = %+v, want %q and blockers %v", row.TodoLaunchProjection, want, blockers)
 				}
+				if want == assistantwire.TodoLaunchStarting && row.View.NextActor != assistantwire.TodoNextActorSystem {
+					t.Errorf("unblocked start: next actor = %q, want system", row.View.NextActor)
+				}
 			}
 		}
 		check(assistantwire.TodoLaunchWaiting, api.ID, ui.ID)

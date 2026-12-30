@@ -17,7 +17,9 @@ func (b *Queue[S]) AdmitLocked(old *S, g S, closed bool, update func(func(map[st
 		return false
 	}
 	if pending && current.Epoch == next.Epoch {
-		next.At = current.At
+		if next.Kind != "worker_fault" || current.Key == next.Key {
+			next.At = current.At
+		}
 		if next.Ask == "" {
 			next.Ask = current.Ask
 		}

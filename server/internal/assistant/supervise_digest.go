@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -260,12 +261,8 @@ func (s *Service) dispatcherOf(id string, there func(string) bool) string {
 
 func (r *digestRun) PrepareDelivery(to string, list []superviseSignal) { r.s.remedyGoesTo(to, list) }
 
-func (r *digestRun) Entry(ctx context.Context, g superviseSignal, prepare bool) (prompts.SuperviseEntry, bool, bool) {
-	if prepare {
-		return r.s.digestEntryChecked(ctx, g, r.web)
-	}
-	e, ok := r.s.digestEntry(ctx, g, r.web)
-	return e, ok, false
+func (r *digestRun) Entry(ctx context.Context, g superviseSignal, _ bool) (prompts.SuperviseEntry, bool, bool) {
+	return r.s.digestEntryChecked(ctx, g, r.web)
 }
 
 func (r *digestRun) RecordTold(ctx context.Context, delivered, checked []superviseSignal) {
@@ -475,17 +472,9 @@ func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
 	return false
 }
 
-// digestEntryChecked is digestEntry, additionally reporting retry=true when delivery-time revalidation hit a
-// transient store failure so callers restore the signal instead of treating it as permanently moot.
-func (s *Service) digestEntryChecked(ctx context.Context, g superviseSignal, web string) (e prompts.SuperviseEntry, ok, retry bool) {
-	switch g.Kind {
-	case sigTodoReady:
-		return s.todoReadyDigestEntry(ctx, g)
-	case sigParentCloseout:
-		return s.parentCloseoutDigestEntry(ctx, g)
-	}
-	e, ok = s.digestEntry(ctx, g, web)
-	return e, ok, false
+// digestEntryChecked asks the outbox to retry while delivery facts are unknown.
+func (s *Service) digestEntryChecked(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
+	return s.digestEntryWithDeferral(ctx, g, web, true)
 }
 
 // acceptedDigestEntry builds a compact (<300B) conclusion pointer for a closed to-do.
@@ -547,47 +536,44 @@ func (s *Service) todoReadyDigestEntry(ctx context.Context, g superviseSignal) (
 	}, true, false
 }
 
-func (s *Service) digestEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool) {
-	return s.digestEntryWithDeferral(ctx, g, web, true)
-}
-
-func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal, web string, deferCheck bool) (prompts.SuperviseEntry, bool) {
+func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal, web string, deferCheck bool) (prompts.SuperviseEntry, bool, bool) {
 	if supervision.RetiredPRSignal(g.Kind, g.Key) {
-		return prompts.SuperviseEntry{}, false
+		return prompts.SuperviseEntry{}, false, false
 	}
 	switch g.Kind {
 	case sigTodoReady:
-		e, ok, _ := s.todoReadyDigestEntry(ctx, g)
-		return e, ok
+		return s.todoReadyDigestEntry(ctx, g)
 	case sigParentCloseout:
-		e, ok, _ := s.parentCloseoutDigestEntry(ctx, g)
-		return e, ok
+		return s.parentCloseoutDigestEntry(ctx, g)
 	case sigMainCloseout:
 		t, ok := s.todoNow(g.Todo)
 		if !ok || !t.AwaitingMain() {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		r := *t.Supervision.LastReview()
 		if g.Key != s.mainCloseoutSignal(ctx, t, r).Key && g.Key != supervision.CloseoutSignal(t.ID, r).Key {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		e := supervision.CloseoutEntry(*t.Supervision.Control.Closeout, t.ID, t.Title, deeplink.Todo(t.ID), r, t.Supervision.CriterionEvidence, s.closeoutFresh(t, r))
 		e.LastLink = g.ReplyLink
-		return e, true
+		return e, true, false
 	case sigAccepted:
-		return s.acceptedDigestEntry(ctx, g, web)
+		e, ok := s.acceptedDigestEntry(ctx, g, web)
+		return e, ok, false
 	case sigDeliveryUpdate:
-		return s.deliveryUpdateEntry(g)
+		e, ok := s.deliveryUpdateEntry(g)
+		return e, ok, false
 	}
 	if !g.Deliverable() {
-		return prompts.SuperviseEntry{}, false
+		return prompts.SuperviseEntry{}, false, false
 	}
 	if len(g.HandedOver) > 0 {
-		return s.handedOverEntry(ctx, g)
+		e, ok := s.handedOverEntry(ctx, g)
+		return e, ok, false
 	}
 	t, ok := s.todoNow(g.Todo)
 	if !ok || t.ClosedForGood() || t.FailedStart() && g.FaultKind != "start_failed" || t.Supervision == nil && g.FaultKind != "start_failed" && g.FaultKind != "start_unknown" && g.FaultKind != supervision.FaultTaskStalled {
-		return prompts.SuperviseEntry{}, false
+		return prompts.SuperviseEntry{}, false, false
 	}
 	v := t.Supervision
 	if v == nil {
@@ -595,19 +581,19 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 	}
 	if v.Control.Processed(supervision.EventIdentity(supervision.Signal(g))) || !g.currentEpoch(t) || g.Session != "" && !g.SupervisorUp && membership.Left(todoMembers(t), g.Session) ||
 		supervision.Superseded(supervision.Signal(g), v.LastReview(), v.Parking() != nil) { // reviewed since: pruned before it wakes anyone
-		return prompts.SuperviseEntry{}, false
+		return prompts.SuperviseEntry{}, false, false
 	}
 	selfDescribing := supervision.Signal(g).TaskQuestion()
 	if selfDescribing {
 		q, _ := openTodoEscalation(t)
 		if q == nil || q.ReplyTo == "" || g.Key != todorecord.QuestionKey(t.ID, q.At) {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		g.Detail = q.Body
 	}
 	if supervision.HeldWhileStopped(supervision.Signal(g)) {
 		if _, stopped := supervisionStopped(t, time.Now(), func() []proto.Session { return s.taskAgents(ctx, t) }); stopped {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 	}
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, Detail: g.Detail, Link: deeplink.Todo(t.ID),
@@ -618,18 +604,18 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 	switch g.Kind {
 	case sigWorkerStopped:
 		if supervision.StaleStop(t.ReviewState(), v.Parking(), v.Control.Covered, supervision.Signal(g)) {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		if g.Handoff {
 			h := v.HandoffResult()
 			if h == nil || h.ID != g.Key || !h.ToldAt.IsZero() {
-				return prompts.SuperviseEntry{}, false
+				return prompts.SuperviseEntry{}, false, false
 			}
 			e.Detail = handoffResultDetail(h)
-			return e, true
+			return e, true, false
 		}
 		if !s.workerSignalCurrent(ctx, t, g) || t.Supervision != nil && s.stoppedToWait(ctx, t, g) {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		e.Last, e.LastWhole, e.LastLink, e.Said, e.Evidence, e.Detail = g.Detail, g.Whole, g.ReplyLink, g.ReportSaid, g.Evidence, g.Hint
 		if g.EarlyReport {
@@ -640,21 +626,25 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 		switch g.FaultKind {
 		case "turn_error":
 			if !s.workerSignalCurrent(ctx, t, g) {
-				return prompts.SuperviseEntry{}, false
+				return prompts.SuperviseEntry{}, false, false
+			}
+		case supervision.StallWorkerOffline, supervision.FaultTaskStalled:
+			if current, retry := s.stallFaultCurrent(ctx, t, g); !current {
+				return prompts.SuperviseEntry{}, false, retry
 			}
 		case "session_gone":
 			if o, ok := s.orphanOf(t.ID); s.archiveCloseRequested(g.Machine, g.Session) || !g.SupervisorUp && (!ok || o.key != g.Key || !s.stillOrphaned(ctx, t)) {
-				return prompts.SuperviseEntry{}, false
+				return prompts.SuperviseEntry{}, false, false
 			}
 			if g.WorkerSet != "" {
 				if state := t.ReviewState(); state != "" && state != reviewRework {
-					return prompts.SuperviseEntry{}, false
+					return prompts.SuperviseEntry{}, false, false
 				}
 				todoRead := s.todos.Read()
 				group := completedWorkerSets(todoRead.Entries(), todoRead.Item)[t.ID]
 				todoRead.Close()
 				if group.key() != g.WorkerSet {
-					return prompts.SuperviseEntry{}, false
+					return prompts.SuperviseEntry{}, false, false
 				}
 			}
 		case "start_failed":
@@ -673,7 +663,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 				}
 			}
 			if len(e.Asks) == 0 {
-				return prompts.SuperviseEntry{}, false
+				return prompts.SuperviseEntry{}, false, false
 			}
 		} else {
 			e.Detail, e.Said, e.Evidence, e.Report = "", g.Detail, g.Evidence, g.Report
@@ -681,7 +671,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 		}
 	case sigCheckDue:
 		if v.NextCheckAt == nil || supervisionCheckKey(v, t) != g.Key {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		e.Detail = v.CheckNote
 		if room := v.Parking().RoomWait(); room != nil {
@@ -692,7 +682,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 		}
 		agents := s.taskAgents(ctx, t)
 		if s.deferCheckDueIfHealthy(ctx, t, agents, maxTime(time.Now(), g.At)) {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		look := v.Control.LastCheckLook()
 		if look.At.IsZero() {
@@ -701,7 +691,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 		current, ok := s.todoNow(t.ID)
 		if !ok || current.Supervision == nil || current.Supervision.NextCheckAt == nil ||
 			supervisionCheckKey(current.Supervision, current) != g.Key {
-			return prompts.SuperviseEntry{}, false
+			return prompts.SuperviseEntry{}, false, false
 		}
 		agents = slices.DeleteFunc(agents, func(agent proto.Session) bool {
 			worker, ok := checkWorker(current, agent.MachineID, agent.SessionID)
@@ -711,7 +701,68 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 		e.Look = renderCheckLook(current, agents)
 	}
 	e.Terminals = s.terminals.Supervision(web, t.ID, g.Machine, g.Session) // tty-exec terminals waiting for the user, never input
-	return e, true
+	return e, true, false
+}
+
+// stallFaultCurrent checks the named worker for a mid-run loss and the whole
+// assignment for a watch signal. A missing row counts only on a complete list.
+func (s *Service) stallFaultCurrent(ctx context.Context, t Todo, g superviseSignal) (current, retry bool) {
+	reason := supervision.Signal(g).WorkerStallReason()
+	if reason == "" {
+		return true, false
+	}
+	if g.Session == "" && !g.At.IsZero() && s.taskStretch(t).After(g.At) {
+		return false, false
+	}
+	lists := machineSessions{}
+	agents := s.taskAgentsIn(ctx, t, lists)
+	now := time.Now()
+	for machine, on := range lists {
+		if errors.Is(on.err, ErrNoDevice) {
+			continue // the machine is gone, so its empty inventory is conclusive
+		}
+		if on.unlisted || on.err != nil {
+			return false, true
+		}
+		if s.devs != nil {
+			// During warm start and reconnect a computer can still show its previous inventory.
+			shown, _ := s.devs.Shown(machine)
+			connected := s.devs.ConnectedAt(machine)
+			if now.Before(shown.Until) || !connected.Equal(s.fleetPreviousConn(machine)) ||
+				connectedJustNow(connected, now) && now.Sub(g.At) < orphanReconnectWait {
+				return false, true
+			}
+		}
+	}
+	if g.Session != "" {
+		// A peer already assigned at the time of this loss worked alongside the worker.
+		// Only a later assignment can have taken over from it.
+		agents = slices.DeleteFunc(agents, func(c proto.Session) bool {
+			return (c.MachineID != g.Machine || c.SessionID != g.Session) && t.HeldBy(c.MachineID, c.SessionID, g.At)
+		})
+	}
+	gone := supersededAgents(t, agents)
+	finished := finishedExits(t, agents)
+	relevant := func(machine, session string) bool {
+		_, done := finished[session]
+		return !done && !gone[[2]string{machine, session}] && (g.Session == "" || g.Machine == machine && g.Session == session)
+	}
+	bound := 0
+	for link := range s.activeTaskLinks(t) {
+		if link.Supervisor || !relevant(link.Machine, link.Session) {
+			continue
+		}
+		if !t.HeldBy(link.Machine, link.Session, g.At) {
+			return false, false
+		}
+		bound++
+	}
+	agents = slices.DeleteFunc(agents, func(c proto.Session) bool { return !relevant(c.MachineID, c.SessionID) })
+	live, lost := stallWorkerFacts(bound, 0, agents, now)
+	if reason == supervision.StallWorkerOffline || reason == supervision.StallWorkerInterrupted {
+		return lost == reason, false
+	}
+	return live == 0, false
 }
 
 // A transcript hint has one read deadline across a digest. Its I/O never

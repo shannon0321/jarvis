@@ -120,7 +120,7 @@ func HasOneShotTimer(s *proto.Session, now time.Time) bool {
 		return false
 	}
 	for _, t := range s.Facets.Timers {
-		if t.Timer != nil && t.Status == proto.TaskStatusScheduled && t.Timer.IntervalS == 0 && t.Timer.Cron == "" &&
+		if t.Timer != nil && t.Status == proto.TaskStatusScheduled && t.Timer.Cron == "" && (t.Timer.IntervalS == 0 || t.Timer.MaxRuns == 1) &&
 			!t.Timer.NextAt.IsZero() && now.Before(t.Timer.NextAt.Add(late)) {
 			return true
 		}

@@ -179,6 +179,20 @@ func taskAgentSettledAt(c proto.Session, now time.Time) bool {
 	return w == nil || w.Phase != proto.WorkBlocked || w.On != proto.WaitTransient || w.WakeAt == nil
 }
 
+// stallWorkerFacts keeps the watch and delivery on the same reading of a worker's own scheduled wake.
+func stallWorkerFacts(bound, pending int, agents []proto.Session, now time.Time) (int, string) {
+	live, lost := supervision.WorkerFacts(bound, pending, agents)
+	if live == 0 {
+		for i := range agents {
+			if sessionwait.HasOneShotTimer(&agents[i], now) {
+				live++
+				lost = ""
+			}
+		}
+	}
+	return live, lost
+}
+
 // supersededAgents are the links of t another agent took over from (#6483): an unreleased link whose session is
 // offline or no longer listed in agents, while a link made after it is listed and not offline. A takeover that did not
 // release the earlier link (made before takeovers released it, or by a path that does not) would otherwise keep the

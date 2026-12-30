@@ -47,6 +47,29 @@ func TestEvaluateLivenessHealthyWorkingDefersAndAdvancesWatermark(t *testing.T) 
 	}
 }
 
+func TestEvaluateLivenessIdleWorkerNeedsMovingBackgroundWorkAndProgress(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 10, 20, 0, 0, time.UTC)
+	row := proto.Session{SessionID: "worker", Status: proto.StatusIdle, State: proto.StateIdle, Rev: 10,
+		UpdatedAt: now, BackgroundWorking: true, Background: []proto.BackgroundTask{{Kind: proto.TaskKindShell, Command: "go test ./example"}}}
+	in := LivenessInput{Now: now, ExpectedAgents: 1, Sessions: []proto.Session{row}, Previous: SnapshotLiveness([]proto.Session{row}, now.Add(-time.Minute))}
+	check := func(want string) {
+		t.Helper()
+		in.Sessions[0] = row
+		if got := EvaluateLiveness(in); got.Reason != want || got.Defer != (want == "healthy_working") {
+			t.Errorf("decision = %+v, want %s", got, want)
+		}
+	}
+	check("seq_stalled")
+	row.Rev++
+	check("healthy_working")
+	row.BackgroundWaiting = true
+	check("worker_not_working")
+	row.BackgroundWaiting = false
+	row.Status = proto.StatusOffline
+	check("worker_not_working")
+}
+
 func TestEvaluateLivenessApplyDeferNeverMovesAnExplicitPark(t *testing.T) {
 	t.Parallel()
 	due := time.Date(2026, 12, 9, 10, 20, 0, 0, time.UTC)

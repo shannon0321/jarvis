@@ -76,6 +76,23 @@ func LostFault(kind string) bool {
 // Main for a task its supervisor did not recover.
 const FaultTaskStalled = "task_stalled"
 
+// WorkerStallReason identifies stalls that a worker's recovery can clear. A
+// supervisor outage or a stopped supervision loop can persist while work runs.
+func (g Signal) WorkerStallReason() string {
+	if g.FaultKind != FaultTaskStalled {
+		return g.FaultKind
+	}
+	key, ok := strings.CutPrefix(strings.TrimPrefix(g.Key, "task-"), "stalled:")
+	if !ok {
+		return "" // a separate alert, such as a queued start waiting for its computer
+	}
+	reason, _, _ := strings.Cut(key, "@")
+	if reason == StallSupervisorGone || reason == StallSupervisionStopped {
+		return ""
+	}
+	return reason
+}
+
 // WorkerLost reports whether a bound worker session's move from row was to row now is an unexpected loss of its run,
 // and which: from working, blocked or background work to offline or interrupted. A stop or retire the hub or its owner
 // asked for (an owner's stop, an idle or completed-task retire, an exit, an archive) is no loss.
