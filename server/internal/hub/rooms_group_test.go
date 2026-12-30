@@ -3,7 +3,7 @@ package hub
 // A group of installations on the evening of the shared chat's design: Alice starts it with colleagues Alice is connected
 // with, some of those chats of two opened by their invitation, so that the group's host calls on links and answers on
 // them. The evening is three tests that the gate runs side by side: what needs five installations in two of them, and
-// who wakes and when the assistants stop in a group of three, as neither depends on how many there are. Each scene says
+// who wakes in a group of three, as that does not depend on how many there are. Each scene says
 // what it proves; the rules themselves are the rooms' tables. The harness keeps everything that crossed and looks for
 // anything private at the end.
 
@@ -221,7 +221,7 @@ func TestFiveInstallationsLastAndLeave(t *testing.T) {
 	e.keptApart(g, second)
 }
 
-func TestThreeInstallationsWakeAndStop(t *testing.T) {
+func TestThreeInstallationsWakeOnAssistantCalls(t *testing.T) {
 	t.Parallel()
 	e := newEvening(t, 2)
 	n, alice, bob, carol := e.n, e.alice, e.bob, e.carol
@@ -271,32 +271,20 @@ func TestThreeInstallationsWakeAndStop(t *testing.T) {
 		g.heard(words)
 		last = words
 	}
-	n.until("pause reached all sides", func() bool {
-		for _, i := range e.all {
-			row, _ := i.row(room)
-			if row.Paused == "" {
-				return false
-			}
-		}
-		return true
-	})
-	g.write(carol, "Thanks, Friday, Kira and Otto.")
 	for _, i := range e.all {
-		byAssistants, stops := 0, []int{} // the assistants' lines, and how many of them each word that they stopped follows
+		if row, _ := i.row(room); row.Paused != "" {
+			t.Errorf("%s sees a pause", i.name)
+		}
 		for _, l := range after(i.lines(room), talk) {
-			var said assistantwire.RoomSaidBody
-			switch {
-			case l.Kind == assistantwire.RoomKindSaid && l.Assistant:
-				byAssistants++
+			if eventWhat(l).What == assistantwire.RoomStopped {
+				t.Errorf("%s reads a stop event", i.name)
+			}
+			if l.Kind == assistantwire.RoomKindSaid && l.Assistant {
+				var said assistantwire.RoomSaidBody
 				if _ = json.Unmarshal(l.Body, &said); said.Decided {
 					t.Errorf("%s reads %q as decided", i.name, said.Text)
 				}
-			case eventWhat(l).What == assistantwire.RoomStopped:
-				stops = append(stops, byAssistants)
 			}
-		}
-		if byAssistants > 12 || !slices.Equal(stops, []int{3}) {
-			t.Errorf("%s reads %d lines by assistants and that they stopped after %v", i.name, byAssistants, stops)
 		}
 	}
 

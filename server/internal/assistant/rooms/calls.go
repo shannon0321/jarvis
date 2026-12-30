@@ -9,52 +9,19 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 )
 
-const (
-	stopAfter      = 3
-	groupStopAfter = stopAfter
-)
-
-// A call consumes one place regardless of the number of recipients. An
-// answer has its own identity and never needs to address its caller.
+// Each call can have several recipients. A reply names the original call
+// independently of any new requests in its text.
 type conversation struct {
 	calls   map[string][]Mention
 	answers map[string][]roomstore.Line
-	paused  bool
-	pause   string
-	blocked map[string]bool
-	resumed map[string]bool
 }
 
 func classify(t []roomstore.Line) conversation {
-	c := conversation{
-		calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{},
-		blocked: map[string]bool{}, resumed: map[string]bool{},
-	}
-	count := 0
-	var pause string
-	var pending []string
+	c := conversation{calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{}}
 	for _, l := range t {
-		switch l.Kind {
-		case assistantwire.RoomKindEvent:
-			if eventBody(l).What == assistantwire.RoomStopped {
-				pause = l.ID
-			}
-		case assistantwire.RoomKindContinue:
-			if pause == "" || pause != continued(l) {
-				continue
-			}
-			pause = ""
-			count = min(stopAfter, len(pending))
-			for _, id := range pending[:count] {
-				delete(c.blocked, id)
-				c.resumed[id] = true
-			}
-			pending = pending[count:]
-		case assistantwire.RoomKindSaid:
+		if l.Kind == assistantwire.RoomKindSaid {
 			body := saidBody(l)
-			if !l.Assistant {
-				count, pause, pending = 0, "", nil
-			} else if l.Seq != 0 && c.calls[body.Answers] != nil {
+			if l.Assistant && l.Seq != 0 && c.calls[body.Answers] != nil {
 				c.answers[body.Answers] = append(c.answers[body.Answers], l)
 			}
 			var names []assistantwire.RoomPerson
@@ -66,36 +33,9 @@ func classify(t []roomstore.Line) conversation {
 				continue
 			}
 			c.calls[l.ID] = recipients
-			if l.Assistant {
-				if count == stopAfter {
-					c.blocked[l.ID] = true
-					pending = append(pending, l.ID)
-				} else {
-					count++
-				}
-			}
 		}
 	}
-	c.pause = pause
-	c.paused = count == stopAfter && pause == ""
 	return c
-}
-
-func stops(t []roomstore.Line, _ string, _ int) bool { return classify(t).paused }
-
-func lastPersonLine(t []roomstore.Line) string {
-	for _, l := range slices.Backward(t) {
-		if personsLine(l) || l.Kind == assistantwire.RoomKindContinue {
-			return l.ID
-		}
-	}
-	return ""
-}
-
-func continued(l roomstore.Line) string {
-	var body assistantwire.RoomContinue
-	_ = json.Unmarshal(l.Body, &body)
-	return body.Pause
 }
 
 // nextTurn reads the first unhandled request. It leaves later calls on the
@@ -103,7 +43,7 @@ func continued(l roomstore.Line) string {
 func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (Turn, int64) {
 	c := classify(t)
 	for i, l := range t {
-		if l.Seq == 0 || c.blocked[l.ID] {
+		if l.Seq == 0 {
 			continue
 		}
 		calls := c.calls[l.ID]
@@ -112,8 +52,7 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Returned: true, Lines: linesOf(answers, r, me)}, r.Heard
 			}
 		}
-		resumed := c.resumed[l.ID]
-		if l.Seq <= r.Heard && (!resumed || l.Collected) {
+		if l.Seq <= r.Heard {
 			continue
 		}
 		if l.Call != "" && l.Side == me {
@@ -132,7 +71,7 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 			start--
 		}
 		background, earlier := forTurn(t[start:i], me)
-		turn := Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Lines: linesOf(background, r, me), Earlier: earlier, Resumed: resumed}
+		turn := Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Lines: linesOf(background, r, me), Earlier: earlier}
 		if l.Side == me && !l.Assistant {
 			turn.Owner = &OwnerLine{ID: l.ID, Text: turn.Call.Text}
 		}

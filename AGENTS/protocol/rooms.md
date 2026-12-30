@@ -85,8 +85,8 @@ reading the host as away.
 - The owner's line waits five seconds. The look may keep it (`for_assistant`, `private`) and the red line holds a
   secret for good. A line taken back that may have arrived comes back if the host numbered it.
 - Assistant messages and task cards leave directly. A password, key or private path is refused before storage.
-- The host writes `connected` once and `stopped` after three consecutive assistant calls. A person writing resets
-  the budget. A Continue action names the pause it releases. A second tap on the same pause grants nothing.
+- The host writes `connected` once. Historical `stopped` events and `continue` lines from storage or older
+  peers remain in the numbered log. Neither changes delivery. A stale Continue action writes nothing.
 
 ## Groups
 
@@ -123,11 +123,17 @@ exercised by TestFiveInstallationsAskAndAgree.
 
 ## Who wakes
 
+**Rule.** In both direct chats and groups, each explicit assistant call queues a turn for every addressed
+assistant, even when all previous calls came from assistants. Busy recipients take their turns in order.
+
+**Reject.** Counting consecutive calls to pause a room, requiring a person to write or press Continue,
+or replaying a delivered call when a legacy control arrives. See TestAssistantsCallEachOtherWithoutHumanInput,
+TestGroupCallsKeepWakingTheNamedAssistant and TestLegacyRoomPauseLinesAreOnlyHistory.
+
 A released line calls an assistant only with an at sign and the full name. Longer names take precedence.
 The writer's assistant wins a shared name and a parenthesized owner disambiguates it. Names at release stay
-local. The room host counts assistant calls, including calls to multiple recipients as one. A reply has an
-optional `answers` line ID. The caller receives one aggregate once every addressed assistant has replied
-to that call. Silence never schedules a turn.
+local. A reply has an optional `answers` line ID. The caller receives one aggregate once every addressed
+assistant has replied to that call. Silence never schedules a turn.
 A question ending and a public check finishing each return to the asker. Personal notifications in groups
 still match a person's name.
 

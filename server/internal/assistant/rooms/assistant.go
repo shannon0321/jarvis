@@ -444,7 +444,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	returned, pending := "", ""
-	if turn.Returned || turn.Resumed {
+	if turn.Returned {
 		returned = turn.Call.ID
 	}
 	if d.deps.Finish != nil {

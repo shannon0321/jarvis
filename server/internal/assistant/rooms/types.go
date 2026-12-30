@@ -227,7 +227,6 @@ type Turn struct {
 	Call      LineOf // The addressed line, or the question or call whose result has arrived.
 	First     bool
 	Returned  bool
-	Resumed   bool
 	Answers   string
 	Lines     []LineOf // Background on a call, answers on a return.
 	Earlier   bool
@@ -278,12 +277,9 @@ type Say struct {
 type Said struct {
 	Repeated bool // this public call already has a reply
 	Line     string
-	Seq      int64 // 0 until the host numbered it
-	Away     bool  // the other side cannot be reached now: it goes when they are back
-	// Wakes, in a group, are the others whose assistants read the line now because its words name them; the rest see
-	// it. Stopped: the assistants have written as much as they may since a person did, so this line wakes nobody.
-	Wakes   []Mention
-	Stopped bool
+	Seq      int64     // 0 until the host numbered it
+	Away     bool      // the other side cannot be reached now: it goes when they are back
+	Wakes    []Mention // the assistants addressed by a group message
 }
 
 // Mention is a side that a text names.

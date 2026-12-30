@@ -106,33 +106,4 @@ func TestRoomCallsAndReturns(t *testing.T) {
 	if turn, _ := nextTurn(log, nil, room, us); turn.Call.ID != "" {
 		t.Fatal("duplicate")
 	}
-	add(them, "@Friday continue", "", true)
-	add(us, "@Kira continue", "", true)
-	if !stops(log, us, stopAfter) {
-		t.Fatal("third call did not pause")
-	}
-	pause := roomstore.Line{ID: "pause", Kind: assistantwire.RoomKindEvent, Body: json.RawMessage(`{"what":"stopped"}`)}
-	log = append(log, pause)
-	fourth := add(them, "@Friday continue", "", true)
-	if !classify(log).blocked[fourth] {
-		t.Fatal("fourth woke")
-	}
-	log = append(log, roomstore.Line{Kind: assistantwire.RoomKindContinue, Body: json.RawMessage(`{"pause":"pause"}`)})
-	room.Heard = int64(len(log))
-	for i := range log {
-		if log[i].Assistant && log[i].Side == us {
-			log[i].Collected = true
-		}
-	}
-	released, _ := nextTurn(log, nil, room, us)
-	if !released.Resumed || released.Call.ID != fourth {
-		t.Fatalf("lost a paused call across an intervening completion: %v", released)
-	}
-	log[len(log)-2].Collected = true
-	if again, _ := nextTurn(log, nil, room, us); again.Call.ID != "" {
-		t.Fatal("resumed twice")
-	}
-	if classify(log).blocked[fourth] {
-		t.Fatal("continue lost the fourth call")
-	}
 }

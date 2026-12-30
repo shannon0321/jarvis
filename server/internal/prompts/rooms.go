@@ -154,7 +154,6 @@ type RoomSent struct {
 	Todo, TrackError      string
 	Group                 bool
 	Wakes                 []string // in a group, whose assistants read it now, by the names it used
-	Stopped               bool     // the assistants have written as much as they may, so it wakes nobody
 }
 
 // RenderRoomSent is that answer.

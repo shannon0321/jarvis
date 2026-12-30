@@ -48,12 +48,7 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 					row.Prompts = append(row.Prompts, assistantwire.RoomPrompt{Line: q.line.ID, Text: q.body.Question, IfYes: q.body.IfYes, At: q.line.At})
 				}
 			}
-			talk, err := st.Talk(ctx, r.ID, talkLines)
-			if err != nil {
-				return nil, next, err
-			}
 			row.Calls = true
-			row.Paused = classify(talk).pause
 			for i, p := range row.People {
 				if link, ok := links[p.Side]; ok && p.Side != me {
 					row.People[i].Away = d.away(link, me, links) != nil
