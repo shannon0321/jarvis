@@ -25,6 +25,9 @@ const quoteRunes = 280
 // Tell is rooms.Dependencies.Tell: it brings the chat's new lines into its conversation, opening one when there is
 // none or the one there was is gone. rooms.ErrBusy while the conversation is at work.
 func (d *Domain) Tell(ctx context.Context, t rooms.Turn) (string, error) {
+	if t.Returned && t.Result != "" {
+		return t.Session, d.deps.Todos.Answered(ctx, t.Room.ID, t.Result, t.Call.ID)
+	}
 	conversations := d.deps.Conversations
 	session := t.Session
 	if session != "" {
@@ -85,6 +88,10 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 	turn := prompts.RoomTurn{RoomPeople: people(t.Room), ID: t.OnceID, Title: title, Room: t.Room.ID, Opening: opening || t.First, Left: t.Earlier}
 
 	turn.Call = d.line(ctx, t.Call)
+	turn.TasksReady = t.Room.TasksReady
+	if t.Call.Task != nil {
+		turn.Task = publicJSON(t.Call.Task)
+	}
 	if t.Quote != nil {
 		quote := *t.Quote
 		quote.Text = textfmt.Clip(quote.Text, quoteRunes)
@@ -141,7 +148,10 @@ func (d *Domain) when(ctx context.Context, t time.Time) string {
 // line is l as a prompt shows it.
 func (d *Domain) line(ctx context.Context, l rooms.LineOf) prompts.RoomLine {
 	out := prompts.RoomLine{ID: l.ID, Seq: l.Seq, At: d.when(ctx, l.At), Name: l.Name, Person: l.Person, Mine: l.Mine,
-		Assistant: l.Assistant, Ask: l.Kind == assistantwire.RoomKindAsk}
+		Assistant: l.Assistant, Ask: l.Kind == assistantwire.RoomKindAsk, Outcome: l.Outcome, RoomTaskID: l.RoomTaskID, Repeated: l.RepeatedRequest, Stopped: l.Stopped}
+	for _, reply := range l.Replies {
+		out.Replies = append(out.Replies, d.line(ctx, reply))
+	}
 	if l.Kind == assistantwire.RoomKindTask {
 		out.Card, out.Title, out.State = true, l.Title, l.State
 		return out

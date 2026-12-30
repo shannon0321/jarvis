@@ -133,18 +133,18 @@ func TestRoomCallsAndReturns(t *testing.T) {
 		log = append(log, roomstore.Line{Kind: assistantwire.RoomKindTask, Side: them, Assistant: true, Seq: int64(len(log) + 1)})
 	}
 	for _, side := range []string{us, them, third} {
-		if turn, _ := nextTurn(log, nil, room, side); turn.Call.ID != "" {
+		if turn, _ := classify(log).nextTurn(nil, room, side); turn.Call.ID != "" {
 			t.Fatal("plain line woke", side)
 		}
 	}
 	first := add(us, "@Friday what time?", "", false)
 	second := add(them, "@Friday another request", "", false)
-	turn, heard := nextTurn(log, nil, room, us)
+	turn, heard := classify(log).nextTurn(nil, room, us)
 	if turn.Call.ID != first || turn.Owner == nil || len(turn.Lines) != 23 {
 		t.Fatalf("wrong request or background %+v", turn)
 	}
 	room.Heard = heard
-	turn, room.Heard = nextTurn(log, nil, room, us)
+	turn, room.Heard = classify(log).nextTurn(nil, room, us)
 	if turn.Call.ID != second || turn.Owner != nil {
 		t.Fatal("queued call lost or trusted")
 	}
@@ -154,27 +154,71 @@ func TestRoomCallsAndReturns(t *testing.T) {
 	add(them, "another answer", call, true)
 	add(third, "unrelated", "", true)
 	now = now.Add(10 * time.Minute)
-	if turn, _ := nextTurn(log, nil, room, us); turn.Call.ID != "" {
+	if turn, _ := classify(log).nextTurn(nil, room, us); turn.Call.ID != "" {
 		t.Fatal("partial answers woke the caller", turn)
 	}
 	owner := add(us, "@Friday check again", "", false)
 	peer := add(third, "@Friday are you there?", "", true)
-	turn, room.Heard = nextTurn(log, nil, room, us)
+	turn, room.Heard = classify(log).nextTurn(nil, room, us)
 	if turn.Call.ID != owner || turn.Owner == nil {
 		t.Fatal("pending answers blocked the owner", turn)
 	}
-	turn, room.Heard = nextTurn(log, nil, room, us)
+	turn, room.Heard = classify(log).nextTurn(nil, room, us)
 	if turn.Call.ID != peer || turn.Owner != nil {
 		t.Fatal("pending answers blocked the peer", turn)
 	}
 	add(third, "no", call, true)
-	turn, heard = nextTurn(log, nil, room, us)
+	turn, heard = classify(log).nextTurn(nil, room, us)
 	if !turn.Returned || turn.Call.ID != call || heard != room.Heard ||
 		len(turn.Lines) != 2 || turn.Lines[0].Text != "yes" || turn.Lines[1].Text != "no" {
 		t.Fatal("answers", turn)
 	}
 	log[at].Collected = true
-	if turn, _ := nextTurn(log, nil, room, us); turn.Call.ID != "" {
+	if turn, _ := classify(log).nextTurn(nil, room, us); turn.Call.ID != "" {
 		t.Fatal("duplicate")
+	}
+}
+
+func TestTypedCallsSettleWithoutAnotherTurn(t *testing.T) {
+	t.Parallel()
+	names, _ := json.Marshal([]assistantwire.RoomPerson{{Side: us, Assistant: "Blue", Name: "Alice"}, {Side: them, Assistant: "Green", Name: "Bob"}, {Side: third, Assistant: "Indigo"}})
+	var log []roomstore.Line
+	add := func(side, text, outcome, answers string) string {
+		n := len(log) + 1
+		l := saidLine(fmt.Sprintf("line_%024x", n), "room", side, assistantwire.RoomSaidBody{Text: text, Outcome: outcome, Answers: answers})
+		l.Assistant, l.Names, l.Seq = true, names, int64(n)
+		log = append(log, l)
+		return l.ID
+	}
+	r := roomstore.Room{}
+	for i := range 7 {
+		want := add(them, fmt.Sprintf("@Blue check %d", i), "message", "")
+		turn, heard := classify(log).nextTurn(nil, r, us)
+		if turn.Call.ID != want {
+			t.Fatalf("call %d: got %s", i, turn.Call.ID)
+		}
+		r.Heard = heard
+		log[len(log)-1].Collected = true
+	}
+	add(them, "@Alice all clear", "message", "")
+	add(them, "@Blue", "conclusion", "")
+	if turn, _ := classify(log).nextTurn(nil, r, us); turn.Call.ID != "" {
+		t.Errorf("terminal or human mention started %s", turn.Call.ID)
+	}
+	log = log[:0]
+	r.Heard = 0
+	call := add(us, "@Green @Indigo review", "message", "")
+	add(them, "Received", "conclusion", call)
+	add(them, "Second answer", "message", call)
+	add(third, "Ready", "conclusion", call)
+	if turn, _ := classify(log).nextTurn(nil, r, us); turn.Call.ID != "" {
+		t.Errorf("aggregate woke sender on %s", turn.Call.ID)
+	}
+	if replies := classify(log).answersFor(call); len(replies) != 2 || saidBody(replies[0]).Text != "Received" {
+		t.Errorf("lost first answer: %v", replies)
+	}
+	overlap := add(them, "@Blue check the result", "message", call)
+	if turn, _ := classify(log).nextTurn(nil, r, us); turn.Call.ID != overlap || turn.Returned {
+		t.Errorf("answer/call delivered %s, returned=%t", turn.Call.ID, turn.Returned)
 	}
 }

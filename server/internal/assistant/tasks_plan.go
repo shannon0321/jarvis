@@ -63,7 +63,7 @@ func planTaskOf(w planwire.Task) PlanTask {
 // toolTaskPlanFrom is task_plan from the conversation sessionID running on machine (where its attachments are).
 func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID string, args json.RawMessage) (proto.ToolResult, error) {
 	ctx = s.withTurn(ctx, sessionID)
-	wire, partOf, problems := plandecode.Decode(args, prompts.Tool("task_plan").InputSchema, s.briefsOptional)
+	wire, partOf, chat, problems := plandecode.DecodeBatch(args, prompts.Tool("task_plan").InputSchema, s.briefsOptional)
 	if wire == nil {
 		return proto.ToolResult{}, planwire.Rejected(problems)
 	}
@@ -83,27 +83,27 @@ func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID strin
 		t.Attachments = paths
 		tasks[i] = t
 	}
-	var chat struct {
-		RoomID string `json:"room_id"`
-	}
-	_ = json.Unmarshal(args, &chat) // decoded and checked above
 	titles := make([]string, len(tasks))
 	for i, t := range tasks {
 		titles[i] = t.PublicTitle
 	}
-	room, err := s.roomAgent.PlanRoom(ctx, sessionID, chat.RoomID, titles)
+	room, err := s.roomAgent.PlanRoom(ctx, sessionID, chat.ID, titles)
+	if chat.TaskID != "" && err == nil {
+		if _, own := s.roomAgent.RoomOf(sessionID); room == "" || !own && !s.isMain(ctx, sessionID) {
+			err = errors.New("room_task_id requires Main with room_id or the room conversation")
+		}
+	}
 	if err != nil {
 		problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, err))
 	}
 
 	for i := range tasks {
-		tasks[i].RoomID = room
-		if room != "" {
+		tasks[i].RoomID, tasks[i].PublicTitle = room, titles[i]
+		if room != "" && chat.TaskID == "" {
 			tasks[i].RoomCall = s.publicRoomTurn(sessionID)
 		}
-
 	}
-	return s.planTasksWithParent(ctx, machine, sessionID, tasks, partOf, nil, problems...)
+	return s.planBatch(ctx, machine, sessionID, tasks, partOf, planDispatch{roomTask: chat.TaskID}, problems...)
 }
 
 // planTasks plans tasks as sessionID's task_plan (machine is where its attachments are): what toolTaskPlanFrom does once the
@@ -119,6 +119,11 @@ type supervisorPlan struct {
 }
 
 func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID string, tasks []PlanTask, partOf *planwire.Parent, scoped *supervisorPlan, problems ...error) (proto.ToolResult, error) {
+	return s.planBatch(ctx, machine, sessionID, tasks, partOf, planDispatch{scoped: scoped}, problems...)
+}
+
+func (s *Service) planBatch(ctx context.Context, machine, sessionID string, tasks []PlanTask, partOf *planwire.Parent, admission planDispatch, problems ...error) (proto.ToolResult, error) {
+	scoped := admission.scoped
 	ctx = s.withTurn(ctx, sessionID) // a plan's own call carries its turn already; the hub's starts may not
 	if len(tasks) == 0 {
 		return proto.ToolResult{}, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("tasks is empty"))
@@ -196,6 +201,11 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 		var err error
 		if t.joins = s.joinsWork(ctx, *t); t.joins {
 			err = s.checkJoin(ctx, sessionID, caller, *t)
+			if admission.roomTask != "" && err == nil {
+				if todo, ok := s.todoNow(id); !ok || todo.RoomID != t.RoomID || todo.PublicTitle != t.PublicTitle {
+					err = errors.New("joining a running to-do keeps its room and public_title")
+				}
+			}
 		} else {
 			reuse, err = s.reusableTodo(ctx, conversation, id, *t, false, scoped)
 		}
@@ -308,7 +318,8 @@ func (s *Service) planTasksWithParent(ctx context.Context, machine, sessionID st
 	}
 	s.planRules(ctx, p.Tasks)
 	receipt := prompts.PlanReceipt{}
-	started, err := s.dispatchPlan(ctx, p, planDispatch{parent: parent, scoped: scoped})
+	admission.parent = parent
+	started, err := s.dispatchPlan(ctx, p, admission)
 	if err != nil {
 		return proto.ToolResult{}, err
 	}

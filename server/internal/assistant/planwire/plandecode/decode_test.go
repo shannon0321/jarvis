@@ -216,3 +216,20 @@ func TestDecodePlanParent(t *testing.T) {
 		})
 	}
 }
+
+func TestRoomTaskBindingIsBatchScoped(t *testing.T) {
+	t.Parallel()
+	const id = "line_000000000000000000000001"
+	raw := json.RawMessage(`{"room_id":"room_x","room_task_id":"` + id + `","tasks":[{"title":"Local","public_title":"Review","prompt":"Inspect","machine":"box"}]}`)
+	tasks, parent, room, problems := DecodeBatch(raw, prompts.Tool("task_plan").InputSchema, true)
+	if len(problems) != 0 || len(tasks) != 1 || room.ID != "room_x" || room.TaskID != id || parent != nil || tasks[0].PartOf != "" || tasks[0].Agent != "" {
+		t.Fatalf("batch: %+v %+v %v", room, tasks, problems)
+	}
+	if _, err := decode(raw); err == nil {
+		t.Fatal("private supervisor accepted a public binding")
+	}
+	bad := json.RawMessage(`{"tasks":[{"title":"Local","room_task_id":"` + id + `","prompt":"Inspect","machine":"box"}]}`)
+	if _, _, _, problems := DecodeBatch(bad, prompts.Tool("task_plan").InputSchema, true); len(problems) == 0 {
+		t.Fatal("per-item binding accepted")
+	}
+}

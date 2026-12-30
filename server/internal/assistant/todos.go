@@ -37,6 +37,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -978,15 +979,24 @@ func (r roomTodos) Track(ctx context.Context, t roomagent.Tracked) (string, erro
 		above = t.Caller
 	}
 	now := time.Now().UTC()
-	row := managerstore.TodoRow{ID: "todo_" + randomHex(8), Title: t.Title, CreatedAt: now, UpdatedAt: now, Origin: owner, RoomID: t.Room,
+	row := managerstore.TodoRow{ID: t.ID, Title: t.Title, CreatedAt: now, UpdatedAt: now, Origin: owner, RoomID: t.Room,
 		Notes:       i18n.T(s.lang(ctx), "assistant-roomagent.asked_note", i18n.Args{"text": i18n.Verbatim(t.Asked)}),
 		Responsible: &managerstore.TodoResponsible{Kind: managerstore.ResponsibleSession, Name: cmp.Or(t.Assistant, t.Room)}}
-	todo, err := s.insertTodo(ctx, row)
-	if err != nil {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return "", err
 	}
+	todo, ok := s.todoNow(row.ID)
+	if !ok {
+		var err error
+		if todo, err = s.insertTodo(ctx, row); err != nil {
+			return "", err
+		}
+	}
 	check := now.Add(trackCheckAfter)
-	_, _, err = s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+	_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+		if v.Supervisor != "" {
+			return false
+		}
 		v.Supervisor, v.SupervisorSource, v.Above, v.NextCheckAt = owner, "plan", above, &check
 		if above != "" {
 			v.OnDone = uplink.OnDoneWake
@@ -994,6 +1004,30 @@ func (r roomTodos) Track(ctx context.Context, t roomagent.Tracked) (string, erro
 		return true
 	})
 	return todo.ID, err
+}
+
+// Answered brings forward the existing private check. Its deadline and note
+// are committed together, so replay cannot schedule a second review.
+func (r roomTodos) Answered(ctx context.Context, room, id, call string) error {
+	s := r.s
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	_, _, err := s.updateSupervisionGuardedAt(ctx, id, now, func(t Todo) bool {
+		return t.RoomID == room && t.Responsible != nil && t.DoneAt == nil
+	}, func(v *Supervision) bool {
+		if v.NextCheckAt == nil || !v.NextCheckAt.After(now) || v.Parking() != nil {
+			return false
+		}
+		v.NextCheckAt = &now
+		v.CheckNote = prompts.RenderRoomTracked(room, call)
+		return true
+	})
+	if errors.Is(err, managerstore.ErrTodoNotFound) {
+		return nil
+	}
+	return err
 }
 
 // Waiting are the chat's open to-dos that a colleague's answer may close.

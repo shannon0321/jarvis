@@ -34,9 +34,10 @@ import (
 // ---- dispatching a plan ----
 
 type planDispatch struct {
-	parent taskParent
-	scoped *supervisorPlan
-	moves  []managerstore.TaskPlanMove
+	roomTask string
+	parent   taskParent
+	scoped   *supervisorPlan
+	moves    []managerstore.TaskPlanMove
 }
 
 // dispatchPlan records p as started, opens or reuses a todo for each task, emits its feed and event updates,
@@ -350,6 +351,11 @@ func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, di
 	if scoped != nil {
 		origin = scoped.origin
 		if err := scoped.recheck(ctx); err != nil {
+			return nil, planwire.Rejected([]error{err})
+		}
+	}
+	if dispatch.roomTask != "" {
+		if err := s.roomAgent.BindPlan(ctx, p.Conversation, p.Tasks[0].RoomID, dispatch.roomTask, p.Tasks[0].PublicTitle, slots); err != nil {
 			return nil, planwire.Rejected([]error{err})
 		}
 	}

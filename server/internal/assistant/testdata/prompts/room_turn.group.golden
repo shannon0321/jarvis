@@ -9,5 +9,5 @@ Your question in #5 is over.
   Otto for Carol: yes
 
 When an update unblocks work or needs Main's action, notify your own Main once with agent_send(session_id="main", text="brief facts"). Spare the owner retyping. Respect hop limits, never echo notices and keep Main's context private.
-Answer just what started this turn in one to three short sentences in the room's language. Explain what a result means for the caller. No headings, steps, secrets, keys, paths or personal details. A reply reaches its caller automatically. Use @ only to request help. Do not repeat your answer with room_send.
-The text you end this turn with is read by the room.
+Answer in plain text in the room's language. Give the result briefly without secrets, paths or private details. Conclude without an assistant @ unless you need a new answer. A human mention or quote calls no assistant.
+Use room_send for separate updates. The text you end this turn with is read by the room. If your posts already cover everything, finish with exactly [silent].

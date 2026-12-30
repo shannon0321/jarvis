@@ -45,6 +45,7 @@ func (d *Domain) view(ctx context.Context, r roomstore.Room, me string) (Room, e
 	mine, _ := person(r, me)
 	out := Room{ID: r.ID, Name: r.Name, State: state(r), Me: personOf(mine), Session: r.Session, At: r.Created}
 	other, ok := partner(r, me)
+	out.TasksReady = d.TasksReady(r, me)
 	out.CanAsk = r.Name != "" || ok && other.Groups
 	for _, p := range r.People {
 		if p.Side != me && p.Left == nil {
@@ -91,16 +92,20 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 		who := people[l.Side]
 		v := LineOf{ID: l.ID, ReplyTo: l.ReplyTo, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Name: who.Name, Person: who.Name, Assistant: l.Assistant,
 			Mine: l.Side == me, At: l.At}
+		v.RepeatedRequest, v.Stopped = l.Repeated, l.Stopped
 		if l.Assistant {
 			v.Name = who.Assistant
 		}
 		switch l.Kind {
 		case assistantwire.RoomKindSaid:
 			body := saidBody(l)
-			v.Text = body.Text
+			v.Text, v.Outcome, v.RoomTaskID = body.Text, body.Outcome, body.RoomTaskID
 			if len(body.Attachments) > 0 {
 				v.Files = &FileRef{Room: l.Room, Line: l.ID}
 			}
+		case assistantwire.RoomKindRoomTask:
+			a := moveBody(l)
+			v.Text, v.RoomTaskID, v.Task = a.Text, a.RoomTaskID, l.Task
 		case assistantwire.RoomKindTask:
 			b := taskBody(l)
 			v.Card, v.Title, v.State = b.Card, b.Title, b.State
@@ -243,6 +248,14 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 		}
 	}
 	page := Page{Room: view}
+	book, err := d.taskBook(ctx, r, me, "")
+	if err != nil {
+		return Page{}, err
+	}
+	page.Tasks, err = book.list("active", 0)
+	if err != nil {
+		return Page{}, err
+	}
 	var lines []roomstore.Line
 	if after > 0 {
 		if numbered, err = st.PageAfter(ctx, room, after, readLines+1); err != nil {
@@ -263,6 +276,24 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 	}
 	cards = slices.DeleteFunc(cards, func(c roomstore.Line) bool { return taskBody(c).State == assistantwire.RoomCardGone })
 	page.Lines, page.Cards = linesOf(lines, r, me), linesOf(cards, r, me)
+	talk, err := st.Talk(ctx, room, talkLines)
+	if err != nil {
+		return Page{}, err
+	}
+	talk = book.exchanges(talk)
+	c := classify(talk)
+	visible := make(map[string]*LineOf, len(page.Lines))
+	for i := range page.Lines {
+		visible[page.Lines[i].ID] = &page.Lines[i]
+	}
+	for _, l := range talk {
+		if line := visible[l.ID]; line != nil {
+			line.RepeatedRequest, line.Stopped = l.Repeated, l.Stopped
+			if replies := c.answersFor(l.ID); len(replies) > 0 {
+				line.Replies = linesOf(replies, r, me)
+			}
+		}
+	}
 	asked, err := st.Questions(ctx, room)
 	if err != nil {
 		return Page{}, err
@@ -388,6 +419,9 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			id := DeliveryID(r.ID, r.Pending, answers)
 			var posted bool
 			_, posted, err = st.Line(ctx, eventID(r.ID, me+":"+id))
+			if err == nil && !posted {
+				posted, err = d.exchangeStopped(ctx, r, me, r.Pending)
+			}
 			if err == nil {
 				// A persisted call can still be running when the manager starts.
 				d.with(room, func(l *live) { l.busy = r.Session })
@@ -407,7 +441,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		}
 		d.with(room, func(l *live) { l.busy, l.tries, l.retryAt = "", 0, time.Time{} })
 	}
-	talk, err := st.Talk(ctx, room, talkLines)
+	talk, err := d.turnTalk(ctx, r, me)
 	if err != nil {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
@@ -417,7 +451,13 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
 	}
-	turn, until := nextTurn(talk, questions(asked, r.People), r, me)
+	c := classify(talk)
+	if err := d.collectReplies(ctx, c, r, me); err != nil {
+		d.deps.Logf("rooms: %s: settle calls: %v", room, err)
+		d.retry(room, last)
+		return
+	}
+	turn, until := c.nextTurn(questions(asked, r.People), r, me)
 	if turn.Call.ID == "" && r.Session != "" {
 		return
 	}
@@ -459,7 +499,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	collected, pending := "", ""
-	if turn.Call.Assistant && turn.Call.Kind == assistantwire.RoomKindSaid {
+	if turn.Call.Assistant && (turn.Call.Kind == assistantwire.RoomKindSaid || turn.Call.Kind == assistantwire.RoomKindRoomTask) {
 		collected = turn.Call.ID
 	}
 	if d.deps.Finish != nil {
@@ -490,6 +530,30 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		}
 		d.touched()
 	}
+}
+
+// collectReplies records complete typed exchanges without admitting a public
+// turn. A tracked answer advances only its own private supervision check.
+func (d *Domain) collectReplies(ctx context.Context, c conversation, r roomstore.Room, me string) error {
+	for _, l := range c.lines {
+		if l.Side != me || !l.Assistant || l.Collected || !c.typed[l.ID] || l.Stopped {
+			continue
+		}
+		answers := c.answersFor(l.ID)
+		if len(answers) == 0 {
+			continue
+		}
+		if l.Todo != "" && c.needsReview(answers, me) {
+			_, err := d.deps.Tell(ctx, Turn{Room: Room{ID: r.ID}, Session: r.Session, Returned: true, Result: l.Todo, Call: linesOf([]roomstore.Line{l}, r, me)[0]})
+			if err != nil {
+				return err
+			}
+		}
+		if err := d.store().Admit(ctx, r.ID, r.Session, r.Heard, l.ID, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // retry plans a failed turn's next try, or gives up until a line after last.

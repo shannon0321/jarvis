@@ -1,5 +1,6 @@
 Sent to Bob and Kira (line #7). They cannot be reached now; it arrives when they are back.
-To-do todo_x waits for the answer: close it with task_review once it has come.
+status=applied line_id=line_x call=none
+To-do todo_x waits for the answer: review the evidence with task_review.
 ---
 Sent to Bob and Kira.
 No to-do waits for the answer (the to-dos are unavailable): make one with todo_create if you still need it.

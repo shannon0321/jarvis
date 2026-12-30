@@ -60,6 +60,9 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
 		reply.text = ""
 	}
+	if reply.text == prompts.RoomSilent {
+		return nil
+	}
 	return d.publish(ctx, session, room, id, answers, reply.text)
 }
 
@@ -145,7 +148,7 @@ func (d *Domain) publish(ctx context.Context, session, room, id, line, text stri
 		d.deps.Logf("rooms: %s: outgoing reply refused", room)
 		return nil
 	}
-	_, err = chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line})
+	_, err = chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line, Outcome: view.FinalOutcome(text)})
 	if rooms.CodeOf(err) == assistantwire.CodeRoomLineSecret {
 		return nil // A permanent refusal must not stall the next call.
 	}

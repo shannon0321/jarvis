@@ -22,13 +22,23 @@ import (
 // It returns decodable fields too, so the caller can report contextual errors in
 // the same reply. Legacy fields are accepted separately from the public schema.
 func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task, *planwire.Parent, []error) {
+	tasks, parent, room, problems := DecodeBatch(args, schema, briefsOptional)
+	if room.TaskID != "" {
+		problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("room_task_id requires Main or the room conversation")))
+	}
+	return tasks, parent, problems
+}
+
+// DecodeBatch decodes the public destination only for callers that can plan for rooms.
+func DecodeBatch(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task, *planwire.Parent, planwire.Room, []error) {
+	var room planwire.Room
 	root, err := jsonsubset.Compile(schema)
 	if err != nil {
-		return nil, nil, []error{err}
+		return nil, nil, room, []error{err}
 	}
 	value, err := jsonsubset.Decode(args)
 	if err != nil {
-		return nil, nil, []error{proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("arguments: %w", err))}
+		return nil, nil, room, []error{proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("arguments: %w", err))}
 	}
 	top, isObject := value.(map[string]any)
 	properties := root["properties"].(map[string]any)
@@ -41,13 +51,13 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 	}
 	wire, _ := top["tasks"].([]any)
 	if !isObject || len(wire) == 0 {
-		return nil, nil, problems
+		return nil, nil, room, problems
 	}
 	var input struct {
 		Tasks []json.RawMessage `json:"tasks"`
 	}
 	if err := jsonv2.Unmarshal(args, &input); err != nil {
-		return nil, nil, append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("arguments: %w", err)))
+		return nil, nil, room, append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("arguments: %w", err)))
 	}
 	if briefsOptional {
 		itemSchema["required"] = []any{"title", "prompt", "machine"}
@@ -62,6 +72,8 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 	itemProperties["role"] = map[string]any{"type": "string"}
 	// Policy validation supplies a context-specific refusal for both tasks and workers.
 	itemProperties["context_policy"] = map[string]any{}
+	room.ID, _ = top["room_id"].(string)
+	room.TaskID, _ = top["room_task_id"].(string)
 	var parent *planwire.Parent
 	ref, hasRef := top["part_of"].(string)
 	group, hasGroup := top["group"].(string)
@@ -112,9 +124,9 @@ func Decode(args, schema json.RawMessage, briefsOptional bool) ([]planwire.Task,
 	}
 	maxItems, _ := taskList["maxItems"].(json.Number).Int64()
 	if int64(len(tasks)) > maxItems {
-		return nil, nil, problems
+		return nil, nil, room, problems
 	}
-	return tasks, parent, problems
+	return tasks, parent, room, problems
 }
 
 // JSON Schema integers include values spelled 1.0 or 1e0.

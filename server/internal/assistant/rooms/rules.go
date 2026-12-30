@@ -128,6 +128,8 @@ func lineText(l roomstore.Line) string {
 	switch l.Kind {
 	case assistantwire.RoomKindSaid:
 		return saidBody(l).Text
+	case assistantwire.RoomKindRoomTask:
+		return moveBody(l).Text
 	case assistantwire.RoomKindTask:
 		return taskBody(l).Title
 	case assistantwire.RoomKindAsk:
@@ -136,6 +138,11 @@ func lineText(l roomstore.Line) string {
 		return answerBody(l).Note
 	}
 	return ""
+}
+
+func moveBody(l roomstore.Line) (a assistantwire.RoomTaskAction) {
+	_ = json.Unmarshal(l.Body, &a)
+	return a
 }
 
 func saidBody(l roomstore.Line) (b assistantwire.RoomSaidBody) {

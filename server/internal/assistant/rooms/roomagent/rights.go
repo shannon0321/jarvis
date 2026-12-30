@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 )
@@ -162,9 +163,42 @@ func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []s
 		case d.deps.Guard(t) != "":
 			err = errors.New("public_title holds a password, a key or a private path, which never leave; say it without")
 		}
+		if err == nil {
+			titles[i], err = d.deps.Outgoing(ctx, session, room.ID, t)
+			if err == nil && (utf8.RuneCountInString(titles[i]) > assistantwire.RoomTitleMax || d.deps.Guard(titles[i]) != "") {
+				err = errors.New("rewritten public_title is unsafe or too long")
+			}
+		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("task %d: %w", i+1, err))
 		}
 	}
 	return room.ID, errors.Join(problems...)
+}
+
+// BindPlan runs once after the local batch has passed admission, before a
+// to-do can publish its first card. Only the named holder joins automatically.
+func (d *Domain) BindPlan(ctx context.Context, session, room, task, title string, todos []string) error {
+	chats := d.deps.Rooms()
+	current, err := chats.TaskForPlan(ctx, room, task)
+	if err != nil {
+		return err
+	}
+	view, err := d.chat(ctx, "task_plan", session, room)
+	if err != nil {
+		return err
+	}
+	if current.Rev > 0 && (current.State == assistantwire.RoomTaskOpen || current.State == assistantwire.RoomTaskWaitingPeer) &&
+		current.NextActor != nil && current.NextActor.Kind == assistantwire.RoomActorAssistant && current.NextActor.Side == view.Me.Side {
+		join := rooms.Say{Room: room, Text: title, Invocation: invocation(ctx), Task: &assistantwire.RoomTaskInput{Op: assistantwire.RoomTaskJoin, RoomTaskID: task, IfRev: current.Rev}}
+		if current.State == assistantwire.RoomTaskWaitingPeer && view.Session == session {
+			join.Session = session
+			join.OnceID = d.deps.PublicTurn(session)
+			join.Answers = rooms.AnsweredLine(join.OnceID)
+		}
+		if _, err := chats.Send(ctx, join); err != nil {
+			return err
+		}
+	}
+	return chats.BindTasks(ctx, room, task, todos)
 }

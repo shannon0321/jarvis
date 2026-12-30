@@ -12,8 +12,10 @@ import (
 // Each call can have several recipients. A reply names the original call
 // independently of any new requests in its text.
 type conversation struct {
+	lines   []roomstore.Line
 	calls   map[string][]Mention
 	answers map[string][]roomstore.Line
+	typed   map[string]bool
 }
 
 // Only the names this installation pinned at release can decide who is addressed.
@@ -25,18 +27,27 @@ func addressed(l roomstore.Line, text string) addresses {
 	return addressesIn(text, l.Side, l.Assistant, names)
 }
 
+// FinalOutcome keeps a plain final message terminal unless it explicitly
+// addresses another assistant. Older peers receive the original untyped text.
+func (r Room) FinalOutcome(text string) string {
+	if !r.TasksReady {
+		return ""
+	}
+	if len(addressesIn(taskURLs.ReplaceAllString(text, " "), r.Me.Side, true, append([]assistantwire.RoomPerson{r.Me}, r.Others...)).calls) > 0 {
+		return assistantwire.RoomOutcomeMessage
+	}
+	return assistantwire.RoomOutcomeConclusion
+}
+
 func classify(t []roomstore.Line) conversation {
-	c := conversation{calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{}}
+	c := conversation{lines: t, calls: map[string][]Mention{}, answers: map[string][]roomstore.Line{}, typed: map[string]bool{}}
 	for _, l := range t {
-		if l.Kind == assistantwire.RoomKindSaid {
-			body := saidBody(l)
-			if l.Assistant && l.Seq != 0 && c.calls[body.Answers] != nil {
-				c.answers[body.Answers] = append(c.answers[body.Answers], l)
-			}
-			recipients := addressed(l, body.Text).calls
-			if len(recipients) == 0 {
-				continue
-			}
+		recipients, answer, _, typed := callOf(l)
+		c.typed[l.ID] = typed
+		if l.Assistant && l.Seq != 0 && slices.ContainsFunc(c.calls[answer], func(m Mention) bool { return m.Side == l.Side }) {
+			c.answers[answer] = append(c.answers[answer], l)
+		}
+		if len(recipients) > 0 {
 			c.calls[l.ID] = recipients
 		}
 	}
@@ -45,20 +56,22 @@ func classify(t []roomstore.Line) conversation {
 
 // nextTurn reads the first unhandled request. It leaves later calls on the
 // numbered log, including ones arriving while another turn is busy.
-func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (Turn, int64) {
-	c := classify(t)
+func (c conversation) nextTurn(qs []*question, r roomstore.Room, me string) (Turn, int64) {
+	t := c.lines
 	var legacyStop string
 	for i, l := range t {
-		if l.Seq == 0 {
+		if l.Seq == 0 || l.Stopped {
 			continue
 		}
 		calls := c.calls[l.ID]
-		if l.Assistant && l.Side == me && len(calls) > 0 && !l.Collected {
+		if l.Assistant && l.Side == me && len(calls) > 0 && !l.Collected && !c.typed[l.ID] {
 			if answers := c.answersFor(l.ID); answers != nil {
 				return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Returned: true, Lines: linesOf(answers, r, me)}, r.Heard
 			}
 		}
-		if l.Seq <= r.Heard {
+		// A stopped exchange may resume behind a later, unrelated call.
+		resumed := c.typed[l.ID] && l.Assistant && l.Side != me && len(calls) > 0 && !l.Collected
+		if l.Seq <= r.Heard && !resumed {
 			// Older managers could admit a completion past a queued peer call.
 			// Within that gap only the call's own receipt proves admission.
 			switch {
@@ -87,6 +100,9 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 				return Turn{Call: linesOf([]roomstore.Line{q.line}, r, me)[0], Questions: []Question{q.view(me, peopleOf(r))}}, l.Seq
 			}
 		}
+		if l.Collected || l.Kind == assistantwire.RoomKindRoomTask && (l.Task == nil || l.Task.ReadOnly || l.Task.Rev != l.Seq) {
+			continue
+		}
 		if !slices.ContainsFunc(calls, func(m Mention) bool { return m.Side == me }) {
 			continue
 		}
@@ -102,6 +118,19 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 		return turn, max(r.Heard, l.Seq)
 	}
 	return Turn{}, r.Heard
+}
+
+func (c conversation) needsReview(answers []roomstore.Line, me string) bool {
+	substantive := false
+	for _, l := range answers {
+		if slices.ContainsFunc(c.calls[l.ID], func(m Mention) bool { return m.Side == me }) {
+			return false
+		}
+		if l.Kind == assistantwire.RoomKindRoomTask || saidBody(l).Outcome == assistantwire.RoomOutcomeMessage {
+			substantive = true
+		}
+	}
+	return substantive
 }
 
 // answersFor returns the first reply from each recipient once all have answered.
