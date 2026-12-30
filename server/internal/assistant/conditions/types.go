@@ -37,6 +37,10 @@ type Watch struct {
 	Attempts uint
 	Callback string `json:",omitempty"`
 	Pending  bool
+	// A handover changes the send-once binding, never the watch ID.
+	WakeID       string    `json:",omitempty"`
+	Busy         bool      `json:",omitempty"`
+	WakeDeadline time.Time `json:",omitzero"`
 	// Opening marks a first-turn completion watch registered automatically by a2a_create; it is cancelled silently
 	// if the peer messages its starter first so the starter is not woken twice.
 	Opening bool `json:",omitempty"`
@@ -69,9 +73,11 @@ type Store interface {
 type Host interface {
 	Probe(context.Context, Ref, Probe) (proto.ConditionSample, error)
 	Alive(context.Context, Ref) bool
+	// WakeReady completes session lookups before the engine admits a wake for dispatch.
+	WakeReady(ctx context.Context, owner Ref, early bool) (bool, error)
 	Wake(context.Context, Watch) error
 	Refresh(context.Context)
-	// GaveUp says that a watch's owner was never woken: every try to reach it failed (maxWakes).
+	// GaveUp says that a watch exhausted its wake attempts or busy deadline.
 	GaveUp(context.Context, Watch)
 	// Failed reports when the owner's latest turn ended in an error that no automatic retry takes up.
 	Failed(context.Context, Ref) (time.Time, bool)

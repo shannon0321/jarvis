@@ -215,8 +215,9 @@ func (s *Domain) a2aDeliver(ctx context.Context, st Store, m *message, sess prot
 }
 
 type a2aDeliveryReceipt struct {
-	Held  bool               `json:"held_for_interaction"`
-	Input proto.InputReceipt `json:"input_receipt"`
+	Held   bool               `json:"held_for_interaction"`
+	Queued bool               `json:"queued"`
+	Input  proto.InputReceipt `json:"input_receipt"`
 }
 
 func (s *Domain) a2aDeliveryAnswered(ctx context.Context, st Store, m *message, resumed bool, receipt a2aDeliveryReceipt, err error) error {
@@ -232,6 +233,11 @@ func (s *Domain) a2aDeliveryAnswered(ctx context.Context, st Store, m *message, 
 			input.State = proto.InputUnconfirmed
 		}
 		return s.saveReceipt(ctx, st, m, input)
+	}
+	if err == nil && receipt.Queued {
+		// The target owns the input now. Wait for its echo without sending it again.
+		m.State = a2aUncertain
+		return s.save(ctx, st, m, 2*time.Second)
 	}
 	return s.a2aAnswered(ctx, st, m, resumed, err)
 }

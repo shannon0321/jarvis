@@ -48,6 +48,7 @@ type testHost struct {
 	terminal   string // the observed state that ends a stream watch
 	probeErr   error
 	wakeErr    error // the wake does not reach its session
+	onWake     func()
 	gaveUp     []Watch
 }
 
@@ -56,10 +57,19 @@ func (h *testHost) Probe(context.Context, Ref, Probe) (proto.ConditionSample, er
 	return h.sample, h.probeErr
 }
 func (h *testHost) Alive(_ context.Context, r Ref) bool { return r.Session != h.terminated }
-func (h *testHost) Wake(_ context.Context, w Watch) error {
+func (h *testHost) WakeReady(ctx context.Context, r Ref, early bool) (bool, error) {
+	if early && h.fail {
+		return false, ErrTargetBusy
+	}
 	h.attempts++
 	if h.fail {
-		return ErrTargetBusy
+		return false, ErrTargetBusy
+	}
+	return h.Alive(ctx, r), nil
+}
+func (h *testHost) Wake(_ context.Context, w Watch) error {
+	if h.onWake != nil {
+		h.onWake()
 	}
 	if h.wakeErr != nil {
 		return h.wakeErr
@@ -165,6 +175,96 @@ func TestWebhookHasNoProbeAndIsConsumedOnce(t *testing.T) {
 	}
 }
 
+func pendingWebhook(t *testing.T, d *Domain, owner Ref) Watch {
+	t.Helper()
+	w, token := register(t, d, owner, Probe{ConditionProbe: proto.ConditionProbe{Kind: "webhook"}}, time.Minute, false)
+	if err := d.Callback(t.Context(), token, nil); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func TestBusyWakeWaitsForSessionChangeOrBackoff(t *testing.T) {
+	t.Parallel()
+	deps, h, c := fixture()
+	d := New(deps)
+	owner := Ref{Session: "worker", Todo: "task"}
+	w := pendingWebhook(t, d, owner)
+	h.fail = true
+	step(t, d)
+	d = New(deps)
+	for range 4 {
+		step(t, d)
+	}
+	if h.attempts != 1 || !holds(d, owner) {
+		t.Errorf("busy at one instant: attempts=%d, held=%v", h.attempts, holds(d, owner))
+	}
+	for range holdWakes - 1 {
+		c.advance(2 * time.Minute)
+		step(t, d)
+	}
+	if holds(d, owner) {
+		t.Error("busy owner still holds supervision after the hold budget")
+	}
+	h.fail = false
+	d.SessionsChanged()
+	step(t, d)
+	step(t, d)
+	if len(h.wakes) != 1 || h.wakes[0].ID != w.ID {
+		t.Fatalf("wakes after becoming idle: %v", h.wakes)
+	}
+}
+
+func TestBusyWakeEndsEvenAfterRestart(t *testing.T) {
+	t.Parallel()
+	deps, h, c := fixture()
+	d := New(deps)
+	owner := Ref{Session: "worker", Todo: "task"}
+	pendingWebhook(t, d, owner)
+	h.fail = true
+	step(t, d)
+	for range 8 {
+		d.SessionsChanged()
+		step(t, d)
+	}
+	if h.attempts > 2 {
+		t.Errorf("unchanged busy session: %d attempts", h.attempts)
+	}
+	c.advance(maxLifetime)
+	h.fail = false // The target is idle now, but the delivery deadline has passed.
+	d = New(deps)
+	step(t, d)
+	step(t, d)
+	if len(h.wakes) != 0 || len(h.gaveUp) != 1 || h.gaveUp[0].Owner != owner || holds(d, owner) {
+		t.Fatalf("wakes=%d gave up %d times, held=%v", len(h.wakes), len(h.gaveUp), holds(d, owner))
+	}
+}
+
+func TestMainHandoverFencesInFlightWake(t *testing.T) {
+	t.Parallel()
+	for _, result := range []error{nil, ErrTargetBusy, errors.New("offline")} {
+		deps, h, _ := fixture()
+		d := New(deps)
+		next := Ref{Machine: "node", Session: "new"}
+		w := pendingWebhook(t, d, Ref{Session: "old"})
+		h.onWake = func() {
+			if err := d.ReassignSession(t.Context(), "old", next.Machine, next.Session); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.wakeErr = result
+		step(t, d)
+		h.onWake, h.wakeErr, h.wakes = nil, nil, nil
+		d = New(deps)
+		step(t, d)
+		step(t, d)
+		if len(h.wakes) != 1 || h.wakes[0].ID != w.ID || h.wakes[0].Owner != next || h.wakes[0].Attempts != 0 ||
+			h.wakes[0].WakeID == "" || h.wakes[0].WakeID == w.ID {
+			t.Errorf("old result %v, successor wakes: %+v", result, h.wakes)
+		}
+	}
+}
+
 func TestHTTPMatchesStatusAndAJSONPointer(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +337,119 @@ func TestLeasesBatchReadersButNeverLetThemPassAQueuedWriter(t *testing.T) {
 	}
 	if !slices.Equal([]string{h.wakes[0].Owner.Session, h.wakes[1].Owner.Session}, []string{"writer", "late"}) {
 		t.Fatalf("wake order %+v", h.wakes)
+	}
+}
+
+func queuedLease(t *testing.T, d *Domain) (Lease, Lease) {
+	t.Helper()
+	acquire := func(session string) Lease {
+		t.Helper()
+		l, err := d.Acquire(t.Context(), Ref{Session: session}, assistantwire.ResourceRequest{Key: "build", Mode: "exclusive"}, time.Minute, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	return acquire("first"), acquire("main")
+}
+
+func TestPendingLeaseWakeRequiresTheLiveGrant(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"expire", "release", "owner", "fence"} {
+		t.Run(change, func(t *testing.T) {
+			deps, h, c := fixture()
+			d := New(deps)
+			first, next := queuedLease(t, d)
+			if err := d.Release(t.Context(), first.Owner, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			h.fail = true
+			step(t, d)
+			h.fail = false
+			switch change {
+			case "expire":
+				c.advance(time.Minute)
+			case "release":
+				if err := d.Release(t.Context(), next.Owner, next.ID); err != nil {
+					t.Fatal(err)
+				}
+			case "owner", "fence":
+				if err := d.update(t.Context(), func(s *State) bool {
+					if change == "owner" {
+						s.Leases[0].Owner.Session = "other"
+					} else {
+						s.Leases[0].Fence++
+					}
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.advance(3 * time.Second)
+			d = New(deps)
+			step(t, d)
+			state, err := d.snapshot(t.Context())
+			if err != nil || len(h.wakes) != 0 || len(state.Watches) != 0 {
+				t.Fatalf("stale grant: wakes=%d watches=%d err=%v", len(h.wakes), len(state.Watches), err)
+			}
+		})
+	}
+}
+
+func TestLeaseHandoverMovesTheWaitAndFencesTheGrant(t *testing.T) {
+	t.Parallel()
+	deps, h, _ := fixture()
+	d := New(deps)
+	first, next := queuedLease(t, d)
+	move := func(from, to string) {
+		t.Helper()
+		if err := d.ReassignSession(t.Context(), from, "node", to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move("main", "second")
+	if err := d.Release(t.Context(), first.Owner, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	grant := d.Leases(t.Context(), "build", "")[0]
+	if grant.State != held || grant.SessionID != "second" {
+		t.Errorf("queued lease after handover: %+v", grant)
+	}
+	move("second", "third")
+	d = New(deps)
+	step(t, d)
+	step(t, d)
+	owner := Ref{Machine: "node", Session: "third"}
+	if len(h.wakes) != 1 || h.wakes[0].Owner != owner || h.wakes[0].Probe.Target != next.ID || h.wakes[0].State != matched {
+		t.Fatalf("successor wakes: %+v", h.wakes)
+	}
+	if _, err := d.Renew(t.Context(), next.Owner, next.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("old owner renewed transferred grant: %v", err)
+	}
+	if l, err := d.Renew(t.Context(), owner, next.ID); err != nil || l.Fence <= grant.Fence || l.SessionID != owner.Session {
+		t.Errorf("transferred grant: %+v, %v", l, err)
+	}
+}
+
+func TestLegacyGrantStillWakesItsHolderAfterRestart(t *testing.T) {
+	t.Parallel()
+	deps, h, _ := fixture()
+	d := New(deps)
+	first, next := queuedLease(t, d)
+	if err := d.Release(t.Context(), first.Owner, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.update(t.Context(), func(s *State) bool {
+		w := s.Watches[next.Wait]
+		w.StateHash = fingerprint(proto.ConditionSample{State: matched, Matched: true, Value: next.ID})
+		s.Watches[next.Wait] = w
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	step(t, New(deps))
+	if len(h.wakes) != 1 || h.wakes[0].Owner != next.Owner || h.wakes[0].State != matched {
+		t.Fatalf("legacy grant: %+v", h.wakes)
 	}
 }
 

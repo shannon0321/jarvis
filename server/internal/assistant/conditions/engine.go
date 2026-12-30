@@ -69,6 +69,7 @@ func (d *Domain) load(ctx context.Context) (State, error) {
 	if err := json.Unmarshal(raw, &state); err != nil {
 		return State{}, err
 	}
+	state.pinLegacyGrants()
 	d.cached.Store(&state)
 	return state, nil
 }
@@ -325,12 +326,9 @@ func (d *Domain) Step(ctx context.Context) error {
 			if err := d.observe(ctx, w, now, sessionEvent && w.Probe.SessionEvent()); err != nil {
 				return err
 			}
-		} else if w.Pending && !now.Before(w.Next) {
-			if err := d.deliver(ctx, w); err != nil && !errors.Is(err, ErrTargetBusy) {
-				d.d.Logf("conditions: wake for %s, try %d: %v", w.ID, w.Attempts+1, err)
-				if err := d.retry(ctx, w, now); err != nil {
-					return err
-				}
+		} else if w.Pending && (!now.Before(w.Next) || sessionEvent && w.Busy) {
+			if err := d.deliver(ctx, w); err != nil {
+				return err
 			}
 		}
 	}
@@ -398,12 +396,17 @@ func (d *Domain) ReassignSession(ctx context.Context, fromSession, toMachine, to
 			if w.Stream || w.Owner.Todo != "" || w.Owner.Session != fromSession {
 				continue
 			}
+			owner := w.Owner
+			owner.Session = toSession
 			if toMachine != "" {
-				w.Owner.Machine = toMachine
+				owner.Machine = toMachine
 			}
-			w.Owner.Session = toSession
+			if w.Probe.Kind == "lease" {
+				s.moveLease(&w, owner, d.d.Clock.Now())
+			}
+			w.Owner, w.WakeID = owner, "watch_"+secret()
 			if w.Pending {
-				w.Attempts, w.Next = 0, time.Time{}
+				w.Attempts, w.Next, w.Busy = 0, time.Time{}, false
 			}
 			s.Watches[id], moved = w, true
 		}
@@ -419,7 +422,7 @@ func (d *Domain) record(ctx context.Context, old Watch, outcome string, sample p
 	visible := false
 	err := d.update(ctx, func(s *State) bool {
 		w, found := s.Watches[old.ID]
-		if !found || w.State != waiting {
+		if !found || w.State != waiting || w.WakeID != old.WakeID || w.Owner != old.Owner {
 			return false
 		}
 		if outcome != "" {
@@ -448,32 +451,10 @@ func (d *Domain) record(ctx context.Context, old Watch, outcome string, sample p
 	return err
 }
 
-func (d *Domain) deliver(ctx context.Context, w Watch) error {
-	// Re-check live state before waking: CancelOpeningFor may have removed w after Step's snapshot.
-	state, err := d.snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	cur, exists := state.Watches[w.ID]
-	if !exists {
-		return nil
-	}
-	if cur.State != canceled && d.d.Host.Alive(ctx, cur.Owner) {
-		if err := d.d.Host.Wake(ctx, cur); err != nil {
-			return err
-		}
-	}
-	if err := d.update(ctx, func(s *State) bool {
-		if _, ok := s.Watches[w.ID]; !ok {
-			return false
-		}
-		delete(s.Watches, w.ID)
-		return true
-	}); err != nil {
-		return err
-	}
-	d.d.Host.Refresh(ctx)
-	return nil
+// Both admission and the receipt belong to the same owner and outcome, even across a Main handover.
+func (s State) pending(w Watch) bool {
+	cur := s.Watches[w.ID]
+	return cur.Pending && cur.Owner == w.Owner && cur.WakeID == w.WakeID && cur.WatchSummary == w.WatchSummary
 }
 
 // A wake that cannot be delivered is tried about once a minute for a week, the longest a watch may wait: an Agent whose
@@ -484,34 +465,76 @@ const (
 	holdWakes = 10
 )
 
-// retry puts off the next try of a wake that could not be delivered, or drops its watch after the last one.
-func (d *Domain) retry(ctx context.Context, w Watch, now time.Time) error {
-	var tries uint
-	err := d.update(ctx, func(s *State) bool {
-		cur, ok := s.Watches[w.ID]
-		if !ok {
+func (w Watch) wakeExpired(now time.Time) bool {
+	return !w.WakeDeadline.IsZero() && !now.Before(w.WakeDeadline)
+}
+
+func (d *Domain) deliver(ctx context.Context, w Watch) error {
+	now := d.d.Clock.Now()
+	early := now.Before(w.Next)
+	var ready bool
+	var wakeErr error
+	if w.State != canceled && !w.wakeExpired(now) {
+		ready, wakeErr = d.d.Host.WakeReady(ctx, w.Owner, early)
+	}
+	// The session lookup can race a cancellation, a handover or a lease release.
+	state, err := d.snapshot(ctx)
+	if err != nil || !state.pending(w) {
+		return err
+	}
+	now = d.d.Clock.Now()
+	timedOut := w.wakeExpired(now)
+	if early && !timedOut && errors.Is(wakeErr, ErrTargetBusy) {
+		return nil // An unrelated session update spends no retry and leaves the idle edge armed.
+	}
+	if ready && !timedOut && (w.Probe.Kind != "lease" || w.State != matched || state.watchedLease(w, now) != nil) {
+		wakeErr = d.d.Host.Wake(ctx, w)
+	}
+	busy := errors.Is(wakeErr, ErrTargetBusy)
+	if wakeErr != nil && !busy {
+		d.d.Logf("conditions: wake for %s, try %d: %v", w.ID, w.Attempts+1, wakeErr)
+	}
+	var refresh, gaveUp bool
+	err = d.update(ctx, func(s *State) bool {
+		if !s.pending(w) {
 			return false
 		}
-		cur.Attempts++
-		cur.Next = now.Add(backoff(cur.Attempts))
-		if tries = cur.Attempts; tries >= maxWakes {
-			delete(s.Watches, w.ID)
+		if !timedOut && wakeErr != nil && retry(&w, now, busy) {
+			s.Watches[w.ID] = w
+			refresh = w.Attempts == holdWakes
 		} else {
-			s.Watches[w.ID] = cur
+			delete(s.Watches, w.ID)
+			refresh, gaveUp = true, timedOut || wakeErr != nil
 		}
 		return true
 	})
 	if err != nil {
 		return err
 	}
-	switch tries {
-	case holdWakes:
-		d.d.Host.Refresh(ctx) // its to-do is held no longer
-	case maxWakes:
+	if refresh {
+		d.d.Host.Refresh(ctx)
+	}
+	if gaveUp {
 		d.d.Logf("conditions: gave up the wake for %s", w.ID)
 		d.d.Host.GaveUp(ctx, w)
 	}
 	return nil
+}
+
+func retry(w *Watch, now time.Time, busy bool) bool {
+	w.Attempts++
+	if w.Attempts >= maxWakes {
+		return false
+	}
+	w.Busy = busy
+	if busy && w.WakeDeadline.IsZero() {
+		w.WakeDeadline = now.Add(maxLifetime)
+	}
+	w.Next = now.Add(backoff(w.Attempts))
+	if w.wakeExpired(w.Next) {
+		w.Next = w.WakeDeadline
+	}
+	return true
 }
 
 // Hold is a watch or a lease that holds its owner's to-do. What is the name people know it by: a file's, a site's, or the

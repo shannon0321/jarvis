@@ -1383,22 +1383,32 @@ func (h conditionHost) Observed(ctx context.Context, w conditions.Watch, sample 
 	return !found || u.Terminal, nil
 }
 
-func (h conditionHost) Wake(ctx context.Context, w conditions.Watch) error {
-	ref := w.Owner
+func (h conditionHost) WakeReady(ctx context.Context, ref conditions.Ref, early bool) (bool, error) {
+	// A session list can concern any computer. Avoid a remote lookup for an unchanged busy target.
+	if early {
+		if row, ok := h.s.nodeSession(ref.Machine, ref.Session); ok && working(row) {
+			return false, conditions.ErrTargetBusy
+		}
+	}
 	row, ok, err := h.s.sessionNow(ctx, ref.Machine, ref.Session)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok || row.Archived || !h.Alive(ctx, ref) {
-		return nil
+		return false, nil
 	}
 	if working(row) {
-		return conditions.ErrTargetBusy
+		return false, conditions.ErrTargetBusy
 	}
 	if t, ok := h.s.todoNow(ref.Todo); ok && t.Supervision != nil && t.Supervision.ControlPhaseFor(t) == supervision.WaitingHuman {
-		return conditions.ErrTargetBusy
+		return false, conditions.ErrTargetBusy
 	}
-	err = h.s.sendOnce(ctx, ref.Machine, sendParamsWithInputID(ref.Session, conditions.WakeMessage(w), w.ID))
+	return true, nil
+}
+
+func (h conditionHost) Wake(ctx context.Context, w conditions.Watch) error {
+	ref := w.Owner
+	err := h.s.sendOnce(ctx, ref.Machine, sendParamsWithInputID(ref.Session, conditions.WakeMessage(w), cmp.Or(w.WakeID, w.ID)))
 	if refusedWith(err, proto.CodeAgentStopped) || refusedWith(err, assistantwire.CodeSendInDoubt) {
 		// It ended, or it may have the wake already: no later try goes through. Its to-do is supervised on from here.
 		h.s.logf("conditions: wake for %s not sent: %v", w.ID, err)

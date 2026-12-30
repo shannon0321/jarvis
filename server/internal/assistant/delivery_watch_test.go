@@ -225,7 +225,7 @@ func TestAWatchWaitsForAComputerThatHasNotListedYet(t *testing.T) {
 	s.devs = fd
 	host, waiter := conditionHost{s}, conditions.Ref{Machine: "box", Session: "worker"}
 	w := conditions.Watch{WatchSummary: assistantwire.WatchSummary{ID: "watch_1", State: "matched"}, Owner: waiter}
-	if err := host.Wake(t.Context(), w); err == nil {
+	if _, err := host.WakeReady(t.Context(), waiter, false); err == nil {
 		t.Fatal("the wake of a session nobody knows of was taken for done")
 	}
 	probe := conditions.Probe{ConditionProbe: proto.ConditionProbe{Kind: "event"}, Machine: "box", Subject: "session_id", ID: "worker", Target: "done"}
@@ -236,6 +236,9 @@ func TestAWatchWaitsForAComputerThatHasNotListedYet(t *testing.T) {
 	fd.mu.Lock()
 	box.away, box.unlisted = false, false
 	fd.mu.Unlock()
+	if ready, err := host.WakeReady(t.Context(), waiter, false); !ready || err != nil {
+		t.Fatalf("returned worker ready=%v, err=%v", ready, err)
+	}
 	if err := host.Wake(t.Context(), w); err != nil || f.sentOnceTo("worker") != 1 {
 		t.Fatalf("its computer is back: %v, woken %d times", err, f.sentOnceTo("worker"))
 	}

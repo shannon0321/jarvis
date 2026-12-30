@@ -241,6 +241,14 @@ func TestA2ASendLeavesASessionTheOwnerStoppedAlone(t *testing.T) {
 func TestA2AMessageWaitsWhileItsTargetCannotTakeIt(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
+	since := h.clock.Now()
+	replies := 0
+	s.peerReplied = func(_ context.Context, peer, target Ref) {
+		if peer != from.Ref || target != to {
+			t.Errorf("reply from %v to %v", peer, target)
+		}
+		replies++
+	}
 	h.sendErr, h.delivered = a2aRefused("busy until its turn ends"), "none"
 	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Ping."})
 	if out.Delivery != "waiting" || !strings.Contains(out.Note, "busy until its turn ends") {
@@ -249,6 +257,9 @@ func TestA2AMessageWaitsWhileItsTargetCannotTakeIt(t *testing.T) {
 	m := a2aStored(t, s, st, from, to, "Ping.")
 	if m.State != a2aQueued || m.Tries != 1 {
 		t.Fatalf("refused message %+v", m)
+	}
+	if replies != 0 || s.alreadyReplied(from.Ref, to, since) {
+		t.Errorf("queued reply suppressed the opening watch, callbacks=%d", replies)
 	}
 	h.mu.Lock()
 	h.sendErr, h.offline[to.Machine] = nil, true
@@ -268,6 +279,10 @@ func TestA2AMessageWaitsWhileItsTargetCannotTakeIt(t *testing.T) {
 	if m = a2aReload(t, st, m.ID); m.State != a2aDelivered || len(h.sends()) != 2 || a2aBounceOf(t, st, m.ID) != nil {
 		t.Fatalf("once it takes it: %+v, sends %d", m, len(h.sends()))
 	}
+	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Ping."})
+	if replies != 1 || !s.alreadyReplied(from.Ref, to, since) {
+		t.Errorf("delivered reply and replay, callbacks=%d", replies)
+	}
 
 	h.mu.Lock()
 	h.offline[to.Machine] = true
@@ -283,6 +298,28 @@ func TestA2AMessageWaitsWhileItsTargetCannotTakeIt(t *testing.T) {
 	}
 	if m = a2aReload(t, st, m.ID); m.State != a2aFailed || !strings.Contains(m.Why, "waited a day") || a2aBounceOf(t, st, m.ID) == nil {
 		t.Fatalf("after a day: %+v", m)
+	}
+	if replies != 1 {
+		t.Errorf("failed reply suppressed the opening watch, callbacks=%d", replies)
+	}
+}
+
+func TestA2ANodeQueueWaitsForTheReplyEcho(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	h.sendOutcome = func(_ context.Context, _ json.RawMessage, result any) error {
+		return json.Unmarshal([]byte(`{"ok":true,"queued":true}`), result)
+	}
+	replies := 0
+	s.peerReplied = func(context.Context, Ref, Ref) { replies++ }
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Review finished."})
+	id := strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)
+	if out.Delivery != "delivering" || deliveryState(t, s, st, id) != a2aUncertain || replies != 0 {
+		t.Fatalf("node queued: %+v, replies=%d", out, replies)
+	}
+	h.echoes[out.InputID] = true
+	if deliveryState(t, s, st, id) != a2aDelivered || replies != 1 || len(h.sends()) != 1 {
+		t.Fatalf("echo: replies=%d sends=%d", replies, len(h.sends()))
 	}
 }
 
