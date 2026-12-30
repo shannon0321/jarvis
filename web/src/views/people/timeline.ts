@@ -6,6 +6,7 @@ import type { AnsweredCard } from "../../lib/store";
 import type { ChatLine } from "../../lib/timeline-types";
 import { exchangeSteps } from "../../lib/turn-segments";
 import { isOwnMessage } from "../../lib/turn-input";
+import { isTransparentAnswer } from "../../lib/turn-upcast";
 import type { Item, RoomTaskSummary } from "../../lib/types";
 
 /** Assistants that go on among themselves longer than this fold into one line, in a chat of two. */
@@ -48,7 +49,7 @@ export function privateBlocks(lines: readonly ChatLine[]): Block[] {
     if (!user || !isOwnMessage(user) || !user.text && !user.images.length) return [];
     const out: Block[] = [{ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } }];
     for (const step of exchangeSteps(seg)) {
-      if (step.kind === "text" && step.item.text) out.push({ kind: "words", id: step.id, ts: step.item.ts, words: { by: "assistant", text: step.item.text } });
+      if (step.kind === "text" && step.item.text && !isTransparentAnswer(step.item)) out.push({ kind: "words", id: step.id, ts: step.item.ts, words: { by: "assistant", text: step.item.text } });
     }
     return out;
   });

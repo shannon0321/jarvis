@@ -59,6 +59,19 @@ describe("the owner's private conversation", () => {
     }
   });
 
+  it("keeps private answers but omits commentary, legacy narration and quiet heartbeats live and on replay", () => {
+    const items = [
+      item(1, "user", "text", { text: "Check the plan." }),
+      item(2, "assistant", "text", { text: "Starting", narration: true }),
+      item(3, "assistant", "text", { text: "Tick", codex_heartbeat_quiet: true }),
+      item(4, "assistant", "text", { text: "Checking", facets: { progress: { phase: "commentary" } } }),
+    ];
+    const visible = (live: boolean) => privateBlocks(chatLines(items, { live, role: "assistant" })).map((b) => b.id);
+    expect(visible(true)).toEqual(["i1"]);
+    items.push(item(5, "assistant", "text", { text: "Ready." }));
+    expect(visible(false)).toEqual(["i1", "i5"]);
+  });
+
   it("omits an internal continuation with no private owner input", () => {
     const receipt = { kind: "system", state: "decision_resumed", line: "Decision resolved",
       decisions: [{ id: "odc_example", question: "Keep the draft?", answer: "Yes" }] } as const;

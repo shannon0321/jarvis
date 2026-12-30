@@ -235,11 +235,11 @@ describe("the column beside a chat", () => {
 
   it("groups live work and human waits above local tasks and pages finished work without mixing revisions", async () => {
     const active: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Release", acceptance: "OK",
-      state: "in_progress", next_actor: { side: OPEN.me, kind: "assistant" }, next_action: "Check", rev: 2, updated_seq: 5, steps: [
+      state: "in_progress", next_actor: { side: OPEN.people[1].side, kind: "assistant" }, next_action: "Verify the build", rev: 2, updated_seq: 5, steps: [
         { side: OPEN.me, step_id: "card_one", public_title: "Check the release", state: "working", version: 1, updated_seq: 5 },
         { side: OPEN.people[1].side, step_id: "card_one", public_title: "Review changes", state: "done", version: 1, updated_seq: 4 },
       ] };
-    const wait: RoomTaskSummary = { ...active, room_task_id: "line_3", state: "waiting_human", steps: [], title: "Confirm", next_actor: { side: OPEN.me, kind: "human" } };
+    const wait: RoomTaskSummary = { ...active, room_task_id: "line_3", state: "waiting_human", steps: [], title: "Confirm", next_action: "Check", next_actor: { side: OPEN.me, kind: "human" } };
     const done: RoomTaskSummary = { ...active, room_task_id: "line_2", title: "Publish", state: "done", next_actor: undefined, result: "Passed" };
     rooms = [{ ...OPEN, tasks_ready: true, active_tasks: 2 }];
     readGoals = ({ searchParams: params }) => {
@@ -255,6 +255,9 @@ describe("the column beside a chat", () => {
     expect(host.querySelector("[data-rail-zone=shared] h2")?.textContent).toBe(t("rooms-tasks.shared") + "2");
     expect(goals()).toEqual(["line_1", "line_3"]);
     expect(rows()).toEqual(["t_for", "t_with", "t_answered"]);
+    const next = host.querySelector("[data-shared-goal=line_1] [data-next-action]")!;
+    expect(next.textContent).toContain(t("rooms-tasks.next", { actor: "Kira" }));
+    expect(next.textContent).toContain("Verify the build");
     const children = host.querySelectorAll("[data-shared-goal=line_1] [data-task-tree] > li");
     expect([...children].map((child) => [child.querySelector("[data-step-title]")?.textContent, child.querySelector("[data-mark]")?.getAttribute("data-mark")]))
       .toEqual([["Check the release", "live"], ["Review changes", "done"]]);

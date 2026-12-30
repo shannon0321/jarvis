@@ -47,6 +47,14 @@ function Delivery({ room, task }: Goal) {
   </span>;
 }
 
+function NextAction({ room, task }: Goal) {
+  if (!task.next_actor) return null;
+  return <span data-next-action="" className="block whitespace-pre-wrap [overflow-wrap:anywhere]">
+    <span className="font-medium text-ink">{t("rooms-tasks.next", { actor: actorName(room, task.next_actor) })}</span>
+    {task.next_action && <><Icon name="arrowRight" size={13} className="mx-1.5 inline-block align-middle text-ink-3" />{task.next_action}</>}
+  </span>;
+}
+
 export function GoalHeading({ room, task }: Goal) {
   return <div className="[overflow-wrap:anywhere]">
     <div className="flex items-start justify-between gap-3">
@@ -55,10 +63,9 @@ export function GoalHeading({ room, task }: Goal) {
         <Status state={task.state} mine={asksMe({ room, task })} />
       </span>
     </div>
-    {task.next_actor && <p className="mt-1.5 text-(length:--chat-secondary) leading-relaxed whitespace-pre-wrap text-ink-2">
-      <span className="font-medium text-ink">{t("rooms-tasks.next", { actor: actorName(room, task.next_actor) })}</span>
-      {task.next_action && <><Icon name="arrowRight" size={13} className="mx-1.5 inline-block align-middle text-ink-3" />{task.next_action}</>}
-    </p>}
+    {task.next_actor && <div className="mt-1.5 text-(length:--chat-secondary) leading-relaxed text-ink-2">
+      <NextAction room={room} task={task} />
+    </div>}
     <Delivery room={room} task={task} />
   </div>;
 }
@@ -79,15 +86,20 @@ function Branch({ room, actor, text, state, local }: {
   </li>;
 }
 
-/** A handoff or a human question can be the next move without a published step. */
+/** Published steps do not determine who holds the next move. */
 export function GoalSteps({ room, task, detail }: Goal & { detail?: boolean }) {
   const actor = task.next_actor;
-  const request = !detail && actor && (task.state !== "in_progress" || !task.steps.some((step) => step.side === actor.side)) && task.next_action;
+  const request = !detail && actor && task.next_action;
   if (!task.steps.length && !request) return null;
-  return <ul data-task-tree="" className={cx("min-w-0", !detail && "room-branches -mt-1 pb-2 pl-6 pr-2 sm:pl-9 sm:pr-2.5")}>
-    {actor && request && <Branch room={room} actor={actor} text={request} />}
-    {task.steps.map((step) => <Branch key={step.side + ":" + step.step_id} room={room}
-      actor={{ side: step.side, kind: "assistant" }} text={step.public_title} state={step.state}
-      local={detail && step.side === room.me ? step.local_todo_id : undefined} />)}
-  </ul>;
+  return <>
+    {!detail && task.steps.length > 0 && <div className="-mt-1 pr-2 pb-2 pl-6 text-label text-ink-2 sm:pl-9">
+      <NextAction room={room} task={task} />
+    </div>}
+    <ul data-task-tree="" className={cx("min-w-0", !detail && "room-branches -mt-1 pb-2 pl-6 pr-2 sm:pl-9 sm:pr-2.5")}>
+      {!task.steps.length && actor && request && <Branch room={room} actor={actor} text={request} />}
+      {task.steps.map((step) => <Branch key={step.side + ":" + step.step_id} room={room}
+        actor={{ side: step.side, kind: "assistant" }} text={step.public_title} state={step.state}
+        local={detail && step.side === room.me ? step.local_todo_id : undefined} />)}
+    </ul>
+  </>;
 }
