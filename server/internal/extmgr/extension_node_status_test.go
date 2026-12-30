@@ -90,15 +90,12 @@ func helperPackageWithHubRuntime(t *testing.T) string {
 	return dir
 }
 
-// An extension whose hub process is idle shows the state of its program on the machines, not "stopped": running while
-// one machine runs it, stopped when every machine stops, error when only abnormal machines are left. The hub process
-// status still governs while it runs itself.
-func TestExtensionViewStatusFollowsNodeProgram(t *testing.T) {
-	ctx := context.Background()
+func setupNodeStatus(t *testing.T, dir string) (*Manager, *extension.Extension) {
+	t.Helper()
+	ctx := t.Context()
 	h, _ := extensionTestHub(t)
-	box, _ := extensionNodeMachine(t, h, "box", "linux", "amd64", false)
 	reg := h.extensions.reg
-	pv, err := reg.Preview(ctx, "dir:"+helperPackageWithHubRuntime(t), "")
+	pv, err := reg.Preview(ctx, "dir:"+dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,17 +105,28 @@ func TestExtensionViewStatusFollowsNodeProgram(t *testing.T) {
 	if err := reg.SetConfig(ctx, "example-helper", json.RawMessage(`{"computers": ["box"]}`), "test"); err != nil {
 		t.Fatal(err)
 	}
-	// The on-call hub process has nothing to do and parks as stopped.
-	waitLong(t, "the idle hub process to stop", func() bool {
-		hp := h.extensions.get("example-helper")
-		return hp != nil && hp.proc != nil && func() bool {
-			st, _ := hp.proc.Status()
-			return st == host.StateStopped
-		}()
-	})
-	h.syncExtensionNodes(ctx, box)
+	// Connect after install and configuration so their background syncs cannot
+	// overwrite a test's node events with another "running" start reply.
+	box, _ := extensionNodeMachine(t, h, "box", "linux", "amd64", false)
+	if err := h.syncExtensionNodes(ctx, box); err != nil {
+		t.Fatal(err)
+	}
+	return h, reg.Get("example-helper")
+}
 
-	p := reg.Get("example-helper")
+// An extension whose hub process is idle shows the state of its program on the machines, not "stopped": running while
+// one machine runs it, stopped when every machine stops, error when only abnormal machines are left. The hub process
+// status still governs while it runs itself.
+func TestExtensionViewStatusFollowsNodeProgram(t *testing.T) {
+	ctx := t.Context()
+	h, p := setupNodeStatus(t, helperPackageWithHubRuntime(t))
+	hp := h.extensions.get("example-helper")
+	if hp == nil || hp.proc == nil {
+		t.Fatal("missing on-call hub process")
+	}
+	if st, _ := hp.proc.Status(); st != host.StateStopped {
+		t.Fatalf("idle hub process: got %q, want stopped", st)
+	}
 	view := h.extensions.view(ctx, p)
 	if view.Status != host.StateRunning {
 		t.Fatalf("one machine runs it: status %q, want running; view %+v", view.Status, view)
@@ -148,22 +156,8 @@ func TestExtensionViewStatusFollowsNodeProgram(t *testing.T) {
 // An extension with only a node program (the hub runs no process of its own) gets the same aggregate: the hub's
 // declaration-only "running" gives way to what the machines say, so all machines stopped reads as stopped.
 func TestNodeOnlyExtensionStatusComesFromMachines(t *testing.T) {
-	ctx := context.Background()
-	h, _ := extensionTestHub(t)
-	box, _ := extensionNodeMachine(t, h, "box", "linux", "amd64", false)
-	reg := h.extensions.reg
-	pv, err := reg.Preview(ctx, "dir:"+helperPackage(t), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reg.Install(ctx, pv.ID, pv.Digest, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.SetConfig(ctx, "example-helper", json.RawMessage(`{"computers": ["box"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
-	h.syncExtensionNodes(ctx, box)
-	p := reg.Get("example-helper")
+	ctx := t.Context()
+	h, p := setupNodeStatus(t, helperPackage(t))
 	if hp := h.extensions.get("example-helper"); hp == nil || hp.proc != nil {
 		t.Fatalf("the hub runs no process for it: %+v", hp)
 	}
@@ -179,7 +173,7 @@ func TestNodeOnlyExtensionStatusComesFromMachines(t *testing.T) {
 	}
 
 	// Disabled keeps the hub's own status even if a machine state lingers before its next sync.
-	if err := reg.SetEnabled(ctx, "example-helper", false, "test"); err != nil {
+	if err := h.extensions.reg.SetEnabled(ctx, "example-helper", false, "test"); err != nil {
 		t.Fatal(err)
 	}
 	view = h.extensions.view(ctx, p)
@@ -194,21 +188,7 @@ func TestNodeOnlyExtensionStatusComesFromMachines(t *testing.T) {
 // While the hub's own process lives, its status governs and no aggregate is shipped: clients must never pair a
 // hub-process status with machine counts (which would render "0 machines have an issue" while the hub process errors).
 func TestLiveHubProcessKeepsItsStatusWithoutNodeSummary(t *testing.T) {
-	ctx := context.Background()
-	h, _ := extensionTestHub(t)
-	box, _ := extensionNodeMachine(t, h, "box", "linux", "amd64", false)
-	reg := h.extensions.reg
-	pv, err := reg.Preview(ctx, "dir:"+helperPackageWithHubRuntime(t), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reg.Install(ctx, pv.ID, pv.Digest, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.SetConfig(ctx, "example-helper", json.RawMessage(`{"computers": ["box"]}`), "test"); err != nil {
-		t.Fatal(err)
-	}
-	h.syncExtensionNodes(ctx, box)
+	h, p := setupNodeStatus(t, helperPackageWithHubRuntime(t))
 
 	// A live, startup RPC process: the hub has a process of its own that reports running once initialized.
 	socket := filepath.Join(testhome.ShortDir(t), "live.sock")
@@ -245,7 +225,7 @@ func TestLiveHubProcessKeepsItsStatusWithoutNodeSummary(t *testing.T) {
 	})
 	h.extensions.byID["example-helper"] = &hubExtension{id: "example-helper", proc: live}
 
-	view := h.extensions.view(ctx, reg.Get("example-helper"))
+	view := h.extensions.view(t.Context(), p)
 	if view.Status != host.StateRunning {
 		t.Fatalf("the live hub process governs: %+v", view)
 	}
