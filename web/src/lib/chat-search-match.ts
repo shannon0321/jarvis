@@ -5,6 +5,7 @@
 import { assistantBlocks, cardFallback, cardReply } from "./assistant-blocks";
 import type { ChatSearchHit, ChatSearchResults, SearchCategory } from "./chat-search";
 import { injectedOf } from "./injected";
+import { sourceOf } from "./message-source";
 import type { Item } from "./types";
 import { parseUserText } from "./turn-input";
 import { sortItems } from "./transcript-items";
@@ -63,7 +64,7 @@ export function searchFields(item: Item): [SearchCategory, string][] {
       }
       // your messages: their words without the tags contexts, files, photos and a card's answer travel in; a quoted
       // context (its chip opens to it) and a file's name as shown
-      const p = parseUserText(item.text ?? "");
+      const p = parseUserText(item.text ?? "", sourceOf(item, injected));
       add("text", cardReply(p.text)?.text ?? p.text);
       for (const c of p.contexts) add("quoted", [c.title, c.text].filter(Boolean).join("\n"));
       for (const f of p.files) add("text", f.name);

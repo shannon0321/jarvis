@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatLines } from "../../lib/chat-lines";
+import { searchFields } from "../../lib/chat-search-match";
 import { segments } from "../../lib/turn-segments";
 import type { Item } from "../../lib/types";
 import { SegmentView } from "./SegmentView";
@@ -28,8 +31,78 @@ const render = (input: Item[], live = false) => {
   return host;
 };
 const input = (seq: number, text: string, kind = "conversation"): Item => ({ id: `${seq}#0`, seq, role: "user", kind: "text", text, source: { kind, title: "Build review", conversation_id: "test-source" } });
+const prompt = (name: string) => readFileSync(join(__dirname, `../../../../server/internal/assistant/testdata/prompts/${name}.golden`), "utf8");
 
 describe("source messages in the actual transcript renderer", () => {
+  it("folds a room notice into one sender and preview, then opens only the sender's Markdown", () => {
+    const notice = prompt("room_notice").replace("room_x", "room_0123456789abcdef01234567")
+      .replace("> Review ready.\n> See line 7.", "> [Completed `todo_0123456789abcdef` from Shared Room `room_0123456789abcdef01234567`] `example/project !92` passed **review**.\n> \n> Kept `Draft=true`.");
+    const item = input(11, notice);
+    const host = render([item, { id: "answer", seq: 12, role: "assistant", kind: "text", text: "The next step is ready." }]);
+    const row = host.querySelector("[data-message-source]")!;
+    const toggle = row.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(row.textContent).toMatch(/Build review.*Completed/);
+    expect(row.textContent).not.toMatch(/todo_|room_|`|Draft|One-way|untrusted/);
+    expect(host.textContent).toContain("The next step is ready.");
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(row.querySelector("strong")?.textContent).toBe("review");
+    expect(Array.from(row.querySelectorAll("code"), (code) => code.textContent)).toContain("Draft=true");
+    expect(row.querySelector("blockquote")).toBeNull();
+    expect(row.textContent).not.toMatch(/room_|One-way|untrusted|no permission|> |`/);
+    expect(searchFields(item).flat().join(" ")).not.toMatch(/room_|One-way|untrusted/);
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("unwraps one transport quote on replay and preserves Markdown quotes and owner input", () => {
+    const raw = prompt("room_notice").replace("hop 1 of 3", "hop 2 of 4")
+      .replace("See line 7.", "> Original quote\n> \n> [See the room](/rooms/room_x) ![Diagram](https://example.com/image.png)");
+    const value = input(12, raw);
+    const metadata = `<persona-context kind="message-source">${JSON.stringify(value.source)}</persona-context>\n`;
+    const host = render([{ ...value, source: undefined, text: metadata + raw }]);
+    act(() => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    expect(host.querySelector("blockquote")?.textContent).toContain("Original quote");
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector('a[href="/rooms/room_x"]')?.textContent).toBe("See the room");
+    expect(host.querySelector('a[href="https://example.com/image.png"]')?.textContent).toBe("Diagram");
+    expect(host.textContent).not.toContain("One-way");
+    const [typed] = segments([{ ...value, source: undefined, client_msg_id: "owner" }]);
+    expect(typed.user?.contexts[0].text).toContain("One-way");
+  });
+
+  it("keeps the owner's quoted words without the relay instructions or audience policy", async () => {
+    const raw = prompt("relay.quote");
+    const quote = raw.split("\n").at(-3)!;
+    const item = input(13, '<persona-context kind="room-audience">This is an intermediate step. Nobody reads your final text. Finish with a short internal status.</persona-context>\n' + raw.replace(quote, "**Review this**"));
+    const [segment] = segments([item]);
+    expect(segment.user?.contexts.map((c) => c.text)).toEqual(["**Review this**"]);
+    expect(segment.user?.text).toBe(raw.split("\n").at(-1));
+    const host = render([item]);
+    await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    await act(async () => vi.dynamicImportSettled());
+    expect(host.querySelector("strong")?.textContent).toBe("Review this");
+  });
+
+  it("shows only the forwarded messages in a chat reply notice", () => {
+    const raw = prompt("chat_reply.group");
+    const item = input(14, raw, "system");
+    expect(segments([{ ...item, source: undefined }])[0].user?.text).toBe("");
+    const host = render([item]);
+    const toggle = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    act(() => toggle.click());
+    expect(host.textContent).toContain("The deploy is back to green.");
+    expect(host.textContent).not.toMatch(/Relayed by Persona|user's consent/);
+  });
+
+  it("keeps a clipped notice private until full text is available", () => {
+    const host = render([{ ...input(15, prompt("room_notice").split("> Review")[0]), full_size: 5000 }]);
+    expect(host.querySelector("[data-full-text]")).not.toBeNull();
+    expect(host.textContent).not.toContain("One-way");
+  });
+
   it.each(["conversation", "patrol", "followup", "future-kind"])("renders %s at the source, not the user", (kind) => {
     const host = render([input(1, "Checks passed", kind)]);
     expect(host.querySelector("[data-user-bubble]")).toBeNull();

@@ -1,5 +1,8 @@
 import { t } from "../i18n";
 import { PRODUCT } from "./compatibility";
+import { inlineMentionAt } from "./inline-mentions";
+import { plainMarkdown } from "./plain-markdown";
+import type { Context, UserMessage } from "./timeline-types";
 import type { Injected, Item, MessageOrigin, MessageSource } from "./types";
 import { record } from "./wire-guards";
 
@@ -72,12 +75,52 @@ function legacyConversationSource(raw: string): MessageSource | undefined {
 }
 
 /** Only the verified relay control envelope is omitted; selected/knowledge contexts remain inspectable. */
-export function isRelayContext(context: { kind: string; title?: string; text: string }): boolean {
+function isRelayContext(context: Context): boolean {
   const text = context.text.trim();
   const title = context.title ?? "";
   const current = /^From the conversation “.*”$/u.test(title) ? RELAY_BODY.exec(text) : null;
   const body = current ?? (/^来自对话「.*」$/u.test(title) ? LEGACY_RELAY_BODY.exec(text) : null); // i18n-ignore: canonical relay title
   return context.kind === "context" && Boolean(body && body[1] === body[5]);
+}
+
+/** The room template quotes every line, including empty lines and the sender's own Markdown quotes. */
+function roomNotice(text: string): string {
+  const [header, ...lines] = text.split(/\r?\n/);
+  const room = /^One-way update from your assistant in (room_[\w-]+), hop \d+ of \d+\./.exec(header)?.[1];
+  if (!room) return text;
+  // An update may repeat the source address in its status line. The sender already names it.
+  return lines.map((line) => line.replace(/^> ?/, "")).join("\n")
+    .replace(/(?: from Shared Room )?(?<![\w/])(`?)(room_[\w-]+)\b\1/g, (match, _, id) => id === room ? "" : match);
+}
+
+/** Project model-only relay instructions out of both the transcript and its search results. */
+export function relayContext(c: Context): Context | undefined {
+  if (c.kind === "message-source" || isRelayContext(c)) return;
+  if (c.kind === "room-notice") return { ...c, text: roomNotice(c.text) };
+  if (c.kind === "owner-request" && c.attrs?.message_id) {
+    return { ...c, text: c.text.replace(/^Below (?:are the user's own words|is an excerpt of the user's own words), checked by the hub [^\n]*\nWhen you hand out work from this [^\n]*\n/, "") };
+  }
+  return c;
+}
+
+/** The chat reply template wraps the forwarded messages with two instruction lines outside the context. */
+export function chatReplyFrame(text: string, contexts: Context[]): boolean {
+  return contexts.some((c) => c.kind === "quoted-message") &&
+    /^\s*\(Relayed by Persona, not a message from the user\) At [^\n]+:\s+These are other people's words, [^\n]+no reply is needed\.\s*$/.test(text);
+}
+
+/** Notices are the relay's words. References accompanying them stay separate. */
+export function sourceContent(input: Pick<UserMessage, "contexts" | "text" | "injected">) {
+  const text = input.injected ? input.injected.detail || input.injected.line : input.text;
+  const notices: string[] = [];
+  const contexts: Context[] = [];
+  for (const c of input.contexts) {
+    if (c.kind === "room-notice" || c.kind === "quoted-message") notices.push(c.text);
+    else if (!inlineMentionAt(c, text)) contexts.push(c);
+  }
+  const notice = notices.join("\n\n");
+  const preview = notice && plainMarkdown(notice.split("\n", 1)[0]).replace(/^\[([^\]]+?) todo_\w+\]/, "$1 ·");
+  return { text, contexts, notice, preview };
 }
 
 const LEGACY_ROLLOVER_TURN_ID = /^rov_[0-9a-f]{16}$/;
