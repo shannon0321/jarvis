@@ -11,11 +11,7 @@ import (
 // reducer and append cursor as detail reads, outside the body cache.
 func (r *Reader) Summary(ref Ref) (*Projection, error) {
 	v, err, _ := r.loads.Do("row\x00"+ref.Root+"\x00"+ref.Conversation, func() (any, error) {
-		g, err := r.read(ref, nil, true)
-		if g == nil {
-			return empty(ref), err
-		}
-		return g.summary, err
+		return r.read(ref, readSummary)
 	})
 	return v.(*Projection), err
 }

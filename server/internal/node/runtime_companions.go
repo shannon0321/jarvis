@@ -403,6 +403,7 @@ func (rh *RuntimeHost) appServerProfile(dialect, name string) (codex.Profile, bo
 type agyContent interface {
 	Summary(agydriver.Ref) (*agydriver.Projection, error)
 	Read(agydriver.Ref) (*agydriver.Projection, error)
+	Poll(agydriver.Ref) (*agydriver.Projection, error)
 	WatchChanges(context.Context, agydriver.Ref, func(), *atomic.Bool)
 	PresenceHeld(data, id string) bool
 }

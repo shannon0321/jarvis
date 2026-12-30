@@ -9,12 +9,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/dirwatch"
 )
 
-// A list rebuild reads every agy conversation's projection each second, and a read that goes to the disk opens the
-// data root, its brain and the conversation's directories and stats four files: about a third of a node's time with
-// 250 rows on a Mac whose endpoint protection inspects each open. A read that nothing changed for answers sooner:
-//   - while the conversation's directories are watched (WatchChanges) and saw no change since the last read, with
-//     that read's generation and no system call;
-//   - otherwise when its files' lstat (four of them, no directory opened) match the generation's.
+// Opening every conversation's directories each second took about a third of a node's time with 250 rows on
+// a Mac whose endpoint protection inspects each open. A quiet watch lets Read reuse a snapshot without a
+// system call. Poll and Summary can verify the four files with lstat alone, without opening directories.
 
 // watchMark counts the changes a watch saw against the changes the last read that went to the disk began after.
 type watchMark struct {
@@ -23,7 +20,7 @@ type watchMark struct {
 }
 
 // WatchChanges watches the containing directories so replacement exports are visible even when the writer changes the
-// file's inode. While it watches, reads of ref with no change since the last one reuse its generation (read).
+// file's inode. Read reuses the last verified generation until the watch reports another change.
 func (r *Reader) WatchChanges(ctx context.Context, ref Ref, notify func(), active *atomic.Bool) {
 	if !ref.Valid() {
 		return
@@ -88,18 +85,18 @@ func (r *Reader) unwatch(ref Ref, mark *watchMark) {
 	r.mu.Unlock()
 }
 
-// unchanged reports that g, the last generation read of its conversation, still answers for it: its watch saw no
-// change since the read that began after seen changes (mark nil: none watches it), or its four files' lstat are as g
-// read them. A generation that follows a fork reads another conversation's files and is always read again.
-func (g *generation) unchanged(mark *watchMark, seen uint64) bool {
+// unchanged lets a snapshot trust a quiet watch. A poll checks the files even
+// when the watch has yet to report a write. Forks also depend on another export.
+func (g *generation) unchanged(mark *watchMark, seen uint64, kind readKind) bool {
 	if g == nil || g.fork != nil || g.overlay.Fork != nil || g.full.file == nil && g.compact.file == nil {
 		return false
 	}
 	if mark != nil {
-		switch read := mark.read.Load(); read {
-		case 0:
+		read := mark.read.Load()
+		if read == 0 {
 			return false // A newly watched generation still needs its bodies.
-		case seen:
+		}
+		if kind == readSnapshot && read == seen {
 			return true
 		}
 	}
