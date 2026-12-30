@@ -138,7 +138,7 @@ func (d *Domain) Sync(ctx context.Context, room string, in assistantwire.RoomSyn
 		d.hear(room) // the other side hears it now
 		return compose(half{mine: me, closed: true}, d.deps.Guard), nil
 	}
-	return d.answer(ctx, room, me, in.Rooms, in.Wait)
+	return d.answer(ctx, room, me, &in)
 }
 
 // afford takes one call of a budget of room.
@@ -263,9 +263,9 @@ func cmpErr(err, fallback error) error {
 // answer is the host's half of the link room for a member that spoke of the rooms asked. With wait it comes when there
 // is news in any of them, and within busyAnswer while somebody is at work, so that what they are at stays fresh. Only
 // the newest call of a link waits: an older one is answered at once.
-func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantwire.RoomFrame, wait int) (assistantwire.RoomSync, error) {
+func (d *Domain) answer(ctx context.Context, room, me string, request *assistantwire.RoomSync) (assistantwire.RoomSync, error) {
 	var none assistantwire.RoomSync
-	wait = min(max(wait, 0), assistantwire.RoomWaitMax)
+	wait := min(max(request.Wait, 0), assistantwire.RoomWaitMax)
 	began := d.now()
 	stopping := d.background().Done()
 	turn := 0
@@ -290,7 +290,7 @@ func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantw
 		if !found || r.Closed != nil {
 			return compose(half{mine: me, closed: true}, d.deps.Guard), nil
 		}
-		out, err := d.outgoing(ctx, r, me, asked)
+		out, err := d.outgoing(ctx, r, me, request)
 		if err != nil {
 			return none, err
 		}
@@ -442,7 +442,7 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 			d.connected(ctx, r, me)
 		}
 		if frame != nil {
-			if err := d.take(ctx, r, me, them, frame.Lines, fromHost); err != nil {
+			if err := d.take(ctx, r, me, them, frame.Lines, fromHost, in.RoomTasksV1); err != nil {
 				return err
 			}
 		}
@@ -498,14 +498,14 @@ func (d *Domain) keepTheirProfile(ctx context.Context, link, me, them string, ra
 
 // take keeps the lines of a frame of r: from a member them, its own, which the host numbers; from the host, the numbered
 // ones. A line a person of theirs wrote tells the owner.
-func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, lines []assistantwire.RoomLine, fromHost bool) error {
+func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, lines []assistantwire.RoomLine, fromHost, capable bool) error {
 	if !fromHost {
 		n := 0
 		d.with(r.ID, func(l *live) { n = l.peer(them).lines.take(d.now(), len(lines), lineBurst, linesPerSecond) })
 		lines = lines[:n]
 	}
 	var kept []roomstore.Line
-	ready := d.TasksReady(r, me)
+	ready := capable && (fromHost || d.TasksReady(r, me))
 	now := d.now()
 	for _, in := range lines {
 		if (!ready || !fromHost && in.Side != them) && needsTasks(in.Kind, in.Body) {

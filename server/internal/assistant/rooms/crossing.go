@@ -32,6 +32,7 @@ const (
 )
 
 var (
+	taskURLs    = lazyre.New(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]<>"']+`)
 	wordPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`) // a kind, a card's state or an event, of this version or a newer
 	lookPattern = lazyre.New(`^[a-z0-9-]{0,40}$`)
 	hues        = []string{"red", "orange", "amber", "green", "teal", "blue", "purple", "pink"}
@@ -138,7 +139,7 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 		}
 	}
 	line := roomstore.Line{Files: l.Attachments, ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}
-	if l.Kind == assistantwire.RoomKindSaid && validID(l.ReplyTo, linePrefix) {
+	if (l.Kind == assistantwire.RoomKindSaid || l.Kind == assistantwire.RoomKindRoomTask) && validID(l.ReplyTo, linePrefix) {
 		line.ReplyTo = l.ReplyTo
 	}
 	return line, true
@@ -183,6 +184,10 @@ func theirBody(l assistantwire.RoomLine) (json.RawMessage, bool) {
 		action, ok := taskAction(raw, l.ID, l.Assistant, dlp.Scan)
 		if !ok {
 			return nil, false
+		}
+		if !action.Known() {
+			// Keep future evidence locally. Relays still project the public fields.
+			return raw, true
 		}
 		body = action
 	case assistantwire.RoomKindTask:
@@ -230,19 +235,56 @@ func theirBody(l assistantwire.RoomLine) (json.RawMessage, bool) {
 	return kept, err == nil && len(kept) <= bodyBytes
 }
 
+// Room task clocks cross the JavaScript wire as exact integers.
+const maxTaskNumber = 1<<53 - 1
+
 // ValidRoomTaskAction checks the public shape. The reducer checks authorship,
 // membership, references and revisions against the preceding numbered history.
 func ValidRoomTaskAction(a assistantwire.RoomTaskAction, guard func(string) string) bool {
-	if !validID(a.RoomTaskID, linePrefix) || !a.Known() {
+	if !validID(a.RoomTaskID, linePrefix) || !wordPattern.MatchString(a.Op) ||
+		a.IfRev < 0 || a.IfRev > maxTaskNumber || a.IfUpdatedSeq < 0 || a.IfUpdatedSeq > maxTaskNumber {
 		return false
 	}
-	title := func(s string) bool { return s != "" && s == clean(s, assistantwire.RoomTitleMax) && guard(s) == "" }
-	words := func(s string, max int) bool {
-		return s != "" && s == cleanText(s) && utf8.RuneCountInString(s) <= max && guard(s) == ""
+	// A link pasted into prose is subject to the same policy as a structured link.
+	safe := func(text string) bool {
+		for _, u := range taskURLs.FindAllString(text, -1) {
+			if !publicTaskURL(u, guard) {
+				return false
+			}
+		}
+		return guard(text) == ""
+	}
+	title := func(s string) bool { return s == clean(s, assistantwire.RoomTitleMax) && safe(s) }
+	words := func(s string, limit int) bool {
+		return s == cleanText(s) && utf8.RuneCountInString(s) <= limit && safe(s)
+	}
+	if !title(a.Title) || !words(a.Text, assistantwire.RoomTextMax) ||
+		!words(a.Goal, assistantwire.RoomQuestionMax) || !words(a.Acceptance, assistantwire.RoomQuestionMax) {
+		return false
+	}
+	for _, link := range a.Links {
+		if link.Label == "" || !title(link.Label) || !publicTaskURL(link.URL, guard) {
+			return false
+		}
+	}
+	if a.Answers != "" && !validID(a.Answers, linePrefix) ||
+		a.StepID != "" && !validID(a.StepID, cardPrefix) ||
+		a.HumanReply != "" && !validID(a.HumanReply, linePrefix) {
+		return false
+	}
+	if a.To != nil && (!validID(a.To.Side, sidePrefix) || !wordPattern.MatchString(a.To.Kind)) {
+		return false
+	}
+	if step := a.Step; step != nil && (!validID(step.StepID, cardPrefix) || step.Version <= 0 || step.Version > maxTaskNumber ||
+		step.PublicTitle == "" || !title(step.PublicTitle) || !wordPattern.MatchString(step.State)) {
+		return false
+	}
+	if !a.Known() {
+		return true
 	}
 	if a.Op == assistantwire.RoomTaskStepOp {
 		s := a.Step
-		if s == nil || !validID(s.StepID, cardPrefix) || s.Version <= 0 || !title(s.PublicTitle) {
+		if s == nil {
 			return false
 		}
 		switch s.State {
@@ -253,23 +295,17 @@ func ValidRoomTaskAction(a assistantwire.RoomTaskAction, guard func(string) stri
 		if a.Answers != "" || a.Text != "" || len(a.Links) > 0 {
 			return false
 		}
-	} else if a.Step != nil || !words(a.Text, assistantwire.RoomTextMax) || a.Answers != "" && !validID(a.Answers, linePrefix) {
+	} else if a.Step != nil || a.Text == "" {
 		return false
 	}
-	for _, link := range a.Links {
-		if !title(link.Label) || !publicTaskURL(link.URL, guard) {
-			return false
-		}
-	}
 	if a.Op == assistantwire.RoomTaskCreate {
-		if !title(a.Title) || !words(a.Goal, assistantwire.RoomQuestionMax) || !words(a.Acceptance, assistantwire.RoomQuestionMax) {
+		if a.Title == "" || a.Goal == "" || a.Acceptance == "" {
 			return false
 		}
 	} else if a.Title != "" || a.Goal != "" || a.Acceptance != "" {
 		return false
 	}
-	if a.HumanReply != "" && (a.Op != assistantwire.RoomTaskJoin || !validID(a.HumanReply, linePrefix)) ||
-		a.StepID != "" && (a.Op != assistantwire.RoomTaskUpdate || !validID(a.StepID, cardPrefix)) {
+	if a.HumanReply != "" && a.Op != assistantwire.RoomTaskJoin || a.StepID != "" && a.Op != assistantwire.RoomTaskUpdate {
 		return false
 	}
 	switch a.Op {
@@ -291,9 +327,6 @@ func ValidRoomTaskAction(a assistantwire.RoomTaskAction, guard func(string) stri
 	}
 	if a.To == nil {
 		return a.Op != assistantwire.RoomTaskHandoff && a.Op != assistantwire.RoomTaskWaitHuman
-	}
-	if !validID(a.To.Side, sidePrefix) {
-		return false
 	}
 	switch a.Op {
 	case assistantwire.RoomTaskCreate, assistantwire.RoomTaskHandoff:
@@ -317,16 +350,16 @@ func publicTaskURL(raw string, guard func(string) string) bool {
 }
 
 // taskAction projects only public fields, even when relaying a member's line.
-// Keep the identity of a future move so readers can freeze just its task.
+// Future operations remain read-only until the reducer understands them.
 func taskAction(raw json.RawMessage, id string, assistant bool, guard func(string) string) (assistantwire.RoomTaskAction, bool) {
 	var a assistantwire.RoomTaskAction
 	if !assistant || len(raw) > bodyBytes || json.Unmarshal(raw, &a) != nil {
 		return a, false
 	}
-	if !a.Known() {
-		return assistantwire.RoomTaskAction{Op: a.Op, RoomTaskID: a.RoomTaskID}, wordPattern.MatchString(a.Op) && validID(a.RoomTaskID, linePrefix)
+	if a.Known() && (a.Op == assistantwire.RoomTaskCreate) != (id == a.RoomTaskID) {
+		return a, false
 	}
-	return a, (a.Op == assistantwire.RoomTaskCreate) == (id == a.RoomTaskID) && ValidRoomTaskAction(a, guard)
+	return a, ValidRoomTaskAction(a, guard)
 }
 
 // bounded is a text of at most limit characters without control characters but line ends; false for a longer one.

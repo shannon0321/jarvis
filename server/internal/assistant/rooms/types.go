@@ -65,12 +65,11 @@ type Store interface {
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
 	PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error)
-	// After is up to limit numbered lines after seq, oldest first.
-	After(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
+	// Covered advances only through contiguous numbered history.
+	Covered(ctx context.Context, room string, after int64) (int64, error)
+	SyncLines(ctx context.Context, room, member string, after int64, tasks bool) ([]roomstore.Line, error)
 	// PageAfter is After without answers, which are no lines of a page.
 	PageAfter(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
-	// Unsent is side's lines that have no number and are not held, in the order they were written.
-	Unsent(ctx context.Context, room, side string, limit int) ([]roomstore.Line, error)
 	// Page is up to limit numbered lines before a number (0: the newest) and, when before is 0, the unnumbered ones, oldest
 	// first, answers left out; more says there are older ones.
 	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)

@@ -138,8 +138,10 @@ The shared write gate is `Domain.TasksReady`. The row projects it as `tasks_read
 `active_tasks` (zero when omitted).
 
 Without support, keep unnumbered task moves and typed messages pending under their original IDs.
-Ordinary lines can still leave. Hold a numbered suffix at the first unsupported move so `have`
-never acknowledges a hole. Resume from that cursor when support returns. Keep existing history,
+Filter before pagination so ordinary lines can still leave. A waiting request keeps its own
+capability ceiling. Capable members can read already numbered moves during a group downgrade.
+A member's `have` acknowledges only the contiguous prefix, including after restart. Resume from
+the first missing number when support returns. Keep existing history,
 quotes, ordinary cards and local tracking. Explicit unsupported writes fail with `room_tasks_unavailable`.
 Reject stripping routing fields from a typed reply or synthesizing a second legacy card.
 
@@ -148,7 +150,8 @@ Reject stripping routing fields from a typed reply or synthesizing a second lega
 `kind=room_task` carries `RoomTaskAction`. The envelope owns `side`, `assistant`, ID, time and
 host sequence. Only assistants publish moves. The body carries `op`, `room_task_id` and the
 fields below. Authored moves require public `text` and may carry `answers` and `links` (label and
-HTTPS URL). No userinfo, query, fragment, encoded credentials, local address or private path.
+HTTPS URL). Apply the same URL rules to links in prose. No userinfo, query, fragment, encoded
+credentials, local address or private path. Step versions must be positive JavaScript safe integers.
 Titles and labels take 80 characters, goal and acceptance 280 each, text 8000, body 64 KiB.
 
 | Operation | Additional fields and effect |
@@ -162,8 +165,8 @@ Titles and labels take 80 characters, goal and acceptance 280 each, text 8000, b
 
 The reducer consumes numbered lines. Check authority and references against the preceding prefix.
 `rev` tracks the last control move, `updated_seq` the last applied move including notes and steps.
-Stale proposals have no effect and yield `room_task_conflict`. A future operation retains its task ID
-and operation name only. `RoomTaskAction.Known()` is false, so the projection must set `read_only`
+Stale proposals have no effect and yield `room_task_conflict`. Keep a future operation as opaque local history.
+Only validated public fields are relayed. `RoomTaskAction.Known()` is false, so set `read_only`
 and never apply it or wake anyone. Ignore unknown fields and reject forged actor or state claims.
 
 ### Consumers

@@ -32,6 +32,14 @@ func TestRoomTaskBoundary(t *testing.T) {
 			t.Errorf("accepted invalid field %s", field)
 		}
 	}
+	for _, bad := range []string{"See https://example.org/r?signature=abc", "[report](https://user:pass@example.org/)", "https://localhost/report"} {
+		if _, ok := incoming(strings.Replace(note, "Verified", bad, 1) + "}"); ok {
+			t.Errorf("accepted embedded URL %s", bad)
+		}
+	}
+	if _, ok := incoming(`{"op":"step","room_task_id":"` + task + `","step":{"step_id":"card_000000000000000000000002","version":9007199254740992,"state":"working","public_title":"Check"}}`); ok {
+		t.Error("accepted an inexact step version")
+	}
 	if _, ok := incoming(strings.Replace(note, "Verified", strings.Repeat("x", 8001), 1) + "}"); ok {
 		t.Error("accepted oversized text")
 	}
@@ -74,16 +82,20 @@ func TestRoomTaskActions(t *testing.T) {
 		if a.Op == "create" {
 			id = task
 		}
-		line, ok := theirLine(assistantwire.RoomLine{Kind: "room_task", ID: id, Assistant: true, Body: raw}, time.Time{})
-		if !ok || string(line.Body) != string(raw) {
+		line, ok := theirLine(assistantwire.RoomLine{Kind: "room_task", ID: id, Assistant: true, ReplyTo: task, Body: raw}, time.Time{})
+		if !ok || line.ReplyTo != task || string(line.Body) != string(raw) {
 			t.Errorf("lost %s: %s", a.Op, line.Body)
 		}
 	}
-	future := assistantwire.RoomLine{Kind: "room_task", ID: reply, Assistant: true, Body: json.RawMessage(`{"op":"split","room_task_id":"` + task + `","metadata":"private"}`)}
+	future := assistantwire.RoomLine{Kind: "room_task", ID: reply, Assistant: true, Body: json.RawMessage(`{"op":"split","room_task_id":"` + task + `","text":"Split review","metadata":"private"}`)}
 	line, ok := theirLine(future, time.Time{})
 	var a assistantwire.RoomTaskAction
-	if !ok || json.Unmarshal(line.Body, &a) != nil || a.Known() || a.RoomTaskID != task || strings.Contains(string(line.Body), "private") {
+	if !ok || json.Unmarshal(line.Body, &a) != nil || a.Known() || a.RoomTaskID != task || string(line.Body) != string(future.Body) {
 		t.Errorf("future action marker = %s", line.Body)
+	}
+	sent, ok := publicLine(line, false, false, dlp.Scan)
+	if !ok || strings.Contains(string(sent.Body), "private") || !strings.Contains(string(sent.Body), "Split review") {
+		t.Fatalf("unsafe or incomplete relay %s", sent.Body)
 	}
 	future.Assistant = false
 	if _, ok := theirLine(future, time.Time{}); ok {
@@ -92,7 +104,7 @@ func TestRoomTaskActions(t *testing.T) {
 	for _, outcome := range []string{"conclusion", "message"} {
 		body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: "Thank you", Outcome: outcome, RoomTaskID: task})
 		l, ok := theirLine(assistantwire.RoomLine{ID: reply, Assistant: true, Kind: "said", Body: body}, time.Time{})
-		if !ok || string(l.Body) != string(body) || len(taskLines([]roomstore.Line{l}, false)) != 0 {
+		if !ok || string(l.Body) != string(body) || !needsTasks(l.Kind, l.Body) {
 			t.Fatalf("lost or downgraded %s", body)
 		}
 	}
