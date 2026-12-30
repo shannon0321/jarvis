@@ -16,6 +16,7 @@ const person = shape<RoomPerson>({ side: id, name: string, assistant: string, hu
 const row = shape<RoomRow>(
   { id, state: (value): value is RoomRow["state"] => id(value), me: id, people: list(person), rev: sequence, at: string, unread: sequence },
   {
+    tasks_ready: boolean, active_tasks: sequence,
     words: list(string), agreed: list(string), closed_by: (value): value is "me" | "them" => string(value), expires_at: string,
     session: shape<{ machine_id: string; session_id: string }>({ machine_id: string, session_id: string }),
     attachments: boolean, calls: boolean, prompts: list(shape<RoomPrompt>({ line: id, text: string, at: string }, { if_yes: string })), paused: id,

@@ -192,9 +192,6 @@ func (d *Domain) left(ctx context.Context, r roomstore.Room, me string, l roomst
 	if r.Host != me {
 		return
 	}
-	if assistantsLine(l) || l.Kind == assistantwire.RoomKindContinue {
-		d.stopped(ctx, r, me, me)
-	}
 	if l.Kind == assistantwire.RoomKindAsk || l.Kind == assistantwire.RoomKindAnswer {
 		d.settle(ctx, r, me)
 		d.poke() // the loop plans when the next question runs out
@@ -209,22 +206,8 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 		_, err := d.Answer(ctx, Answering{Room: room, Ask: id, Person: true, Yes: do == assistantwire.RoomYes})
 		return err
 	case assistantwire.RoomProceed:
-		r, me, err := d.openRoom(ctx, room)
-		if err != nil {
-			return err
-		}
-		talk, err := d.store().Talk(ctx, room, talkLines)
-		if err != nil {
-			return err
-		}
-		if id == "" || id != classify(talk).pause {
-			return Fail(assistantwire.CodeRoomUnknown, errors.New("the pause is over"))
-		}
-		body, _ := json.Marshal(assistantwire.RoomContinue{Pause: id})
-		l, added, err := d.store().Write(ctx, roomstore.Line{ID: eventID(room, "continue:"+me+":"+id), Room: room, Side: me, Kind: assistantwire.RoomKindContinue, Body: body, At: d.now()}, r.Host == me)
-		if err == nil && added {
-			d.left(ctx, r, me, l)
-		}
+		// A page opened before an upgrade can still offer Continue.
+		_, _, err := d.openRoom(ctx, room)
 		return err
 	}
 
@@ -309,9 +292,7 @@ func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line ro
 	}
 	out := Said{Line: kept.ID, Seq: kept.Seq, Repeated: !added}
 	if r.Name != "" {
-		if out.Wakes, out.Stopped, err = d.reach(ctx, r, me, kept); err != nil {
-			return Said{}, err
-		}
+		out.Wakes = classify([]roomstore.Line{kept}).calls[kept.ID]
 	}
 	if added {
 		d.left(ctx, r, me, kept)
@@ -322,26 +303,6 @@ func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line ro
 	}
 	out.Away = d.away(r, me, openLinks(rooms, me)) != nil
 	return out, nil
-}
-
-// reach is whom a group's line of ours wakes by naming them, or that the assistants have stopped: it wakes nobody. An
-// answer wakes nobody by itself.
-func (d *Domain) reach(ctx context.Context, r roomstore.Room, me string, l roomstore.Line) ([]Mention, bool, error) {
-	if !assistantsLine(l) {
-		return nil, false, nil
-	}
-	talk, err := d.store().Talk(ctx, r.ID, talkLines)
-	if err != nil {
-		return nil, false, err
-	}
-	if !slices.ContainsFunc(talk, func(t roomstore.Line) bool { return t.ID == l.ID }) {
-		talk = append(talk, l)
-	}
-	c := classify(talk)
-	if c.blocked[l.ID] {
-		return nil, true, nil
-	}
-	return c.calls[l.ID], false, nil
 }
 
 var cardStates = []string{assistantwire.RoomCardWorking, assistantwire.RoomCardWaiting, assistantwire.RoomCardDone,

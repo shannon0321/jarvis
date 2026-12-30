@@ -231,6 +231,10 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &assistantwire.RoomCreate{}
 	case "room_invitation_code":
 		target = &assistantwire.RoomInvitation{}
+	case "room_task_list":
+		target = &assistantwire.RoomTaskList{}
+	case "room_task_detail":
+		target = &assistantwire.RoomTaskDetail{}
 	case "room_sync":
 		target = &assistantwire.RoomSync{}
 	case "queue_edit":
@@ -1835,12 +1839,12 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 		map[string]any{"/state": "comparing", "/words/0": "acorn", "/agreed/0": bob}, types)
 	people[0].HumanMention, people[1].HumanMention = "@Alice", "@Bob"
 	add("rooms", "room_row_open", "An open chat: unread lines, an assistant at work, the other side unreachable.", "room_row",
-		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
+		httpJSON(assistantwire.RoomRow{ID: room, TasksReady: true, ActiveTasks: 1, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
 			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
 			PermissionMode: proto.ModeBypass, DefaultPermissionMode: proto.ModeDefault,
 			Attachments: true, Calls: true, Prompts: []assistantwire.RoomPrompt{{Line: "line_000000000000000000000007", Text: "Go ahead?", At: at}}, Paused: "line_000000000000000000000008",
 			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking, Answers: "line_000000000000000000000006"}}, AwaySince: &at, Muted: true, Groups: true}),
-		map[string]any{"/host": bob, "/attachments": true, "/people/0/human_mention": "@Alice", "/people/1/human_mention": "@Bob", "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
+		map[string]any{"/tasks_ready": true, "/active_tasks": 1, "/host": bob, "/attachments": true, "/people/0/human_mention": "@Alice", "/people/1/human_mention": "@Bob", "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
 	people[0].HumanMention, people[1].HumanMention = "", ""
 	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, Host: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
@@ -1884,6 +1888,28 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 		json.RawMessage(`{"v":1,"reactions":[],"rooms":[{"id":"`+room+`","have":0,"lines":[{"id":"line_000000000000000000000007","seq":7,`+
 			`"kind":"poll_v2","side":"`+alice+`","at":"2026-01-02T03:04:05Z","body":{"question":"Lunch?"}}]}]}`),
 		map[string]any{"/rooms/0/lines/0/kind": "poll_v2"}, types, shape)
+	const goal = "line_000000000000000000000021"
+	actor := &assistantwire.RoomTaskActor{Side: bob, Kind: assistantwire.RoomActorAssistant}
+	create := assistantwire.RoomTaskAction{Op: assistantwire.RoomTaskCreate, RoomTaskID: goal, Title: "Verify rollout", Goal: "Check the release", Acceptance: "Smoke test passes", Text: "@Kira check the release", To: actor}
+	step := assistantwire.RoomTaskStep{StepID: card, Version: 1, PublicTitle: "Run smoke test", State: assistantwire.RoomCardWorking}
+	history := []assistantwire.RoomLine{
+		{ID: goal, Seq: 7, Kind: assistantwire.RoomKindRoomTask, Side: alice, Assistant: true, At: at, Body: httpJSON(create)},
+		{ID: "line_000000000000000000000022", Seq: 8, Kind: assistantwire.RoomKindRoomTask, Side: bob, Assistant: true, At: at, Body: httpJSON(assistantwire.RoomTaskAction{Op: assistantwire.RoomTaskJoin, RoomTaskID: goal, Answers: goal, IfRev: 7, Text: "Testing the release"})},
+		{ID: "line_000000000000000000000023", Seq: 9, Kind: assistantwire.RoomKindRoomTask, Side: bob, Assistant: true, At: at, Body: httpJSON(assistantwire.RoomTaskAction{Op: assistantwire.RoomTaskStepOp, RoomTaskID: goal, Step: &step})},
+	}
+	summary := assistantwire.RoomTaskSummary{RoomTaskID: goal, Title: create.Title, CreatorSide: alice, Goal: create.Goal, Acceptance: create.Acceptance, State: assistantwire.RoomTaskInProgress, NextActor: actor, NextAction: "Testing the release", Rev: 8, UpdatedSeq: 9, Steps: []assistantwire.RoomTaskStepView{{Side: bob, RoomTaskStep: step, UpdatedSeq: 9}}}
+	page := assistantwire.RoomTaskPage{AsOfSeq: 9, Complete: true}
+	add("rooms", "room_task_list", "Active shared goals in the room.", "room_task_list", httpJSON(assistantwire.RoomTaskList{RoomTaskPage: page, Tasks: []assistantwire.RoomTaskSummary{summary}}),
+		map[string]any{"/tasks/0/next_actor/side": bob, "/tasks/0/rev": 8, "/tasks/0/updated_seq": 9}, types, shape)
+	add("rooms", "room_task_detail", "A shared task with its ordered public history.", "room_task_detail", httpJSON(assistantwire.RoomTaskDetail{RoomTaskPage: page, Task: summary, History: history}),
+		map[string]any{"/history/1/body/answers": goal, "/history/2/body/step/version": 1, "/complete": true}, types, shape)
+	add("rooms", "room_task_anchor", "The first line shows current work and the closing message keeps its context.", "room_lines",
+		httpJSON(assistantwire.RoomLines{Lines: []assistantwire.RoomLineView{
+			{ID: goal, Seq: 7, Kind: assistantwire.RoomKindRoomTask, Side: alice, Assistant: true, At: at, Body: history[0].Body, RoomTask: &summary},
+			{ID: "line_000000000000000000000024", Seq: 10, Kind: assistantwire.RoomKindSaid, Side: alice, Assistant: true, At: at, Body: httpJSON(assistantwire.RoomSaidBody{RoomTaskID: goal, Text: "Thanks.", Outcome: assistantwire.RoomOutcomeConclusion})},
+		}}), map[string]any{"/lines/0/room_task/steps/0/side": bob, "/lines/1/body/outcome": "conclusion", "/lines/1/body/room_task_id": goal}, types, shape)
+	add("rooms", "room_task_sync", "The host confirms support and numbers public moves.", "room_sync", httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, RoomTasksV1: true, Agreed: true, Rooms: []assistantwire.RoomFrame{{ID: room, Have: 9, TasksReady: true, Lines: history}}}),
+		map[string]any{"/room_tasks_v1": true, "/rooms/0/tasks_ready": true, "/rooms/0/lines/0/body/to/side": bob, "/rooms/0/lines/2/body/step/step_id": card}, types, shape)
 	groupWireSamples(add, httpJSON)
 }
 

@@ -16,6 +16,8 @@ const (
 	RoomAgreeRoute      = "POST /api/v1/rooms/{id}/agree"
 	RoomLeaveRoute      = "POST /api/v1/rooms/{id}/leave"
 	RoomLinesRoute      = "GET /api/v1/rooms/{id}/lines"
+	RoomTasksRoute      = "GET /api/v1/rooms/{id}/tasks"
+	RoomTaskRoute       = "GET /api/v1/rooms/{id}/tasks/{task}"
 	RoomSayRoute        = "POST /api/v1/rooms/{id}/lines"
 	RoomLineRoute       = "POST /api/v1/rooms/{id}/lines/{line}"
 	RoomPatchRoute      = "PATCH /api/v1/rooms/{id}"
@@ -36,6 +38,9 @@ func init() {
 
 // The codes of a shared chat's refusals, from this side's routes and from a colleague's hub.
 const (
+	CodeRoomTasksUnavailable = "room_tasks_unavailable"
+	CodeRoomTaskConflict     = "room_task_conflict"
+
 	CodeRoomInvitation  = "room_invitation"  // not an invitation, for another version, or our own
 	CodeRoomAddress     = "room_address"     // nobody else can reach the address in it
 	CodeRoomExpired     = "room_expired"     // the invitation is over: older than a day, or taken back
@@ -83,6 +88,7 @@ const (
 	RoomKindContinue = "continue"
 	RoomKindSaid     = "said"
 	RoomKindTask     = "task"
+	RoomKindRoomTask = "room_task"
 	RoomKindEvent    = "event"
 	RoomKindAsk      = "ask"    // a question an assistant asks for a yes or a no from some
 	RoomKindAnswer   = "answer" // one side's answer to it
@@ -100,7 +106,7 @@ const (
 // What an event line says.
 const (
 	RoomConnected = "connected" // both owners agreed
-	RoomStopped   = "stopped"   // the assistants stopped answering each other
+	RoomStopped   = "stopped"   // historical pause from an older host
 	RoomStarted   = "started"   // a group's first line
 	RoomLeft      = "left"      // a side is out of a group
 	RoomAskClosed = "closed"    // a question is over
@@ -135,7 +141,8 @@ const (
 type RoomSync struct {
 	V int `json:"v"` // RoomVersion
 	// Key is the caller's proof, in every call after the handshake.
-	Key string `json:"key,omitempty"`
+	Key         string `json:"key,omitempty"`
+	RoomTasksV1 bool   `json:"room_tasks_v1,omitempty"`
 	// Hello is the handshake only.
 	Hello *RoomHello `json:"hello,omitempty"`
 	// Me is the side's profile: when it changed, and in the first exchange after a start.
@@ -175,8 +182,9 @@ type RoomProfile struct {
 
 // RoomFrame is one room's part of an exchange.
 type RoomFrame struct {
-	ID   string `json:"id"`
-	Have int64  `json:"have"` // the last numbered line this side has
+	TasksReady bool   `json:"tasks_ready,omitempty"` // set only by this room’s host
+	ID         string `json:"id"`
+	Have       int64  `json:"have"` // the last numbered line this side has
 	// Lines are, from the host, the numbered lines the other lacks and, from a member, its own that have no number yet.
 	Lines []RoomLine `json:"lines,omitempty"`
 	Now   string     `json:"now,omitempty"` // RoomThinking…: what this side's assistant is at
@@ -224,16 +232,18 @@ type RoomLine struct {
 	Side        string          `json:"side"`
 	Assistant   bool            `json:"assistant,omitempty"` // the side's assistant wrote it
 	At          time.Time       `json:"at"`
-	Body        json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
+	Body        json.RawMessage `json:"body"` // RoomSaidBody, RoomTaskBody, RoomTaskAction, RoomEventBody, RoomAskBody or RoomAnswerBody, by Kind
 }
 
-// RoomContinue grants the paused call another three calls.
+// RoomContinue identifies the pause acknowledged by an older client.
 type RoomContinue struct {
 	Pause string `json:"pause"`
 }
 
 // RoomSaidBody is the body of a said line.
 type RoomSaidBody struct {
+	Outcome     string           `json:"outcome,omitempty"`
+	RoomTaskID  string           `json:"room_task_id,omitempty"`
 	Attachments []RoomAttachment `json:"attachments,omitempty"`
 	Answers     string           `json:"answers,omitempty"`
 	Text        string           `json:"text"`
@@ -245,6 +255,132 @@ type RoomTaskBody struct {
 	Card  string `json:"card"`
 	Title string `json:"title"`
 	State string `json:"state"` // RoomCard…
+}
+
+// RoomTaskInput is the task argument of room_send. Text comes from the
+// enclosing send. Routing, answer receipts and worker snapshots are server-owned.
+type RoomTaskInput struct {
+	Op           string         `json:"op"`
+	RoomTaskID   string         `json:"room_task_id,omitempty"`
+	IfRev        int64          `json:"if_rev,omitempty"`
+	IfUpdatedSeq int64          `json:"if_updated_seq,omitempty"`
+	Title        string         `json:"title,omitempty"`
+	Goal         string         `json:"goal,omitempty"`
+	Acceptance   string         `json:"acceptance,omitempty"`
+	HumanReply   string         `json:"human_reply,omitempty"`
+	StepID       string         `json:"step_id,omitempty"`
+	Links        []RoomTaskLink `json:"links,omitempty"`
+}
+
+// RoomTaskAction is one public move. The line envelope supplies its writer and order.
+type RoomTaskAction struct {
+	Op           string         `json:"op"`
+	RoomTaskID   string         `json:"room_task_id"`
+	Answers      string         `json:"answers,omitempty"`
+	Text         string         `json:"text,omitempty"`
+	Links        []RoomTaskLink `json:"links,omitempty"`
+	IfRev        int64          `json:"if_rev,omitempty"`
+	IfUpdatedSeq int64          `json:"if_updated_seq,omitempty"`
+	Title        string         `json:"title,omitempty"`
+	Goal         string         `json:"goal,omitempty"`
+	Acceptance   string         `json:"acceptance,omitempty"`
+	To           *RoomTaskActor `json:"to,omitempty"`
+	HumanReply   string         `json:"human_reply,omitempty"`
+	StepID       string         `json:"step_id,omitempty"` // update about the writer's own step
+	Step         *RoomTaskStep  `json:"step,omitempty"`
+}
+
+const (
+	RoomOutcomeConclusion = "conclusion"
+	RoomOutcomeMessage    = "message"
+
+	RoomTaskCreate    = "create"
+	RoomTaskJoin      = "join"
+	RoomTaskHandoff   = "handoff"
+	RoomTaskWaitHuman = "wait_human"
+	RoomTaskBlock     = "block"
+	RoomTaskCancel    = "cancel"
+	RoomTaskDone      = "done"
+	RoomTaskUpdate    = "update"
+	RoomTaskStepOp    = "step"
+
+	RoomTaskOpen         = "open"
+	RoomTaskInProgress   = "in_progress"
+	RoomTaskWaitingPeer  = "waiting_peer"
+	RoomTaskWaitingHuman = "waiting_human"
+	RoomTaskBlocked      = "blocked"
+	RoomTaskCancelled    = "cancelled"
+	RoomStepWithdrawn    = "withdrawn"
+	RoomActorAssistant   = "assistant"
+	RoomActorHuman       = "human"
+)
+
+// Known reports whether this version can apply the move. An unknown move makes the task read-only.
+func (a RoomTaskAction) Known() bool {
+	switch a.Op {
+	case RoomTaskCreate, RoomTaskJoin, RoomTaskHandoff, RoomTaskWaitHuman, RoomTaskBlock, RoomTaskCancel, RoomTaskDone, RoomTaskUpdate, RoomTaskStepOp:
+		return true
+	}
+	return false
+}
+
+type RoomTaskActor struct {
+	Side string `json:"side"`
+	Kind string `json:"kind"`
+}
+
+type RoomTaskLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+type RoomTaskStep struct {
+	StepID      string `json:"step_id"`
+	Version     int64  `json:"version"`
+	PublicTitle string `json:"public_title"`
+	State       string `json:"state"` // RoomCardWorking, Waiting, Blocked, Done or RoomStepWithdrawn
+}
+
+type RoomTaskStepView struct {
+	RoomTaskStep
+	Side       string `json:"side"`
+	UpdatedSeq int64  `json:"updated_seq"`
+}
+
+// RoomTaskSummary is the Manager's projection at the create anchor and in the room task list.
+type RoomTaskSummary struct {
+	RoomTaskID  string             `json:"room_task_id"`
+	CreatorSide string             `json:"creator_side"`
+	Title       string             `json:"title"`
+	Goal        string             `json:"goal"`
+	Acceptance  string             `json:"acceptance"`
+	State       string             `json:"state"`
+	NextActor   *RoomTaskActor     `json:"next_actor,omitempty"`
+	NextAction  string             `json:"next_action,omitempty"`
+	Rev         int64              `json:"rev"`
+	UpdatedSeq  int64              `json:"updated_seq"`
+	Steps       []RoomTaskStepView `json:"steps"`
+	Result      string             `json:"result,omitempty"`
+	ReadOnly    bool               `json:"read_only,omitempty"`
+}
+
+// RoomTaskPage uses an exclusive cursor, before for lists and after for history.
+type RoomTaskPage struct {
+	AsOfSeq  int64 `json:"as_of_seq"`
+	Next     int64 `json:"next,omitempty"`
+	More     bool  `json:"more"`
+	Complete bool  `json:"complete"`
+}
+
+type RoomTaskList struct {
+	RoomTaskPage
+	Tasks []RoomTaskSummary `json:"tasks"`
+}
+
+type RoomTaskDetail struct {
+	RoomTaskPage
+	Task    RoomTaskSummary `json:"task"`
+	History []RoomLine      `json:"history"`
 }
 
 // RoomEventBody is the body of an event line, written by the host.
@@ -290,10 +426,12 @@ type RoomPrompt struct {
 
 // RoomRow is a shared chat on a page: the row of kind proto.RowsRoom.
 type RoomRow struct {
+	TasksReady  bool         `json:"tasks_ready,omitempty"`
+	ActiveTasks int          `json:"active_tasks,omitempty"`
 	Attachments bool         `json:"attachments,omitempty"`
 	Calls       bool         `json:"calls,omitempty"`
 	Prompts     []RoomPrompt `json:"prompts,omitempty"`
-	Paused      string       `json:"paused,omitempty"`
+	Paused      string       `json:"paused,omitempty"` // only older managers advertise a pause
 	// Local to the owner. Only an open room advertises a default and accepts changes.
 	PermissionMode        string `json:"permission_mode,omitempty"`
 	DefaultPermissionMode string `json:"default_permission_mode,omitempty"`
@@ -344,8 +482,9 @@ type RoomNow struct {
 
 // RoomLineView is a line as the owner's page reads it.
 type RoomLineView struct {
-	ReplyTo       string   `json:"reply_to,omitempty"`
-	HumanMentions []string `json:"human_mentions,omitempty"` // Side IDs of the people addressed at release.
+	RoomTask      *RoomTaskSummary `json:"room_task,omitempty"`
+	ReplyTo       string           `json:"reply_to,omitempty"`
+	HumanMentions []string         `json:"human_mentions,omitempty"` // Side IDs of the people addressed at release.
 
 	ID        string          `json:"id"`
 	Seq       int64           `json:"seq,omitempty"`
@@ -433,6 +572,7 @@ type RoomJoined struct {
 
 // RoomSay is the owner's line on RoomSayRoute: the page made its id, so a repeat is the same line.
 type RoomSay struct {
+	RoomTaskID  string     `json:"room_task_id,omitempty"`
 	Attachments []RoomFile `json:"attachments,omitempty"`
 	ReplyTo     string     `json:"reply_to,omitempty"`
 	ID          string     `json:"id"`
@@ -441,11 +581,13 @@ type RoomSay struct {
 
 // Owner actions on a room line.
 const (
-	RoomYes      = "yes"
-	RoomNo       = "no"
-	RoomProceed  = "continue"
-	RoomTakeBack = "take_back"
-	RoomSendNow  = "send"
+	RoomYes            = "yes"
+	RoomStopExchange   = "stop_exchange"
+	RoomResumeExchange = "resume_exchange"
+	RoomNo             = "no"
+	RoomProceed        = "continue"
+	RoomTakeBack       = "take_back"
+	RoomSendNow        = "send"
 )
 
 // RoomLineDo is RoomLineRoute's body.

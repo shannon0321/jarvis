@@ -360,45 +360,140 @@ func TestHeardOnce(t *testing.T) {
 	}
 }
 
-// A call that would exceed the budget waits for the owner.
-func TestAssistantsStop(t *testing.T) {
+func TestAssistantsCallEachOtherWithoutHumanInput(t *testing.T) {
 	n, alice, bob, room := pair(t)
+	alice.Told, bob.Told = nil, nil
+	from, to := alice, bob
+	var previous string
+	want := map[*roomstest.Side][]string{}
+	const calls = 12
+	for range calls {
+		out, err := from.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "@" + to.Profile.Assistant + " check", Answers: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[to] = append(want[to], out.Line)
+		n.Sync()
+		previous = out.Line
+		from, to = to, from
+	}
 	for _, s := range []*roomstest.Side{alice, bob} {
-		s.Tell = func(turn rooms.Turn) (string, error) {
+		var got []string
+		for _, turn := range s.Told {
 			if !turn.Returned {
-				_, err := s.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "@" + turn.Room.Others[0].Assistant + " help", Answers: turn.Call.ID})
-				if err != nil {
+				got = append(got, turn.Call.ID)
+			}
+		}
+		lines := s.Lines(room)
+		stops := 0
+		for _, l := range lines {
+			if l.Kind == assistantwire.RoomKindEvent {
+				var event assistantwire.RoomEventBody
+				if err := json.Unmarshal(l.Body, &event); err != nil {
 					t.Fatal(err)
 				}
+				if event.What == assistantwire.RoomStopped {
+					stops++
+				}
+			} else if l.Kind != assistantwire.RoomKindSaid || !l.Assistant {
+				t.Fatalf("unexpected line %+v", l)
 			}
-			return turn.Session, nil
+		}
+		t.Logf("%s received %d/%d calls in %d lines, stopped events=%d", s.Name, len(got), len(want[s]), len(lines), stops)
+		if !slices.Equal(got, want[s]) || len(lines) != calls+1 || stops != 0 || row(t, s, room).Paused != "" {
+			t.Errorf("%s: expected all calls in order without a pause", s.Name)
 		}
 	}
-	alice.Told, bob.Told = nil, nil
-	say(t, n, alice, bob, room, "@Friday check")
-	for range 8 {
+}
+
+func TestLegacyRoomPauseLinesAreOnlyHistory(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	host := row(t, alice, room).Me
+	write := func(kind string, body any) string {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		l := roomstore.Line{ID: roomstest.ID("line_"), Room: room, Side: host, At: n.Clock.Now(), Kind: kind, Body: raw}
+		if _, _, err := alice.Store.Write(t.Context(), l, true); err != nil {
+			t.Fatal(err)
+		}
 		exchange(t, bob, room)
+		return l.ID
 	}
-	if got := len(alice.Told) + len(bob.Told); got > 8 || got < 4 {
-		t.Fatalf("turns: %d", got)
+	bob.Told = nil
+	stop := write(assistantwire.RoomKindEvent, assistantwire.RoomEventBody{What: assistantwire.RoomStopped})
+	if row(t, bob, room).Paused != "" {
+		t.Error("a legacy event advertised a pause")
 	}
-	var pause string
-	for _, l := range alice.Lines(room) {
-		if l.Kind == "event" && strings.Contains(string(l.Body), "stopped") {
-			if pause != "" {
-				t.Fatal("duplicate pause")
-			}
-			pause = l.ID
-		}
+	call, err := alice.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "@Kira check"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if pause == "" {
-		t.Fatal("no pause")
+	exchange(t, bob, room)
+	if len(bob.Told) != 1 || bob.Told[0].Call.ID != call.Line {
+		t.Fatal("the call did not arrive before continue")
 	}
-	same(t, said(t, bob, room), said(t, alice, room)...)
-	before := len(alice.Told) + len(bob.Told)
-	say(t, n, bob, bob, room, "Thanks.")
-	if len(alice.Told)+len(bob.Told) != before {
-		t.Fatal("thanks woke an assistant")
+	resume := write(assistantwire.RoomKindContinue, assistantwire.RoomContinue{Pause: stop})
+	bob.Start()
+	n.Sync()
+	lines := bob.Lines(room)
+	if len(lines) != 4 || lines[1].ID != stop || lines[1].Kind != assistantwire.RoomKindEvent ||
+		lines[3].ID != resume || lines[3].Kind != assistantwire.RoomKindContinue {
+		t.Fatalf("legacy history after restart: %+v", lines)
+	}
+	var event assistantwire.RoomEventBody
+	var action assistantwire.RoomContinue
+	if json.Unmarshal(lines[1].Body, &event) != nil || event.What != assistantwire.RoomStopped ||
+		json.Unmarshal(lines[3].Body, &action) != nil || action.Pause != stop {
+		t.Fatalf("legacy bodies: %s, %s", lines[1].Body, lines[3].Body)
+	}
+	if status, _, _ := bob.Route(http.MethodPost, "/api/v1/rooms/"+room+"/lines/"+stop, assistantwire.RoomLineDo{Do: assistantwire.RoomProceed}); status != http.StatusOK {
+		t.Errorf("stale Continue returned %d", status)
+	}
+	if len(bob.Told) != 1 || len(bob.Lines(room)) != 4 || row(t, bob, room).Paused != "" {
+		t.Error("replaying legacy history changed the conversation")
+	}
+}
+
+func TestUpgradeDeliversAnOvertakenCallOnce(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	host := row(t, alice, room).Me
+	member := row(t, bob, room)
+	var history []roomstore.Line
+	add := func(kind string, body any) roomstore.Line {
+		raw, _ := json.Marshal(body)
+		l := roomstore.Line{ID: roomstest.ID("line_"), Seq: int64(len(history) + 2), Side: host, At: n.Clock.Now(),
+			Kind: kind, Assistant: kind == assistantwire.RoomKindSaid, Body: raw}
+		history = append(history, l)
+		return l
+	}
+	call := func() roomstore.Line {
+		return add(assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Kira check"})
+	}
+	for range 3 {
+		call()
+	}
+	stop := add(assistantwire.RoomKindEvent, assistantwire.RoomEventBody{What: assistantwire.RoomStopped})
+	missed := call()
+	closed := add(assistantwire.RoomKindEvent, assistantwire.RoomEventBody{What: assistantwire.RoomAskClosed, Ask: roomstest.ID("line_")})
+	add(assistantwire.RoomKindContinue, assistantwire.RoomContinue{Pause: stop.ID})
+	if _, err := bob.Store.Follow(t.Context(), room, member.Me, history); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.Store.SetHeard(t.Context(), room, closed.Seq); err != nil {
+		t.Fatal(err)
+	}
+
+	bob.Told = nil
+	for range 2 {
+		bob.Start()
+		bob.Domain.Tick(t.Context())
+	}
+	if len(bob.Told) != 1 || bob.Told[0].Call.ID != missed.ID || bob.Told[0].Session != member.Session.SessionID {
+		t.Fatalf("wanted just the missed call, got %+v", bob.Told)
+	}
+	stored, _, err := bob.Store.Room(t.Context(), room)
+	if err != nil || stored.Heard != closed.Seq {
+		t.Fatalf("cursor after recovery = %d, want %d: %v", stored.Heard, closed.Seq, err)
 	}
 }
 

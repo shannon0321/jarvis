@@ -1,9 +1,11 @@
 package rooms
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -77,7 +79,25 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), owner func(http
 
 // read decodes a bounded body; false: it has answered.
 func (d *Domain) read(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(into)
+	body := http.MaxBytesReader(w, r.Body, limit)
+	decoder := json.NewDecoder(body)
+	err := decoder.Decode(into)
+	if sync, ok := into.(*assistantwire.RoomSync); ok && err == nil {
+		// Only actual base64 file bytes may use the attachment allowance.
+		tail, readErr := io.Copy(io.Discard, io.MultiReader(decoder.Buffered(), body))
+		err = readErr
+		regular := decoder.InputOffset() + tail
+		for _, frame := range sync.Rooms {
+			for _, line := range frame.Lines {
+				for _, file := range line.Attachments {
+					regular -= int64(base64.StdEncoding.EncodedLen(len(file.Data)))
+				}
+			}
+		}
+		if regular > 1<<20 {
+			err = &http.MaxBytesError{Limit: 1 << 20}
+		}
+	}
 	if err == nil {
 		return true
 	}

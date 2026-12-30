@@ -566,6 +566,45 @@ func (s Store) PeerMessageAfter(ctx context.Context, room, side string, seq int6
 	return found, err
 }
 
+// Covered extends a verified prefix. A sparse page can contain later chat
+// lines before an earlier task is readable by this installation.
+func (s Store) Covered(ctx context.Context, room string, after int64) (int64, error) {
+	rows, err := s.db.Query(ctx, `SELECT seq FROM room_lines WHERE room_id=$1 AND seq>$2 ORDER BY seq`, room, after)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return 0, err
+		}
+		if seq != after+1 {
+			break
+		}
+		after = seq
+	}
+	return after, rows.Err()
+}
+
+// SyncLines filters before pagination so a page of held moves cannot starve
+// ordinary messages. Only the host reads numbered lines (empty member).
+func (s Store) SyncLines(ctx context.Context, room, member string, after int64, tasks bool) ([]Line, error) {
+	const limit = assistantwire.RoomCallLines
+	if tasks {
+		if member == "" {
+			return s.After(ctx, room, after, limit)
+		}
+		return s.Unsent(ctx, room, member, limit)
+	}
+	const legacy = `SELECT ` + lineColumns + ` FROM room_lines WHERE room_id=$1 AND kind<>'room_task'
+   AND (kind<>'said' OR (json_extract(body,'$.outcome') IS NULL AND json_extract(body,'$.room_task_id') IS NULL))`
+	if member == "" {
+		return s.lines(ctx, legacy+` AND seq>$2 ORDER BY seq LIMIT $3`, room, after, limit)
+	}
+	return s.lines(ctx, legacy+` AND seq IS NULL AND side_id=$2 AND held='' ORDER BY rowid LIMIT $3`, room, member, limit)
+}
+
 // After is up to limit numbered lines after seq, the oldest first.
 func (s Store) After(ctx context.Context, room string, seq int64, limit int) ([]Line, error) {
 	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq > $2 ORDER BY seq LIMIT $3`,
@@ -627,12 +666,12 @@ func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
   ),0)) ORDER BY seq IS NULL,seq,rowid`, room, sideKey)
 }
 
-// Admit stores the conversation, input cursor, return receipt and pending
+// Admit stores the conversation, input cursor, call receipt and pending
 // response together so a crash cannot acknowledge an untracked request.
-func (s Store) Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error {
+func (s Store) Admit(ctx context.Context, room, session string, heard int64, collected, pending string) error {
 	return s.db.Transaction(ctx, func(tx *db.Tx) error {
-		if returned != "" {
-			if _, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, returned); err != nil {
+		if collected != "" {
+			if _, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, collected); err != nil {
 				return err
 			}
 		}

@@ -15,8 +15,8 @@ import { xhrPost } from "./progress-post";
 import { isGroup, readersOf, roomName } from "./rooms";
 import { sameValue } from "./stable-lines";
 import { onAppSocket } from "./store";
-import type { RoomAnswer, RoomAskState, RoomAttachment, RoomLine, RoomRow, RoomTop } from "./types";
-import { boolean, id, list, positive, record, sequence, shape, string } from "./wire-guards";
+import type { RoomAnswer, RoomAskState, RoomAttachment, RoomLine, RoomRow, RoomTaskSummary, RoomTop } from "./types";
+import { boolean, id, list, oneOf, positive, record, sequence, shape, string } from "./wire-guards";
 
 const PAGE = 50;
 /** How long after each failed try a line of ours is sent again by itself; then it says why and waits for the owner. */
@@ -34,9 +34,19 @@ export const roomAttachment = (room: string, line: string, index: number, inline
 
 // ---- lines ----
 
+export const isRoomTaskSummary = shape<RoomTaskSummary>({
+  room_task_id: id, creator_side: id, title: string, goal: string, acceptance: string, state: id, rev: sequence, updated_seq: sequence,
+  steps: list(shape<RoomTaskSummary["steps"][number]>({
+    side: id, step_id: id, version: sequence, public_title: string, state: id, updated_seq: sequence,
+  })),
+}, {
+  next_actor: shape<NonNullable<RoomTaskSummary["next_actor"]>>({ side: id, kind: oneOf("assistant", "human") }),
+  next_action: string, result: string, read_only: boolean,
+});
+
 const isLine = shape<Omit<RoomLine, "ask">>(
   { id, kind: id, side: id, at: string, body: record },
-  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string, reply_to: id, human_mentions: list(id) },
+  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string, reply_to: id, human_mentions: list(id), room_task: isRoomTaskSummary },
 );
 
 const isAttachments = list(shape<RoomAttachment>({ name: id, mime: id, size: positive }));

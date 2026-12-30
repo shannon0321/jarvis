@@ -458,9 +458,9 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: tell: %v", room, err)
 		return
 	}
-	returned, pending := "", ""
-	if turn.Returned || turn.Resumed {
-		returned = turn.Call.ID
+	collected, pending := "", ""
+	if turn.Call.Assistant && turn.Call.Kind == assistantwire.RoomKindSaid {
+		collected = turn.Call.ID
 	}
 	if d.deps.Finish != nil {
 		pending = turn.Call.ID
@@ -475,7 +475,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			l.busy, l.again = "", true
 		}
 	})
-	if err := st.Admit(ctx, room, session, until, returned, pending); err != nil {
+	if err := st.Admit(ctx, room, session, until, collected, pending); err != nil {
 		d.deps.Logf("rooms: %s: admit: %v", room, err)
 		d.retry(room, last)
 		return

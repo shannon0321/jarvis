@@ -13,64 +13,6 @@ import (
 
 const third = "side_cccccccccccccccccccccccc"
 
-// groupTalk builds a group's lines from letters, numbered by their place. Ours: "a" our owner, "A" our assistant, "Q" a
-// question of ours to them, "y" our answer. Theirs: "b" a person, "B" an assistant, "n" a person naming our owner,
-// "N" an assistant naming ours, "q" a question that asks us, "p" one that asks only the third side. "x" closes the
-// newest question before it, "l" says that side left, "t" is a card of theirs that names us, "s" says stopped.
-func groupTalk(letters string) (out []roomstore.Line) {
-	asked := ""
-	for i, w := range letters {
-		l := roomstore.Line{ID: fmt.Sprintf("%c_%d", w, i), Seq: int64(i + 1), Side: them, Kind: assistantwire.RoomKindSaid}
-		text := func(s string) { l.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: s}) }
-		ask := func(people ...string) {
-			l.Kind, l.Assistant, asked = assistantwire.RoomKindAsk, true, l.ID
-			l.Body, _ = json.Marshal(assistantwire.RoomAskBody{Question: "Ready?", People: people, Until: time.Now()})
-		}
-		switch w {
-		case 'a':
-			l.Side = us
-			text("hi")
-		case 'A':
-			l.Side, l.Assistant = us, true
-			text("hi Uma")
-		case 'Q':
-			l.Side = us
-			ask(them, third)
-		case 'y':
-			l.Kind, l.Side, l.Assistant = assistantwire.RoomKindAnswer, us, true
-			l.Body, _ = json.Marshal(assistantwire.RoomAnswerBody{Ask: asked, Yes: true})
-		case 'b':
-			text("hi all")
-		case 'B':
-			l.Assistant = true
-			text("hi all")
-		case 'n':
-			text("Uma, look")
-		case 'N':
-			l.Assistant = true
-			text("for Otto: look")
-		case 'q':
-			ask(us, third)
-		case 'p':
-			ask(third)
-		case 'x':
-			l.Kind = assistantwire.RoomKindEvent
-			l.Body, _ = json.Marshal(assistantwire.RoomEventBody{What: assistantwire.RoomAskClosed, Ask: asked})
-		case 'l':
-			l.Kind = assistantwire.RoomKindEvent
-			l.Body, _ = json.Marshal(assistantwire.RoomEventBody{What: assistantwire.RoomLeft, Side: us})
-		case 't':
-			l.Kind, l.Assistant = assistantwire.RoomKindTask, true
-			l.Body, _ = json.Marshal(assistantwire.RoomTaskBody{Card: "c", Title: "Uma and Otto", State: "done"})
-		case 's':
-			l.Kind = assistantwire.RoomKindEvent
-			l.Body, _ = json.Marshal(assistantwire.RoomEventBody{What: assistantwire.RoomStopped})
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
 func sidesOf(sides ...string) (out []roomstore.Person) {
 	for _, s := range sides {
 		out = append(out, roomstore.Person{Side: s})

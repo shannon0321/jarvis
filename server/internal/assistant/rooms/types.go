@@ -65,18 +65,17 @@ type Store interface {
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
 	PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error)
-	// After is up to limit numbered lines after seq, oldest first.
-	After(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
+	// Covered advances only through contiguous numbered history.
+	Covered(ctx context.Context, room string, after int64) (int64, error)
+	SyncLines(ctx context.Context, room, member string, after int64, tasks bool) ([]roomstore.Line, error)
 	// PageAfter is After without answers, which are no lines of a page.
 	PageAfter(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
-	// Unsent is side's lines that have no number and are not held, in the order they were written.
-	Unsent(ctx context.Context, room, side string, limit int) ([]roomstore.Line, error)
 	// Page is up to limit numbered lines before a number (0: the newest) and, when before is 0, the unnumbered ones, oldest
 	// first, answers left out; more says there are older ones.
 	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)
 	// Talk returns pending dialogue, or the last n lines of context when n is positive.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
-	Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error
+	Admit(ctx context.Context, room, session string, heard int64, collected, pending string) error
 	Published(ctx context.Context, room, id string) error
 	// Waiting are the lines of every room that are in their five seconds.
 	Waiting(ctx context.Context) ([]roomstore.Line, error)
@@ -243,7 +242,6 @@ type Turn struct {
 	Quote     *LineOf // The public message quoted by the call, even outside the unread lines.
 	First     bool
 	Returned  bool
-	Resumed   bool
 	Answers   string
 	Lines     []LineOf // Background on a call, answers on a return.
 	Earlier   bool
@@ -295,12 +293,9 @@ type Say struct {
 type Said struct {
 	Repeated bool // this public call already has a reply
 	Line     string
-	Seq      int64 // 0 until the host numbered it
-	Away     bool  // the other side cannot be reached now: it goes when they are back
-	// Wakes, in a group, are the others whose assistants read the line now because its words name them; the rest see
-	// it. Stopped: the assistants have written as much as they may since a person did, so this line wakes nobody.
-	Wakes   []Mention
-	Stopped bool
+	Seq      int64     // 0 until the host numbered it
+	Away     bool      // the other side cannot be reached now: it goes when they are back
+	Wakes    []Mention // the assistants addressed by a group message
 }
 
 // Mention is a side that a text names.

@@ -1775,8 +1775,7 @@ func TestGoldenRoomGroupPrompts(t *testing.T) {
 	}
 	golden(t, "room_sent.group", sent(prompts.RoomSent{Wakes: []string{"Kira"}})+"\n---\n"+
 		sent(prompts.RoomSent{Wakes: []string{"Bob", "Otto"}, Away: true})+"\n---\n"+
-		sent(prompts.RoomSent{Wakes: []string{"Bob", "Otto", "Echo"}})+"\n---\n"+sent(prompts.RoomSent{})+"\n---\n"+
-		sent(prompts.RoomSent{Stopped: true}))
+		sent(prompts.RoomSent{Wakes: []string{"Bob", "Otto", "Echo"}})+"\n---\n"+sent(prompts.RoomSent{}))
 	golden(t, "room_confirmed", prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Away: true, Question: ended})+"\n---\n"+
 		prompts.RenderRoomConfirmed(prompts.RoomConfirmed{Question: asks}))
 	golden(t, "room_look.group", prompts.RenderRoomLook(people))
