@@ -16,6 +16,25 @@ func (g testQueuedSignal) Deliverable() bool                         { return Ac
 func (g testQueuedSignal) SignalValue() Signal                       { return Signal(g) }
 func (g testQueuedSignal) WithSignal(signal Signal) testQueuedSignal { return testQueuedSignal(signal) }
 
+func TestNewWorkerLossKeepsItsOccurrenceAcrossAdmission(t *testing.T) {
+	t.Parallel()
+	var queue Queue[testQueuedSignal]
+	queue.Init()
+	pending := map[string]testQueuedSignal{}
+	write := func(update func(map[string]testQueuedSignal)) { update(pending) }
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	g := testQueuedSignal{Todo: "task", Kind: "worker_fault", FaultKind: FaultTaskStalled, Key: "stalled:no_worker", At: at}
+	queue.AdmitLocked(nil, g, false, write)
+	lost := at.Add(time.Minute)
+	g.Session, g.FaultKind, g.Key, g.At = "worker", StallWorkerOffline, "lost", lost
+	queue.AdmitLocked(nil, g, false, write)
+	g.At = lost.Add(time.Minute)
+	queue.AdmitLocked(nil, g, false, write)
+	if got := pending[g.QueueID()]; got.Key != g.Key || !got.At.Equal(lost) {
+		t.Fatalf("loss = %q at %s, want first observation at %s", got.Key, got.At, lost)
+	}
+}
+
 func TestQueueAdmissionAcknowledgesOnlyTheDeliveredPredecessor(t *testing.T) {
 	var queue Queue[testQueuedSignal]
 	queue.Init()

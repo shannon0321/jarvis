@@ -257,6 +257,24 @@ func TestStallWatchSelfChecksAnIdleSupervisorOnceThenEscalatesToMain(t *testing.
 	}
 }
 
+func TestRecoveredBackgroundProgressCanDeferAfterAnOfflineFault(t *testing.T) {
+	s, _, todo, w := zeroStallTask(t)
+	ctx, now := t.Context(), time.Now().UTC()
+	due := now.Add(-time.Second)
+	if _, _, err := s.updateSupervisionAt(ctx, todo.ID, now.Add(-time.Minute), func(v *Supervision) bool {
+		v.NextCheckAt = &due
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.noteWorkerFault(todo.ID, w.SessionID)
+	row := workerRow(w, proto.StatusIdle, now)
+	row.BackgroundWorking = true
+	if !s.deferCheckDueIfHealthy(ctx, todoNow(s, todo.ID), []proto.Session{row}, now) {
+		t.Fatal("a historical fault blocked deferral of healthy background work")
+	}
+}
+
 func TestDeferNeverPutsOffAnExplicitParkForAHealthyLookingWorker(t *testing.T) {
 	s, f, todo, w := zeroStallTask(t)
 	ctx := t.Context()

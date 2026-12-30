@@ -73,8 +73,7 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 				}
 			}
 		}
-		e, ok := s.digestEntryWithDeferral(ctx, g, web, msg.TriedAt.IsZero())
-		return e, ok, false
+		return s.digestEntryWithDeferral(ctx, g, web, msg.TriedAt.IsZero())
 	}, func(g superviseSignal) string {
 		// A reassigned worker needs the ordinary dispatcher instead of its old conversation.
 		if _, handled, _ := s.leaderRoute(g); handled {
@@ -88,14 +87,20 @@ func (s *Service) recheckQueuedDigest(ctx context.Context, to string, msg relayM
 	if len(groups) == 0 {
 		return msg, true, false
 	}
-	if !msg.TriedAt.IsZero() && len(groups) == 1 && slices.EqualFunc(original, groups[to].Signals, func(a, b superviseSignal) bool {
-		return a.id() == b.id() && a.Key == b.Key && a.Epoch == b.Epoch && slices.Equal(a.Cards, b.Cards)
-	}) {
-		// Rechecking the route preserves the envelope for these occurrences.
-		return msg, false, false
-	}
 	if !msg.TriedAt.IsZero() {
-		return msg, false, true
+		remaining := groups[to].Signals
+		if len(groups) != 1 || len(remaining) == 0 {
+			return msg, false, true
+		}
+		if slices.EqualFunc(original, remaining, func(a, b superviseSignal) bool {
+			return a.id() == b.id() && a.Key == b.Key && a.Epoch == b.Epoch && slices.Equal(a.Cards, b.Cards)
+		}) {
+			return msg, false, false
+		}
+		// After the transcript checks, retry the surviving subset under the same delivery ID.
+		if msg.Looks < relayLookLimit || len(remaining) >= len(original) {
+			return msg, false, true
+		}
 	}
 	next := msg
 	next.OnceID = relayMsgID(to, msg)

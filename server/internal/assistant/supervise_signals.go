@@ -735,8 +735,8 @@ func (s *Service) deferCheckDueIfHealthy(ctx context.Context, t Todo, agents []p
 	})
 	_, orphaned := s.orphanOf(t.ID)
 	s.supervise.mu.Lock()
-	faultSid := s.supervise.workerFaults[t.ID]
-	pendingUrgent := faultSid != "" && hasActiveBoundAgent(t, faultSid, s.canonical) || supervision.HasPendingUrgent(s.supervise.InFlight, signalTodoKind, t.ID) || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
+	// The last fault suppresses duplicate alerts. Only outstanding signals and current worker facts block deferral.
+	pendingUrgent := supervision.HasPendingUrgent(s.supervise.InFlight, signalTodoKind, t.ID) || supervision.HasPendingUrgent(s.supervise.Pending, signalTodoKind, t.ID)
 	s.supervise.mu.Unlock()
 	if orphaned || pendingUrgent || v.WaitsOnPeople(t) || t.Holds.Outside {
 		return false
