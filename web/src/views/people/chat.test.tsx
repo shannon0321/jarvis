@@ -207,7 +207,9 @@ describe("room attachments", () => {
     const input = picker();
     expect(input.multiple).toBe(true);
     const click = vi.spyOn(input, "click").mockImplementation(() => {});
-    await press(host.querySelector("[data-composer-plus]"));
+    const add = host.querySelector("[data-composer-plus]");
+    expect(add?.getAttribute("aria-label")).toBe(t("chat-composerpanel.add_files"));
+    await press(add);
     expect(click).toHaveBeenCalledOnce();
     Object.defineProperty(input, "files", { value: [picture, note] });
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -245,6 +247,31 @@ describe("room attachments", () => {
     await press(host.querySelector("[data-take-back]"));
     expect(chips()).toHaveLength(1);
     expect(chips()[0].getAttribute("aria-label")).toContain(note.name);
+  });
+
+  it("recovers the original file after a lost withdrawal receipt and a history refresh", async () => {
+    await show(open({ attachments: true }));
+    const input = picker();
+    Object.defineProperty(input, "files", { value: [note] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    await send();
+    const id = String(sent("POST", "/attachments")[0].body!.id);
+    await act(async () => {
+      upload.responseText = JSON.stringify(said(undefined, ME, "", { id, held: "five_seconds", leaves_at: "2030-01-01T12:00:30Z",
+        body: { attachments: [{ name: note.name, mime: note.type, size: note.size }] } }));
+      upload.onload();
+    });
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
+    await press(host.querySelector("[data-take-back]"));
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: { ...room, rev: 2 } }] });
+    await settle();
+    expect(host.querySelector("[data-line]")?.textContent).toContain(t("lib-outbox.delivery_unknown"));
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ code: "room_unknown" }, { status: 404 }));
+    await press(host.querySelector("[data-take-back]"));
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0].getAttribute("aria-label")).toContain(note.name);
+    expect(sent("POST", "/attachments")).toHaveLength(1);
   });
 
   it("pastes an image and drops a file on the room while replying with human and assistant mentions", async () => {

@@ -391,7 +391,8 @@ export async function takeBack(room: string, id: string): Promise<boolean> {
   const line = pending ?? talks.get(room)?.lines.find((one) => one.id === id);
   if (!line || pending?.withdrawing) return false;
   const taking: Pending = {
-    room, id, epoch: credentialEpoch(), withdrawing: true, files: pending?.files,
+    room, id, epoch: credentialEpoch(), withdrawing: true,
+    files: "text" in line ? line.files : heldFiles.get(line),
     text: "text" in line ? line.text : saidText(line), at: line.at,
     ...(line.reply_to && { reply_to: line.reply_to }),
   };

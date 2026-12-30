@@ -151,7 +151,7 @@ export const Composer = memo(function Composer({
    *  otherwise it is a plain icon before send / stop. "explain": its click says why a call cannot start here. */
   voice?: VoiceOffer;
   /** A public draft accepts only explicit picks, never private context or machine paths. */
-  shared?: { pick?: (files: File[]) => void };
+  shared?: { pick?: (files: File[]) => void; pickLabel: string };
   /** A line of the caller's inside the box, over what is typed. */
   note?: React.ReactNode;
 }) {
@@ -410,7 +410,9 @@ export const Composer = memo(function Composer({
                 e.currentTarget.value = "";
               }}
             />
-            {canPick && <ComposerPlus open={shared ? undefined : menus.plusOpen} disabled={Boolean(disabled || (editor && !mention))} uploading={uploading} onClick={shared ? () => fileInput.current?.click() : menus.togglePlus} />}
+            {canPick && <ComposerPlus open={shared ? undefined : menus.plusOpen} pickLabel={shared?.pickLabel}
+              disabled={Boolean(disabled || (editor && !mention))} uploading={uploading}
+              onClick={shared ? () => fileInput.current?.click() : menus.togglePlus} />}
             <div data-composer-fields className="relative flex min-w-0 flex-1 flex-col justify-center py-[3px]">
               <div className="relative min-w-0">
                 <DraftMentions input={input} text={draft} ranges={mentions} metrics={field.fieldMetrics} imeComposing={ime.composing} />

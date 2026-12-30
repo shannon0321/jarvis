@@ -41,8 +41,9 @@ function SendStop({ onStop, sending, stopping, steer, canSend, onSend }: { onSto
   );
 }
 
-export function ComposerPlus({ open, disabled, uploading, onClick }: {
+export function ComposerPlus({ open, pickLabel, disabled, uploading, onClick }: {
   open?: boolean;
+  pickLabel?: string;
   disabled: boolean;
   uploading: boolean;
   onClick: () => void;
@@ -51,8 +52,8 @@ export function ComposerPlus({ open, disabled, uploading, onClick }: {
     <button
       type="button"
       data-composer-plus
-      aria-label={t(open === undefined ? "chat-composerpanel.add_files" : "chat-composer.add_more")}
-      title={t(open === undefined ? "chat-composerpanel.add_files" : "chat-composer.more_actions")}
+      aria-label={pickLabel ?? t("chat-composer.add_more")}
+      title={pickLabel ?? t("chat-composer.more_actions")}
       aria-haspopup={open === undefined ? undefined : "listbox"}
       aria-expanded={open}
       disabled={disabled}

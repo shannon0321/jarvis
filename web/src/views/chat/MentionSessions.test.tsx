@@ -329,7 +329,7 @@ describe("Main mentions", () => {
   it.each(["shared chat", "Agent"])("recalls the words without a private room address in another %s", async (target) => {
     const send = vi.fn(async (_m: Outgoing) => true);
     recordSent("persona-new", roomMention.trim().replace("Bob &amp; Kira", "Plan @Kira"));
-    await act(async () => root.render(<Composer draftKey="another" placeholder="" shared={target === "shared chat" ? {} : undefined} onSend={send} />));
+    await act(async () => root.render(<Composer draftKey="another" placeholder="" shared={target === "shared chat" ? { pickLabel: t("chat-composerpanel.add_files") } : undefined} onSend={send} />));
     await act(async () => {
       box().focus();
       box().dispatchEvent(new KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true, cancelable: true }));

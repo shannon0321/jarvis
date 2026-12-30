@@ -189,7 +189,7 @@ function Box({ room, narrow, pane }: { room: RoomRow } & Omit<SharedComposerProp
         agent={row?.agent}
         disabled={Boolean(offline) || waits}
         commands={NO_COMMANDS}
-        shared={own ? undefined : { pick: attach }}
+        shared={own ? undefined : { pick: attach, pickLabel: t("chat-composerpanel.add_files") }}
         mention={own ? undefined : mention}
         note={note}
         onSend={send}
