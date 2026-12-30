@@ -14,3 +14,11 @@ type ScheduleUpdate struct {
 type ScheduleChange struct{ Field, Before, After string }
 
 func RenderScheduleUpdate(d ScheduleUpdate) string { return render("assistant/schedule_update", d) }
+
+// ScheduleReport is a scheduled run's question or blocker (Blocked), as the main conversation gets it.
+type ScheduleReport struct {
+	Blocked bool
+	Report  string
+}
+
+func RenderScheduleReport(d ScheduleReport) string { return render("assistant/schedule_report", d) }

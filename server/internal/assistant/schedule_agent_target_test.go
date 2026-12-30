@@ -290,6 +290,120 @@ func TestScheduleRunAgentTargetEndToEnd(t *testing.T) {
 	}
 }
 
+// A scheduled run's blocker starts a turn of the main conversation, though its Agent runs on another computer.
+func TestAScheduledAgentsBlockerReachesMain(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.sessions["workbox"] = []proto.Session{
+		{MachineID: "workbox", SessionID: "agent-ops-1", Title: "Ops Bot", Agent: "agy", Cwd: "/repo/ops", Status: proto.StatusDone, State: proto.StateIdle},
+	}
+	f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "main", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}}
+	f.known["main"] = true
+	h := newStorelessService(t, f)
+	h.turnPoll = 2 * time.Millisecond
+	ctx := context.Background()
+	setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = "main", "server" })
+	task := schedule.Task{
+		ID: "fu_live", Title: "DM Patrol", Prompt: "Check DMs", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true,
+		AgentTarget: &assistantwire.AgentTarget{Mode: assistantwire.TargetModeReuseAgent, MachineID: "workbox", SessionID: "agent-ops-1"},
+	}
+	sc := snapshotSchedule(h, ctx)
+	sc.tasks = append(sc.tasks, task)
+	seedSchedule(h, sc)
+	now := time.Now()
+	if _, err := h.sched.RunTask(task, now, now, false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := h.reportToSupervisor(ctx, "workbox", "agent-ops-1",
+		json.RawMessage(`{"kind":"blocked","text":"The login expired","evidence":["exit 1 of the probe","HTTP 401"]}`), now); err != nil {
+		t.Fatal(err)
+	}
+	told := f.noticesTo("main")
+	if len(told) != 1 {
+		t.Fatalf("Main got %d messages", len(told))
+	}
+	for _, want := range []string{"DM Patrol", "agent-ops-1", "Blocker from a scheduled run:\nThe login expired\nexit 1 of the probe\nHTTP 401"} {
+		if !strings.Contains(told[0], want) {
+			t.Errorf("Main's message lacks %q:\n%s", want, told[0])
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pushes) != 0 {
+		t.Fatalf("the owner was pushed: %+v", f.pushes)
+	}
+}
+
+// With no main conversation (put away until the owner's next message), and for a track's run whose words stay out of
+// it, the owner is told as before: once, and not again at the run's end.
+func TestAScheduledAgentsBlockerWithoutMainGoesToTheOwner(t *testing.T) {
+	for name, c := range map[string]struct{ main, space string }{"no main": {}, "a track's run": {main: "main", space: "health"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			f.sessions["workbox"] = []proto.Session{
+				{MachineID: "workbox", SessionID: "agent-ops-1", Title: "Ops Bot", Agent: "agy", Cwd: "/repo/ops", Status: proto.StatusDone, State: proto.StateIdle},
+			}
+			f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "main", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}}
+			f.known["main"] = true
+			h := newStorelessService(t, f)
+			h.turnPoll = 2 * time.Millisecond
+			ctx := context.Background()
+			setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = c.main, "server" })
+			task := schedule.Task{
+				ID: "fu_live", Title: "Private Patrol", Prompt: "Check", Space: c.space, Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true,
+				AgentTarget: &assistantwire.AgentTarget{Mode: assistantwire.TargetModeReuseAgent, MachineID: "workbox", SessionID: "agent-ops-1"},
+			}
+			sc := snapshotSchedule(h, ctx)
+			sc.tasks = append(sc.tasks, task)
+			seedSchedule(h, sc)
+			now := time.Now()
+			if _, err := h.sched.RunTask(task, now, now, false, false); err != nil {
+				t.Fatal(err)
+			}
+			var runID string
+			f.mu.Lock()
+			for _, call := range f.calls {
+				var p struct {
+					ID string `json:"client_msg_id"`
+				}
+				if call.Method == DeviceSessionSend && json.Unmarshal(call.Params, &p) == nil {
+					runID = strings.TrimPrefix(p.ID, prompts.ScheduleDeliveryID(""))
+				}
+			}
+			f.mu.Unlock()
+
+			reply, err := h.reportToSupervisor(ctx, "workbox", "agent-ops-1",
+				json.RawMessage(`{"kind":"blocked","text":"The login expired","evidence":["HTTP 401"]}`), now)
+			if err != nil || strings.Contains(reply, "main conversation") {
+				t.Fatalf("reply: %q, %v", reply, err)
+			}
+			h.schedAgent.Finish(ctx, runID, true)
+			if told := f.noticesTo("main"); len(told) != 0 {
+				t.Fatalf("Main was told: %q", told)
+			}
+			if queued, _ := h.queuedRelays(); len(queued) != 0 {
+				t.Fatalf("queued: %v", queued)
+			}
+			feed, _, err := h.feed(ctx, "main", time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, it := range feed {
+				for _, word := range []string{"Private Patrol", "The login expired", "HTTP 401"} {
+					if strings.Contains(string(it.Body), word) {
+						t.Fatalf("Main's feed has %q: %s", word, it.Body)
+					}
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if runID == "" || len(f.pushes) != 1 {
+				t.Fatalf("run %q, pushes %+v", runID, f.pushes)
+			}
+		})
+	}
+}
+
 // An Agent's run is followed past an approval and past a restart of the manager: its result reaches the owner once, or
 // not at all when the Agent had reported before the restart. Before this either one ended the watch and lost the push.
 func TestScheduleAgentRunResultAfterAnApprovalAndARestart(t *testing.T) {

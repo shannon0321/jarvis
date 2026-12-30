@@ -57,6 +57,8 @@ type fakeHost struct {
 	failedRuns   []error
 	sentRuns     []RunRecord
 	reported     []string
+	asked        []struct{ runID, label, kind, report string }
+	noMain       bool
 }
 
 func newFakeHost() *fakeHost {
@@ -179,6 +181,16 @@ func (h *fakeHost) RunReported(runID string) {
 	h.mu.Lock()
 	h.reported = append(h.reported, runID)
 	h.mu.Unlock()
+}
+
+func (h *fakeHost) AskMain(_ context.Context, run ActiveRun, kind, report string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.noMain {
+		return false
+	}
+	h.asked = append(h.asked, struct{ runID, label, kind, report string }{run.RunID, run.TaskLabel, kind, report})
+	return true
 }
 
 func (h *fakeHost) Lang(_ context.Context) i18n.Lang { return i18n.En }
@@ -510,6 +522,64 @@ func TestPushAskedSubstantiveAndReportDedupe(t *testing.T) {
 		if len(h3.pushes) != tc.pushes {
 			t.Fatalf("reported before the restart %v: pushed %+v", tc.reported, h3.pushes)
 		}
+	}
+}
+
+func TestAScheduledRunsQuestionOrBlockerGoesToMainNotTheOwner(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 11, 0, 0, 0, time.UTC)
+	for _, kind := range []string{"question", "blocked"} {
+		h := newFakeHost()
+		h.devices["workbox"] = MachineInfo{ID: "workbox", Name: "Work Box", Online: true}
+		h.sessions["workbox/s1"] = proto.Session{MachineID: "workbox", SessionID: "s1", Title: "DM Bot", Status: proto.StatusDone}
+		h.turnItems["workbox/s1"] = []proto.Item{
+			{Role: "user", Kind: proto.KindText, ClientMsgID: "sched_r1", Text: "⏰ Patrol"},
+			{Role: "assistant", Kind: proto.KindText, Text: "Two DMs are left."},
+		}
+		d := New(Dependencies{Host: h, Clock: newFakeClock(now)})
+		task := TargetTask{ID: "fu_x", Label: "DM Patrol", Prompt: "Check DMs", Repeat: "interval", PushAsked: true,
+			Target: &assistantwire.AgentTarget{Mode: assistantwire.TargetModeReuseAgent, MachineID: "workbox", SessionID: "s1"}}
+		if _, err := d.Dispatch(context.Background(), task, RunRecord{ID: "r1", RefID: "fu_x"}, now, now, time.UTC, false); err != nil {
+			t.Fatalf("dispatch: %v", err)
+		}
+		handled, reply, err := d.HandleReport(context.Background(), "workbox", "s1", kind, " The login expired \n", []string{"link://dm-1", "exit 1 of the probe"})
+		if err != nil || !handled || !strings.Contains(reply, "main conversation") {
+			t.Fatalf("%s: HandleReport = (%v, %q, %v)", kind, handled, reply, err)
+		}
+		if len(h.asked) != 1 || h.asked[0].runID != "r1" || h.asked[0].label != "DM Patrol" || h.asked[0].kind != kind ||
+			h.asked[0].report != "The login expired\nlink://dm-1\nexit 1 of the probe" {
+			t.Fatalf("%s: Main was asked %+v", kind, h.asked)
+		}
+		if len(h.pushes) != 0 || len(h.reported) != 0 {
+			t.Fatalf("%s: the owner was told: pushes %+v, reported %v", kind, h.pushes, h.reported)
+		}
+		d.Finish(t.Context(), "r1", true)
+		if len(h.pushes) != 1 || h.pushes[0].FromReport || h.pushes[0].Summary != "Two DMs are left." {
+			t.Fatalf("%s: the final reply: %+v", kind, h.pushes)
+		}
+	}
+}
+
+func TestAScheduledRunsBlockerThatMainCannotTakeTellsTheOwnerOnce(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 11, 0, 0, 0, time.UTC)
+	h := newFakeHost()
+	h.noMain = true
+	h.sessions["workbox/s1"] = proto.Session{MachineID: "workbox", SessionID: "s1", Status: proto.StatusDone}
+	h.devices["workbox"] = MachineInfo{ID: "workbox", Name: "Work Box", Online: true}
+	d := New(Dependencies{Host: h, Clock: newFakeClock(now)})
+	task := TargetTask{ID: "fu_x", Label: "DM Patrol", Prompt: "Check DMs", Repeat: "interval",
+		Target: &assistantwire.AgentTarget{Mode: assistantwire.TargetModeReuseAgent, MachineID: "workbox", SessionID: "s1"}}
+	if _, err := d.Dispatch(context.Background(), task, RunRecord{ID: "r1", RefID: "fu_x"}, now, now, time.UTC, false); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	handled, reply, err := d.HandleReport(context.Background(), "workbox", "s1", "blocked", "The login expired", nil)
+	if err != nil || !handled || !strings.Contains(reply, "the owner has been notified") {
+		t.Fatalf("HandleReport = (%v, %q, %v)", handled, reply, err)
+	}
+	d.Finish(t.Context(), "r1", true)
+	if len(h.pushes) != 1 || !h.pushes[0].FromReport || len(h.reported) != 1 {
+		t.Fatalf("pushes %+v, reported %v", h.pushes, h.reported)
 	}
 }
 

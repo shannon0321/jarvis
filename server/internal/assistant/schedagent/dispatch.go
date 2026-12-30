@@ -340,7 +340,7 @@ func (d *Domain) sent(task TargetTask, run RunRecord, queued bool) {
 // is) or its turn was not seen to end.
 func (d *Domain) Finish(ctx context.Context, runID string, ok bool) {
 	run, tracked := d.tracker.complete(runID)
-	// An Agent that reported already told the owner (report_to_supervisor): no second push.
+	// The owner was already told of this run (report_to_supervisor): no second push.
 	if !tracked || !ok || run.Reported {
 		return
 	}

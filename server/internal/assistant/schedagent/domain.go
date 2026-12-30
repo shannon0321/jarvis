@@ -114,6 +114,9 @@ type Host interface {
 	RunSent(run RunRecord, queued bool)
 	// RunReported notes on the run's record that its Agent told the owner itself.
 	RunReported(runID string)
+	// AskMain puts a run's question or blocker into the main conversation, which answers in the Agent's session. False
+	// when there is no main conversation or the run is a track's, whose words stay out of it.
+	AskMain(ctx context.Context, run ActiveRun, kind, report string) bool
 	Lang(ctx context.Context) i18n.Lang
 }
 
@@ -186,19 +189,24 @@ func (d *Domain) OwnsFinishedTurn(machineID, sessionID string, turnStart time.Ti
 	return d.tracker.ownsFinishedTurn(machineID, sessionID, turnStart)
 }
 
-// HandleReport handles a report_to_supervisor call from an Agent currently running a scheduled task.
+// HandleReport handles a report_to_supervisor call from an Agent currently running a scheduled task: done goes to the
+// owner, a question or blocker to the main conversation, which set the schedule up, or else to the owner too.
 // Returns handled=false when the Agent is not running an active scheduled task.
 func (d *Domain) HandleReport(ctx context.Context, machineID, sessionID, kind, text string, evidence []string) (handled bool, reply string, err error) {
 	if d == nil || d.host == nil || machineID == "" || sessionID == "" {
 		return false, "", nil
 	}
-	run, ok := d.tracker.recordReport(machineID, sessionID, kind, text)
+	run, ok := d.tracker.running(machineID, sessionID)
 	if !ok {
 		return false, "", nil
 	}
 	if kind == "progress" {
 		return true, "Progress noted for scheduled task " + run.TaskLabel + ".", nil
 	}
+	if kind != "done" && d.host.AskMain(ctx, run, kind, strings.Join(append([]string{strings.TrimSpace(text)}, evidence...), "\n")) {
+		return true, "Reported for scheduled task " + run.TaskLabel + ": the main conversation has it and answers in this session.", nil
+	}
+	d.tracker.markReported(run.RunID)
 	d.host.RunReported(run.RunID)
 	sess, _, _ := d.host.FindSession(ctx, machineID, sessionID)
 	sess.SessionID = sessionID

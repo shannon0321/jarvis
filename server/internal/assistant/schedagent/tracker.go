@@ -7,19 +7,18 @@ import (
 
 // ActiveRun records an in-flight or recently completed scheduled Agent run.
 type ActiveRun struct {
-	RunID        string
-	TaskID       string
-	TaskLabel    string
-	Space        string
-	MachineID    string
-	SessionID    string
-	ClientMsgID  string
-	PushAsked    bool
-	StartedAt    time.Time
-	FinishedAt   time.Time
-	Reported     bool
-	ReportedText string
-	Done         bool
+	RunID       string
+	TaskID      string
+	TaskLabel   string
+	Space       string
+	MachineID   string
+	SessionID   string
+	ClientMsgID string
+	PushAsked   bool
+	StartedAt   time.Time
+	FinishedAt  time.Time
+	Reported    bool
+	Done        bool
 }
 
 type runTracker struct {
@@ -53,7 +52,8 @@ func (rt *runTracker) begin(run ActiveRun) {
 	rt.runs[run.RunID] = &cp
 }
 
-func (rt *runTracker) recordReport(machineID, sessionID, kind, text string) (ActiveRun, bool) {
+// running is the newest unfinished run of the Agent.
+func (rt *runTracker) running(machineID, sessionID string) (ActiveRun, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	now := rt.clock.Now()
@@ -70,11 +70,16 @@ func (rt *runTracker) recordReport(machineID, sessionID, kind, text string) (Act
 	if match == nil {
 		return ActiveRun{}, false
 	}
-	if kind != "progress" {
-		match.Reported = true
-		match.ReportedText = text
-	}
 	return *match, true
+}
+
+// markReported notes that the owner was told of the run, so its final reply is not pushed as well.
+func (rt *runTracker) markReported(runID string) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if r, ok := rt.runs[runID]; ok {
+		r.Reported = true
+	}
 }
 
 func (rt *runTracker) complete(runID string) (ActiveRun, bool) {

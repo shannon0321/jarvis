@@ -152,7 +152,7 @@
   "agent_prompt_placeholder": "Prompt sent directly to the Agent on schedule",
   "agent_prompt_hint": "Sent directly to the target Agent on each trigger.",
   "permission_default_agent": "Agent default",
-  "push_hint_asked_agent": "Pushes when the Agent reports, returns a final reply, or encounters an error.",
+  "push_hint_asked_agent": "Pushes when the Agent reports a result, returns a final reply, or encounters an error.",
   "push_hint_every_agent": "Pushes the Agent's run summary to your phone after every run.",
   "run_now_hint_agent": "Running now doesn't change its schedule — it dispatches straight to the target Agent.",
   "run_now_hint_save_agent": "Running now doesn't change its schedule — saves first, then dispatches straight to the target Agent.",

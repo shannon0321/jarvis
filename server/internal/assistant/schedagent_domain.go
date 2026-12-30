@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedagent"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -202,6 +203,17 @@ func (h schedAgentHost) RunSent(run schedagent.RunRecord, queued bool) {
 }
 
 func (h schedAgentHost) RunReported(runID string) { h.s.sched.RunReported(runID) }
+
+func (h schedAgentHost) AskMain(ctx context.Context, run schedagent.ActiveRun, kind, report string) bool {
+	main := h.s.settings(ctx).Main
+	if main == "" || run.Space != "" {
+		return false
+	}
+	text := prompts.RenderScheduleReport(prompts.ScheduleReport{Blocked: kind == upReportBlocked, Report: report})
+	h.s.relayOrQueue(ctx, main, relayMsg{From: run.SessionID, FromTitle: run.TaskLabel, Tool: "conversation_send",
+		ScheduleRunID: run.RunID, Hop: 1, At: time.Now().UTC(), Text: text})
+	return true
+}
 
 func toTaskExecution(ex *schedagent.AgentExecutionInfo) *schedule.TaskExecution {
 	if ex == nil {

@@ -28,14 +28,14 @@ func pushArg(a string) (string, error) {
 	case PushAsked:
 		return PushAsked, nil
 	}
-	return "", fmt.Errorf("push %q: use \"every\" (notify on each run) or \"asked\" (a targeted Agent reports or returns a final reply)", a)
+	return "", fmt.Errorf("push %q: use \"every\" (notify on each run) or \"asked\" (a targeted Agent reports a result or returns a final reply)", a)
 }
 
 // pushText is how list_followups and the tools' answers say a task's push.
 func pushText(t Task) string {
 	if t.AgentTarget != nil {
 		if t.PushesOnlyAsked() {
-			return "pushes when the Agent reports or returns a final reply"
+			return "pushes when the Agent reports a result or returns a final reply"
 		}
 		return "each run's Agent summary is pushed to the user"
 	}

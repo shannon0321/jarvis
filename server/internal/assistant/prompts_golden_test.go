@@ -94,6 +94,12 @@ func TestGoldenRelayQuote(t *testing.T) {
 	golden(t, "relay.quote", relayText(msg))
 }
 
+func TestGoldenScheduleReport(t *testing.T) {
+	for name, blocked := range map[string]bool{"question": false, "blocked": true} {
+		golden(t, "schedule_report."+name, prompts.RenderScheduleReport(prompts.ScheduleReport{Blocked: blocked, Report: "示例问题：用哪个账号？\nlink://example-1"}))
+	}
+}
+
 func TestGoldenTaskPrompt(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai") // passed in: the output doesn't depend on the machine's zone
 	due := time.Date(2026, 10, 31, 1, 0, 0, 0, time.UTC)
