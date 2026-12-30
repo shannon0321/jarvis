@@ -1,6 +1,7 @@
 // The chat as its owner reads it: the room's lines, the owner's private conversation merged in by time, the assistants'
 // long exchanges folded, and speakers who go on under one name.
 import { describe, expect, it } from "vitest";
+import { t } from "../../i18n";
 import { chatLines } from "../../lib/chat-lines";
 import type { TalkLine } from "../../lib/room-talk";
 import type { Item } from "../../lib/types";
@@ -37,7 +38,9 @@ describe("the owner's private conversation", () => {
       item(8, "assistant", "text", { text: "I have seen to it." }),
     ];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.map((block) => block.kind === "words" ? `${block.words.by}:${block.words.text}` : block.kind)).toEqual(["work", "owner:Can we promise it?", "assistant:Yes."]);
+    const rows = timeline([], blocks, ME, false);
+    expect(shape(rows)).toEqual(["activity", "private(Can we promise it?,Yes.)"]);
+    expect(rows[1].kind === "private" && rows[1].blocks.map((block) => block.kind === "words" && block.words.by)).toEqual(["owner", "assistant"]);
   });
 
   it("does not say again as a step what the assistant wrote into the chat; what it read and what failed stay", () => {
@@ -53,7 +56,83 @@ describe("the owner's private conversation", () => {
     ];
     const names = (node: WorkNode): string[] => node.kind === "group" ? node.children.flatMap(names) : node.step.kind === "tool" ? [node.step.use.tool_use_id!] : [];
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
-    expect(blocks.flatMap((block) => block.kind === "work" ? names(block.group) : [block.kind])).toEqual(["r1", "s1"]);
+    const rows = timeline([], blocks, ME, false);
+    expect(rows.flatMap((row) => row.kind === "activity" ? names(row.group) : [row.kind])).toEqual(["r1", "s1"]);
+    expect(rows[0]).toMatchObject({ activity: { label: t("rooms.message_failed") } });
+  });
+
+  const turn = item(1, "user", "text", { text: "Input", source: { kind: "room", turn_id: "room:test:call" } as Item["source"] });
+  const thought = (n: number) => item(n, "assistant", "thinking", { text: "Private summary" });
+  const notice = (n: number, delivery: string, patch: Partial<Item["work_receipt"]> = {}) => [
+    item(n, "assistant", "tool_use", { tool_name: "mcp__persona__agent_send", tool_use_id: "call" + n, tool_input: { text: "Private", session_id: "main" } }),
+    item(n + 1, "user", "tool_result", { tool_use_id: "call" + n, text: "ok",
+      work_receipt: { v: 1, tool: "agent_send", delivery, input_id: "input", machine_id: "server", session_id: "main", ...patch } }),
+  ];
+  const work = (items: Item[], live = false) => privateBlocks(chatLines([turn, ...items], { role: "assistant", live }));
+
+  it("breaks stretches at other speakers, decisions, goals and prose, leaving only the tail live", () => {
+    const goal = bot(7, ME, { id: "goal", kind: "room_task", room_task: {
+      room_task_id: "goal", creator_side: ME, title: "Test", goal: "Verify", acceptance: "Passed",
+      state: "in_progress", rev: 1, updated_seq: 2, steps: [],
+    } });
+    const steps = [thought(2), thought(4), thought(6), thought(8), item(9, "assistant", "text", { text: "Draft" }), thought(10)];
+    const blocks = [...work(steps, true), { kind: "question", id: "question", need: "decision", ts: at(5) } as const];
+    const rows = timeline([line(3, BOB), goal], blocks, ME, false);
+    expect(rows.map((row) => row.kind)).toEqual(["activity", "said", "activity", "private", "activity", "goal", "activity", "activity"]);
+    expect(rows.flatMap((row) => row.kind === "activity" ? [row.group.live] : [])).toEqual([false, false, false, false, true]);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
+    expect(timeline([line(11, BOB)], work(steps), ME, true)).toHaveLength(1);
+    expect(timeline([], work([item(2, "assistant", "text", { text: "Only words" })]), ME, false)).toEqual([]);
+  });
+
+  it("keeps one silent stretch in chatter without counting it and keeps failed and live sends outside", () => {
+    const lines = [bot(0, BOB), bot(4, ME), bot(5, BOB), bot(6, ME)];
+    const rows = timeline(lines, work([thought(2)]), ME, false);
+    expect(rows[0]).toMatchObject({ kind: "fold", count: 3, sides: [BOB, ME] });
+    expect(rows[0].kind === "fold" && rows[0].rows[1].kind).toBe("activity");
+    for (const blocks of [work([thought(2)], true), work(notice(2, "failed"))]) {
+      expect(timeline(lines, blocks, ME, false)[1].kind).toBe("activity");
+    }
+  });
+
+  it.each([
+    ["delivered", {}, "rooms.notified_main"],
+    ["visible", { session_id: "other" }, "rooms.message_sent"],
+    ["accepted", {}, "chat-a2acard.delivery_unconfirmed"],
+    ["waiting", {}, "rooms.message_queued"],
+    ["delivered", { machine_id: undefined }, "chat-a2acard.delivery_unconfirmed"],
+    ["visible", { input_id: undefined }, "chat-a2acard.delivery_unconfirmed"],
+    ["failed", {}, "rooms.message_failed"],
+  ] as const)("describes %s from its receipt, never the intended target alone (%j)", (delivery, patch, key) => {
+    expect(timeline([], work(notice(2, delivery, patch)), ME, false)[0]).toMatchObject({ activity: { label: t(key) } });
+  });
+
+  it("keeps historical errors visible even when their steps have not loaded", () => {
+    const fold = item(2, "assistant", "fold", { fold: {
+      items: 2, tools: 1, thoughts: 0, errors: 1, through_seq: 3, through_id: "i3", until: at(3),
+      changes: null, tool_names: ["mcp__persona__room_send"],
+    } });
+    const rows = timeline([bot(0, BOB), bot(4, ME), bot(5, BOB), bot(6, ME)], work([fold]), ME, false);
+    expect(rows[1]).toMatchObject({ kind: "activity", activity: { attention: "failed" } });
+  });
+
+  it("recognizes peer delivery only with a complete, associated result and an input anchor", () => {
+    const use = item(2, "assistant", "tool_use", { tool_name: "mcp__persona__a2a_send", tool_use_id: "peer", tool_input: { text: "Private", session_id: "peer" } });
+    const result = (input?: string, full_size?: number) => item(3, "user", "tool_result", { tool_use_id: "peer", full_size,
+      text: JSON.stringify({ delivery: "delivered", session_id: "peer", input_id: input }) });
+    const status = (response: Item) => timeline([], work([use, response]), ME, false)[0];
+    expect(status(result("received"))).toMatchObject({ activity: { label: t("rooms.message_sent") } });
+    expect(status(result())).toMatchObject({ activity: { attention: "waiting" } });
+    expect(status(result("received", 2000))).toMatchObject({ activity: { attention: "waiting" } });
+  });
+
+  it("reconciles a healed retry across posts and keeps every public reply once", () => {
+    const lines = [bot(4, ME), bot(5, ME), bot(8, ME)];
+    const rows = timeline(lines, work([...notice(2, "failed"), ...notice(6, "visible")]), ME, false);
+    expect(rows.map((row) => row.kind)).toEqual(["activity", "said", "said", "activity", "said"]);
+    expect(rows[0].kind === "activity" && rows[0].calls.healedIds.size).toBe(1);
+    expect(rows[0].kind === "activity" && rows[0].activity.attention).toBeUndefined();
+    expect(rows[3]).toMatchObject({ activity: { label: t("rooms.notified_main") } });
   });
 
   it("omits an internal continuation with no private owner input", () => {

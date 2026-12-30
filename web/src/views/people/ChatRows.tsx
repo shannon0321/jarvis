@@ -1,6 +1,6 @@
 // The rows of a shared chat. Sides tell whose words they are: the owner and their assistant on the right, the colleague and
 // theirs on the left. Shapes tell who: a person speaks in a filled bubble under a round picture, an assistant writes on paper
-// under its face. What only the owner of this screen sees stands in a dashed frame.
+// under its face. Only private exchanges and owner decisions share a dashed frame.
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatList, t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
@@ -20,6 +20,7 @@ import { Button, Collapse, cx, toast, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
+import { ConcealWorkPreviews } from "../../ui/WorkProcessCard";
 import { AnsweredCard } from "../chat/AnsweredInteractions";
 import { WorkGroup, type WorkProps } from "../chat/WorkGroup";
 import { RoomAvatar, RoomFace } from "./parts";
@@ -233,6 +234,21 @@ const PrivateLine = ({ room, me, words, own, at, narrow }: { room: string; me: R
   );
 };
 
+/** Public-turn work stays in reading order, outside both the reply and the private conversation. */
+export function Activity({ room, row, own, narrow }: { room: RoomRow; row: Extract<Row, { kind: "activity" }>; own: PrivateHandles; narrow?: boolean }) {
+  const scope = `room:${room.id}:${own.mid}/${own.sid}:${row.turn}:`;
+  const name = room.people[0].assistant;
+  const privacy = t("rooms.activity_private", { name });
+  return (
+    <div data-activity className={cx("min-w-0", row.adjacent && "-mb-2 sm:-mb-3", !narrow && "sm:mr-10.5")}>
+      <ConcealWorkPreviews value>
+        <WorkGroup g={row.group} p={{ mid: own.mid, sid: own.sid, expandFold: own.expandFold, scope, calls: row.calls,
+          room: { ...row.activity, name: row.adjacent ? undefined : name, privacy, thinking: t("rooms.thinking_summary") } }} />
+      </ConcealWorkPreviews>
+    </div>
+  );
+}
+
 /** The owner and their assistant, in the middle of a shared chat and out of it. */
 export function PrivateBox({ room, row, own, narrow, batchFooter = false }: { room: RoomRow; row: Extract<Row, { kind: "private" }>; own?: PrivateHandles; narrow?: boolean; batchFooter?: boolean }) {
   const me = room.people[0], opening = row.blocks[0].ts;
@@ -329,7 +345,7 @@ export function Fold({ row, room, own, narrow, revealLine, mentions }: { row: Ex
       <Collapse open={open} lazy>
         <ul className={cx("mt-1.5 ml-1.5 flex flex-col gap-2 border-l border-line pl-2.5", !narrow && "sm:ml-2 sm:gap-1.5 sm:pl-4")}>
           {row.rows.map((inside, i) => {
-            if (inside.kind === "private") return <li key={inside.key}><PrivateBox row={inside} room={room} own={own} narrow={narrow} /></li>;
+            if (inside.kind === "activity") return own && <li key={inside.key} className="-ml-[15px] sm:ml-0"><Activity row={inside} room={room} own={own} narrow={narrow} /></li>;
             if (inside.kind !== "said") return null;
             const person = personOf(room, inside.line.side), before = row.rows[i - 1];
             // a card right after its assistant's words goes under them, without saying again whose it is

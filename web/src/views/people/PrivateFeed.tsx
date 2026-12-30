@@ -13,6 +13,8 @@ import { useTranscript, type Transcript } from "../chat/useTranscript";
 import { privateBlocks, type Block } from "./timeline";
 
 export interface PrivateChat {
+  mid: string;
+  sid: string;
   blocks: Block[];
   more: boolean;
   older: () => void;
@@ -41,13 +43,14 @@ export function PrivateFeed({ mid, sid, report }: { mid: string; sid: string; re
     settleOutbox(mid, sid, [...seen(lines), ...taggedSeen(tr.items)]);
   }, [mid, sid, tr.items, tr.authoritative, lines]);
   const chat = useMemo((): PrivateChat => ({
+    mid, sid,
     blocks: [
       ...privateBlocks(lines),
       ...outbox.flatMap((entry): Block[] => entry.state === "failed" ? [{ kind: "unsent", id: entry.id, ts: new Date(entry.at).toISOString(), entry }] : []),
       ...answered.map((card): Block => ({ kind: "answered", id: card.ix.id, ts: card.ix.created_at, card })),
     ],
     more: tr.hasMore, older: () => void tr.loadEarlier(), expandFold: tr.expandFold,
-  }), [lines, outbox, answered, tr.hasMore, tr.loadEarlier, tr.expandFold]);
+  }), [mid, sid, lines, outbox, answered, tr.hasMore, tr.loadEarlier, tr.expandFold]);
   useEffect(() => report(chat), [chat, report]);
   return null;
 }

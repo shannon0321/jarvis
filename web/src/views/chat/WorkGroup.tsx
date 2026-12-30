@@ -2,7 +2,8 @@
 // one rail (#2602). The tail stretch of a live exchange is the exchange's one live indicator: the spinner in its mark's
 // place, what it does in words (the step it is at, on an Agent's page) and that work's clock; a finished one shows the
 // mark of what it did first and how long it worked.
-import { lazy, memo, type ReactElement, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, memo, type ReactElement, type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RoomActivity } from "../../lib/room-activity";
 import { useSessionLive } from "../../lib/live";
 import { openBackgroundPanel } from "../../lib/background-panel";
 import { helpersAtWork, helpersWords, type Helpers } from "../../lib/background-work";
@@ -88,6 +89,7 @@ export function localWorkStart(clock: LocalWorkClock, since?: number): number {
 }
 
 export interface WorkProps {
+  room?: RoomActivity & { name?: string; privacy: string; thinking: string };
   localClock?: LocalWorkClock;
   mid: string;
   sid: string;
@@ -228,6 +230,7 @@ function ofSubagents(g: WorkGroupNode): boolean {
 }
 
 export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupNode; p: WorkProps; head?: WorkHead }) {
+  const { room } = p;
   const turnLive = (p.turnLive ?? g.live) && !p.nested;
   const key = `${p.scope}${g.id}`;
   // The spinner may move on to prose or later tools before the exchange finishes.
@@ -236,7 +239,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   // in the assistant's chat a stretch names the tasks it handed out: a single one in the line itself, whose card stands
   // among the steps, several on lines of their own
   const { lineStyle } = useChatContext();
-  const tasks = useMemo(() => (lineStyle === "assistant" && !p.nested ? dispatchedTasks(g, p.calls?.healedIds) : []), [lineStyle, p.nested, g, p.calls]);
+  const tasks = useMemo(() => (lineStyle === "assistant" && !room && !p.nested ? dispatchedTasks(g, p.calls?.healedIds) : []), [lineStyle, room, p.nested, g, p.calls]);
   const handed = useDispatchAnchors(tasks);
   const anchors = head ? [] : handed;
   const primary = handed.length === 1 ? handed[0] : undefined;
@@ -256,9 +259,9 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   const only = useMemo(() => g.live || main || head ? undefined : onlyCommand(g), [g, main, head]);
   // after a name of its own: what went wrong, else the tasks it handed out, else nothing
   const done = head && lead !== "warning" ? taskHeading ?? handedOut ?? "" : taskHeading ?? only?.words ?? summary;
-  const calls = useMemo(() => g.live ? namedCalls(g) : [], [g]);
+  const calls = useMemo(() => g.live && !room ? namedCalls(g) : [], [g, room]);
   const now = useCallNow(calls, main), latest = main || head ? undefined : calls.at(-1);
-  const said = useStanding(now?.id, latest ? kindOf(latest) : done);
+  const said = useStanding(now?.id, room ? (g.live ? room.label : "") : latest ? kindOf(latest) : done);
   const named = calls.find((call) => call.id === said.id);
   const target = useTargetTitle(named?.use, head?.task);
   const heading = atWork?.text ?? (named ? stepWords(named, target, lineStyle) : g.live && !said.id ? said.words : done);
@@ -273,6 +276,11 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   const opens = Boolean(head?.said) || groupOpens(g) && children.length > 0;
   const press = opens || head?.onGo;
   const open = opened && opens;
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    if (!open && button?.parentElement?.contains(document.activeElement)) button.focus({ preventScroll: true });
+  }, [open]);
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -293,7 +301,24 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
   const foldPaused = p.foldPaused || (foldStatus !== null && !loading);
   const inside = useMemo(() => ({ ...p, nested: true, about: head?.task, foldPaused, calls: outcomes }), [p, head?.task, foldPaused, outcomes]);
   // one line and one control: it opens the steps, where the task it handed out and the subagents have cards of their own
-  const header = (
+  const duration = g.live ? (since !== undefined || p.localClock) && <WorkElapsed key={own?.id} since={since} localSince={p.localClock && localWorkStart(p.localClock, since)} took={own?.result && (toolDurationMs(own) ?? undefined)} />
+    : took !== undefined && <span data-work-duration className={CLOCK}>{workDuration(took)}</span>;
+  const header = room ? (
+    <button ref={trigger} type="button" data-activity-trigger aria-expanded={open} onClick={toggle}
+      className="group flex min-h-11 max-w-full min-w-0 cursor-pointer items-center gap-1.5 self-end rounded-control text-tool-ink hover:text-ink">
+      <Icon name="lock" size={12} className="shrink-0" />
+      <span className="sr-only">{room.privacy}</span>
+      {room.name && <span aria-hidden className={cx(HEADING, "shrink-[9999]")}>{room.name} ·</span>}
+      {room.attention === "failed" ? <Icon name="warning" size={13} className="shrink-0 text-red" />
+        : room.attention === "waiting" ? <Icon name="clock" size={13} className="shrink-0" />
+        : !room.attention && (g.live || loading) && <LiveMark />}
+      <span data-work-heading className={cx(HEADING, "whitespace-nowrap", room.attention === "failed" && "text-red")}>
+        {g.live && !room.attention && said.words ? said.words : room.label}
+      </span>
+      {duration && <span aria-live="off" className={cx("shrink-0 whitespace-nowrap", g.live && "min-w-14 text-center")}>{duration}</span>}
+      <Chevron open={open} from="down" size={13} />
+    </button>
+  ) : (
     <button
       type="button"
       {...anchor}
@@ -333,7 +358,7 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
       {opens && <Chevron open={open} from="down" size={13} className="text-tool-ink/80 group-hover:text-ink" />}
       <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
         {loading && <Spinner size={11} className="text-tool-ink" />}
-        {g.live ? (since !== undefined || p.localClock) && <WorkElapsed key={own?.id} since={since} localSince={p.localClock && localWorkStart(p.localClock, since)} took={own?.result && (toolDurationMs(own) ?? undefined)} /> : took !== undefined && <span data-work-duration className={CLOCK}>{workDuration(took)}</span>}
+        {duration}
       </span>
     </button>
   );
@@ -350,13 +375,13 @@ export const WorkGroup = memo(function WorkGroup({ g, p, head }: { g: WorkGroupN
       <Collapse open={open} lazy>
         {/* the steps hang from one rail under the stretch's mark, each a line of its own, with no box around them */}
         <div
-          className={cx("flex min-w-0 flex-col border-l border-tool-rail", p.nested ? "ml-2 pl-2" : "mt-1 ml-[7.5px] pl-2.5")}
+          className={cx("flex min-w-0 flex-col border-l border-tool-rail", room ? "pr-3 pl-[11px]" : p.nested ? "ml-2 pl-2" : "mt-1 ml-[7.5px] pl-2.5")}
           data-work-detail
         >
           {head?.said && <div className="px-1.5 pt-1 pb-2">{head.said}</div>}
           {/* a call without its result spins while the exchange runs, in a finished stretch too (it may still be going) */}
           <WorkNodes scope={key} nodes={children} p={inside} live={p.turnLive ?? g.live} />
-          {g.live && <LiveThinking mid={p.mid} sid={p.sid} />}
+          {g.live && !room && <LiveThinking mid={p.mid} sid={p.sid} />}
         </div>
       </Collapse>
     </div>
@@ -449,7 +474,7 @@ export function useOpenHelpers(mid: string, sid: string, helpers: Helpers | unde
 type WorkRow = WorkGroupNode | { kind: "step"; step: Step; presentation: StepPresentation };
 
 function workRow(node: WorkNode, p: WorkProps): WorkRow {
-  return node.kind === "group" ? node : { ...node, presentation: presentWorkStep(node.step, p) };
+  return node.kind === "group" ? node : { ...node, presentation: p.room?.steps.get(node.step.id) ?? presentWorkStep(node.step, p) };
 }
 
 const workId = (row: WorkRow) => row.kind === "group" ? row.id : row.step.id;
@@ -502,10 +527,10 @@ function StepBody({ presentation, p, live, rail }: { presentation: StepPresentat
     case "child_session":
       return <Suspense fallback={null}><ChildSessionCard mid={p.mid} sid={presentation.sid} scope={p.scope} prompt={presentation.prompt} /></Suspense>;
     case "work_operation":
-      return <Suspense fallback={null}><WorkOperationRow operation={presentation.operation} mid={p.mid} healed={p.calls?.healedIds.has(presentation.stepId)} /></Suspense>;
+      return <Suspense fallback={null}><WorkOperationRow operation={presentation.operation} receipt={p.room?.receipts.get(presentation.stepId)} mid={p.mid} healed={p.calls?.healedIds.has(presentation.stepId)} /></Suspense>;
     case "action": {
       const { step } = presentation;
-      return <ActionRow step={step} running={live && !step.result} mid={p.mid} sid={p.sid} trace={p.trace} inlineEdit={!p.trace || rail} about={p.about} />;
+      return <ActionRow step={step} conceal={Boolean(p.room)} running={live && !step.result} mid={p.mid} sid={p.sid} trace={p.trace} inlineEdit={!p.trace || rail} about={p.about} />;
     }
     case "tool_result":
       return <OrphanToolResult item={presentation.item} mid={p.mid} sid={p.sid} scope={p.scope} />;
@@ -523,7 +548,7 @@ function StepBody({ presentation, p, live, rail }: { presentation: StepPresentat
     case "workflow":
       return <Suspense fallback={null}><WorkflowCallCard step={presentation.step} mid={p.mid} sid={p.sid} scope={p.scope} /></Suspense>;
     case "thinking":
-      return <ThinkingRow item={presentation.item} scope={p.scope} />;
+      return <ThinkingRow item={presentation.item} scope={p.scope} summaryLabel={p.room?.thinking} />;
     case "text":
       return <Answer item={presentation.item} mid={p.mid} sid={p.sid} />;
     case "notice":

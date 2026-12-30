@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import { type KeyboardEvent, type MouseEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { thinkingPlainText, thinkingTitleTokens, tokenizeThinkingText } from "../../lib/thinking-text";
 import type { Item } from "../../lib/types";
-import { cx } from "../../ui/atoms";
+import { Collapse, cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { CHEVRON_SLOT, CHEVRON_STEP, ROW_HOVER, STATUS_SLOT } from "../../ui/work-row";
@@ -21,7 +21,7 @@ import { ThinkingText } from "./ThinkingText";
 
 const NONE: string[] = [];
 
-export function ThinkingRow({ item, scope = "" }: { item: Item; scope?: string }) {
+export function ThinkingRow({ item, scope = "", summaryLabel }: { item: Item; scope?: string; summaryLabel?: string }) {
   const progress = itemFacets(item).progress;
   const duration = progress?.duration_ms;
   const raw = item.text?.trim() || (progress?.redacted && typeof duration === "number"
@@ -56,6 +56,23 @@ export function ThinkingRow({ item, scope = "" }: { item: Item; scope?: string }
     return () => setOpen(false);
   });
   if (!raw) return null;
+  if (summaryLabel) {
+    if (progress?.redacted) return duration === undefined ? null : <span className="text-label text-tool-ink">{t("chat-actionrow.thought_duration", { duration: workDuration(duration) })}</span>;
+    return (
+      <div data-thinking="words" data-items={item.id}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          className="flex min-h-11 w-full items-center gap-2 rounded-control text-[length:var(--chat-secondary)] text-tool-ink hover:text-ink">
+          <Icon name="think" size={13} />{summaryLabel}<Chevron open={open} size={13} />
+        </button>
+        <Collapse open={open} lazy>
+          <div className="pb-2 text-[length:var(--chat-secondary)] whitespace-pre-wrap text-ink-2 select-text [overflow-wrap:anywhere]">
+            <ThinkingText tokens={body} />
+            {hasTelemetry && <StepTelemetry items={stepItems} />}
+          </div>
+        </Collapse>
+      </div>
+    );
+  }
   const click = (e: MouseEvent<HTMLDivElement>) => {
     // the end of selecting its words (to copy them) is no click on the row
     const sel = window.getSelection();

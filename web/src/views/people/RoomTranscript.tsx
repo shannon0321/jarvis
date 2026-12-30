@@ -20,7 +20,7 @@ import { Icon } from "../../ui/icons";
 import { ScrollFade } from "../../ui/ScrollFade";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
-import { eventWords, Fold, Note, Now, PrivateBox, Said, type PrivateHandles } from "./ChatRows";
+import { Activity, eventWords, Fold, Note, Now, PrivateBox, Said } from "./ChatRows";
 import { setRoomReply } from "./drafts";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
 import { RoomAnswer } from "./RoomAnswer";
@@ -45,7 +45,7 @@ export function RoomTranscript({ id, narrow }: RoomTranscriptProps) {
   return (
     <>
       {room.session && <PrivateFeed key={room.session.session_id} mid={room.session.machine_id} sid={room.session.session_id} report={setOwn} />}
-      <Lines key={room.id} room={room} own={room.session ? own : undefined} narrow={narrow} />
+      <Lines key={room.id} room={room} own={own && own.sid === room.session?.session_id && own.mid === room.session.machine_id ? own : undefined} narrow={narrow} />
     </>
   );
 }
@@ -75,8 +75,6 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const them = partnerOf(room);
   // who keeps the chat moving, when it is not this side: the colleague of a chat of two, a group's host
   const keeper = them ?? (room.host && room.host !== room.me ? personOf(room, room.host) : undefined);
-  const session = room.session;
-  const handles = useMemo((): PrivateHandles | undefined => own && session ? { mid: session.machine_id, sid: session.session_id, expandFold: own.expandFold } : undefined, [own?.expandFold, session?.machine_id, session?.session_id, Boolean(own)]);
   const awayFromTray = useAway();
   const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && need.action.kind !== "room_question" && !awayFromTray(need.action)));
   const blocks = own?.blocks ?? NO_BLOCKS;
@@ -92,10 +90,16 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const waited = new Set(rows.flatMap((row) => row.kind === "ask" && row.line.ask && !row.line.ask.over ? row.line.ask.missing : []));
   const latest = rows.findLast((row) => row.kind === "ask" || row.kind === "said");
   const latestQuestions = rows.findLast((row) => row.kind === "private" && row.blocks.some((block) => block.kind === "question"));
-  const tail = rows.at(-1);
-  const tailBlocks = tail?.kind === "private" ? tail.blocks : NO_BLOCKS;
-  const shownInTimeline = (one: { side: string; doing: string }) =>
-    (one.side === room.me && tailBlocks.some((block) => block.kind === "work" && block.group.live || block.kind === "question" && one.doing === "asking"))
+  const active = blocks.find((block) => block.kind === "activity" && block.turn.live);
+  const turn = active?.kind === "activity" ? active.turn : undefined;
+  const busy = rows.some((row) => row.kind === "activity" && row.group.live);
+  // A returned check shares the original call address but has its own delivery (rooms.DeliveryID).
+  // Only the original execution can be covered by the public answer to that call.
+  const call = turn?.id.split(":").at(-1);
+  const answering = call && turn?.id === `room:${room.id}:${call}` && turn.steps.at(-1)?.kind === "text" &&
+    talk.lines.some((line) => line.side === room.me && line.assistant && !line.held && line.kind === "said" && line.body.answers === call);
+  const shownInTimeline = (one: { side: string; doing: string; answers?: string }) =>
+    (one.side === room.me && (latestQuestions && one.doing === "asking" || (!one.answers || one.answers === call) && (busy || answering)))
     || waited.has(one.side) && (one.doing === "asking" || latest?.kind === "ask");
 
   // what of others is on screen is read, once the reader is at the end and looking
@@ -104,7 +108,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const onEnd = useCallback(() => {
     if (visible && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room.id, newest);
   }, [visible, newest, room.id, room.unread]);
-  const { onScroll, atEnd } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
+  const { onScroll, atEnd, hold } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
   // The shell can uncover a mounted conversation without changing the room.
   useEffect(() => { if (atEnd.current) onEnd(); });
 
@@ -238,8 +242,9 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const person = personOf(room, row.line.side);
         return <Note key={row.key}>{t("rooms.newer", { name: (row.line.assistant ? person?.assistant : person?.name) ?? "" })}</Note>;
       }
-      case "fold": return <Fold key={row.key} row={row} room={room} own={handles} narrow={narrow} revealLine={revealLine} mentions={baseMentions} />;
-      case "private": return <PrivateBox key={row.key} room={room} row={row} own={handles} narrow={narrow} batchFooter={row === latestQuestions} />;
+      case "activity": return own && <Activity key={`${own.mid}/${own.sid}:${row.key}`} row={row} room={room} own={own} narrow={narrow} />;
+      case "fold": return <Fold key={row.key} row={row} room={room} own={own} narrow={narrow} revealLine={revealLine} mentions={baseMentions} />;
+      case "private": return <PrivateBox key={row.key} room={room} row={row} own={own} narrow={narrow} batchFooter={row === latestQuestions} />;
     }
   };
 
@@ -253,9 +258,14 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
       {talk.top && <Strip room={room} top={talk.top} narrow={narrow} />}
       <ChatContext.Provider value={context}>
         <div className="relative min-h-0 flex-1">
-          <div ref={scroller} onScroll={onScroll} data-room-scroll className="h-full overflow-y-auto overscroll-contain scroll-pt-ring scroll-pb-fade-end [overflow-anchor:none]">
-            <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "relative flex min-h-full flex-col gap-3 pt-3.5 pb-fade-end sm:gap-4 sm:pt-5",
-              !rows.some((row) => row.kind === "goal") && "justify-end")}>
+          <div ref={scroller} onScroll={onScroll} data-room-scroll
+            onClickCapture={(event) => {
+              const trigger = (event.target as Element).closest("[data-activity] [aria-expanded]");
+              if (trigger) hold(trigger);
+            }}
+            className="h-full overflow-y-auto overscroll-contain scroll-pt-ring scroll-pb-fade-end [overflow-anchor:none]">
+            <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "relative flex flex-col gap-3 pt-3.5 pb-fade-end sm:gap-4 sm:pt-5",
+              !rows.some((row) => row.kind === "goal" || row.kind === "activity") && "min-h-full justify-end")}>
               {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
               {rows.map(draw)}
               {room.now?.filter((one) => (one.side === room.me || !one.answers) && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}

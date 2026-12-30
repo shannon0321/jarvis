@@ -4,6 +4,7 @@ import { sessionIDEngine } from "../../lib/agent-kind";
 import { useAgentTitle } from "../../lib/agent-title";
 import { useAssistantName } from "../../lib/assistant-identity";
 import { directly } from "../../lib/handoff";
+import type { RoomReceipt } from "../../lib/room-activity";
 import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
@@ -45,7 +46,8 @@ function failureHint(code: string | undefined, reason: string | undefined) {
   }
 }
 
-export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
+export const A2ACard = memo(function A2ACard({ operation, mid, healed, receipt }: {
+  receipt?: RoomReceipt;
   operation: Extract<WorkOperation, { card: "collaboration" }>; mid: string; healed?: boolean;
 }) {
   const { call, action, external } = operation;
@@ -72,7 +74,9 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
   const targetSid = session?.session_id || address.sessionId;
   const agentTitle = useAgentTitle(session?.machine_id, session?.session_id ?? "");
   const named = call.title === targetSid ? undefined : call.title;
-  const title = external
+  const title = receipt
+    ? receipt.main ? t("rooms.main_chat") : agentTitle || (operation.evidence === "structured" && named) || t("chat-a2acard.kicker_send")
+    : external
     ? named || external.peer || t("chat-a2acard.external_agent")
     : agentTitle || named || todo?.title || operation.fallbackTitle || t("chat-a2acard.peer_fallback");
   const launcher = call.launcher || sessionIDEngine(targetSid);
@@ -99,7 +103,7 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
   }
   const canOpen = external
     ? Boolean(external.task || external.peer)
-    : Boolean(targetMid && targetSid) && (status !== "failed" || uncertain) && status !== "starting";
+    : (!receipt || (targetSid !== "main" && Boolean(session || address.machineId))) && Boolean(targetMid && targetSid) && (status !== "failed" || uncertain) && status !== "starting";
   const to = canOpen && !external ? { name: "session", mid: targetMid, sid: targetSid!, at } as const : undefined;
   // for an external Agent: its delegation, or for a message without one the external assistants in Settings
   const jump = external
@@ -127,14 +131,15 @@ export const A2ACard = memo(function A2ACard({ operation, mid, healed }: {
     </span>
   );
 
+  const refused = status === "failed" && !uncertain && (!receipt || receipt.attention === "failed");
   return (
     <WorkProcessCard
       lead={lead}
-      badge={badge}
+      badge={receipt ? undefined : badge}
       title={title}
-      status={delivery}
-      preview={preview}
-      detail={status === "failed" && !uncertain ? <span className="break-words text-red">{create ? t("chat-a2acard.check_create") : failureHint(operation.code, operation.refusal)}</span> : queuedDetail ?? heldDetail}
+      status={receipt ? <span data-a2a-status={status} className={cx(receipt.attention === "failed" && "text-red")}>{receipt.status}</span> : delivery}
+      preview={receipt && refused ? operation.raw || preview : preview}
+      detail={refused ? <span className="break-words text-red">{create ? t("chat-a2acard.check_create") : failureHint(operation.code, receipt ? undefined : operation.refusal)}</span> : queuedDetail ?? heldDetail}
       onClick={jump}
       ariaLabel={!canOpen ? undefined : external
         ? t(external.task ? "chat-a2acard.open_delegation" : "chat-a2acard.open_external", { title })

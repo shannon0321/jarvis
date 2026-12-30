@@ -525,6 +525,21 @@ describe("direct room actions", () => {
     expect(host.querySelector("[data-private]")).toBeNull();
   });
 
+  it("keeps status for a new call when only an older reply and a private draft have arrived", async () => {
+    lines = [said(1, ME, "", { assistant: true, body: { text: "Earlier reply", answers: "previous" } })];
+    items = [
+      { id: "turn", seq: 1, role: "user", kind: "text", text: "New input", source: { kind: "room", turn_id: `room:${ID}:next` } },
+      { id: "draft", seq: 2, role: "assistant", kind: "text", text: "Private draft" },
+    ];
+    await show(open({ now: [{ side: ME, doing: "writing", answers: "next" }] }));
+    await act(async () => Socket.last.push({ type: "session", session: {
+      ...room.session, title: "Room", cwd: "", origin: "room", assistant: true, state: "working", status: "working",
+    } }));
+    await settle();
+    expect(host.querySelector("[data-now=writing]")).not.toBeNull();
+    expect(host.textContent).not.toContain("Private draft");
+  });
+
   it("places room work after intervening lines and before the public reply", async () => {
     const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 11, minute)).toISOString();
     lines = [
@@ -542,20 +557,36 @@ describe("direct room actions", () => {
     await settle();
     expect(order()).toEqual(["line_1", "line_2", "live"]);
 
+    const trigger = host.querySelector<HTMLButtonElement>("[data-work-group] > button")!;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-private]")).toBeNull();
+    await press(trigger);
+    lines.push(said(3, BOB, "One more thing.", { at: at(4) }));
+    await act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: open({ rev: 2, now: [{ side: ME, doing: "checking" }, { side: BOB, doing: "writing" }] }) }] }));
+    await settle();
+    expect(order()).toEqual(["line_1", "line_2", "live", "line_3", "writing"]);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
     const completed: Item[] = [
       { id: "result", seq: 3, role: "user", kind: "tool_result", ts: at(4), tool_use_id: "read", text: "Room history" },
       { id: "reply", seq: 4, role: "assistant", kind: "text", ts: at(5), text: "At noon." },
     ];
     items.push(...completed);
-    lines.push(said(3, ME, "", { at: at(5), assistant: true, body: { text: "At noon.", answers: "line_1" } }));
+    lines.push(said(4, ME, "", { at: at(5), assistant: true, body: { text: "At noon.", answers: "line_1" } }));
     await act(async () => {
       Socket.last.push({ type: "items", ...room.session, items: completed, from_seq: 3, to_seq: 4 });
-      Socket.last.push({ type: "session", session: { ...conversation, status: "done", state: "idle" } });
-      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: open({ rev: 2 }) }] });
+      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d2", digest: "d3", rows: [{ id: ID, row: open({ rev: 3, now: [{ side: ME, doing: "writing" }] }) }] });
     });
     await settle();
-    expect(order()).toEqual(["line_1", "line_2", "done", "line_3"]);
-    expect(host.querySelector("[data-private] [data-trace]")).not.toBeNull();
+    expect(order()).toEqual(["line_1", "line_2", "done", "line_3", "line_4"]);
+    expect(host.querySelector("[data-work-group] > button")).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await press(trigger);
+    await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "done", state: "idle" } }));
+    await settle();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("[data-private]")).toBeNull();
     expect(host.querySelector("[data-private-words]")).toBeNull();
     expect(host.querySelector("blockquote")?.textContent).toContain("@Friday time?");
   });
@@ -983,6 +1014,62 @@ describe("what the owner has read", () => {
 });
 
 describe("the private side of a shared chat", () => {
+  it("keeps private creation, dispatch and handoff prompts off navigable receipts", async () => {
+    const at = room.at;
+    items = [{ id: "turn", seq: 1, role: "user", kind: "text", ts: at, text: "Input", source: { kind: "room", turn_id: ID } }];
+    const privateText = "Only after a deliberate press";
+    const target = { machine_id: "box", session_id: "target" };
+    for (const [name, input] of [
+      ["agent_create", { prompt: privateText }],
+      ["agent_send", { ...target, text: privateText, task: { title: privateText } }],
+      ["agent_send", { ...target, text: privateText, handoff: {} }],
+    ] as const) {
+      const seq = items.length + 1;
+      items.push({ id: "use" + seq, seq, role: "assistant", kind: "tool_use", ts: at, tool_name: "mcp__persona__" + name, tool_use_id: "use" + seq, tool_input: input },
+        { id: "result" + seq, seq: seq + 1, role: "user", kind: "tool_result", ts: at, tool_use_id: "use" + seq, text: JSON.stringify(target) });
+    }
+    await show();
+    await press(host.querySelector("[data-activity-trigger]"));
+    expect(host.querySelectorAll("[data-a2a-target='box/target']")).toHaveLength(3);
+    expect(host.querySelector("[data-work-detail]")?.innerHTML).not.toContain(privateText);
+  });
+
+  it("opens public-turn steps once and the supplied summary only on a second press", async () => {
+    await initI18n("en");
+    const at = (s: number) => new Date(Date.UTC(2030, 0, 1, 11, 0, s)).toISOString();
+    items = [
+      { id: "prompt", seq: 1, role: "user", kind: "text", ts: at(1), text: "Room input", source: { kind: "room", turn_id: ID } },
+      { id: "summary", seq: 2, role: "assistant", kind: "thinking", ts: at(2), text: "Private thought" },
+      { id: "send", seq: 3, role: "assistant", kind: "tool_use", ts: at(3), tool_name: "mcp__persona__agent_send", tool_use_id: "notice", tool_input: { session_id: "main", text: "Secret preview" } },
+      { id: "sent", seq: 4, role: "user", kind: "tool_result", ts: at(10), tool_use_id: "notice",
+        work_receipt: { v: 1, tool: "agent_send", machine_id: "server", session_id: "main", input_id: "notice", delivery: "delivered" } },
+    ];
+    lines = [said(1, BOB, "Can you check?", { at: at(0) }), said(2, ME, "All set.", { at: at(11), assistant: true })];
+    await show();
+    const activity = host.querySelector<HTMLElement>("[data-work-group]")!;
+    const button = activity.querySelector("button")!;
+    expect(button.textContent).toContain("Notified Main chat");
+    expect(button.textContent).toContain("Only you can see Friday’s activity");
+    expect(button.textContent).toContain("9s");
+    expect(activity.querySelector("[data-work-detail]")).toBeNull();
+    await press(button);
+    expect(activity.textContent).toContain("Thinking summary");
+    expect(activity.textContent).toContain("Delivered");
+    expect(activity.innerHTML).not.toMatch(/Private thought|Secret preview|Peer session|collaboration message/);
+    expect(activity.textContent).not.toContain("agent_send");
+    expect(activity.querySelector("[data-a2a-target]")).toBeNull();
+    await press(activity.querySelector("[data-thinking] [aria-expanded]"));
+    expect(activity.textContent).toContain("Private thought");
+    await press(button);
+    expect(activity.textContent).not.toContain("Private thought");
+    await press(button);
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
+    await settle();
+    expect(host.querySelector("[data-work-group] > button")?.getAttribute("aria-expanded")).toBe("true");
+    await initI18n("zh-Hans");
+  });
+
   it("keeps only the owner's private exchange across historical and live room notices", async () => {
     const notice = (name: string) => injections.cases.find((sample) => sample.name === name)!;
     const item = (seq: number, role: Item["role"], text: string, extra: Partial<Item> = {}): Item => ({

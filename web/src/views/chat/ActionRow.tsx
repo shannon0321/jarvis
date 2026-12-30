@@ -290,6 +290,7 @@ export function argumentLines(inp: Record<string, unknown>): string {
 }
 
 interface ActionRowProps {
+  conceal?: boolean;
   step: ToolStep;
   running?: boolean;
   mid: string;
@@ -305,6 +306,7 @@ export const ActionRow = memo(function ActionRow(props: ActionRowProps) {
 });
 
 function ActionContent({
+  conceal,
   step,
   running,
   mid,
@@ -319,7 +321,11 @@ function ActionContent({
   const { tasks, scope } = useChatContext();
   const outcome = result?.outcome;
   const target = useTargetTitle(use, about);
-  const p = useMemo(() => planUpdate(step) ?? presentAction(use, outcome, target), [step, use, outcome, target]);
+  const p = useMemo((): ActionPresentation => {
+    if (!conceal) return planUpdate(step) ?? presentAction(use, outcome, target);
+    const own = personaCall(use);
+    return { verb: own ? t(`lib-turns.${own.tool.verb}`) : t("lib-work-groups.work") };
+  }, [conceal, step, use, outcome, target]);
   const diffs = useMemo(() => editDiffs(use, outcome), [use, outcome]);
   const files = Array.isArray(outcome?.files) ? outcome.files.filter((file) => file != null) : undefined;
   const stats = files?.some((file) => file.adds != null || file.dels != null)
@@ -426,7 +432,7 @@ function ActionContent({
         aria-label={label || name}
         aria-describedby={statusId}
         title={rowTitle}
-        className={cx(ROW, "focus-ring-inset")}
+        className={cx(ROW, "focus-ring-inset", conceal && "min-h-11!")}
       >
         <span aria-hidden data-tool-kind className={cx(STATUS_SLOT, effectiveRunning ? "text-ink" : "transition-colors duration-150 group-hover:text-ink motion-reduce:transition-none")}>
           <Icon name={toolKindIcon(use)} size={15} />
@@ -486,13 +492,13 @@ function ActionContent({
       {inPlace && !inlineChange && (
         <Disclosure open={open}>
           <DisclosurePanel>
-            <div className="mt-1 mb-2.5 ml-1.5 cursor-text overflow-hidden rounded-[12px] bg-inset/80 shadow-[inset_0_0_0_1px_var(--line-strong)] select-text" data-inline-detail>
+            <div className={cx("mt-1 mb-2.5 cursor-text select-text", !conceal && "ml-1.5 overflow-hidden rounded-[12px] bg-inset/80 shadow-[inset_0_0_0_1px_var(--line-strong)]")} data-inline-detail>
               <div className="flex min-h-9 items-center gap-2 pr-1.5 pl-3.5">
                 <span data-card-title className="shrink-0 text-label font-medium text-ink-2">{execute ? t("chat-actionrow.card_shell") : p.verb || toolLabel(name)}</span>
                 {description && <span data-card-about className="min-w-0 truncate text-label text-tool-ink" title={description}>{description}</span>}
                 {copyable && <IconButton icon="copy" label={t("chat-actionrow.copy_call")} size={26} iconSize={13} className="ml-auto shrink-0" onClick={() => void copyText(copyable)} />}
               </div>
-              <div className="px-3.5 pb-2 font-mono text-label leading-[18px] text-ink">
+              <div className={cx("pb-2 font-mono text-ink", conceal ? "text-[length:var(--chat-secondary)]" : "px-3.5 text-label leading-[18px]")}>
                 {hasTelemetry && (
                   <StepTelemetry items={stepItems} durationMs={rawDurationMs} className="mb-2 border-b border-line/60 pb-1.5" />
                 )}

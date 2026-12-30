@@ -210,7 +210,7 @@ export function workReceipt(step: ToolStep, call = workProcessAddress(step.use))
   if (result.text) return decodeLegacyWorkReceipt(call.name, result.text, failed);
 }
 
-function completeWorkResult(use: Item, result: Item): boolean {
+export function completeWorkResult(use: Item, result: Item): boolean {
   const ref = toolReference(result);
   return use.kind === "tool_use" && result.kind === "tool_result" && Boolean(ref && (ref === use.tool_use_id || ref === use.id)) &&
     !result.full_size && result.stored?.complete !== false;
