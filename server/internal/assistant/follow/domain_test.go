@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 )
 
 func TestChannelAndExecutionShareOneWatch(t *testing.T) {
@@ -44,4 +45,27 @@ func TestRetryUnsettledWatch(t *testing.T) {
 	if err := d.Set(t.Context(), key, Channel, true); err != nil || calls != 2 {
 		t.Fatalf("combined watch was not retried: %v (%d calls)", err, calls)
 	}
+}
+
+// synctest fails a test that leaves a goroutine behind, so this also shows that an empty queue has none.
+func TestQueueRunsAllWorkInOrderOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var q Queue
+		var ran []int
+		release := make(chan struct{})
+		q.Put(func() {
+			<-release
+			q.Put(func() { ran = append(ran, 3) })
+			ran = append(ran, 1)
+		})
+		synctest.Wait() // the first is running
+		q.Put(func() { ran = append(ran, 2) })
+		close(release)
+		synctest.Wait()
+		q.Put(func() { ran = append(ran, 4) }) // after it ran empty
+		synctest.Wait()
+		if !slices.Equal(ran, []int{1, 2, 3, 4}) {
+			t.Fatalf("ran %v", ran)
+		}
+	})
 }

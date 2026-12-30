@@ -67,27 +67,35 @@ func (d *Domain) Set(ctx context.Context, key Key, reason subscriber, on bool) e
 	return err
 }
 
-// Queue runs the ordered side effects of node events.
+// Queue runs the ordered side effects of node events, one at a time. It has a goroutine only while there is work.
 type Queue struct {
-	once sync.Once
-	ch   chan func()
+	mu      sync.Mutex
+	next    []func()
+	running bool
 }
 
+// Put appends fn to the queue. A running function may call it.
 func (q *Queue) Put(fn func()) {
-	q.once.Do(func() {
-		q.ch = make(chan func(), 4096)
-		go func() {
-			for f := range q.ch {
-				f()
-			}
-		}()
-	})
-	q.ch <- fn
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.next = append(q.next, fn)
+	if !q.running {
+		q.running = true
+		go q.drain()
+	}
 }
 
-// Close ends an initialized queue after its owner stops submitting work.
-func (q *Queue) Close() {
-	if q.ch != nil {
-		close(q.ch)
+func (q *Queue) drain() {
+	for {
+		q.mu.Lock()
+		if len(q.next) == 0 {
+			q.next, q.running = nil, false
+			q.mu.Unlock()
+			return
+		}
+		fn := q.next[0]
+		q.next = q.next[1:]
+		q.mu.Unlock()
+		fn()
 	}
 }

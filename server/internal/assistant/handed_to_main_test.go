@@ -156,7 +156,6 @@ func TestAFailureTheOwnerGivesMainIsMainsUntilItAnswers(t *testing.T) {
 func TestTheAppsHearThatMainWentAwayWithAQuestion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft := newFleetTestNoStore(t)
-		t.Cleanup(func() { ft.s.fleet.q.Close() })
 		s, m := ft.s, SessionRef{MachineID: "mac", SessionID: "main"}
 		setSettings(t, s, func(v *Settings) { v.Main, v.MainMachineID = m.SessionID, m.MachineID })
 		device, _ := s.fleetMachine(m.MachineID)

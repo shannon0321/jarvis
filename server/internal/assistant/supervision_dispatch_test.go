@@ -24,7 +24,6 @@ func TestMainReviewDispatch(t *testing.T) {
 				main := proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}
 				f.setSessions("server", main)
 				s := newStorelessService(t, f)
-				t.Cleanup(s.fleet.q.Close)
 				setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 				task := planWithTool(t, s, f, map[string]any{
 					"title": "Check build", "prompt": "Verify the build.", "machine": "box", "cwd": "/code/app",

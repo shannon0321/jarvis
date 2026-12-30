@@ -46,7 +46,6 @@ func TestCausalReplayAcrossManagerRestart(t *testing.T) {
 		devices := newFleetDevs()
 		devices.add("server", "Server")
 		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: devices})
-		t.Cleanup(s.fleet.q.Close)
 		s.causal = replayDomain(st)
 		setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 		return s
@@ -166,7 +165,6 @@ func TestCausalReplayRefusedOpeningAndMissingStart(t *testing.T) {
 		return nil, context.DeadlineExceeded
 	})
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: devices})
-	t.Cleanup(s.fleet.q.Close)
 	s.causal = replayDomain(st)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	ref := SessionRef{MachineID: "server", SessionID: "conv1"}

@@ -24,9 +24,6 @@ func elapse(d time.Duration) {
 func TestTurnEndsWaitOnTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft := newFleetTestNoStore(t)
-		t.Cleanup(func() {
-			ft.s.fleet.q.Close()
-		})
 		const n, delay = 100, time.Minute
 		ft.f.mu.Lock()
 		ft.f.hello.DoneDelayMS = delay.Milliseconds() // the tasks' and the launchers' window too
@@ -81,9 +78,6 @@ func TestTaskReceiptAndRetryAfterTheWindow(t *testing.T) {
 		f.ownModels = true
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
 		s := newStorelessService(t, f)
-		t.Cleanup(func() {
-			s.fleet.q.Close()
-		})
 		startedTask(t, s, f)
 		const delay = time.Minute
 		f.mu.Lock()

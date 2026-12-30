@@ -113,7 +113,6 @@ func newTaintedMain(t *testing.T, hello ...func(*fakeHub)) *taintedMain {
 	devices.add("server", "Server")
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: devices})
 	s.causal = replayDomain(st)
-	t.Cleanup(s.fleet.q.Close)
 	t.Cleanup(s.mcpSources.Close)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}

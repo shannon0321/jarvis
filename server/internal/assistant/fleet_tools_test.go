@@ -52,7 +52,6 @@ func TestAndroidWiringStatusReplaysOnlyEnabledReachablePersonalComputers(t *test
 	}
 	s := New(Options{Hub: hub, Store: func() Store { return st }, Devices: devs, Logf: testLogf(t)})
 	t.Cleanup(s.mcpSources.Close)
-	t.Cleanup(s.fleet.q.Close)
 	const path = "/api/v1/assistant/wiring/android"
 	const source = "android"
 	const body = `{"id":"android","transport":"builtin","machines":["phone-b","older","phone-a","office","away"]}`
@@ -157,7 +156,6 @@ func TestAndroidMachineScopeSecurityReplay(t *testing.T) {
 	s.SetExtensions(nil)
 	s.causal = replayDomain(st)
 	t.Cleanup(s.mcpSources.Close)
-	t.Cleanup(s.fleet.q.Close)
 	setSettings(t, s, func(v *Settings) { v.Main = main.SessionID })
 	const policy = `{"version":1,"roles":{
 		"phone_driver":{"extends":"worker","allow":["source:android@phone-a"],"allow_exec":["source:android"]},

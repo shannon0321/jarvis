@@ -255,9 +255,6 @@ func TestUnrelatedChannelEndKeepsCompletionPush(t *testing.T) {
 				d.add("server", "Example computer")
 				s.devs = d
 				ft := &fleetTest{t: t, s: s, d: d, f: f}
-				t.Cleanup(func() {
-					s.fleet.q.Close()
-				})
 				f.mu.Lock()
 				f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 100, LongTurnMS: 60_000}
 				f.mu.Unlock()

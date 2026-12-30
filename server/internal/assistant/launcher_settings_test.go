@@ -24,7 +24,6 @@ func launcherMain(t *testing.T) (*fleetTest, func(string) proto.ToolResult) {
 	s := ft.s
 	setSettings(t, s, func(v *Settings) { v.Main = "s1"; v.MachineID = "mac"; v.MainMachineID = "mac" })
 	s.originSet(t.Context(), "mac", "s1", OriginUser, "", "")
-	t.Cleanup(s.fleet.q.Close)
 	m, _ := s.fleetMachine("mac")
 	ft.sessions("mac", proto.Session{SessionID: "s1", Assistant: true, Cwd: m.assistantCwd(), Status: proto.StatusWorking, SourceInstanceID: "source"})
 	return ft, func(args string) proto.ToolResult {

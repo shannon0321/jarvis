@@ -189,9 +189,6 @@ func TestInlineTurnRegistersFinalIDAfterSettleAndIsIdempotent(t *testing.T) {
 		f.settings = &Settings{Timezone: "Asia/Shanghai"}
 		st := newMemInlineViewStore()
 		s := newServiceOn(t, f, st)
-		t.Cleanup(func() {
-			s.fleet.q.Close()
-		})
 		const delay = time.Minute
 		f.mu.Lock()
 		f.hello.DoneDelayMS = delay.Milliseconds()
@@ -257,9 +254,6 @@ func TestInlineTurnRegistersWhenStoppedAssistantRevAdvances(t *testing.T) {
 		st := newMemInlineViewStore()
 		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
 		ft := &fleetTest{t: t, s: s, d: d, f: f}
-		t.Cleanup(func() {
-			s.fleet.q.Close()
-		})
 		const delay = time.Minute
 		f.mu.Lock()
 		f.hello.DoneDelayMS = delay.Milliseconds()

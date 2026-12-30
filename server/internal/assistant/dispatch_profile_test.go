@@ -158,7 +158,6 @@ func pairedDispatchService(t *testing.T) (*Service, *fakeHub, map[string]ModelTi
 	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle})
 	f.setSessions("box")
 	s := newServiceOn(t, f, todoTestDB(t))
-	t.Cleanup(s.fleet.q.Close)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	return s, f, setDispatchTiers(t, s, f)
 }

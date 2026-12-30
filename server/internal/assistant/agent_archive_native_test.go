@@ -384,7 +384,6 @@ func TestArchivedAgentAcceptsNewWork(t *testing.T) {
 func TestResumeSupersedesAnInFlightNativeArchive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft := newFleetTest(t)
-		t.Cleanup(func() { ft.s.fleet.q.Close() })
 		row := agyTestConversationRow(time.Now().Add(-time.Hour))
 		row.Capabilities = &proto.SessionCapabilities{Read: true, Send: true}
 		ft.sessions("mac", row)

@@ -70,9 +70,6 @@ func newCardLedgerService(t *testing.T) (*Service, *fakeHub) {
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	f.setSessions("server", proto.Session{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle})
 	s := newServiceOn(t, f, newMemInlineViewStore())
-	t.Cleanup(func() {
-		s.fleet.q.Close()
-	})
 	return s, f
 }
 
