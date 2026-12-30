@@ -3,9 +3,11 @@ package manager
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -391,7 +393,9 @@ func TestBuiltinReloadAfterDrain(t *testing.T) {
 			}
 			return func() bool { return probes == 3 }, "" // a call got in during probe two
 		}
-		if !watch.next(ctx, func() assistant.Idle { return probe }) || probes != 3 {
+		// Drive the reconciliation tick with virtual time. An OS watcher is
+		// external I/O and would prevent the clock from advancing.
+		if !watch.monitor(ctx, func() assistant.Idle { return probe }, nil, nil) || probes != 3 {
 			t.Fatalf("still waiting for the replacement after %v", time.Since(start))
 		}
 	})
@@ -723,5 +727,45 @@ func TestBindBuiltin(t *testing.T) {
 	none := errors.New("no database")
 	if _, err := BindBuiltin(context.Background(), data, srv.URL, func(context.Context) (string, error) { return "", none }); !errors.Is(err, none) {
 		t.Fatalf("no code: %v", err)
+	}
+}
+
+func TestSourceManagerHandoverHoldsOnlyFreshIdle(t *testing.T) {
+	for _, mode := range []string{"busy", "stale", "idle", "rejoin"} {
+		t.Run(mode, func(t *testing.T) {
+			server, client := net.Pipe()
+			defer client.Close()
+			idle := func(context.Context) (func() bool, string) {
+				if mode == "busy" {
+					return nil, "temporary node busy"
+				}
+				return func() bool { return mode != "stale" }, ""
+			}
+			var resumed, rejoined bool
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				handleHandover(t.Context(), server, "child", idle, func() { resumed = true }, func() { rejoined = true })
+			}()
+			op := "reserve"
+			if mode == "rejoin" {
+				op = "rejoin"
+			}
+			if err := json.NewEncoder(client).Encode(map[string]any{"op": op, "parent": os.Getppid()}); err != nil {
+				t.Fatal(err)
+			}
+			var reply struct{ OK bool }
+			if err := json.NewDecoder(client).Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.OK != (mode == "idle" || mode == "rejoin") {
+				t.Fatalf("unexpected readiness: %v", reply)
+			}
+			client.Close()
+			<-done
+			if resumed != (mode == "idle") || rejoined != (mode == "rejoin") {
+				t.Fatalf("resumed=%t rejoined=%t", resumed, rejoined)
+			}
+		})
 	}
 }

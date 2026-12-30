@@ -15,6 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
+	"github.com/shannon0321/jarvis/server/internal/hubedge"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/operations/backup"
@@ -222,7 +223,7 @@ func (u *updater) candidateNewer(r *update.Published) bool {
 		return false
 	}
 	if r.Development != nil {
-		return r.Development.BackupID == "" && r.Development.Commit != u.h.build.Commit
+		return r.Development.BackupID == "" && (r.Development.Commit != u.h.build.Commit || u.partialSource.Load())
 	}
 	return u.h.build.Newer(r.Manifest.Build)
 }
@@ -268,6 +269,19 @@ func (u *updater) quiesceDevelopmentWriters(ctx context.Context, cfg update.Deve
 	if u.h.cfg == nil || !u.h.cfg.Assistant.StartsBuiltin() {
 		return nil, i18n.Err("hub-selfupdate.err_development_topology")
 	}
+	u.h.assistantProc.mu.Lock()
+	running := u.h.assistantProc.running
+	u.h.assistantProc.mu.Unlock()
+	if !running && u.h.slot != nil {
+		return nil, errUpdateBusy
+	}
+	if running {
+		release, err := hubedge.ReserveChild(filepath.Join(u.h.cfg.dir, "run"), os.Getpid())
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	if err := u.h.pauseDevelopmentWriters(ctx); err != nil {
 		return nil, i18n.Err("hub-selfupdate.err_development_quiesce", i18n.Args{"error": i18n.Localize(err, u.h.userLang())})
 	}
@@ -289,10 +303,16 @@ func (u *updater) checkDevelopment(ctx context.Context) (*update.Published, erro
 	}
 	var candidate update.DevelopmentCandidate
 	err := u.runDevelopment(ctx, "resolve", nil, &candidate)
+	current := sourceStatus(u.h.cfg.dir)
 	u.mu.Lock()
 	u.lastCheck = time.Now()
+	u.partialSource.Store(current["phase"] == "partial")
+	installed := current["phase"] == "active" && current["commit"] == candidate.Commit
+	if installed && !u.updateActiveLocked() {
+		u.release = nil
+	}
 	u.mu.Unlock()
-	if err != nil {
+	if err != nil || installed {
 		return nil, err
 	}
 	number := update.DevelopmentNumber(u.h.build.Number)
@@ -337,22 +357,55 @@ func (u *updater) developmentPlatforms() []string {
 	return slices.Compact(platforms)
 }
 
-func (u *updater) buildDevelopment(ctx context.Context, r *update.Published) error {
-	operation := "build"
-	state := "building"
-	if r.Development.BackupID != "" {
-		operation, state = "prepare_backup", "applying_backup"
+// applyDevelopmentSource keeps the in-app backup and adoption checks. The local
+// executor owns builds, activation and confirmation across a slot handover.
+func (u *updater) applyDevelopmentSource(ctx context.Context, r *update.Published, auto bool) (*update.DevelopmentBackup, error) {
+	input := map[string]any{"candidate": r.Development, "runtime": u.h.cfg.dir}
+	var source struct{ Ancestors []string }
+	if err := u.runDevelopment(ctx, "source_checkout", input, &source); err != nil {
+		return nil, err
 	}
-	u.set(state, "web/hub/node", "")
-	var built struct {
-		Artifacts string   `json:"artifacts"`
-		Ancestors []string `json:"ancestors"`
+	if auto {
+		ancestors, err := update.EncodeAncestors(source.Ancestors)
+		if err != nil {
+			return nil, err
+		}
+		r.Manifest.Ancestors = ancestors
+		if why := u.developmentHold(r.Manifest); why != "" {
+			return nil, errors.New(why)
+		}
+		u.mu.Lock()
+		on := u.autoLocked()
+		u.mu.Unlock()
+		if !on {
+			return nil, errUpdateAgain
+		}
 	}
+	if len(u.h.updateBusy()) != 0 {
+		return nil, errUpdateBusy
+	}
+	target, err := u.target()
+	if err != nil {
+		return nil, err
+	}
+	backup, err := u.backupDevelopment(ctx, r, target)
+	if err != nil {
+		return nil, err
+	}
+	u.set("building", "web/hub/node", "")
+	input["attempt"] = updateRecord{FromVersion: u.h.version, ToVersion: r.Manifest.Version, ToBuild: r.Manifest.Build,
+		Started: time.Now().UTC(), Source: "web-dev", Auto: auto, Commit: r.Manifest.Commit, Backup: backup}
+	return backup, u.runDevelopment(ctx, "source_update", input, &struct{}{})
+}
+
+func (u *updater) prepareDevelopmentBackup(ctx context.Context, r *update.Published) error {
+	u.set("applying_backup", "web/hub/node", "")
+	var built struct{ Artifacts string }
 	platforms := u.developmentPlatforms()
-	if operation == "prepare_backup" && !u.nodesEnabled() {
+	if !u.nodesEnabled() {
 		platforms = []string{runtime.GOOS + "-" + runtime.GOARCH}
 	}
-	err := u.runDevelopment(ctx, operation, map[string]any{
+	err := u.runDevelopment(ctx, "prepare_backup", map[string]any{
 		"candidate": r.Development, "version": r.Manifest.Version, "build": r.Manifest.Build,
 		"backup_id": r.Development.BackupID, "runtime": u.h.cfg.dir,
 		"platform": runtime.GOOS + "-" + runtime.GOARCH, "platforms": platforms, "release_url": u.h.updateURL()}, &built)
@@ -360,18 +413,10 @@ func (u *updater) buildDevelopment(ctx context.Context, r *update.Published) err
 		return err
 	}
 	r.Source = (&url.URL{Scheme: "file", Path: built.Artifacts}).String()
-	var ancestors string
-	if operation == "build" {
-		ancestors, err = update.EncodeAncestors(built.Ancestors)
-		if err != nil {
-			return err
-		}
-	}
 	m, err := update.BuildManifest(built.Artifacts, *r.Manifest)
 	if err != nil {
 		return err
 	}
-	m.Ancestors = ancestors
 	r.Manifest = m
 	return nil
 }

@@ -169,6 +169,9 @@ func RunBuiltin(ctx context.Context, build update.Build, out io.Writer) error {
 			watch.restartOnNew(ctx, env) // returns when it did not: the manager runs again on this code
 			continue
 		}
+		if errors.Is(err, errRejoin) {
+			continue // reopen the temporary node from the verified installed image
+		}
 		if errors.Is(err, managerconf.ErrNotBound) {
 			return ConfigError{err}
 		}

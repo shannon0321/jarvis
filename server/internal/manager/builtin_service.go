@@ -2,11 +2,13 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,11 +16,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/acceptloop"
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/dirwatch"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
@@ -513,7 +518,7 @@ func (e *env) builtinStatus(ctx context.Context, always bool) {
 // file is there.
 var (
 	binaryCheck = time.Second      // how often to look for a replacement or recheck a pending one
-	idleCheck   = 10 * time.Second // how long a single idle probe may take
+	idleCheck   = 2 * time.Second  // how long a single idle probe may take
 	versionWait = 30 * time.Second // how long the new binary's `version -v` may take
 )
 
@@ -588,12 +593,38 @@ func newBinaryWatch(out io.Writer) *binaryWatch {
 // next returns once another file is there that runs and the manager is idle (idle gives its Idle, nil while it has
 // none yet). False when ctx ends first.
 func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool {
+	// The transaction's atomic rename of this exact program is its wakeup.
+	// The periodic check also reconciles a missed filesystem event.
+	var events <-chan dirwatch.Event
+	var faults <-chan error
+	if watcher, err := dirwatch.New(); err == nil {
+		defer watcher.Close()
+		if watcher.Add(filepath.Dir(w.path)) == nil {
+			events, faults = watcher.Events, watcher.Errors
+		}
+	}
+	return w.monitor(ctx, idle, events, faults)
+}
+
+func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, events <-chan dirwatch.Event, faults <-chan error) bool {
 	t := time.NewTicker(binaryCheck)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return false
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+			if event.Name != w.path || !event.Has(dirwatch.Create) {
+				continue
+			}
+		case _, ok := <-faults:
+			if !ok {
+				faults = nil
+			}
 		case <-t.C:
 		}
 		fi, err := os.Stat(w.path)
@@ -736,4 +767,77 @@ func BindBuiltin(ctx context.Context, home, hub string, code func(context.Contex
 		return false, err
 	}
 	return true, nil
+}
+
+var errRejoin = errors.New("rejoin from installed node")
+
+// managerHandover serves the installation owner's local control socket. A
+// reservation is held by the connection, so losing the requester reopens
+// admission. Only the Manager can commit the fresh idle result.
+func managerHandover(ctx context.Context, home, deploy string, idle assistant.Idle, resume, rejoin func()) (func(), error) {
+	dir := filepath.Join(home, "run")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "manager-handover.sock")
+	// The Manager holds the database writer lease before binding this path.
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	}
+	ln, err := osproc.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	serve := func(c net.Conn) {
+		handleHandover(ctx, c, deploy, idle, resume, rejoin)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		acceptloop.Run(ctx, ln, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }, serve)
+	}()
+	return func() { ln.Close(); <-done }, nil
+}
+
+func handleHandover(ctx context.Context, c net.Conn, deploy string, idle assistant.Idle, resume, rejoin func()) {
+	defer c.Close()
+	cancelRead := context.AfterFunc(ctx, func() { c.Close() })
+	defer cancelRead()
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	var req struct {
+		Op     string
+		Parent int
+	}
+	if json.NewDecoder(io.LimitReader(c, 1024)).Decode(&req) != nil {
+		return
+	}
+	if req.Op != "rejoin" && (req.Op != "reserve" || deploy != "child" || req.Parent != os.Getppid()) {
+		return
+	}
+	probe, cancel := context.WithTimeout(ctx, idleCheck)
+	defer cancel()
+	commit, why := idle(probe)
+	if commit == nil || probe.Err() != nil || !commit() {
+		_ = json.NewEncoder(c).Encode(map[string]any{"ok": false, "reason": why})
+		return
+	}
+	if err := json.NewEncoder(c).Encode(map[string]bool{"ok": true}); err != nil {
+		resume()
+		return
+	}
+	if req.Op == "rejoin" {
+		rejoin()
+		return
+	}
+	c.SetDeadline(time.Time{})
+	_, _ = io.Copy(io.Discard, c)
+	if ctx.Err() == nil {
+		resume()
+	}
 }

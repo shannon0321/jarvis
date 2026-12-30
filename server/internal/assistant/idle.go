@@ -44,12 +44,19 @@ func (b *BusHub) drainReplies(ctx context.Context) (func() bool, string) {
 	return func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if b.admitted != admitted {
+		if b.reloading || b.admitted != admitted {
 			return false
 		}
 		b.reloading = true
 		return true
 	}, ""
+}
+
+// ResumeAdmission releases a handover reservation when its owner disconnects.
+func (b *BusHub) ResumeAdmission() {
+	b.mu.Lock()
+	b.reloading = false
+	b.mu.Unlock()
 }
 
 // extServing is what idle needs of the extensions (extmgr.Manager): the requests relayed to them being served.
@@ -59,6 +66,13 @@ type extServing interface{ Serving() int64 }
 // then check for outstanding replies, events, extension streams and manager-owned work.
 // A computer's pending card or question is taken up again after restart.
 func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident func(string) bool) (func() bool, string) {
+	// Wait before taking the admission snapshot. A reconnect may itself
+	// deliver requests while the node supplies its first real list.
+	if fleet, ok := b.opts.Devices.(interface{ AwaitTemporaryInventory(context.Context) error }); ok {
+		if err := fleet.AwaitTemporaryInventory(ctx); err != nil {
+			return nil, "waiting for temporary node inventory"
+		}
+	}
 	s.rooms.DrainSync()
 	commit, why := b.drainReplies(ctx)
 	if commit == nil {

@@ -128,10 +128,16 @@ reading the host as away.
 - Assistant messages and task cards leave directly. A password, key or private path is refused before storage.
 - The host writes `connected` once. Historical `stopped` events and `continue` lines from storage or older
   peers remain in the numbered log. A stale Continue action writes nothing.
-- An older manager may have advanced the input cursor past a queued call while processing a completion.
-  Between a historical stop and its matching continuation or a person's next message, the per-line
-  receipt proves which peer calls were admitted. Deliver a missed call once, even without a continuation.
-  See TestUpgradeDeliversAnOvertakenCallOnce.
+
+**Rule.** Recover only the queue a question or check completion overtook. A numbered human message
+clears it even after the input cursor. Legacy peers queued assistant calls after three, even without
+a stop event. Each matching Continue released up to three in order. A Continue after the completion
+can release a missed call for delivery. Skip calls already admitted or answered by this side.
+See TestUpgradeDeliversAnOvertakenCallOnce and TestLegacyRecoveryKeepsTheUnreleasedCalls.
+
+**Reject.** Reopening a closed pause because an outgoing call still needs earlier history, dropping
+the rest of a queue on a second stop, or counting an unrelated send as an answer.
+See TestRestartKeepsSupersededCallsBehindTheCursor.
 
 ## Groups
 

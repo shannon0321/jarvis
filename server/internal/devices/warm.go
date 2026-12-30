@@ -2,8 +2,10 @@ package devices
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -147,4 +149,24 @@ func (m *Machine) waitWarm(ctx context.Context) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.peer != nil
+}
+
+// AwaitTemporaryInventory joins the first list already running for each
+// non-resumable transport. A saved display list cannot authorize closing it.
+// ReloadBlocker rechecks the current connection and its work at admission.
+func (d *Devices) AwaitTemporaryInventory(ctx context.Context) error {
+	for _, m := range d.machinesNow() {
+		m.mu.Lock()
+		ready := m.sessionsReady
+		wait := m.online && !m.sessionsListed && !slices.Contains(m.info.Capabilities, nodeproto.NodeResume)
+		m.mu.Unlock()
+		if wait && ready != nil {
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	return nil
 }

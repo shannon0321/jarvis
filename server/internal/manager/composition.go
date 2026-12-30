@@ -407,17 +407,29 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	svc.SetExtensions(ext) // the connectors', Cua's and ego's tools, in this process (fleet_tools.go)
 	// When the north star's recording began (north_star.go).
 	go svc.RecordNorthStarStart(ctx)
+	idle := func(ctx context.Context) (func() bool, string) {
+		commit, why := bh.Idle(ctx, svc, ext, devs.Resident)
+		if commit == nil {
+			return nil, why
+		}
+		if why := devs.ReloadBlocker(); why != "" {
+			return nil, why
+		}
+		return commit, ""
+	}
 	if o.Ready != nil {
-		o.Ready(func(ctx context.Context) (func() bool, string) {
-			commit, why := bh.Idle(ctx, svc, ext, devs.Resident)
-			if commit == nil {
-				return nil, why
-			}
-			if why := devs.ReloadBlocker(); why != "" {
-				return nil, why
-			}
-			return commit, ""
+		o.Ready(idle)
+	}
+	var rejoin atomic.Bool
+	if o.ID == assistantwire.AssistantID && (deploy == "child" || deploy == managerconf.DeployService) {
+		closeControl, err := managerHandover(ctx, home, deploy, idle, bh.ResumeAdmission, func() {
+			rejoin.Store(true)
+			stop()
 		})
+		if err != nil {
+			return err
+		}
+		defer closeControl()
 	}
 	logf("connecting to %s as %s", hub, o.ID)
 	done := make(chan struct{})
@@ -434,6 +446,9 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	stop() // a refused token ends Run before ctx: the computers and the extensions stop with it
 	<-done
 	<-extDone
+	if rejoin.Load() && deploy == managerconf.DeployService {
+		return errRejoin
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}

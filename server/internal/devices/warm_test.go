@@ -83,3 +83,25 @@ func TestComputersNamedWhileTheHandOverIsReadStartFromIt(t *testing.T) {
 		t.Fatalf("shown = %+v, want as before the restart for a while", shown)
 	}
 }
+
+func TestTemporaryInventoryJoinsOnlyTheCurrentList(t *testing.T) {
+	d := newTestDevices(t)
+	m := newMachine(d, MachineConfig{ID: "box"})
+	d.addEntry(m)
+	m.online = true
+	m.sessions = []proto.Session{} // the predecessor's warm display
+	m.sessionsReady = make(chan struct{})
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := d.AwaitTemporaryInventory(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("accepted warm inventory: %v", err)
+	}
+	close(m.sessionsReady)
+	if err := d.AwaitTemporaryInventory(t.Context()); err != nil || d.ReloadBlocker() == "" {
+		t.Fatal("completion without a successful list authorized reload")
+	}
+	m.sessionsListed = true
+	if why := d.ReloadBlocker(); why != "" {
+		t.Fatalf("fresh empty list blocked: %s", why)
+	}
+}

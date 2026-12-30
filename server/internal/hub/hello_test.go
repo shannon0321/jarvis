@@ -155,3 +155,40 @@ func TestPublicDisabledKeepsPlaintextAndLegacyWebSocket(t *testing.T) {
 		t.Fatal("old public_url was not preserved as a single plaintext candidate")
 	}
 }
+
+func TestSourceStatusIsLocalAndKeepsTheBinaryCommit(t *testing.T) {
+	h := newPublicTestHub(t)
+	h.cfg.dir = t.TempDir()
+	h.build.Commit = "binary"
+	dir := filepath.Join(h.cfg.dir, "releases", "hub")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for phase, want := range map[string]string{"verifying": "candidate", "reverting": "prior"} {
+		body := `{"epoch":7,"active":{"commit":"prior"},"pending":{"phase":"` + phase + `","candidate":{"commit":"candidate"}}}`
+		if err := os.WriteFile(filepath.Join(dir, "source-state.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, src := range []source{sourceLoopback, sourceLAN, sourcePublic} {
+			w := httptest.NewRecorder()
+			h.healthWithSource(w, httptest.NewRequest("GET", "/api/v1/health?source_probe=1", nil), func(*http.Request) source { return src })
+			var response struct {
+				Commit string
+				State  *struct {
+					Commit, Phase string
+					Epoch         int
+				} `json:"source_update"`
+				Inventory map[string]string `json:"source_inventory"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Inventory != nil || (src != sourceLoopback && response.State != nil) {
+				t.Fatal("source inventory leaked")
+			}
+			if src == sourceLoopback && (response.Commit != "binary" || response.State == nil || response.State.Commit != want || response.State.Epoch != 7 || response.State.Phase != phase) {
+				t.Fatalf("incorrect local projection: %s", w.Body.String())
+			}
+		}
+	}
+}

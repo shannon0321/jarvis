@@ -34,6 +34,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/manager"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
+	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
@@ -105,7 +106,7 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	e := &env{self: self, home: identity.HomeDir(), out: out, execHub: execHub, environ: os.Environ()}
+	e := &env{self: self, home: identity.HomeDir(), out: out, environ: os.Environ()}
 	e.bind = e.bindBuiltin
 	if *only {
 		return e.managerOnly(ctx, strings.TrimRight(*hubURL, "/"))
@@ -173,21 +174,26 @@ func loopback(listen string) string {
 	return managerconf.LocalHubURL(listen)
 }
 
-// programOf is what runs name's part (persona-hub, persona-manager): that program beside e.self with own when it is
-// e.self's build and update.SplitEnv is not 0, else e.self (personad) with command, saying why one there was passed
-// over.
-func (e *env) programOf(ctx context.Context, name string, own, command []string) (bin string, args []string) {
-	if update.SplitOff() {
-		return e.self, command
+// programOf resolves the executable after binding, on every start. Keep the
+// checked sibling open until launch so a concurrent publication cannot replace it.
+func (e *env) programOf(ctx context.Context, role string) (*exec.Cmd, *os.File) {
+	args := []string{"assistant"}
+	if role == "hub" {
+		args = []string{"hub", "run"}
 	}
-	p, note := update.SplitBeside(ctx, e.self, name, e.version)
-	if p == "" {
-		if note != "" {
-			e.logf("%s: running %s %s instead", note, filepath.Base(e.self), strings.Join(command, " "))
+	if !update.SplitOff() {
+		file, note := update.OpenBeside(ctx, e.self, "persona-"+role, e.version)
+		if file != nil {
+			if role == "hub" {
+				args = args[1:]
+			}
+			return exec.Command(file.Name(), args...), file
 		}
-		return e.self, command
+		if note != "" {
+			e.logf("%s: running %s %s instead", note, filepath.Base(e.self), strings.Join(args, " "))
+		}
 	}
-	return p, own
+	return exec.Command(e.self, args...), nil
 }
 
 // hubContainer is the hub's container: the hub alone (exec) unless the built-in manager is a service of its own here;
@@ -197,15 +203,28 @@ func (e *env) hubContainer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	hubBin, hubArgs := e.programOf(ctx, "persona-hub", []string{"run"}, []string{"hub", "run"})
 	if !f.serviceMode() {
 		e.logf("assistant.mode is not service: the hub starts the built-in manager itself, as before")
-		return e.execHub(hubBin, hubArgs, e.environ)
+		cmd, file := e.programOf(ctx, "hub")
+		if file != nil {
+			defer file.Close()
+		}
+		if e.execHub != nil {
+			return e.execHub(cmd.Path, cmd.Args[1:], e.environ)
+		}
+		if file == nil {
+			return execHub(cmd.Path, cmd.Args[1:], e.environ)
+		}
+		path, err := update.ExecPath(file)
+		if err != nil {
+			return err
+		}
+		return osproc.Exec(path, cmd.Args, e.environ)
 	}
 	e.stop = f.stopWait()
 	// The hub reads hub.json when it starts: one that starts again with another mode (manager-mode, then an admin's
 	// restart of the hub) needs the supervisor to decide again too. It stops then, and the container starts it again.
-	progs := []*program{{name: "hub", bin: hubBin, args: hubArgs, after: func() error {
+	progs := []*program{{name: "hub", after: func() error {
 		now, err := e.readHubFile()
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUnreadable, err)
@@ -223,8 +242,7 @@ func (e *env) hubContainer(ctx context.Context) error {
 			e.logf("%s=%s is not separate: ignored, the built-in manager runs here", SeparateEnv, v)
 		}
 		hubURL := loopback(f.Listen)
-		bin, args := e.programOf(ctx, "persona-manager", []string{"assistant"}, []string{"assistant"})
-		progs = append(progs, &program{name: "manager", bin: bin, args: args,
+		progs = append(progs, &program{name: "manager",
 			env:    []string{"PERSONA_ASSISTANT_DEPLOY=" + managerconf.DeployService},
 			before: func(ctx context.Context) error { return e.bind(ctx, hubURL) }})
 	}
@@ -235,8 +253,7 @@ func (e *env) hubContainer(ctx context.Context) error {
 // says assistant.mode service (the hub starts its own child otherwise). hub.json is read again before each start:
 // a hub gone back to its child since hands the child a new token, which stops this one, and then it waits.
 func (e *env) managerOnly(ctx context.Context, hubURL string) error {
-	bin, args := e.programOf(ctx, "persona-manager", []string{"assistant"}, []string{"assistant"})
-	return e.supervise(ctx, []*program{{name: "manager", bin: bin, args: args,
+	return e.supervise(ctx, []*program{{name: "manager",
 		env: []string{"PERSONA_ASSISTANT_DEPLOY=" + managerconf.DeployService},
 		before: func(ctx context.Context) error {
 			if !e.waitService(ctx) {
@@ -274,8 +291,6 @@ func (e *env) waitService(ctx context.Context) bool {
 // program is one of the programs supervised.
 type program struct {
 	name string
-	bin  string // e.self when ""
-	args []string
 	env  []string
 	// before runs before each start; an error is said, and it is tried again after bindRetry (growing).
 	before func(ctx context.Context) error
@@ -361,15 +376,21 @@ func (e *env) keep(ctx context.Context, p *program, others bool) error {
 // extensions' programs too, which have process groups of their own, so that a program started again after a crash
 // doesn't find the last one's still running.
 func (e *env) run(ctx context.Context, p *program) error {
-	bin := p.bin
-	if bin == "" {
-		bin = e.self
+	cmd, file := e.programOf(ctx, p.name)
+	if file != nil {
+		if err := update.BindProgram(cmd, file); err != nil {
+			file.Close()
+			return err
+		}
 	}
-	cmd := exec.Command(bin, p.args...)
 	cmd.Env = append(append([]string{}, e.environ...), p.env...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	ownGroup(cmd)
-	if err := cmd.Start(); err != nil {
+	err := cmd.Start()
+	if file != nil {
+		file.Close()
+	}
+	if err != nil {
 		return err
 	}
 	defer killGroup(cmd)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install, upgrade or roll back a local single-binary Persona hub from source."""
+"""Install, upgrade or roll back a local Persona installation from source."""
 import argparse
 import datetime
 import fcntl
@@ -7,47 +7,18 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import re
-import shutil
+import platform
 import subprocess
 import sys
 import tempfile
+import time
 
-from deploy import publish_web, release_report
-from deploy.release_gc import digest
-import persona_identity as identity
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from deploy import publish_web, release_report, source_update as update  # noqa: E402
+from deploy.release_gc import digest, finish_backup  # noqa: E402
+import persona_identity as identity  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def build(work, commit):
-    """Build only the local platform, from the captured commit without checkout leftovers."""
-    source = work / "source"
-    subprocess.run(["git", "clone", "--quiet", "--local", "--no-checkout", ROOT, source], check=True)
-    subprocess.run(["git", "checkout", "--quiet", "--detach", commit], cwd=source, check=True)
-    web, server = source / "web", source / "server"
-    subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=web, check=True)
-    subprocess.run(["npm", "run", "build"], cwd=web, check=True)
-    dist = server / "internal/hub/webdist"
-    shutil.copytree(web / "dist", dist, dirs_exist_ok=True)
-    subprocess.run(["go", "run", "./internal/webasset/precompress", dist], cwd=server, check=True)
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M")
-    version = f"source-{commit}-{stamp}"
-    flags = f"-s -w -X main.version={version} -X main.commit={commit} -X main.build={stamp}"
-    program = work / "personad"
-    subprocess.run(["go", "build", "-trimpath", "-tags", (server / "build-tags.txt").read_text().strip(),
-                    "-ldflags", flags, "-o", program, "./cmd/personad"], cwd=server, check=True)
-    return program, version
-
-
-def verify(config, version):
-    answer = json.loads(release_report.ask(config, "/api/v1/health"))
-    if not answer.get("ok") or answer.get("version") != version:
-        raise RuntimeError(f"the hub did not confirm {version}")
-
-
-def version_of(program):
-    return subprocess.check_output([program, "version"], text=True).strip()
 
 
 def services(home, config):
@@ -88,48 +59,6 @@ def profile(home, env, installed):
     return root
 
 
-def stage(work, commit, releases):
-    program, version = build(work, commit)
-    if version_of(program) != version:
-        raise RuntimeError("the staged program does not match the source build")
-    key = digest(program)
-    # Only hashed assets are served from disk. The shell always comes from the running program.
-    dist = work / "source/web/dist"
-    package = work / "package"
-    for name in publish_web.manifest_assets(dist):
-        target = package / "web" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.link(dist / name, target)
-    program.replace(package / "personad")
-    if not (releases / key).exists():
-        package.rename(releases / key)
-    return key
-
-
-def save(path, state):
-    temporary = path.with_suffix(".new")
-    temporary.write_text(json.dumps(state))
-    temporary.replace(path)
-
-
-def program(releases, key):
-    path = releases / key / "personad"
-    if digest(path) != key:
-        raise RuntimeError("source program failed digest verification")
-    return path
-
-
-def replace(binary, target, work):
-    if binary.samefile(target):
-        return
-    os.link(binary, work / "link")
-    os.replace(work / "link", target)
-
-
-def switch(current, back):
-    subprocess.run([current, "hub", "switch", "--binary", current, "--prev", back], check=True)
-
-
 def config(root, installed):
     settings = json.loads((root / "hub.json").read_text())
     listen = identity.env_value("LISTEN", installed.get("hub", {}))
@@ -138,8 +67,9 @@ def config(root, installed):
     return settings
 
 
-def snapshot(root, candidate, settings, installed):
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+def live(root, installed):
+    settings = config(root, installed)
+    paths = {}
     for part, path in release_report.databases(root, settings):
         service = installed.get(part, installed.get("hub", {}))
         directory = identity.env_value("DATABASE_DIR", service)
@@ -147,127 +77,144 @@ def snapshot(root, candidate, settings, installed):
             if not Path(directory).is_absolute():
                 raise RuntimeError("service database directory must be absolute")
             path = Path(directory) / path.name
-        output = root / "db-backups" / f"{part}-before-source-{stamp}.sqlite.zst"
+        paths[part] = path
+    return update.Live(settings, paths)
+
+
+def snapshot(executor, target):
+    """Snapshot both owners before opening a build that adds a migration."""
+    current = update.database_versions(executor.live.databases)
+    update.require_schema(current, target["min_schema_version"])
+    migrations = ROOT / "server/internal/db/migrations"
+    if not any(int(file.name.partition("_")[0]) > current[part]
+               for part in current for file in (migrations / part).glob("*.sql")):
+        return
+    candidate = executor.stored(target["roles"]["hub"])
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    for part, path in executor.live.databases.items():
+        output = executor.root / "db-backups" / f"{part}-before-source-{stamp}.sqlite.zst"
         subprocess.run([candidate, "backup", "sqlite", "--part", part, "--source", path,
                         "--output", output], check=True)
 
 
-def restore(current, before, work, settings, state, receipt):
-    # A failed control request may still complete. Queue a switch to the
-    # committed build behind it and keep both programs until confirmed.
-    replace(before, current, work)
-    switch(current, before)
-    verify(settings, version_of(before))
-    state.pop("pending")
-    save(receipt, state)
+def install(executor, installed, host):
+    root, state = executor.root, executor.state
+    current, web = root / "bin/personad", root / "web"
+    pending = state.get("pending")
+    if state.get("active") or not pending and (installed or current.exists() or (root / "hub.json").exists()):
+        raise RuntimeError("hub already installed, use upgrade")
+    if not pending:
+        if web.is_symlink() or web.exists() and any(web.iterdir()):
+            raise RuntimeError("unmanaged web content")
+        target = executor.stage(ROOT, update.source_revision(ROOT, host),
+                                {"hub": "personad", "node": "persona-node", "web": "web"})
+        state["pending"] = {"phase": "installing", "candidate": target}
+        update.save(executor.receipt, state)
+    target = state["pending"]["candidate"]
+    executor.verify(target)
+    program = target["roles"]["hub"]
+    update.check_target(target, refresh=True)
+    if current.exists() and digest(current) != program["file_sha256"]:
+        raise RuntimeError("another installation owns this program")
+    if "node" in target["roles"]:
+        node = target["roles"]["node"]
+        sibling = root / node["path"]
+        sibling.parent.mkdir(exist_ok=True)
+        if sibling.exists():
+            if digest(sibling) != node["file_sha256"]:
+                raise RuntimeError("another installation owns this node")
+        else:
+            os.link(executor.stored(node), sibling)
+    with tempfile.TemporaryDirectory(dir=executor.releases) as work:
+        staged = Path(work) / "web"
+        publish_web.prepare(web, executor.stored(target["roles"]["web"]), staged, former=not target["managed"])
+        if not web.exists() or not any(web.iterdir()):
+            publish_web.switch(web, staged)
+        executor.verify(dict(roles={"web": target["roles"]["web"]}), installed=True)
+    update.check_target(target)
+    subprocess.run([executor.stored(program), "hub", "setup"], check=True)
+    executor.verify(target, installed=True)
+    executor.live = live(root, installed)
+    online, _ = executor.live.roster(time.monotonic() + 9)
+    executor.live.smoke(target, dict(epoch=state["epoch"], phase="installing", machines=[m["id"] for m in online]),
+                        time.monotonic() + 9)
+    update.save(executor.receipt, dict(epoch=state["epoch"], active=target))
+
+
+def apply(action, executor, installed):
+    host = platform.system().lower() + "-" + {"x86_64": "amd64", "aarch64": "arm64"}.get(
+        platform.machine(), platform.machine())
+    state, root = executor.state, executor.root
+    if action != "install":
+        executor.live = live(root, installed)
+    executor.adopt_single(host)
+    if action == "install":
+        install(executor, installed, host)
+        return
+    if state.get("pending"):
+        if not state.get("active"):
+            raise RuntimeError("complete the source installation first")
+        executor.recover()
+    if action == "rollback":
+        if not state.get("previous"):
+            raise RuntimeError("no verified predecessor")
+        executor.activate(state["previous"], rollback=True)
+        return
+    revision = update.source_revision(ROOT, host)
+    if "active" not in state:
+        executor.capture(ROOT, revision)
+    active = state["active"]
+    if active["platform"] != host:
+        raise RuntimeError("source platform differs from installed programs")
+    names = {role: Path(record["path"]).name for role, record in active["roles"].items()}
+    if names["hub"] == "personad" and (root / "bin/persona-hub").exists():
+        raise RuntimeError("split program ownership changed")
+    executor.verify(active, installed=True)
+    if action == "prepare-web":
+        names = {"web": "web"}
+    target = executor.stage(ROOT, revision, names)
+    if action == "prepare":
+        executor.stage_packages(ROOT, target)
+    elif action == "upgrade":
+        platforms = target["packages"].keys() | executor.live.fleet_platforms()
+        if platforms:
+            executor.stage_packages(ROOT, target, platforms)
+    if target["roles"]["hub"] != active["roles"]["hub"] or target["roles"].get("manager") != active["roles"].get("manager"):
+        snapshot(executor, target)
+    if action in ("prepare", "prepare-web"):
+        update.check_target(target, refresh=True)
+        update.save(Path(os.environ["PERSONA_DEPLOY_RECEIPT"]).with_suffix(".source"), target)
+        return
+    executor.activate(target)
 
 
 def source(action, root, installed):
-    releases = root / "releases/source"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    releases.mkdir(parents=True, exist_ok=True)
-    lock_path = root / "releases/hub/.publish.lock"
-    lock_path.parent.mkdir(exist_ok=True)
-    with lock_path.open("a") as lock, tempfile.TemporaryDirectory(dir=releases) as folder:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        apply(action, root, installed, releases, Path(folder))
-
-
-def check_assets(web, managed):
-    """Only the installer's inventory may be exchanged and retired."""
-    if web.is_symlink() or (web.exists() and not web.is_dir()):
-        raise RuntimeError("unmanaged web path")
-    owned = set()
-    if managed and (web / publish_web.HISTORY).is_file():
-        owned.add(publish_web.HISTORY)
-        owned.update(*publish_web.history(web))
-    for path in web.rglob("*"):
-        names = ("assets", "admin", "admin/assets") if path.is_dir() and owned else owned
-        if path.is_symlink() or path.relative_to(web).as_posix() not in names:
-            raise RuntimeError(f"unmanaged web content at {path}")
-
-
-def apply(action, root, installed, releases, work):
-    current = root / "bin/personad"
-    if current.is_symlink() or any((root / name).exists() for name in ("bin/persona-hub", "bin/persona-manager")):
-        raise RuntimeError("use the publisher of this split or externally managed installation")
-    receipt = releases / "state.json"
-    state = json.loads(receipt.read_text()) if receipt.exists() else {}
-    if any(key is not None and not re.fullmatch("[0-9a-f]{64}", key) for key in state.values()):
-        raise ValueError("invalid source generation")
-    active, pending = state.get("active"), state.get("pending")
-    web = root / "web"
-    if action == "install":
-        if active or (not pending and (installed or current.exists() or (root / "hub.json").exists())):
-            raise RuntimeError("hub already installed, use upgrade")
-    elif not active:
-        raise RuntimeError("complete the source installation first")
-
-    check_assets(web, active or pending)
-    if active:
-        settings = config(root, installed)
-        before = program(releases, active)
-        if digest(current) not in (active, pending):
-            raise RuntimeError("a different program owns the installed path")
-        if pending:
-            restore(current, before, work, settings, state, receipt)
-        verify(settings, version_of(before))
-        subprocess.run([current, "hub", "switch", "--status"], check=True)
-
-    if action == "rollback":
-        key = state.get("previous")
-        if not key:
-            raise RuntimeError("no previous source build")
-    elif not active and pending:
-        key = pending  # resume setup with the original verified program
-    else:
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        key = stage(work, commit, releases)
-    candidate = program(releases, key)
-    version = version_of(candidate)
-    if key == active:
-        print(f"Hub already running {version}")
+    releases = root / "releases/hub"
+    releases.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if action in ("prepare", "prepare-web", "publish", "revert"):
+        if os.environ.get("PERSONA_OPERATION_DEPLOY_LOCKED") != "1":
+            raise RuntimeError("publisher lock required")
+        executor = update.Executor(root, live(root, installed))
+        if action == "publish":
+            target = json.loads(Path(os.environ["PERSONA_DEPLOY_RECEIPT"]).with_suffix(".source").read_bytes())
+            if update.git(ROOT, "rev-parse", "HEAD^{tree}") != target["tree"]:
+                raise RuntimeError("source changed after publication")
+            executor.activate(target)
+        else:
+            apply("rollback" if action == "revert" else action, executor, installed)
         return
-    publish_web.prepare(web, candidate.parent / "web", work / "web", former=True)
-
-    if active:
-        snapshot(root, candidate, settings, installed)
-
-    state["pending"] = key
-    save(receipt, state)
-    if not active:
-        if current.exists() and digest(current) != key:
-            raise RuntimeError("another installation owns this program")
-        subprocess.run([candidate, "hub", "setup"], check=True)
-        verify(config(root, installed), version)
-        if digest(current) != key:
-            raise RuntimeError("the installed program differs from the build")
-    else:
-        replace(candidate, current, work)
-        try:
-            switch(current, before)
-            verify(settings, version)
-        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError):
-            restore(current, before, work, settings, state, receipt)
-            raise
-    publish_web.switch(web, work / "web")
-    # A file could have arrived during setup or handover. Never discard it
-    # with the temporary directory.
-    try:
-        check_assets(work / "web", active or pending)
-    except (OSError, ValueError, RuntimeError):
-        publish_web.switch(web, work / "web")
-        raise
-    save(receipt, {"active": key, "previous": active})
-    # Only retire a predecessor recorded by this installer.
-    for old in {state.get("previous"), pending} - {None, key, active}:
-        shutil.rmtree(releases / old)
-    print(f"Hub running {version}")
+    with (releases / ".publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        executor = update.Executor(root, None)
+        apply(action, executor, installed)
+        if action == "upgrade":
+            active = executor.state["active"]
+            finish_backup(root, lock, f"source {active['commit']} {active['tree']}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "upgrade", "rollback"))
+    parser.add_argument("action", choices=("install", "upgrade", "rollback", "prepare", "prepare-web", "publish", "revert"))
     args = parser.parse_args()
     home = Path.home()
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
@@ -275,10 +222,13 @@ def main():
     root = profile(home, os.environ, installed)
     os.environ["PERSONA_HOME"] = str(root)
     source(args.action, root, installed)
+    print(f"source: {args.action} complete")
 
 
 if __name__ == "__main__":
     try:
         main()
+    except BlockingIOError:
+        sys.exit(75)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(f"source: {error}")

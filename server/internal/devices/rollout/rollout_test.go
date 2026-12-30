@@ -21,6 +21,7 @@ const (
 // computer is one computer of the fake fleet.
 type computer struct {
 	id, version string
+	target      string // a different program or platform
 	online      bool
 	takes       time.Duration // how long an update takes
 	refuses     error         // Update's error
@@ -76,18 +77,30 @@ func (f *fleet) set(change func()) {
 	change()
 }
 
-func (f *fleet) Release() (string, bool) {
+func (f *fleet) Release() ([]Computer, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.version, f.on
+	return f.computersLocked(), f.on
+}
+
+func (f *fleet) target(c *computer) string {
+	if c.target != "" {
+		return c.target
+	}
+	return f.version
 }
 
 func (f *fleet) Computers() []Computer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.computersLocked()
+}
+
+func (f *fleet) computersLocked() []Computer {
 	var out []Computer
 	for _, c := range f.computers {
-		out = append(out, Computer{ID: c.id, Name: strings.ToUpper(c.id), Online: c.online, Current: c.version == f.version, Version: c.version})
+		target := f.target(c)
+		out = append(out, Computer{ID: c.id, Name: strings.ToUpper(c.id), Online: c.online, Current: c.version == target, Version: c.version, Scope: c.id, Target: target})
 	}
 	return out
 }
@@ -103,7 +116,7 @@ func (f *fleet) Update(ctx context.Context, id, version string, before func()) e
 		f.mu.Unlock()
 		return nil
 	}
-	if version != f.version {
+	if version != f.target(c) {
 		f.mu.Unlock()
 		return ErrNotSent
 	}
@@ -514,4 +527,51 @@ func TestANoticeThatDidNotGoInIsSaidAgain(t *testing.T) {
 		}
 		want(t, i.notices(), "hub HUB: no")
 	})
+}
+
+func TestEachNodeGenerationSoaksIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		linux, mac := strings.Repeat("a", 64), strings.Repeat("b", 64)
+		f, s := newFleet("hub-1", "linux", "mac"), &store{}
+		f.computers[0].target, f.computers[1].target = linux, mac
+		r, stop := run(t, f, s, &inbox{})
+		pass(10 * time.Minute)
+		f.set(func() { f.version = "hub-2" })
+		r.Nudge()
+		pass(10 * time.Minute)
+		mac = strings.Repeat("c", 64)
+		f.set(func() { f.computers[1].target = mac })
+		r.Nudge()
+		pass(5 * time.Minute)
+		stop()
+		run(t, f, s, &inbox{})
+		pass(time.Hour)
+		want(t, f.sends(), "30m0s send linux "+linux, "31m0s runs linux "+linux,
+			"50m0s send mac "+mac, "51m0s runs mac "+mac)
+	})
+}
+
+func TestExistingRolloutTimeBelongsOnlyToTheSameTarget(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	var rec record
+	raw := []byte(`{"version":"v2","since":"2020-01-01T00:00:00Z"}`)
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	since := rec.Since
+	rec.observe([]Computer{{Scope: "one", Target: "v2"}, {Scope: "two", Target: "v3"}}, now)
+	if since.IsZero() || rec.Targets["one"].Since != since || rec.Targets["two"].Since != now {
+		t.Fatalf("migrated timers: %+v", rec)
+	}
+}
+
+func TestCurrentOfferCannotConfirmAnUnservedStep(t *testing.T) {
+	t.Parallel()
+	f := newFleet("a", "box")
+	f.computers[0].version = "a"
+	r := &Rollout{fleet: f}
+	if err := r.answers(t.Context(), &step{Machine: "box", Version: "b"}); err == nil {
+		t.Fatal("the offer returned to a without the staged build b ever serving")
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"time"
 )
 
@@ -63,4 +64,30 @@ func Switch(control, binary, prev string, within time.Duration, progress func(ph
 		return r, errors.New(r.Reason)
 	}
 	return r, nil
+}
+
+// ReserveChild holds the child Manager's idle admission fence until its
+// supervisor has finished the handover or abandoned it.
+func ReserveChild(dir string, parent int) (func(), error) {
+	c, err := net.DialTimeout("unix", filepath.Join(dir, "manager-handover.sock"), time.Second)
+	if err != nil {
+		return nil, err
+	}
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	var reply struct {
+		OK     bool
+		Reason string
+	}
+	err = json.NewEncoder(c).Encode(map[string]any{"op": "reserve", "parent": parent})
+	if err == nil {
+		err = json.NewDecoder(c).Decode(&reply)
+	}
+	if err != nil || !reply.OK {
+		c.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("child manager has not drained: %s", reply.Reason)
+	}
+	return func() { c.Close() }, nil
 }

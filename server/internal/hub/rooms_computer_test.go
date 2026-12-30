@@ -271,48 +271,40 @@ func (i *installation) turn(session string, act func()) {
 	i.net.t.Helper()
 	i.list()
 	room := i.roomOf(session)
-	say := i.status
-	if room != "" {
-		say = i.reports
+	if room == "" {
+		i.status(session, proto.StatusWorking)
+		act()
+		i.status(session, proto.StatusIdle)
+		return
 	}
-	say(session, proto.StatusWorking)
-	var call string
-	if room != "" {
-		st, _ := roomstore.Of(i.db)
-		chat, _, _ := st.Room(i.net.t.Context(), room)
-		call = chat.Pending
-		if call != "" {
-			i.net.until(i.name+" sees the call in progress", func() bool {
-				if i.atWork(room) {
-					return true
-				}
-				say(session, proto.StatusWorking)
-				return false
-			})
+
+	st, _ := roomstore.Of(i.db)
+	pending := func() string {
+		chat, found, err := st.Room(i.net.t.Context(), room)
+		if err != nil || !found {
+			i.net.t.Fatalf("room during turn: found=%v err=%v", found, err)
 		}
+		return chat.Pending
+	}
+	call := pending()
+	// Each report queues a full inventory on the manager's ordered event
+	// worker. Repeating working while polling can queue it ahead of idle.
+	i.reports(session, proto.StatusWorking)
+	if call != "" {
+		i.net.until(i.name+" sees the call in progress", func() bool { return i.atWork(room) })
 	}
 	act()
-	say(session, proto.StatusIdle)
-	if room != "" {
-		// A computer lists its sessions with every change, and its last word is "idle". A list that showed the turn at work
-		// may be worked off after the turn's end, so it says so again, every half second, while the chat still shows work.
-		st, _ := roomstore.Of(i.db)
-		listed := time.Now()
-		i.net.until(i.name+"'s chat shows its turn over", func() bool {
-			row, _ := i.row(room)
-			// A private decision card may appear before the public reply is collected.
-			// Finish this call before starting the next scripted turn in the same session.
-			chat, found, err := st.Room(i.net.t.Context(), room)
-			if err == nil && found && (call == "" || chat.Pending != call) && (!i.atWork(room) || i.does(room, row.Me, assistantwire.RoomAsking)) {
-				return true
-			}
-			if time.Since(listed) > 500*time.Millisecond {
-				say(session, proto.StatusIdle)
-				listed = time.Now()
-			}
+	i.reports(session, proto.StatusIdle)
+	i.net.until(i.name+"'s chat shows its turn over", func() bool {
+		// A private decision card may appear before the public reply is collected.
+		if call != "" && pending() == call {
 			return false
+		}
+		row, ok := i.row(room)
+		return ok && !slices.ContainsFunc(row.Now, func(at assistantwire.RoomNow) bool {
+			return at.Side == row.Me && at.Doing != assistantwire.RoomAsking
 		})
-	}
+	})
 }
 
 // roomOf is the chat whose conversation session is, "" for none.

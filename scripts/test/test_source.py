@@ -27,52 +27,86 @@ class SourceInstall(unittest.TestCase):
         self.failure = None
         self.services = {}
         self.backups = []
-        for target, method, result in ((subprocess, "run", self.run_command),
-                                       (subprocess, "check_output", self.output),
-                                       (source.release_report, "ask", self.ask)):
+        self.failed_tree = None
+        self.builds = []
+        self.tree = None
+        self.web_key = self.node_key = None
+        self.floor = {"hub": 1, "manager": 1}
+        self.receipt = self.root / "releases/hub/source-state.json"
+        for target, method, result in (
+                (subprocess, "run", self.run_command),
+                (source.update, "version_of", lambda path: path.read_text()),
+                (source.update, "source_revision", self.revision),
+                (source.update, "git", self.git),
+                (source.update, "build_role", self.build),
+                (source.update, "require_eligible", self.eligible),
+                (source.update, "edge", self.edge),
+                (source.update.Live, "roster", lambda _: ([], {"since": "before", "deploy": "service", "version": self.serving})),
+                (source.update.Live, "fleet_platforms", lambda: set()),
+                (source.update.Live, "smoke", self.smoke),
+                (source.update, "database_versions", lambda _: {"hub": 1, "manager": 1})):
             stub = patch.object(target, method, side_effect=result)
             stub.start()
             self.addCleanup(stub.stop)
 
-    def output(self, command, **kwargs):
-        if command == ["git", "rev-parse", "HEAD"]:
-            return self.commit
-        self.assertEqual(command[1:], ["version"])
-        return command[0].read_text()
+    def revision(self, repo, platform):
+        tree = self.tree or self.commit
+        keys = {role: tree for role in ("hub", "manager", "node", "personad")}
+        keys["web"] = self.web_key or tree
+        keys["node"] = self.node_key or tree[0] * 64
+        return dict(tree=tree, commit=self.commit, platform=platform, keys=keys, min_schema_version=self.floor)
 
-    def ask(self, config, path):
-        self.assertEqual(path, "/api/v1/health")
-        self.assertEqual(config, {"listen": ":8800"})
-        return json.dumps({"ok": True, "version": self.serving})
+    def eligible(self, commit):
+        if commit == self.failed_tree:
+            raise RuntimeError("full verification failed")
 
-    def run_command(self, command, *, check, cwd=None):
+    def git(self, repo, *args):
+        if args[0] == "status":
+            return ""
+        self.assertEqual(args, ("rev-parse", "HEAD"))
+        return self.commit
+
+    def build(self, repo, folder, role, name, key, commit, update_url=""):
+        self.builds.append(role)
+        if role != "web":
+            (folder / name).write_text(key if role == "node" else commit)
+            return
+        web = folder / "web"
+        (web / "assets").mkdir(parents=True)
+        asset = f"assets/main-{commit}.js"
+        (web / asset).write_text(commit)
+        (web / "index.html").write_text(f'<script type="module" src="./{asset}"></script>')
+        (web / ".vite").mkdir()
+        (web / ".vite/manifest.json").write_text(json.dumps({"index.html": {"isEntry": True, "file": asset}}))
+
+    def edge(self, root, request, deadline):
+        if request["t"] == "status":
+            return {"version": self.serving, "pid": 42}
+        if request["kind"] == "deploy":
+            self.assertEqual(request["pid"], 42)
+        self.calls.append("switch")
+        if self.failure == "interrupt":
+            self.failure = None
+            raise KeyboardInterrupt()
+        if self.failure in ("switch", "lost"):
+            if self.failure == "lost":
+                self.serving = self.current.read_text()
+            self.failure = None
+            raise subprocess.CalledProcessError(1, "switch")
+        self.serving = self.current.read_text()
+
+    def smoke(self, generation, pending, deadline):
+        self.assertEqual(self.serving, generation["roles"]["hub"]["version"])
+        if self.failure == "health":
+            self.failure = None
+            raise RuntimeError("smoke failed")
+        if self.failure == "blocked":
+            raise RuntimeError("manager not joined")
+
+    def run_command(self, command, *, check):
         self.assertTrue(check)
         program, *args = command
-        if program == "git" and args[0] == "clone":
-            (args[-1] / "web").mkdir(parents=True)
-            (args[-1] / "server").mkdir()
-            (args[-1] / "server/build-tags.txt").write_text("public")
-        elif program == "git":
-            self.assertEqual(args, ["checkout", "--quiet", "--detach", self.commit])
-        elif program == "npm":
-            if args[0] == "ci":
-                return
-            self.assertEqual(args, ["run", "build"])
-            (cwd / "dist").mkdir()
-            (cwd / "dist/index.html").write_text(self.commit)
-            asset = f"assets/main-{self.commit}.js"
-            (cwd / "dist/assets").mkdir()
-            (cwd / "dist" / asset).write_text(self.commit)
-            (cwd / "dist/.vite").mkdir()
-            (cwd / "dist/.vite/manifest.json").write_text(json.dumps({"index.html": {"isEntry": True, "file": asset}}))
-        elif program == "go" and args[0] == "run":
-            self.assertEqual((args[-1] / "index.html").read_text(), self.commit)
-        elif program == "go":
-            self.assertEqual((args[0], args[-1]), ("build", "./cmd/personad"))
-            version = args[args.index("-ldflags") + 1].split("main.version=")[1].split()[0]
-            self.assertIn(self.commit, version)
-            args[args.index("-o") + 1].write_text(version)
-        elif args == ["hub", "setup"]:
+        if args == ["hub", "setup"]:
             (self.root / "hub.json").write_text('{"listen":":8800"}')
             if self.failure == "setup":
                 raise subprocess.CalledProcessError(1, command)
@@ -80,34 +114,134 @@ class SourceInstall(unittest.TestCase):
             shutil.copyfile(program, self.current)
             self.serving = self.current.read_text()
             self.calls.append("setup")
-        elif args == ["hub", "switch", "--status"]:
-            self.calls.append("status")
-        elif args[:2] == ["backup", "sqlite"]:
+        else:
+            self.assertEqual(args[:2], ["backup", "sqlite"])
             self.calls.append(args[3])
             self.backups.append(args[5])
             if self.failure == "backup":
                 raise subprocess.CalledProcessError(1, command)
-        else:
-            self.assertEqual(args[:4], ["hub", "switch", "--binary", self.current])
-            self.calls.append("switch")
-            if self.failure:
-                self.assertEqual(args[-1].read_text(), self.serving)
-                stage, self.failure = self.failure, None
-                if stage == "interrupt":
-                    raise KeyboardInterrupt()
-                if stage == "switch":
-                    raise subprocess.CalledProcessError(1, command)
-                if stage == "health":
-                    self.serving = "unexpected"
-                    return
-                if stage == "lost":
-                    self.serving = self.current.read_text()
-                    raise subprocess.CalledProcessError(1, command)
-            self.serving = self.current.read_text()
 
     def invoke(self, action):
         with contextlib.redirect_stdout(io.StringIO()):
             source.source(action, self.root, self.services)
+
+    def test_legacy_edge_refuses_child_switch_even_during_recovery(self):
+        self.invoke("install")
+        self.web_key = self.commit
+        self.commit = "b" * 40
+        joined = {"since": "old", "deploy": "child", "version": self.serving}
+        journal = {}
+
+        def legacy(root, request, deadline):
+            self.assertEqual(request["t"], "status")
+            journal.update(json.loads(self.receipt.read_text()))
+            return self.edge(root, request, deadline)
+
+        with patch.object(source.update.Live, "roster", return_value=([], joined)), \
+                patch.object(source.update, "edge", legacy), patch.object(source.update, "control") as control:
+            with self.assertRaisesRegex(RuntimeError, "source_barrier"):
+                self.invoke("upgrade")
+            self.assertFalse(journal["pending"]["edge_requested"])
+            self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+            self.assertEqual(self.current.read_text(), self.serving)
+
+            # An older updater may already have timed out with a switch in flight.
+            journal["pending"]["edge_requested"] = True
+            source.update.save(self.receipt, journal)
+            with self.assertRaisesRegex(RuntimeError, "rollback_blocked: .*source_barrier"):
+                self.invoke("upgrade")
+            self.assertEqual(json.loads(self.receipt.read_text())["pending"]["phase"], "rollback_blocked")
+            control.assert_not_called()
+
+    def test_ordinary_upgrade_refreshes_known_and_registered_platforms_then_retires(self):
+        self.invoke("install")
+        from types import SimpleNamespace
+        self.commit = "b" * 40
+        state = json.loads(self.receipt.read_text())
+        state["active"]["packages"] = {"darwin-arm64": {}}
+        source.update.save(self.receipt, state)
+        platforms = ("linux-amd64", "darwin-arm64")
+        inputs = {plat: {"node": "b" * 64, "personad": "b" * 64, "link": "c" * 64} for plat in platforms}
+        graph = SimpleNamespace(PLATFORMS=platforms, role_keys=lambda *_: inputs)
+
+        def build(repo, directory, role, name, key, commit, url, platform=None):
+            if platform:
+                (directory / name).write_text(key)
+            else:
+                self.build(repo, directory, role, name, key, commit)
+
+        with patch.dict(sys.modules, {"deploy.layer_inputs": graph}), \
+                patch.object(source.update, "build_role", build), \
+                patch.object(source.update.Live, "fleet_platforms", return_value={"linux-amd64"}), \
+                patch.object(source, "finish_backup") as retain:
+            self.invoke("upgrade")
+        active = json.loads(self.receipt.read_text())["active"]
+        self.assertEqual(set(active["packages"]), set(platforms))
+        for files in active["packages"].values():
+            self.assertEqual(set(files), {"personad", "persona-node", "persona-link"})
+        self.assertEqual(retain.call_args.args[2], "source " + self.commit + " " + active["tree"])
+
+    def test_receipt_finish_is_inside_recovery_deadline(self):
+        import signal
+        self.invoke("install")
+        self.commit = "b" * 40
+        self.failure = "health"
+        states = []
+        original = source.update.Executor.finish
+
+        def finish(executor):
+            states.append((executor.state["pending"]["phase"], signal.getitimer(signal.ITIMER_REAL)[0]))
+            original(executor)
+
+        with patch.object(source.update.Executor, "finish", finish):
+            with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+                self.invoke("upgrade")
+        self.assertEqual(states[0][0], "reverting")
+        self.assertTrue(0 < states[0][1] < 5)
+
+    def test_timed_out_switch_is_ordered_before_restore(self):
+        self.invoke("install")
+        first = self.serving
+        self.commit = "b" * 40
+        in_flight = []
+        seen = []
+
+        def delayed(root, request, deadline):
+            if request["t"] == "status":
+                return {"version": first, "pid": 42, "source_barrier": True}
+            seen.append(request["kind"])
+            if request["kind"] != "rollback":
+                in_flight.append(self.current.read_text())
+                raise TimeoutError("reply lost during standby")
+            self.assertTrue(json.loads(self.receipt.read_text())["pending"])
+            self.serving = in_flight.pop()
+            self.serving = self.current.read_text()
+
+        with patch.object(source.update, "edge", delayed):
+            with self.assertRaisesRegex(TimeoutError, "standby"):
+                self.invoke("upgrade")
+        self.assertEqual(seen, ["deploy", "rollback"])
+        self.assertFalse(in_flight)
+        self.assertEqual(self.serving, first)
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+    def test_explicit_reverse_uses_the_strict_shared_budget(self):
+        import time
+        self.invoke("install")
+        self.commit = "c" * 40
+        self.invoke("upgrade")
+        start = time.monotonic()
+        calls = []
+
+        def observe(root, request, deadline):
+            if request["t"] == "switch":
+                calls.append((request["kind"], deadline - start))
+            return self.edge(root, request, deadline)
+
+        with patch.object(source.update, "edge", observe):
+            self.invoke("rollback")
+        self.assertEqual(calls[0][0], "rollback")
+        self.assertLess(calls[0][1], 5)
 
     def test_install_upgrade_and_verified_rollback_are_local(self):
         self.invoke("install")
@@ -117,7 +251,7 @@ class SourceInstall(unittest.TestCase):
         self.assertIn(self.commit, self.serving)
         self.invoke("rollback")
         self.assertEqual(self.serving, installed)
-        self.assertEqual(self.calls, ["setup"] + ["status", "hub", "manager", "switch"] * 2)
+        self.assertEqual(self.calls, ["setup", "hub", "manager", "switch", "switch"])
 
     def test_failed_backup_switch_or_confirmation_keeps_the_installed_build(self):
         self.invoke("install")
@@ -134,10 +268,9 @@ class SourceInstall(unittest.TestCase):
         self.invoke("install")
         self.commit = "b" * 40
         self.invoke("upgrade")
-        store = self.root / "releases/source"
-        previous = json.loads((store / "state.json").read_text())["previous"]
-        (store / previous / "personad").write_text("corrupt")
-        with self.assertRaisesRegex(RuntimeError, "digest"):
+        previous = json.loads(self.receipt.read_text())["previous"]["roles"]["hub"]
+        (self.receipt.parent / previous["folder"] / "personad").write_text("corrupt")
+        with self.assertRaisesRegex(ValueError, "corrupt"):
             self.invoke("rollback")
         self.assertIn(self.commit, self.serving)
 
@@ -214,7 +347,7 @@ class SourceInstall(unittest.TestCase):
         self.invoke("rollback")
         self.assertIn("c" * 40, self.serving)
         web = self.root / "web"
-        self.assertFalse((web / "index.html").exists())
+        self.assertIn("c" * 40, (web / "index.html").read_text())
         self.assertEqual({p.read_text() for p in (web / "assets").iterdir()}, {x * 40 for x in "bcd"})
 
     def test_unowned_web_content_survives_install_and_upgrade_without_a_switch(self):
@@ -222,13 +355,339 @@ class SourceInstall(unittest.TestCase):
         web.mkdir(parents=True)
         note = web / "notes.txt"
         note.write_text("keep me")
-        with self.assertRaisesRegex(RuntimeError, "unmanaged web"):
+        with self.assertRaisesRegex((RuntimeError, ValueError), "unmanaged web"):
             self.invoke("install")
         self.assertEqual((note.read_text(), self.calls), ("keep me", []))
         note.unlink()
         self.invoke("install")
         note = web / "assets/extra-12345678.js"
         note.write_text("keep me too")
-        with self.assertRaisesRegex(RuntimeError, "unmanaged web"):
+        with self.assertRaisesRegex((RuntimeError, ValueError), "unmanaged web"):
             self.invoke("upgrade")
         self.assertEqual((note.read_text(), self.calls), ("keep me too", ["setup"]))
+
+    def test_mirrored_tree_and_web_only_update_skip_unchanged_builds(self):
+        self.invoke("install")
+        self.builds.clear()
+        self.tree, self.commit = self.commit, "b" * 40
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, [])
+        self.assertEqual(json.loads(self.receipt.read_text())["active"]["commit"], self.commit)
+        self.web_key = self.commit
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, ["web"])
+        self.assertEqual(self.calls, ["setup"])
+        self.assertEqual(self.serving, "a" * 40)
+
+    def test_blocked_rollback_is_reconciled_before_next_update(self):
+        self.invoke("install")
+        self.commit, self.failure = "b" * 40, "blocked"
+        with self.assertRaisesRegex(RuntimeError, "rollback_blocked"):
+            self.invoke("upgrade")
+        failed = json.loads(self.receipt.read_text())
+        self.assertEqual(failed["pending"]["phase"], "rollback_blocked")
+        self.assertEqual(failed["active"]["commit"], "a" * 40)
+        self.failure = None
+        self.invoke("upgrade")
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+    def test_schema_floor_precedes_activation(self):
+        self.invoke("install")
+        self.floor["manager"] = 2
+        self.commit = "b" * 40
+        with self.assertRaisesRegex(ValueError, "manager schema"):
+            self.invoke("upgrade")
+        self.assertEqual(self.calls, ["setup"])
+
+    def test_node_only_receipt_is_the_installed_program_and_host_platform(self):
+        self.invoke("install")
+        self.builds.clear()
+        self.tree, self.commit, self.node_key = self.commit, "b" * 40, "2" * 64
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, ["node"])
+        self.assertEqual(self.calls, ["setup"])
+        active = json.loads(self.receipt.read_text())["active"]
+        self.assertRegex(active["platform"], r"^(linux|darwin)-(arm64|amd64)$")
+        role = active["roles"]["node"]
+        self.assertEqual(role["path"], "bin/persona-node")
+        self.assertEqual(role["input_key"], self.node_key)
+        self.assertEqual(role["version"], self.node_key)
+        self.assertEqual(role["file_sha256"], source.digest(self.root / role["path"]))
+
+    def test_server_change_never_builds_web(self):
+        self.invoke("install")
+        self.builds.clear()
+        self.web_key = self.commit
+        self.node_key = self.commit[0] * 64
+        self.commit = "b" * 40
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, ["hub"])
+        self.assertEqual(self.calls.count("switch"), 1)
+
+    def test_retention_keeps_reused_roles_and_an_unfinished_switch(self):
+        from deploy.release_gc import pinned
+
+        self.invoke("install")
+        self.web_key = "f" * 64
+        self.invoke("upgrade")
+        state = json.loads(self.receipt.read_text())
+        expected = {record["folder"] for gen in ("active", "previous") for record in state[gen]["roles"].values()}
+        self.assertEqual(pinned(self.receipt.parent, set()), expected)
+        state["pending"] = {"phase": "reverting"}
+        source.update.save(self.receipt, state)
+        self.assertIsNone(pinned(self.receipt.parent, set()))
+
+    def test_failure_during_staging_prevents_node_replacement(self):
+        self.invoke("install")
+        self.commit = "b" * 40
+        node = self.root / "bin/persona-node"
+        before = node.stat().st_ino
+        prepare = source.update.Executor.prepare_web
+
+        def fail_after_prepare(executor, target, work):
+            prepare(executor, target, work)
+            self.failed_tree = target["tree"]
+
+        with patch.object(source.update.Executor, "prepare_web", fail_after_prepare):
+            with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+                self.invoke("upgrade")
+        self.assertEqual(node.stat().st_ino, before)
+        self.assertNotIn("switch", self.calls)
+
+    def test_late_failure_stops_the_candidate_and_never_fences_recovery(self):
+        self.invoke("install")
+        self.commit = "b" * 40
+        self.failed_tree = self.commit
+        with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+            self.invoke("upgrade")
+        self.assertNotIn("switch", self.calls)
+        self.assertEqual(self.serving, "a" * 40)
+        self.failed_tree = None
+
+        def fail_during_smoke(generation, pending, deadline):
+            if pending["phase"] == "verifying":
+                self.failed_tree = generation["tree"]
+
+        with patch.object(source.update.Live, "smoke", side_effect=fail_during_smoke):
+            with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+                self.invoke("upgrade")
+        self.assertEqual(self.serving, "a" * 40)
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+
+    def test_web_publication_does_not_certify_backend_changes(self):
+        self.invoke("install")
+        executor = source.update.Executor(self.root, None)
+        old = executor.state["active"]
+        self.commit = "b" * 40
+        target = executor.stage(source.ROOT, self.revision(source.ROOT, old["platform"]), {"web": "web"})
+        self.assertTrue(target["partial"])
+        self.assertEqual(target["roles"]["hub"], old["roles"]["hub"])
+        self.assertNotEqual(target["roles"]["web"], old["roles"]["web"])
+
+    def test_personad_only_change_relinks_the_combined_program(self):
+        self.invoke("install")
+        executor = source.update.Executor(self.root, None)
+        active = executor.state["active"]
+        revision = self.revision(source.ROOT, active["platform"])
+        revision["keys"]["personad"] = "e" * 64
+        self.builds.clear()
+        executor.stage(source.ROOT, revision, {"hub": "personad", "node": "persona-node", "web": "web"})
+        self.assertEqual(self.builds, ["hub"])
+
+    def test_adoption_records_only_observed_identities(self):
+        self.invoke("install")
+        self.receipt.unlink()
+        executor = source.update.Executor(self.root, source.live(self.root, {}))
+        status = {"binary": str(self.current)}
+        health = {"commit": self.commit, "version": self.serving, "source_build_url": "https://example.org/updates"}
+        with patch.object(source.update, "edge", return_value=status), \
+                patch.object(executor.live, "read", return_value=(health, {})):
+            executor.capture(source.ROOT, {"platform": "linux-amd64", "min_schema_version": self.floor})
+        active = executor.state["active"]
+        self.assertTrue(active["partial"])
+        self.assertEqual(active["build_url"], health["source_build_url"])
+        self.assertTrue(all(r["input_key"] is None for r in active["roles"].values()))
+
+    def test_failure_on_initial_install_prevents_setup(self):
+        self.failed_tree = self.commit
+        with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+            self.invoke("install")
+        self.assertNotIn("setup", self.calls)
+
+    def test_failed_automatic_attempt_is_saved_with_restored_generation(self):
+        self.invoke("install")
+        self.commit, self.failure = "b" * 40, "health"
+        attempt = json.dumps({"auto": True, "commit": self.commit, "source": "web-dev"})
+        with patch.dict("os.environ", {"PERSONA_SOURCE_ATTEMPT": attempt}):
+            with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+                self.invoke("upgrade")
+        state = json.loads(self.receipt.read_text())
+        self.assertEqual(state["outcome"]["result"], "rolled_back")
+        self.assertEqual(state["outcome"]["commit"], self.commit)
+        self.assertEqual(state["active"]["commit"], "a" * 40)
+
+
+    def test_previous_single_binary_pending_is_recovered_before_build(self):
+        self.root.mkdir(parents=True)
+        self.current.parent.mkdir()
+        (self.root / "hub.json").write_text('{"listen":":8800"}')
+        legacy = self.root / "releases/source"
+        self.receipt.parent.mkdir(parents=True)
+        legacy.mkdir(parents=True)
+        keys = {}
+        for role, char in (("active", "a"), ("pending", "b")):
+            self.current.write_text("source-" + char * 40 + "-202601010000")
+            keys[role] = source.digest(self.current)
+            folder = legacy / keys[role]
+            (folder / "web/assets").mkdir(parents=True)
+            shutil.copyfile(self.current, folder / "personad")
+            (folder / "web/assets/main-12345678.js").write_text("old tab")
+        (legacy / "state.json").write_text(json.dumps(keys))
+        self.serving = self.current.read_text()
+        shutil.copytree(legacy / keys["active"] / "web", self.root / "web")
+        executor = source.update.Executor(self.root, source.live(self.root, {}))
+        joined = {"since":"before", "deploy":"child", "version":self.serving}
+        with patch.object(executor.live, "roster", return_value=([], joined)):
+            executor.adopt_single("linux-amd64")
+        self.assertTrue(executor.state["pending"]["child"])
+        switches = []
+        def admitted(root, request, deadline):
+            if request["t"] == "status":
+                return {"source_barrier": True, "version": self.serving, "pid": 42}
+            switches.append(request)
+            return self.edge(root, request, deadline)
+        with patch.object(source.update, "edge", side_effect=admitted):
+            executor.recover()
+        self.assertTrue(switches[0]["child"])
+        self.assertEqual(source.digest(self.current), keys["active"])
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+    def test_source_publisher_proof_reaches_retention(self):
+        from deploy.release_gc import publish_backup
+        self.invoke("install")
+        active = json.loads(self.receipt.read_text())["active"]
+        with (self.receipt.parent / ".publish.lock").open("a") as lock:
+            proof = "source " + active["commit"] + " " + active["tree"]
+            self.assertEqual(publish_backup(self.root, lock, proof), [])
+            self.assertIsNone(publish_backup(self.root, lock, proof + "stale"))
+
+    def test_publisher_packages_are_pinned_by_platform_and_command(self):
+        from types import SimpleNamespace
+        from deploy.release_gc import pinned
+        self.invoke("install")
+        executor = source.update.Executor(self.root, None)
+        target = executor.state["active"]
+        platforms = (target["platform"], "darwin-arm64" if target["platform"] != "darwin-arm64" else "linux-amd64")
+        keys = {name: {"personad": "d"*64, "node": "a"*64, "link": "b"*64} for name in platforms}
+        graph = SimpleNamespace(PLATFORMS=platforms, role_keys=lambda *_: keys)
+        def build(_, folder, role, name, key, commit, url, platform):
+            (folder / name).write_text(platform + key)
+
+        with patch.dict(sys.modules, {"deploy.layer_inputs": graph}), patch.object(source.update, "build_role", build):
+            executor.stage_packages(source.ROOT, target)
+        source.update.save(self.receipt, executor.state)
+        kept = pinned(self.receipt.parent, set())
+        for platform in platforms:
+            records = target["packages"][platform]
+            self.assertEqual(set(records), {"personad", "persona-node", "persona-link"})
+            for record in records.values():
+                self.assertEqual(record["version"], record["input_key"])
+                self.assertEqual(record["file_sha256"], source.digest(self.root / record["path"]))
+                self.assertIn(record["folder"], kept)
+
+
+class SourceProbes(unittest.TestCase):
+    def test_warm_only_rows_are_never_frozen_as_connected(self):
+        live = source.update.Live({}, {})
+        rows = [{"id":"warm", "online":True}, {"id":"joined", "online":True}]
+        manager = {"builtin":True,"online":True,"since":"now","deploy":"child"}
+        for probe in ({"source_inventory": {"joined":"v"}}, {}):
+            responses = {"/api/v1/machines":{"machines":rows}, "/api/v1/managers":{"managers":[manager]},
+                         "/api/v1/health?source_probe=1":probe, "/api/v1/machines/joined/stat":{"stats":[]}}
+            def read(path, _):
+                if path.endswith("warm/stat"):
+                    raise TimeoutError()
+                return responses[path], {}
+            with patch.object(live, "read", side_effect=read):
+                self.assertEqual(live.roster(1)[0], [rows[1]])
+
+    def test_old_peers_use_real_roster_and_sleeping_machine_stays_outside_the_cohort(self):
+        import time
+        live = source.update.Live({}, {})
+        serving = {"id": "live", "online": True, "kind": "local", "node_version": "old"}
+        manager = {"builtin": True, "online": True, "since": "joined", "version": "old"}
+        bodies = {
+            "/api/v1/machines": {"machines": [serving, {"id": "sleeping", "online": False}]},
+            "/api/v1/managers": {"managers": [manager]},
+            "/api/v1/health?source_probe=1": {"ok": True, "version": "old", "commit": "old"},
+            "/api/v1/machines/live/stat": {"stats": []},
+            "/api/v1/assistant": {"conversations": []}, "/": b"shell",
+        }
+        roles = {"hub": {"built_from": "old", "version": "old"}, "web": {}, "node": {"version": "old"}}
+        generation = {"roles": roles, "min_schema_version": {}, "managed": False}
+        with patch.object(live, "read", side_effect=lambda path, _: (bodies[path], {})):
+            rows, _ = live.roster(time.monotonic() + 1)
+            self.assertEqual(rows, [serving])
+            live.smoke(generation, {"machines": ["live"]}, time.monotonic() + 1)
+            roles["node"]["version"] = "new"
+            with patch.object(source.update.time, "sleep", side_effect=TimeoutError("old stdio")):
+                with self.assertRaisesRegex(TimeoutError, "old stdio"):
+                    live.smoke(generation, {"machines": ["live"], "local_node": "live"}, time.monotonic() + 1)
+
+    def test_legacy_web_fingerprint_ignores_only_unattested_compressed_copies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "assets").mkdir()
+            js = root / "assets/main-abcdefgh.js"
+            js.write_bytes(b"verified plain file")
+            before = source.update.web_files(root)
+            js.with_suffix(".js.br").write_bytes(b"old compressed bytes")
+            self.assertEqual(source.update.web_files(root), before)
+            js.write_bytes(b"changed")
+            self.assertNotEqual(source.update.web_files(root), before)
+
+    def test_cold_build_keeps_go_settings_and_update_source(self):
+        with tempfile.TemporaryDirectory() as home:
+            repo = Path(home)
+            (repo / "server").mkdir()
+            (repo / "server/build-tags.txt").write_text("public")
+            with patch.dict("os.environ", {"GOPROXY": "https://example.org"}), \
+                    patch.object(subprocess, "run") as run, patch.object(source.update, "version_of", return_value="k"):
+                source.update.build_role(repo, repo, "hub", "persona-hub", "k", "rev", "https://example.org/dl")
+            self.assertEqual(run.call_args.kwargs["env"]["GOPROXY"], "https://example.org")
+            self.assertIn("-X main.updateURL=https://example.org/dl", " ".join(map(str, run.call_args.args[0])))
+
+
+class SourcePolicy(unittest.TestCase):
+    def test_a_late_signed_failure_trumps_a_clean_local_marker(self):
+        target = {"commit": "c" * 40, "tree": "d" * 40, "signed": True}
+        signed = {"tree": target["tree"], "gate_receipt": {"result": "fail"}}
+        with patch.object(source.update, "require_eligible"), patch.object(source.update, "git", return_value="signers") as git, \
+                patch.object(subprocess, "check_output", return_value=json.dumps(signed)):
+            with self.assertRaisesRegex(ValueError, "signed receipt"):
+                source.update.check_target(target, refresh=True)
+            self.assertEqual(git.call_args_list[0].args[1], "fetch")
+
+    def test_no_signer_needed_and_opt_in_checks_the_receipt(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            policy = root / source.update.POLICY
+            policy.parent.mkdir(parents=True)
+            policy.write_text(json.dumps(source.update.DEFAULT_POLICY))
+            tree = "a" * 40
+            keys = {role: "b" * 64 for role in ("web", "hub", "manager", "node", "link")}
+            gate = patch.object(source.update, "require_eligible")
+            self.addCleanup(gate.stop)
+            gate.start()
+            with patch.object(source.update, "git", side_effect=["c" * 40, tree, "", "false"]), \
+                    patch.object(source.update, "compute_role_keys", return_value=keys) as classify:
+                result = source.update.source_revision(root, "linux-amd64")
+                classify.assert_called_once_with(root, tree, "linux-amd64")
+                self.assertEqual(result["keys"], keys)
+            policy.write_text(json.dumps(dict(source.update.DEFAULT_POLICY, require_signed_tag=True)))
+            failed = {"gate_receipt": {"result": "fail"}, "tree": tree}
+            with patch.object(source.update, "git", side_effect=["c" * 40, tree, "", "signers"]), \
+                    patch.object(subprocess, "check_output", return_value=json.dumps(failed)):
+                with self.assertRaisesRegex(ValueError, "signed receipt"):
+                    source.update.source_revision(root, "linux-amd64")

@@ -415,14 +415,11 @@ func TestShutdownClosesIdleRelayStreams(t *testing.T) {
 	}
 }
 
-// slowLink passes TCP connections to target with a delay each way, as a long link does, and can hold everything
-// that is sent (a stalled tunnel) until let go.
+// slowLink can stall both directions of a TCP tunnel until release.
 type slowLink struct {
-	ln     net.Listener
-	target string
-	delay  time.Duration
-	mu     sync.Mutex
-	open   chan struct{} // closed while the link passes what is sent; a new one while it holds it
+	ln   net.Listener
+	mu   sync.Mutex
+	open chan struct{} // closed while the link passes what is sent; a new one while it holds it
 }
 
 // hold stops the link passing anything on, until release.
@@ -452,64 +449,53 @@ func (l *slowLink) passing() <-chan struct{} {
 	return l.open
 }
 
-func newSlowLink(t *testing.T, target string, oneWay time.Duration) *slowLink {
+func newSlowLink(t *testing.T, target string) *slowLink {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &slowLink{ln: ln, target: target, delay: oneWay, open: make(chan struct{})}
+	l := &slowLink{ln: ln, open: make(chan struct{})}
 	close(l.open)
+	ctx := t.Context()
 	var conns sync.WaitGroup
 	t.Cleanup(func() { l.release(); _ = ln.Close(); conns.Wait() })
-	go func() {
+	conns.Go(func() {
 		for {
 			a, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			b, err := net.Dial("tcp", target)
+			b, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
 			if err != nil {
 				_ = a.Close()
 				continue
 			}
-			conns.Add(2)
-			go func() { defer conns.Done(); l.pass(b, a) }()
-			go func() { defer conns.Done(); l.pass(a, b) }()
+			conns.Go(func() { l.pass(ctx, b, a) })
+			conns.Go(func() { l.pass(ctx, a, b) })
 		}
-	}()
+	})
 	return l
 }
 
 func (l *slowLink) url() string { return "http://" + l.ln.Addr().String() }
 
-// pass copies src to dst, each piece delay after it was read.
-func (l *slowLink) pass(dst, src net.Conn) {
-	type piece struct {
-		at time.Time
-		b  []byte
-	}
-	q := make(chan piece, 4096)
-	go func() {
-		defer close(q)
-		buf := make([]byte, 32<<10)
-		for {
-			n, err := src.Read(buf)
-			if n > 0 {
-				q <- piece{time.Now().Add(l.delay), append([]byte(nil), buf[:n]...)}
-			}
-			if err != nil {
+func (l *slowLink) pass(ctx context.Context, dst, src net.Conn) {
+	// Closing the listener leaves accepted sockets open. Interrupt each idle
+	// read before cleanup waits for the two forwarding loops.
+	defer context.AfterFunc(ctx, func() { _ = src.Close() })()
+	defer src.Close()
+	defer dst.Close()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			<-l.passing()
+			if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
 				return
 			}
 		}
-	}()
-	defer func() { _ = dst.Close(); _ = src.Close() }()
-	for p := range q {
-		if d := time.Until(p.at); d > 0 {
-			time.Sleep(d) // sleep-ok: the link's one-way delay, what TestRelayedRequestsOverALongLink measures against
-		}
-		<-l.passing()
-		if _, err := dst.Write(p.b); err != nil {
+		if err != nil {
 			return
 		}
 	}
@@ -518,9 +504,12 @@ func (l *slowLink) pass(dst, src net.Conn) {
 // An idle relay stream that stops answering (a tunnel that stalled, a NAT that forgot it) is closed when its ping gets
 // no pong, and the next request goes out on a new one, not on it.
 func TestAQuietlyDeadRelayStreamIsNotReused(t *testing.T) {
+	// The link must shut down even when an idle peer outlives it.
+	peer := &http.Client{Transport: &http.Transport{}}
+	t.Cleanup(peer.CloseIdleConnections)
 	var link *slowLink
 	h, x, srv := relayTestHubVia(t, newRelayStreams(), func(hub string) string {
-		link = newSlowLink(t, strings.TrimPrefix(hub, "http://"), 0)
+		link = newSlowLink(t, strings.TrimPrefix(hub, "http://"))
 		return link.url()
 	})
 	rounds := pingRounds(h)
@@ -540,6 +529,14 @@ func TestAQuietlyDeadRelayStreamIsNotReused(t *testing.T) {
 	link.release()
 	if code, n, _ := relayGet(t, srv, h.cfg.Token, "/api/v1/extensions/callee/echo"); code != http.StatusOK || n != 2 {
 		t.Fatalf("after the link stalled: %d on stream %d (%d asked), want a new stream", code, n, x.accepted.Load())
+	}
+	res, err := peer.Get(link.url())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -564,7 +561,7 @@ func TestRelayedPostRetriesWhenReusedIdleStreamClosed(t *testing.T) {
 
 	var link *slowLink
 	h, x, srv := relayTestHubVia(t, mux, func(hub string) string {
-		link = newSlowLink(t, strings.TrimPrefix(hub, "http://"), 0)
+		link = newSlowLink(t, strings.TrimPrefix(hub, "http://"))
 		return link.url()
 	})
 	h.ext.relays.ping = [2]time.Duration{15 * time.Second, 150 * time.Millisecond}

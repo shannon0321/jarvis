@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -218,11 +219,17 @@ func TestTheAfternoonAcrossTwoInstallations(t *testing.T) {
 	n.until("Bob sees the reply", func() bool { _, _, ok := bob.line(room, "then the release at 22:00"); return ok })
 
 	// 14:39 Kira asks to move it: that is the owner's to decide.
+	const checkingTime = "I'll check the proposed time."
+	alice.awaitReply(friday)
 	bob.say(room, "@Friday Could the release move to 21:30?")
-	n.reads(alice, "Could the release move to 21:30?")
+	request := n.readsIn(alice, friday, "Could the release move to 21:30?")
 	alice.turn(friday, func() {
 		alice.must(friday, "decision_request", map[string]any{"question": "Move tonight's release to 21:30?", "options": []string{"Keep 22:00", "Move to 21:30"}})
+		alice.reply(friday, checkingTime)
 	})
+	if _, body, ok := alice.line(room, checkingTime); !ok || body.Answers == "" || request.delivery != rooms.DeliveryID(room, body.Answers, "") {
+		t.Fatal("the public acknowledgement did not answer the request")
+	}
 	// The owner's permission card stays local.
 	if bob.does(room, aliceSide, assistantwire.RoomAsking) {
 		t.Fatal("private card visible to Bob")

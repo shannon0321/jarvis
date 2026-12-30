@@ -137,6 +137,27 @@ func (e *edge) clearConfirm() {
 // taking over is replaced by the binary that ran before (r's Prev, else the old slot's).
 func (e *edge) switchTo(r switchReq) error {
 	m, old := r.m, e.current()
+	// A queued source transaction may have lost its predecessor by the time
+	// the edge owns it. Never displace an unrelated active generation.
+	if m.PID != 0 && (old == nil || m.PID != old.cmd.Process.Pid) {
+		return errors.New("serving slot changed before handover")
+	}
+	var selected os.FileInfo
+	if m.SourceFrom != "" {
+		var err error
+		selected, err = os.Stat(m.Binary)
+		if err != nil {
+			return err
+		}
+		restored := m.Kind == KindRollback && old.hello.Version == m.Version
+		if restored && old.binary == m.Binary && old.image != nil && os.SameFile(old.image, selected) {
+			// The queue barrier observed the actual canonical predecessor inode.
+			return nil
+		}
+		if !restored && old.hello.Version != m.SourceFrom {
+			return errors.New("source predecessor changed")
+		}
+	}
 	progress := r.progress
 	if progress == nil {
 		progress = func(string) {}
@@ -162,6 +183,18 @@ func (e *edge) switchTo(r switchReq) error {
 		e.logf("hub edge: %s did not start: %v; slot %s goes on", m.Binary, err, nameOf(old))
 		return fmt.Errorf("the new hub did not start: %w", err)
 	}
+	if m.SourceFrom != "" && m.Version != green.hello.Version {
+		e.kill(green)
+		return errors.New("standby differs from the requested source generation")
+	}
+	if m.Child {
+		release, err := ReserveChild(e.o.RunDir, old.cmd.Process.Pid)
+		if err != nil {
+			e.kill(green)
+			return err
+		}
+		defer release()
+	}
 	overlap := e.overlaps(old, green, m.Kind)
 	e.mu.Lock()
 	e.overlap = overlap
@@ -180,6 +213,12 @@ func (e *edge) switchTo(r switchReq) error {
 	if err := e.await(green, MsgReady, e.o.ActivateWait); err != nil {
 		e.kill(green)
 		back := m.Prev
+		if selected != nil {
+			if restoreErr := restoreSourceBinary(m.Binary, m.Prev, selected); restoreErr != nil {
+				return fmt.Errorf("%w: %w", errUpdateRecovery, restoreErr)
+			}
+			back = m.Binary
+		}
 		if m.Kind == KindUpdate && e.o.RestoreUpdate != nil {
 			b, ok, restoreErr := e.o.RestoreUpdate(m.Expect, err)
 			if restoreErr != nil {
@@ -281,4 +320,33 @@ func validBinary(path string) error {
 		return fmt.Errorf("%s is not an executable file", path)
 	}
 	return nil
+}
+
+// restoreSourceBinary restores the executable beside its Manager. Executing a
+// generation file directly would change the sibling directory on every respawn.
+func restoreSourceBinary(live, previous string, selected os.FileInfo) error {
+	current, err := os.Stat(live)
+	if err != nil {
+		return err
+	}
+	old, err := os.Stat(previous)
+	if err != nil {
+		return err
+	}
+	if os.SameFile(old, current) {
+		return nil // the executor already restored it after a lost reply
+	}
+	if !os.SameFile(selected, current) {
+		return errors.New("source program changed during activation")
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(live), ".restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, "hub")
+	if err := os.Link(previous, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, live)
 }

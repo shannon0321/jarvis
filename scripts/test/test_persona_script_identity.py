@@ -371,10 +371,11 @@ if os.environ.get("FIXTURE_WEB_BUILD_FAILS"): sys.exit("the first screen is over
 p = Path("dist")
 (p / "assets").mkdir(parents=True, exist_ok=True)
 (p / ".vite").mkdir(exist_ok=True)
-(p / "index.html").write_text("Persona fixture web")
-(p / "assets/main-Abcd1234.js").write_text("fixture")
+entry = "assets/main-Abcd1234.js"
+(p / "index.html").write_text(f'<script type="module" src="./{entry}"></script>')
+(p / entry).write_text('export default "fixture";')
 (p / ".vite/manifest.json").write_text(json.dumps({
-    "index.html": {"isEntry": True, "file": "assets/main-Abcd1234.js"},
+    "index.html": {"isEntry": True, "file": entry},
 }))
 ''')
         executable(self.commands / 'git', '#!/bin/sh\ncase "$1" in describe) printf "fixture-version\\n";; rev-parse) printf "fixture-commit\\n";; esac\n')
@@ -439,7 +440,10 @@ p = Path("dist")
         self.assertIn('the first screen is over its budget', blocked.stderr)
         self.assertFalse((self.state / 'web/index.html').exists())
         self.run_script('scripts/deploy/deploy.sh', 'web')
-        self.assertEqual((self.state / 'web/index.html').read_text(), 'Persona fixture web')
+        web = self.state / 'web'
+        entry = json.loads((web / '.vite/manifest.json').read_text())['index.html']['file']
+        self.assertEqual((web / 'index.html').read_text(), f'<script type="module" src="./{entry}"></script>')
+        self.assertEqual((web / entry).read_text(), 'export default "fixture";')
 
 
 if __name__ == '__main__':

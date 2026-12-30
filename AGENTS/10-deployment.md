@@ -83,12 +83,17 @@ no Git publication, release-gate record or developer test dependency. Never use 
 Maintainers publish the project and update the configured machines through this command only.
 
 ```bash
-sh scripts/test/release-gate.sh          # on the commit to release: its pass is recorded (09)
+sh scripts/test/release-gate.sh --mode fast  # the gate selects synchronous full for high risk (09)
 scripts/deploy/deploy.sh                 # release it to every machine of the configuration
 scripts/deploy/deploy.sh <machine id>    # to one machine
 scripts/deploy/deploy.sh web             # only the web app: no switch
 scripts/deploy/deploy.sh rollback        # put back what the last release on the hub replaced
 ```
+
+**Rule.** For bounded changes the fast pass starts full verification on a detached copy of the exact commit.
+Shared or high-risk changes need full verification before publication. See [the gate policy](09-testing.md#the-release-gate-and-machine-sizes).
+**Reject** deploying with a failed or abandoned provisional record. Stop further rollout after a late failure
+and publish a verified correction. Consumers use Git trees and role inputs without signing setup.
 
 This is the one way to release, run in a checkout of the commit. Do not push `main`, copy programs into a state root or
 switch the hub by hand, and do not write a script that does. When the command lacks something, change the command.
@@ -97,7 +102,7 @@ contains its commit, which is going back.
 
 | What it does | Consequence for you |
 | --- | --- |
-| Refuses uncommitted changes, and code without a passing `scripts/test/release-gate.sh` | Commit, run the gate on that commit, then deploy. The record goes by the content (`09`), so code that passed once needs no second run |
+| Refuses uncommitted changes, and code without a passing `scripts/test/release-gate.sh` | Commit, run the gate on that commit, then deploy. A full record covers the tree. A provisional record needs a live full worker and a covered base (`09`) |
 | Takes the operation lock, `releases/hub/.publish.lock` (`scripts/deploy/operation_lock.py`) | Two releases never overlap; exit 75 says another one is running. Do not work around it |
 | Refuses a commit that lacks local `main`, `origin`'s `main` or the build the hub runs | Rebase onto it and run the gate on the result. No release takes another one back |
 | Builds everything before anything changes: the programs with `-tags "$(cat build-tags.txt)"` and a version from the nearest `v*` tag plus the build time, and the web app together. Up to two platform builds share the Go CPU budget with the web build | One build for all programs of a release; their versions must match. A failing build, the first-screen budget included, leaves `main` and every machine as they were |

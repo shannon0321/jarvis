@@ -10,6 +10,7 @@ import http.server
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -42,7 +43,8 @@ class PlanOrder(unittest.TestCase):
     def test_one_release_runs_in_the_plans_order(self):
         source = DEPLOY.read_text()
         steps = [
-            ("\nbuild_all\n", "finish all builds"),
+            ("then build_all; fi", "finish remote builds"),
+            ('check-failures "$COMMIT"', "recheck gate failures"),
             ("\nland\n", "make it main"),
             ('stage_node "$t"', "stage every node"),
             ("  stage_hub ||", "stage the hub's programs and node packages"),
@@ -62,7 +64,7 @@ class PlanOrder(unittest.TestCase):
 
 
 class StageThenActivate(unittest.TestCase):
-    def run_plan(self, mode, new_build_runs=True, resident="resident node activated v2", ssh="", platform="linux-amd64"):
+    def run_plan(self, mode, new_build_runs=True, resident="resident node activated v2", ssh="", platform="linux-amd64", nested=False):
         source = DEPLOY.read_text()
         functions = "".join(function(source, n) for n in (
             "sha256_of", "take_command", "run_command", "on_node", "stage_node", "activate_node", "controller_line"))
@@ -76,7 +78,9 @@ class StageThenActivate(unittest.TestCase):
             state = home / "state"
             (state / "bin").mkdir(parents=True)
             executable(state / "bin/personad", "#!/bin/sh\necho old\n")
-            executable(work / f"bin/personad-{platform}",
+            package = Path(f"bin/{platform}/personad" if nested else f"bin/personad-{platform}")
+            (work / package.parent).mkdir(exist_ok=True)
+            executable(work / package,
                        "#!/bin/sh\n[ \"$1\" = version ] && exit %d\n" % (0 if new_build_runs else 1) +
                        'if [ "$*" = "node sign-install $PERSONA_HOME/bin/personad" ]; then exit 7; fi\necho new\n')
             script = r'''set -eu
@@ -94,13 +98,13 @@ remote_state() {
   esac
 }
 ''' + functions + r'''REPORT=()
-if stage_node m "bin/personad-$PLATFORM"; then echo "staged"; else echo "not staged $?"; exit 0; fi
+if stage_node m "$PACKAGE"; then echo "staged"; else echo "not staged $?"; exit 0; fi
 [ "$(cat "$PERSONA_HOME/bin/personad")" = "$(printf '#!/bin/sh\necho old')" ] && echo "running build untouched"
 activate_node m
 printf 'report: %s\n' "${REPORT[@]}"
 '''
             env = {"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(home), "PERSONA_HOME": str(state), "MODE": mode,
-                   "RESIDENT": resident, "SSH": ssh, "PLATFORM": platform}
+                   "RESIDENT": resident, "SSH": ssh, "PACKAGE": str(package)}
             result = subprocess.run([BASH, "--noprofile", "--norc"], input=script, cwd=work, env=env, text=True,
                                     capture_output=True, timeout=30)
             files = {p.name: p.read_text() for p in (state / "bin").iterdir()}
@@ -125,6 +129,34 @@ printf 'report: %s\n' "${REPORT[@]}"
                 self.assertIn("not staged", result.stdout, result.stderr)
                 self.assertEqual(sorted(files), ["personad"])
                 self.assertIn("echo old", files["personad"])
+
+    def test_nested_mac_package_requires_signing_too(self):
+        for mode in ("local", "remote"):
+            with self.subTest(mode=mode):
+                result, files = self.run_plan(mode, platform="darwin-arm64", nested=True)
+                self.assertIn("not staged", result.stdout, result.stderr)
+                self.assertEqual(sorted(files), ["personad"])
+                self.assertIn("echo old", files["personad"])
+
+    def test_failed_remote_switch_restores_receipt_with_binaries(self):
+        src = DEPLOY.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            releases = home / "releases/hub"
+            (releases / "next/bin").mkdir(parents=True)
+            receipt = releases / "source-state.json"
+            receipt.write_text('{"active":{"commit":"fixture"}}')
+            script = """
+set -eu
+on_hub() { bash -c "$1"; }
+exchange() { echo exchanged; }
+switch_hub() { return 1; }
+""" + function(src, "exchange_source") + function(src, "go_live") + "go_live"
+            r = subprocess.run([BASH], input=script, text=True, capture_output=True,
+                               env={"PERSONA_HOME": str(home), "HOME": str(home), "PATH": os.environ["PATH"]})
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual(r.stdout.count("exchanged"), 2)
+            self.assertEqual(receipt.read_text(), '{"active":{"commit":"fixture"}}')
 
     def test_a_build_that_does_not_run_there_is_not_staged(self):
         for mode in ("local", "remote"):
@@ -162,7 +194,8 @@ class ReleaseOutcome(unittest.TestCase):
         source = DEPLOY.read_text()
         main = source[source.index("# 2. Stage every artifact"):source.index("# Only a successful full Hub switch")]
         script = f"""set -euo pipefail
-NODES=(box); HUB_TOO=; WEB=; HUB=hub
+NODES=(box); HUB_TOO=; WEB=; HUB=hub; LOCAL_SOURCE=; SOURCE_PUBLISH=
+eligible() {{ :; }}
 machine_platform() {{ echo linux-amd64; }}
 stage_node() {{ return {stage}; }}
 activate_node() {{ return {activate}; }}

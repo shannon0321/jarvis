@@ -225,9 +225,14 @@ func TestForwardedPortCarriesHTTPAndWebSocket(t *testing.T) {
 // and an allowed port with nothing on it. Opening a port that answers allows it.
 func TestForwardedPortRefusals(t *testing.T) {
 	h, srv := portHub(t)
-	_, agentPort := devServer(t)
-	_, ownPort := devServer(t) // the user's own server: no agent's
-	portNode(t, h, []proto.Session{{SessionID: "s1", Ports: []proto.Port{{Port: agentPort}}}})
+	agent, _ := devServer(t)
+	own, _ := devServer(t)
+	// Only this node's two servers are reachable. A released loopback port
+	// could belong to another test by the time the probe or dial runs.
+	const agentPort, ownPort, closed, gone = 8001, 8002, 8003, 8004
+	servers := map[int]string{agentPort: agent.Listener.Addr().String(), ownPort: own.Listener.Addr().String()}
+	sessions := []proto.Session{{SessionID: "s1", Ports: []proto.Port{{Port: agentPort}, {Port: gone}}}}
+	portNodeAt(t, h, sessions, func(port int) string { return servers[port] })
 	connect := func(port int, token string) int {
 		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/machines/m1/ports/"+strconv.Itoa(port)+"/connect", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -271,14 +276,10 @@ func TestForwardedPortRefusals(t *testing.T) {
 	if got := connect(ownPort, "test-token"); got != http.StatusSwitchingProtocols {
 		t.Errorf("an opened port: %d", got)
 	}
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	closed := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
 	if got := post("/api/v1/machines/m1/ports/" + strconv.Itoa(closed) + "/open"); got != http.StatusNotFound {
 		t.Errorf("open a closed port: %d", got)
 	}
-	h.byID["m1"].sessions[0].Ports = append(h.byID["m1"].sessions[0].Ports, proto.Port{Port: closed}) // listed, then stopped
-	if got := connect(closed, "test-token"); got != http.StatusNotFound {
+	if got := connect(gone, "test-token"); got != http.StatusNotFound {
 		t.Errorf("a listed port that is gone: %d", got)
 	}
 	if got := post("/api/v1/machines/m1/ports/0/open"); got != http.StatusBadRequest {

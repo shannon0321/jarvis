@@ -23,6 +23,7 @@ import (
 // transaction lives beside its executable; hub state stays in Postgres settings.
 type nodeDeployRecord struct {
 	Target string    `json:"target"`
+	digest string    // bound to the selected package for this transfer attempt
 	State  string    `json:"state"` // queued | succeeded | failed
 	Phase  string    `json:"phase,omitempty"`
 	Error  string    `json:"error,omitempty"`
@@ -74,8 +75,7 @@ func (m *Machine) rpcDeploymentLocked() bool {
 // canDeployLocked: nil when the machine's node can be updated from here, else why not (an i18n.Message, but for
 // the node's own reason, which comes in its words).
 func (m *Machine) canDeployLocked() error {
-	// The hub's machine runs the hub's build: a resident node there takes it as an already installed target (its
-	// updater asks the resident to activate it once the host's own work ends); an older one updates with the hub.
+	// Only the resident can safely activate a local node while work continues.
 	if m.cfg.Kind == "local" && !(nodeHas(m.info, nodeproto.NodeUpdate) && m.info.NodeUpdate) {
 		return i18n.Err("hub-machine.deploy_local")
 	}
@@ -204,6 +204,7 @@ func (m *Machine) runRPCDeployment(ctx context.Context, pkg nodePackage, record 
 		}
 	}
 	if err == nil {
+		record.digest = pkg.file.BinarySHA256
 		err = m.performRPCDeployment(ctx, bin, &record)
 	}
 	if ctx.Err() == nil {
@@ -386,6 +387,10 @@ func (m *Machine) sendNodeUpdate(ctx, activationCtx context.Context, bin string,
 	if _, err := io.Copy(hash, f); err != nil {
 		return err
 	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if record.digest != "" && digest != record.digest {
+		return i18n.Err("devices-deploy.hub_changed")
+	}
 	if err := m.deploymentPhase(ctx, record, "transferring"); err != nil {
 		return err
 	}
@@ -400,7 +405,7 @@ func (m *Machine) sendNodeUpdate(ctx, activationCtx context.Context, bin string,
 		Offset int64  `json:"offset"`
 	}
 	if err := peer.Call(ctx, "node.update.begin", map[string]any{
-		"size": stat.Size(), "sha256": hex.EncodeToString(hash.Sum(nil)), "version": record.Target,
+		"size": stat.Size(), "sha256": digest, "version": record.Target,
 	}, &begin); err != nil {
 		return explain(i18n.Err("devices-deploy.prepare_failed", i18n.Args{"err": err.Error()}), err)
 	}
@@ -548,7 +553,7 @@ func (m *Machine) confirmNodeDeployment(ctx context.Context, record *nodeDeployR
 // Confirm a healthy replacement even if the hub restarted during transfer. An
 // unconfirmed target must never remain installed just because a worker vanished.
 func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info proto.NodeInfo) {
-	if info.NodeUpdate && (info.Version == m.d.hubVersion() || info.Version == m.d.nodeTarget(info)) {
+	if info.NodeUpdate && info.Version != "" && info.Version == m.d.nodeTarget(info) {
 		confirm, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := peer.Call(confirm, "node.update.confirm", map[string]any{"version": info.Version}, nil)
 		cancel()
@@ -622,12 +627,15 @@ func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info 
 		default:
 			pkg := nodePackage{Version: record.Target} // running it already: only confirmed
 			if info.Version != record.Target {
-				pkg, err = m.d.nodePackageFor(ctx, info.OS, info.Arch, info.Program)
-				if err == nil && (pkg.Version != record.Target || pkg.Fallback && !record.Fallback) {
-					// The build found now is another one than the record's, or the same version now as a fallback (the
-					// hub moved to a version without a release of its own): what was queued for the hub's version
-					// does not go out as a fallback by itself.
-					err = i18n.Err("devices-deploy.hub_changed")
+				key := m.d.packageKey(info.OS, info.Arch, info.Program)
+				pkg, err = m.d.lookupShared(ctx, key)
+				if err == nil {
+					switch m.checkAutoPackage(key, pkg, record.Target, record.Fallback) {
+					case errAutoNodeUpdatesDisabled:
+						return // leave the unsent record queued while automatic updates are off
+					case errFallbackOnRedeploy:
+						err = i18n.Err("devices-deploy.hub_changed")
+					}
 				}
 			}
 			if err == nil {

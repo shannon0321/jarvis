@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/update"
@@ -138,7 +140,32 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 			fail(i18n.Err("hub-selfupdate.err_development_recovery"))
 			return
 		}
-		if err := u.buildDevelopment(ctx, r); err != nil {
+		if r.Development.BackupID == "" {
+			var err error
+			backup, err = u.applyDevelopmentSource(ctx, r, auto)
+			if u.h.stopping.Load() {
+				return // the successor consumes the durable result
+			}
+			if errors.Is(err, errUpdateBusy) {
+				u.mu.Lock()
+				u.running, u.now = false, false
+				u.mu.Unlock()
+				u.setState("available")
+				return
+			}
+			if err != nil {
+				fail(err)
+				return
+			}
+			u.mu.Lock()
+			u.running, u.now, u.release = false, false, nil
+			u.mu.Unlock()
+			if u.sourceSettled(ctx) {
+				u.setState("updated")
+			}
+			return
+		}
+		if err := u.prepareDevelopmentBackup(ctx, r); err != nil {
 			fail(err)
 			return
 		}
@@ -278,11 +305,34 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 	} else {
 		p.Installing = true
 	}
+	// A release installer takes ownership away from the source executor
+	// only while holding the same publication lock, never during recovery.
+	root := filepath.Join(filepath.Dir(u.dir), "releases", "hub")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		fail(err)
+		return
+	}
+	unlock, err := link.LockFile(filepath.Join(root, ".publish.lock"), false)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer unlock()
+	p.SourceReceipt, err = sourcePreimage(root)
+	if err != nil {
+		fail(err)
+		return
+	}
 	if err := update.SavePreimages(&p); err != nil {
 		fail(err)
 		return
 	}
 	if err := update.Save(journal, p); err != nil {
+		fail(err)
+		return
+	}
+	if err := p.DetachSource(); err != nil {
+		_ = os.Remove(journal)
 		fail(err)
 		return
 	}
@@ -523,4 +573,21 @@ func agentTitle(s proto.Session) string {
 		t = path.Base(s.Cwd)
 	}
 	return clip(oneLine(t), 24)
+}
+
+// sourcePreimage joins the release installer's existing rollback journal.
+func sourcePreimage(root string) (*update.SourcePreimage, error) {
+	path := filepath.Join(root, "source-state.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state struct{ Pending json.RawMessage }
+	if json.Unmarshal(data, &state) != nil || state.Pending != nil {
+		return nil, errUpdateBusy
+	}
+	return &update.SourcePreimage{Path: path, Data: data}, nil
 }

@@ -1,8 +1,8 @@
 // Package rollout is the cautious automatic update of the computers' nodes (auto_update_nodes, on unless turned off;
 // AGENTS/10-deployment.md "Computers that update themselves"):
 //
-//   - the hub's build goes out once it has been live for Soak; a newer one starts the wait again, so a run of releases
-//     is one update, and one taken back meanwhile reaches no computer;
+//   - each program and platform soaks its own node generation. Other releases
+//     do not delay it or change what a computer receives.
 //   - one computer after another, the hub's own first: the next starts only when this one runs the build and answers
 //     what it answered before;
 //   - the first fault stops it and is said once; it goes on once that computer runs the build and answers again (a
@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	// Soak is how long the hub's build has been live before a computer is sent it.
+	// Soak is how long a node target must stand before it can be sent.
 	Soak = 30 * time.Minute
 	// UpdateWait is how long a computer has to run the build it is sent: the transfer and the activation.
 	UpdateWait = 20 * time.Minute
@@ -44,12 +44,17 @@ type Computer struct {
 	ID, Name        string
 	Online, Current bool   // Current: its node needs no build
 	Version         string // the build its node runs
+	Scope, Target   string // program and platform, and their desired generation
+}
+
+func (c Computer) serving(version string) bool {
+	return version != "" && c.Version == version
 }
 
 // Fleet is what the rollout asks of the computers (internal/devices).
 type Fleet interface {
-	// Release is the hub's build, and whether computers update by themselves.
-	Release() (version string, on bool)
+	// Release supplies targets only while automatic updates are enabled.
+	Release() ([]Computer, bool)
 	// Computers are the user's computers, the hub's own first.
 	Computers() []Computer
 	// Update brings computer id to build version and returns once it runs it; before is called right before it is sent
@@ -68,10 +73,39 @@ type Store interface {
 	PutSetting(ctx context.Context, key string, v any) error
 }
 
+type target struct {
+	Version string    `json:"version"`
+	Since   time.Time `json:"since"`
+}
+
 type record struct {
-	Version string    `json:"version"` // the hub's build
-	Since   time.Time `json:"since"`   // live since then
-	Step    *step     `json:"step,omitempty"`
+	target                    // single-build records written before the program and platform split
+	Targets map[string]target `json:"targets,omitempty"`
+	Step    *step             `json:"step,omitempty"`
+}
+
+// observe preserves the start time across restarts and upgrades. A rollback is
+// a change too, even when the selected build already runs everywhere.
+func (rec *record) observe(computers []Computer, now time.Time) bool {
+	changed := false
+	for _, c := range computers {
+		if c.Target == "" || rec.Targets[c.Scope].Version == c.Target {
+			continue
+		}
+		if rec.Targets == nil {
+			rec.Targets = make(map[string]target)
+		}
+		since := now
+		if rec.Version == c.Target {
+			since = rec.Since
+		}
+		rec.Targets[c.Scope] = target{Version: c.Target, Since: since}
+		changed = true
+	}
+	if changed {
+		rec.target = target{}
+	}
+	return changed
 }
 
 // step is the computer being sent a build, or the one the rollout stopped at (Fault).
@@ -97,7 +131,7 @@ func New(fleet Fleet, store Store, tell func(ctx context.Context, machine, name,
 	return &Rollout{fleet: fleet, store: store, tell: tell, logf: logf, wake: make(chan struct{}, 1)}
 }
 
-// Nudge says that something may have changed: the hub's build or setting, a computer connected or done updating.
+// Nudge says that something may have changed: a node target or setting, a computer connected or done updating.
 func (r *Rollout) Nudge() {
 	select {
 	case r.wake <- struct{}{}:
@@ -125,8 +159,8 @@ func (r *Rollout) Run(ctx context.Context) {
 
 // pass does what can be done now; it says when there is more to do without a Nudge (0: never).
 func (r *Rollout) pass(ctx context.Context) time.Duration {
-	version, on := r.fleet.Release()
-	if !on || version == "" {
+	computers, on := r.fleet.Release()
+	if !on {
 		return 0
 	}
 	var rec record
@@ -134,39 +168,43 @@ func (r *Rollout) pass(ctx context.Context) time.Duration {
 		r.logf("node rollout: read its record: %v", err)
 		return storeWait
 	}
-	if rec.Version != version {
-		rec.Version, rec.Since = version, time.Now().UTC()
-		r.logf("node rollout: hub build %s: the computers get it once it has been live for %s", version, Soak)
-		if !r.save(ctx, &rec) {
+	passed := map[string]bool{}
+	for ; on && ctx.Err() == nil; computers, on = r.fleet.Release() {
+		if rec.observe(computers, time.Now().UTC()) && !r.save(ctx, &rec) {
 			return storeWait
 		}
-	}
-	if s := rec.Step; s != nil {
-		switch {
-		case s.Fault == "": // the manager stopped while this computer was being updated: it is finished first
-			if !r.finish(ctx, &rec) {
+		if s := rec.Step; s != nil {
+			switch {
+			case s.Fault == "": // the manager stopped while this computer was being updated: it is finished first
+				if !r.finish(ctx, &rec) {
+					return stoppedEvery
+				}
+			case !r.putRight(ctx, &rec):
+				r.notify(ctx, &rec)
 				return stoppedEvery
 			}
-		case !r.putRight(ctx, &rec):
-			r.notify(ctx, &rec)
-			return stoppedEvery
+			continue
 		}
-	}
-	if left := time.Until(rec.Since.Add(Soak)); left > 0 {
-		return left
-	}
-	passed := map[string]bool{}
-	for ctx.Err() == nil {
-		if v, on := r.fleet.Release(); v != version || !on {
-			return 0 // what changed it nudges
+		var wait time.Duration
+		var next *step
+		for _, c := range computers {
+			if !c.Online || c.Current || c.Target == "" || passed[c.ID] {
+				continue
+			}
+			if left := time.Until(rec.Targets[c.Scope].Since.Add(Soak)); left > 0 {
+				if wait == 0 || left < wait {
+					wait = left
+				}
+				continue
+			}
+			next = &step{Machine: c.ID, Version: c.Target}
+			break
 		}
-		computers := r.fleet.Computers()
-		i := slices.IndexFunc(computers, func(c Computer) bool { return c.Online && !c.Current && !passed[c.ID] })
-		if i < 0 {
-			return 0
+		if next == nil {
+			return wait
 		}
-		passed[computers[i].ID] = true
-		rec.Step = &step{Machine: computers[i].ID, Version: version}
+		passed[next.Machine] = true
+		rec.Step = next
 		if !r.save(ctx, &rec) {
 			return storeWait
 		}
@@ -220,8 +258,7 @@ func (r *Rollout) send(ctx context.Context, rec *record) error {
 	return r.answers(ctx, s)
 }
 
-// answers waits until the step's computer, on its build (or the hub's by now), answers what it has to; it gives up
-// once it has not for AnswerWait.
+// answers requires the staged generation to serve before checking readiness.
 func (r *Rollout) answers(ctx context.Context, s *step) error {
 	deadline := time.Now().Add(AnswerWait)
 	for {
@@ -230,9 +267,9 @@ func (r *Rollout) answers(ctx context.Context, s *step) error {
 			return ErrNotSent
 		}
 		var err error
-		if now, _ := r.fleet.Release(); !c.Online {
+		if !c.Online {
 			err = i18n.Err("devices-deploy.rollout_gone")
-		} else if c.Version != s.Version && c.Version != now {
+		} else if !c.serving(s.Version) {
 			return i18n.Err("devices-deploy.rolled_back")
 		} else {
 			err = r.missing(ctx, s)
@@ -268,11 +305,11 @@ func (r *Rollout) ask(ctx context.Context, id, question string) error {
 	return r.fleet.Ask(ctx, id, question)
 }
 
-// putRight: the computer the rollout stopped at runs its build (or the hub's) and answers again, or is gone.
+// putRight: the computer the rollout stopped at runs its build (or the current target) and answers again, or is gone.
 func (r *Rollout) putRight(ctx context.Context, rec *record) bool {
 	s := rec.Step
 	if c, ok := r.computer(s.Machine); ok {
-		if !c.Online || c.Version != s.Version && c.Version != rec.Version || r.missing(ctx, s) != nil {
+		if !c.Online || !(c.serving(s.Version) || c.serving(c.Target)) || r.missing(ctx, s) != nil {
 			return false
 		}
 	}

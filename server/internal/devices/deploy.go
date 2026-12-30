@@ -2,8 +2,12 @@ package devices
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,10 +32,9 @@ import (
 
 func nodeBinaryDir() string { return identity.NodeBinaryDir() }
 
-// isPersonaNodeBuild: bin is a persona-node build (packages.go picked it: the node binary dir's, or the release's in
-// the cache), which the deploy script never puts where personad is.
+// isPersonaNodeBuild recognizes the installed role and its packaged filename.
 func isPersonaNodeBuild(bin string) bool {
-	return strings.HasPrefix(filepath.Base(bin), nodeproto.ProgramPersonaNode+"-")
+	return update.IsDeviceFile(bin) || strings.HasPrefix(filepath.Base(bin), nodeproto.ProgramPersonaNode+"-")
 }
 
 // deviceNode identifies a device's own executable path for SSH deployment, including paths that hold personad
@@ -55,9 +58,7 @@ func remoteTarget(cfg MachineConfig, info proto.NodeInfo, bin string) string {
 	return defaultRemoteBin
 }
 
-// errFallbackOnRedeploy: an update the manager makes by itself found a build of another version than the hub's (the
-// newest release, or the packages of the release before), which only an explicit Redeploy sends.
-var errFallbackOnRedeploy = errors.New("a build of another version than the hub's is sent only on Redeploy")
+var errFallbackOnRedeploy = errors.New("automatic update requires the selected node generation")
 
 var errAutoNodeUpdatesDisabled = errors.New("automatic node upgrades are disabled")
 
@@ -188,11 +189,13 @@ func (m *Machine) startDeploy() error {
 	return err
 }
 
-// startDeployOf starts a deployment, or joins the one under way. auto is the automatic update's (devices/rollout):
-// only a build of the hub's own version goes, the hub's or its release's; any other is left to Redeploy
-// (errFallbackOnRedeploy), as nobody chose to run another version than the hub's. A release without node packages
-// leaves the ones before, which keep their own version.
+// startDeployOf joins an existing deployment or selects a package for the
+// connected node. Automatic updates pin the generation that finished soaking.
 func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
+	return m.deployTarget(auto, "")
+}
+
+func (m *Machine) deployTarget(auto bool, expected string) (*deployRun, error) {
 	if auto && !m.d.config().AutoUpdateNodes {
 		return nil, errAutoNodeUpdatesDisabled
 	}
@@ -213,14 +216,17 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 	}
 	// The build for its platform and kind of program (packages.go): looked up afresh, a release's manifest at most.
 	lookup, cancel := context.WithTimeout(m.d.deployContext(), packageLookup)
-	pkg, err := m.d.nodePackageFor(lookup, info.OS, info.Arch, info.Program)
+	key := m.d.packageKey(info.OS, info.Arch, info.Program)
+	pkg, err := m.d.lookupShared(lookup, key)
 	cancel()
 	m.d.changed() // what the machine should run may be another build now
 	if err != nil {
 		return nil, err
 	}
-	if auto && (pkg.Fallback || pkg.Version != m.d.hubVersion()) {
-		return nil, errFallbackOnRedeploy
+	if auto {
+		if err := m.checkAutoPackage(key, pkg, expected, false); err != nil {
+			return nil, err
+		}
 	}
 	if linked {
 		if staged := m.stagedRecord(); staged != nil {
@@ -242,7 +248,7 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 		ctx := m.d.deployContext()
 		bin, err := m.d.fetchPackage(ctx, pkg) // a release's: downloaded and checked first (still "transferring")
 		if err == nil {
-			err = m.deploy(ctx, bin)
+			err = m.stagePackage(ctx, bin, pkg.file.BinarySHA256)
 		}
 		if err == nil {
 			record := nodeDeployRecord{Target: target, State: "queued", Fallback: pkg.Fallback}
@@ -273,6 +279,64 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 	return run, nil
 }
 
+// checkAutoPackage rechecks policy and the exact selection after lookup,
+// including an unsent transfer recovered from a deployment record.
+func (m *Machine) checkAutoPackage(key packageKey, pkg nodePackage, expected string, allowFallback bool) error {
+	m.mu.Lock()
+	current := m.info
+	m.mu.Unlock()
+	now := m.d.packageKey(current.OS, current.Arch, current.Program)
+	if !m.d.config().AutoUpdateNodes {
+		return errAutoNodeUpdatesDisabled
+	}
+	if now != key || expected != "" && pkg.Version != expected {
+		return errFallbackOnRedeploy
+	}
+	if pkg.Fallback {
+		if !allowFallback {
+			return errFallbackOnRedeploy
+		}
+	} else if pkg.Version != now.desired() {
+		return errFallbackOnRedeploy
+	}
+	return nil
+}
+
+// stagePackage gives the path-based SSH uploader a private copy of exactly
+// the selected bytes. A replacement at the published path cannot change it.
+func (m *Machine) stagePackage(ctx context.Context, bin, digest string) error {
+	if digest == "" {
+		return m.deploy(ctx, bin)
+	}
+	src, err := os.Open(bin)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dir, err := os.MkdirTemp("", "persona-node-stage-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	stage := filepath.Join(dir, filepath.Base(bin))
+	dst, err := os.Create(stage)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(io.MultiWriter(dst, hash), src)
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != digest {
+		return i18n.Err("devices-deploy.hub_changed")
+	}
+	return m.deploy(ctx, stage)
+}
+
 // deploy stages bin and leaves the live process and transport in place.
 func (m *Machine) deploy(ctx context.Context, bin string) error {
 	m.mu.Lock()
@@ -291,14 +355,13 @@ func (m *Machine) deploy(ctx context.Context, bin string) error {
 	return deployment.StageSSH(ctx, host, remote, bin, isPersonaNodeBuild(bin) && !update.IsDeviceFile(remote))
 }
 
-// waitStagedSSH ends once the machine runs the staged build, or the hub's own: a hub that moved on while the machine was
-// still busy has its build put over the staged one, which then never runs.
+// waitStagedSSH accepts the staged build or its successor for this node.
 func (m *Machine) waitStagedSSH(ctx context.Context, target string) error {
 	return deployment.Wait(ctx, nil, func() (bool, error) {
 		m.mu.Lock()
-		defer m.mu.Unlock()
-		v := m.info.Version
-		return m.online && v != "" && (v == target || v == m.d.hubVersion()), nil
+		info, online := m.info, m.online
+		m.mu.Unlock()
+		return online && info.Version != "" && (info.Version == target || info.Version == m.d.packageKey(info.OS, info.Arch, info.Program).desired()), nil
 	})
 }
 
@@ -344,9 +407,6 @@ func (d *Devices) RunnerSkew(id string) *proto.RunnerSkew {
 	if !online {
 		return nil
 	}
-	if m.cfg.Kind == "local" {
-		return info.RunnerSkew(d.hubVersion())
-	}
 	return info.RunnerSkew(d.nodeTarget(info))
 }
 
@@ -382,14 +442,17 @@ func (m *Machine) saveDeployOutcome(ctx context.Context, target string, delivere
 // nodeFleet is the computers as the automatic update sees and updates them.
 type nodeFleet struct{ d *Devices }
 
-func (f nodeFleet) Release() (string, bool) {
-	cfg := f.d.config()
-	return cfg.HubVersion, cfg.AutoUpdateNodes && cfg.HubVersion != "dev"
+func (f nodeFleet) Release() ([]rollout.Computer, bool) {
+	if !f.d.config().AutoUpdateNodes {
+		return nil, false
+	}
+	return f.Computers(), true
 }
 
 // Computers are the owner's computers as listed, the hub's own first; one waiting to be confirmed is none yet.
 func (f nodeFleet) Computers() []rollout.Computer {
 	cfg := f.d.config()
+	source := f.d.sourceState()
 	var out []rollout.Computer
 	for _, m := range f.d.machinesNow() {
 		if slices.Contains(cfg.Pending, m.cfg.ID) {
@@ -399,11 +462,15 @@ func (f nodeFleet) Computers() []rollout.Computer {
 		name, online, info := m.name(), m.online, m.info
 		m.mu.Unlock()
 		hub := m.cfg.Kind == "local" && !m.derived
-		target := cfg.HubVersion
-		if !hub { // what its platform resolves to (packages.go), so a node on the fallback build needs none
-			target = f.d.nodeTarget(info)
+		c := rollout.Computer{ID: m.cfg.ID, Name: name, Online: online, Version: info.Version}
+		// Before the handshake there is no platform to which a soak can belong.
+		if info.OS != "" && info.Arch != "" {
+			k := f.d.keyForSource(source, info.OS, info.Arch, info.Program)
+			c.Scope = k.program + "/" + k.goos + "/" + k.arch
+			offer, _ := f.d.offer(k)
+			c.Target = k.desired()
+			c.Current = !buildDiffers(offer, info.Version)
 		}
-		c := rollout.Computer{ID: m.cfg.ID, Name: name, Online: online, Version: info.Version, Current: !buildDiffers(target, info.Version)}
 		if hub {
 			out = slices.Insert(out, 0, c)
 		} else {
@@ -452,7 +519,7 @@ func (f nodeFleet) Update(ctx context.Context, id, version string, before func()
 		}
 		// The hub's own machine takes a build only from a resident that stages it, activating it once its host's own
 		// work ends; an older one updates with the hub.
-		if !online || left || version != f.d.hubVersion() || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) {
+		if !online || left || !f.d.config().AutoUpdateNodes || m.cfg.Kind == "local" && !stagesWhileBusy(info) || version != f.d.packageKey(info.OS, info.Arch, info.Program).desired() {
 			return rollout.ErrNotSent
 		}
 		if sent == 2 { // the build it had staged, then this one: it still runs another
@@ -460,7 +527,7 @@ func (f nodeFleet) Update(ctx context.Context, id, version string, before func()
 		}
 		sent++
 		before()
-		started, err := m.startDeployOf(true)
+		started, err := m.deployTarget(true, version)
 		if err != nil { // nothing reached the node: no build from here for it (the card says why)
 			f.d.logf("[%s] automatic update: %v", m.cfg.ID, err)
 			return rollout.ErrNotSent
