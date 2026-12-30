@@ -130,17 +130,22 @@ func (b taskBook) exchanges(talk []roomstore.Line) []roomstore.Line {
 	return out
 }
 
-func (d *Domain) exchangeStopped(ctx context.Context, r roomstore.Room, me, id string) (bool, error) {
+func (d *Domain) exchangeRoot(ctx context.Context, r roomstore.Room, me, id string) (string, bool, error) {
 	talk, err := d.turnTalk(ctx, r, me)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	for _, l := range talk {
 		if l.ID == id {
-			return l.Stopped, nil
+			return l.Chain, l.Stopped, nil
 		}
 	}
-	return false, nil
+	return "", false, nil
+}
+
+func (d *Domain) exchangeStopped(ctx context.Context, r roomstore.Room, me, id string) (bool, error) {
+	_, stopped, err := d.exchangeRoot(ctx, r, me, id)
+	return stopped, err
 }
 
 func localCall(l roomstore.Line, me string) bool {

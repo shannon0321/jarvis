@@ -36,7 +36,7 @@ func TestSharedRoomBindAndWithdrawalRollback(t *testing.T) {
 	}
 	publish := func(id, state string) error {
 		l := Line{Room: roomA, Kind: "task", Todo: "todo", Side: host, ID: id, Assistant: true, At: t0, Body: []byte(`{"card":"unused","title":"Check","state":"` + state + `"}`)}
-		_, _, err := s.WriteCard(ctx, l, true, func(a w.RoomTaskAction, lines []Line) error { return nil })
+		_, _, err := s.WriteCard(ctx, l, true, true, func(a w.RoomTaskAction, lines []Line) error { return nil })
 		return err
 	}
 	if err := publish("first", "working"); err != nil {
@@ -69,5 +69,30 @@ func TestSharedRoomBindAndWithdrawalRollback(t *testing.T) {
 	}
 	if steps, err := s.LocalSteps(ctx, roomA); err != nil || len(steps) != 0 {
 		t.Fatal(steps, err)
+	}
+}
+
+func TestSharedRoomCloseFencesAllNumbering(t *testing.T) {
+	_, s, ctx := open(t)
+	l := said("reply", roomA, host, "Yes", t0)
+	l.Body = []byte(`{"text":"Yes","room_task_id":"one"}`)
+	l.Held = w.RoomHeldFiveSeconds
+	if _, _, err := s.Write(ctx, l, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Close(ctx, roomA, member, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Release(ctx, l.ID, true, l.Held); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if _, ok, err := s.Write(ctx, Line{ID: "late", Room: roomA, Kind: "said", Side: host, Body: l.Body, At: t0}, true); !errors.Is(err, ErrRoomClosed) || ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := s.Depart(ctx, member, Line{Room: roomA, Side: host, Kind: "event", ID: "left", At: t0}); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if last, err := s.Last(ctx, roomA); err != nil || last != 0 {
+		t.Fatal(last, err)
 	}
 }

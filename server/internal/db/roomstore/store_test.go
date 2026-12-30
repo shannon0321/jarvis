@@ -452,7 +452,7 @@ func TestCards(t *testing.T) {
 		n++
 		l := Line{ID: fmt.Sprintf("line_%d", n), Room: roomA, Kind: "task", Side: host, Assistant: true, Todo: todo, At: t0,
 			Body: json.RawMessage(fmt.Sprintf(`{"card":"card_%d","title":%q,"state":%q}`, n, title, state))}
-		kept, written, err := s.WriteCard(ctx, l, true, nil)
+		kept, written, err := s.WriteCard(ctx, l, true, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

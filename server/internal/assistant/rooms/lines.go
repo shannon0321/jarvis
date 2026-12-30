@@ -304,13 +304,15 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 			return out, err
 		}
 	}
+	var root string
 	if in.Answers != "" {
-		stopped, err := d.exchangeStopped(ctx, r, me, in.Answers)
+		var stopped bool
+		root, stopped, err = d.exchangeRoot(ctx, r, me, in.Answers)
 		if err != nil {
 			return Said{}, err
 		}
 		if stopped {
-			return Said{}, Fail(assistantwire.CodeRoomTaskConflict, errors.New("exchange stopped"))
+			return Said{}, Fail(assistantwire.CodeRoomTaskConflict, roomstore.ErrExchangeStopped)
 		}
 	}
 	if in.Task != nil || in.RoomTaskID != "" || in.Outcome != "" {
@@ -322,7 +324,7 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 		if in.RoomTaskID != "" || in.Outcome != "" || in.Track != "" {
 			return Said{}, badRequest(errors.New("conflicting publication fields"))
 		}
-		return d.taskMove(ctx, r, me, roomstore.Line{ID: id, Room: r.ID, Side: me, Assistant: true, At: d.now(), ReplyTo: in.ReplyTo}, text, in.Answers, *in.Task)
+		return d.taskMove(ctx, r, me, roomstore.Line{ID: id, Room: r.ID, Side: me, Assistant: true, At: d.now(), ReplyTo: in.ReplyTo, Chain: root}, text, in.Answers, *in.Task)
 	}
 	switch in.Outcome {
 	case "", assistantwire.RoomOutcomeMessage:
@@ -334,7 +336,7 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 		return Said{}, badRequest(errors.New("unknown message outcome"))
 	}
 	line := saidLine(id, r.ID, me, assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers, Outcome: in.Outcome, RoomTaskID: in.RoomTaskID})
-	line.ReplyTo, line.Todo = in.ReplyTo, in.Track
+	line.ReplyTo, line.Todo, line.Chain = in.ReplyTo, in.Track, root
 	line.At, line.Assistant = d.now(), true
 	return d.utter(ctx, r, me, line)
 }
@@ -342,6 +344,9 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 // utter publishes one line and reports its delivery.
 func (d *Domain) utter(ctx context.Context, r roomstore.Room, me string, line roomstore.Line) (Said, error) {
 	kept, added, err := d.store().Write(ctx, line, r.Host == me)
+	if errors.Is(err, roomstore.ErrExchangeStopped) {
+		return Said{}, Fail(assistantwire.CodeRoomTaskConflict, err)
+	}
 	if errors.Is(err, roomstore.ErrRoomClosed) {
 		return Said{}, Fail(assistantwire.CodeRoomClosed, err)
 	}
@@ -406,7 +411,7 @@ func (d *Domain) Task(ctx context.Context, c Card) error {
 		return err
 	}
 	kept, written, err := d.store().WriteCard(ctx, roomstore.Line{ID: id, Room: r.ID, Kind: assistantwire.RoomKindTask,
-		Side: me, Assistant: true, Body: body, Todo: c.Todo, Call: c.Call, At: d.now()}, r.Host == me, check)
+		Side: me, Assistant: true, Body: body, Todo: c.Todo, Call: c.Call, At: d.now()}, r.Host == me, d.TasksReady(r, me), check)
 	if err == nil && written {
 		d.left(ctx, r, me, kept)
 	}

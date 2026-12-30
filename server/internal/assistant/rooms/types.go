@@ -67,7 +67,9 @@ type Store interface {
 	PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error)
 	// Covered advances only through contiguous numbered history.
 	Covered(ctx context.Context, room string, after int64) (int64, error)
-	SyncLines(ctx context.Context, room, member string, after int64, tasks bool) ([]roomstore.Line, error)
+	Outgoing(ctx context.Context, room, member string, after int64, tasks bool, anchors []string) ([]roomstore.Line, error)
+	PendingSteps(ctx context.Context, room string) (bool, error)
+	NumberSteps(ctx context.Context, room string, rev int64, anchors []string) (bool, error)
 	// PageAfter is After without answers, which are no lines of a page.
 	PageAfter(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
 	// Page is up to limit numbered lines before a number (0: the newest) and, when before is 0, the unnumbered ones, oldest
@@ -86,7 +88,7 @@ type Store interface {
 	BindSteps(ctx context.Context, room, task string, rev int64, bindings []roomstore.Binding) error
 	StopExchange(ctx context.Context, room, root string, stop bool) error
 	// WriteCard writes our to-do's card line when its title or state differ from what the card says.
-	WriteCard(ctx context.Context, l roomstore.Line, number bool, check roomstore.StepCheck) (roomstore.Line, bool, error)
+	WriteCard(ctx context.Context, l roomstore.Line, number, ready bool, check roomstore.StepCheck) (roomstore.Line, bool, error)
 	// Unread is how many said and ask lines side's owner did not write after seen, and when the newest line was written.
 	Unread(ctx context.Context, room, side string, seen int64) (int, time.Time, error)
 }

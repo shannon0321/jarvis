@@ -27,7 +27,7 @@ func (s Store) TaskLog(ctx context.Context, room, task string, through int64) ([
 func (s Store) Depart(ctx context.Context, side string, event Line) (bool, error) {
 	var changed bool
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
-		res, err := tx.Exec(ctx, `UPDATE room_people SET left_at=$3 WHERE room_id=$1 AND side_id=$2 AND left_at IS NULL`, event.Room, side, event.At)
+		res, err := tx.Exec(ctx, `UPDATE room_people SET left_at=$3 WHERE room_id=$1 AND side_id=$2 AND left_at IS NULL AND EXISTS(SELECT 1 FROM rooms WHERE id=$1 AND closed_at IS NULL)`, event.Room, side, event.At)
 		if err != nil || res.RowsAffected() == 0 {
 			return err
 		}
@@ -53,7 +53,7 @@ type Binding struct{ Todo, Step string }
 
 // LocalSteps is the owner's private lookup. There is no peer lookup.
 func (s Store) LocalSteps(ctx context.Context, room string) (map[string]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT step_id,todo_id FROM room_task_steps WHERE room_id=$1`, room)
+	rows, err := s.db.Query(ctx, `SELECT step_id,todo_id FROM room_task_steps WHERE room_id=$1 AND version>=0`, room)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +69,8 @@ func (s Store) LocalSteps(ctx context.Context, room string) (map[string]string, 
 	return out, rows.Err()
 }
 
+var ErrExchangeStopped = errors.New("exchange stopped")
+
 var ErrRoomClosed = errors.New("room closed")
 
 var ErrBinding = errors.New("room task or binding changed")
@@ -82,7 +84,7 @@ func (s Store) BindSteps(ctx context.Context, room, task string, rev int64, bind
                 SELECT $1,r.id,l.id,$4 FROM rooms r JOIN room_lines l ON l.room_id=r.id
                 WHERE r.id=$2 AND l.id=$3 AND l.kind='room_task' AND r.closed_at IS NULL AND r.rev=$5
                 ON CONFLICT(todo_id) DO UPDATE SET todo_id=excluded.todo_id
-                WHERE room_id=excluded.room_id AND room_task_id=excluded.room_task_id`, b.Todo, room, task, b.Step, rev)
+                WHERE room_id=excluded.room_id AND room_task_id=excluded.room_task_id AND version>=0`, b.Todo, room, task, b.Step, rev)
 			if err != nil {
 				return err
 			}
@@ -99,8 +101,13 @@ func (s Store) BindSteps(ctx context.Context, room, task string, rev int64, bind
 type StepCheck func(w.RoomTaskAction, []Line) error
 
 func writeStep(ctx context.Context, tx *db.Tx, l Line, number bool, task string, step w.RoomTaskStep, card w.RoomTaskBody, check StepCheck) (Line, bool, error) {
+	// A never-published worker has no public label to withdraw. Its private
+	// tombstone prevents a late snapshot from creating a standalone card.
+	if step.Version < 0 {
+		return Line{}, false, nil
+	}
 	if card.State == cardGone && step.Version == 0 {
-		_, err := tx.Exec(ctx, `DELETE FROM room_task_steps WHERE todo_id=$1`, l.Todo)
+		_, err := tx.Exec(ctx, `UPDATE room_task_steps SET version=-1 WHERE todo_id=$1`, l.Todo)
 		return Line{}, false, err
 	}
 	var title, state string
@@ -150,4 +157,35 @@ func writeStep(ctx context.Context, tx *db.Tx, l Line, number bool, task string,
 		return Line{}, false, err
 	}
 	return lineByID(ctx, tx, l.ID)
+}
+
+// PendingSteps uses the unsent index. Only rooms with a queued snapshot
+// need a projection to authorize publication.
+func (s Store) PendingSteps(ctx context.Context, room string) (bool, error) {
+	var found bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines WHERE room_id=$1 AND seq IS NULL
+        AND kind='room_task' AND json_extract(body,'$.op')='step')`, room).Scan(&found)
+	return found, err
+}
+
+// NumberSteps releases the host's local snapshots in enqueue order. A closed
+// room or a newer control cannot be overtaken by a stale release.
+func (s Store) NumberSteps(ctx context.Context, room string, rev int64, anchors []string) (bool, error) {
+	ids, _ := json.Marshal(anchors)
+	changed := false
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		res, err := tx.Exec(ctx, `WITH queued AS MATERIALIZED (
+            SELECT id, row_number() OVER (ORDER BY rowid) AS n FROM room_lines
+            WHERE room_id=$1 AND seq IS NULL AND kind='room_task' AND json_extract(body,'$.op')='step'
+                AND json_extract(body,'$.room_task_id') IN (SELECT value FROM json_each($3))
+        ), head AS MATERIALIZED (SELECT coalesce(max(seq),0) AS last FROM room_lines WHERE room_id=$1)
+        UPDATE room_lines SET seq=head.last+queued.n FROM queued,head
+        WHERE room_lines.id=queued.id AND EXISTS (SELECT 1 FROM rooms WHERE id=$1 AND rev=$2 AND closed_at IS NULL)`, room, rev, string(ids))
+		if err != nil || res.RowsAffected() == 0 {
+			return err
+		}
+		changed = true
+		return grow(ctx, tx, room)
+	})
+	return changed, err
 }

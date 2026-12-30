@@ -129,3 +129,12 @@ func taskConflict(t *roomTask) error {
 	}
 	return e
 }
+
+// failedCreate is a local delivery receipt. It never becomes a shared
+// task, an anchor or a timeline entry.
+func failedCreate(l roomstore.Line) error {
+	return &Failure{Code: w.CodeRoomTaskConflict, Task: &w.RoomTaskSummary{
+		RoomTaskID: l.ID, CreatorSide: l.Side, SyncStatus: "failed", DeliveryError: w.CodeRoomTaskConflict,
+		ReadOnly: true, Steps: []w.RoomTaskStepView{},
+	}}
+}

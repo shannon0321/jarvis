@@ -11,11 +11,12 @@ import (
 // taskBook is rebuilt from a contiguous host prefix. Presence, local clocks,
 // display names and current link capabilities never decide a past move.
 type taskBook struct {
-	host    string
-	through int64
-	gap     bool
-	active  map[string]bool
-	tasks   map[string]*roomTask
+	host     string
+	through  int64
+	gap      bool
+	active   map[string]bool
+	tasks    map[string]*roomTask
+	rejected map[string]roomstore.Line
 }
 
 type roomTask struct {
@@ -32,7 +33,7 @@ type proposal struct {
 }
 
 func foldTasks(r roomstore.Room, lines []roomstore.Line) taskBook {
-	b := taskBook{host: r.Host, active: make(map[string]bool), tasks: make(map[string]*roomTask)}
+	b := taskBook{host: r.Host, active: make(map[string]bool), tasks: make(map[string]*roomTask), rejected: make(map[string]roomstore.Line)}
 	for _, p := range r.People {
 		b.active[p.Side] = true
 	}
@@ -62,11 +63,18 @@ func foldTasks(r roomstore.Room, lines []roomstore.Line) taskBook {
 				t.record(l)
 			}
 		case w.RoomKindRoomTask:
+			// Older installations retained unknown kinds as opaque objects.
+			// Apply the ingress contract before trusting a historical action.
+			raw, ok := theirBody(w.RoomLine{ID: l.ID, Kind: l.Kind, Assistant: l.Assistant, Body: l.Body})
 			var a w.RoomTaskAction
-			if json.Unmarshal(l.Body, &a) != nil {
+			if !ok || json.Unmarshal(raw, &a) != nil {
 				continue
 			}
+			l.Body = raw
 			applied := l.Seq > 0 && b.apply(l, a)
+			if a.Op == w.RoomTaskCreate && !applied && l.Seq > 0 {
+				b.rejected[l.ID] = l
+			}
 			if t := b.tasks[a.RoomTaskID]; t != nil {
 				t.latest[l.Side] = proposal{seq: l.Seq, applied: applied}
 			}

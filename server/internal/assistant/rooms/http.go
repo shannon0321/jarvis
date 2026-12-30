@@ -297,6 +297,10 @@ func (d *Domain) taskRoute(w http.ResponseWriter, r *http.Request) {
 		d.fail(w, err)
 		return
 	}
+	if l, ok := book.rejected[r.PathValue("task")]; ok {
+		d.fail(w, failedCreate(l))
+		return
+	}
 	out, err := book.detail(r.PathValue("task"), after)
 	if err != nil {
 		d.fail(w, err)

@@ -331,7 +331,16 @@ func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
 // insert numbers a host's line, takes the host's number on a follower and leaves a pending line unnumbered.
 // Resolve quotes in this transaction so earlier lines in the same frame are already visible.
 func insert(ctx context.Context, tx *db.Tx, l Line, number bool) (bool, error) {
-	if l.Kind == assistantwire.RoomKindRoomTask {
+	if l.Chain != "" {
+		var stopped bool
+		if err := tx.QueryRow(ctx, `SELECT exchange_stopped FROM room_lines WHERE room_id=$1 AND id=$2`, l.Room, l.Chain).Scan(&stopped); err != nil {
+			return false, err
+		}
+		if stopped {
+			return false, ErrExchangeStopped
+		}
+	}
+	if l.Kind == assistantwire.RoomKindRoomTask || l.Kind == assistantwire.RoomKindSaid || l.Kind == assistantwire.RoomKindEvent {
 		var closed bool
 		if err := tx.QueryRow(ctx, `SELECT closed_at IS NOT NULL FROM rooms WHERE id=$1`, l.Room).Scan(&closed); err != nil {
 			return false, err
@@ -455,8 +464,9 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 			l.Room, l.Held, l.Todo, l.Call = room, "", "", ""
 			if l.Side == side {
 				res, err := tx.Exec(ctx, `UPDATE room_lines SET seq = $1, held = '' WHERE id = $2 AND room_id = $3 AND side_id = $4
-					AND seq IS NULL AND held IN ('', $5) AND (kind<>'room_task' OR
-                        EXISTS(SELECT 1 FROM rooms WHERE id=$3 AND closed_at IS NULL)) AND NOT EXISTS (SELECT 1 FROM room_lines WHERE room_id = $3 AND seq = $1)`,
+					AND seq IS NULL AND held IN ('', $5)
+                    AND EXISTS(SELECT 1 FROM rooms WHERE id=$3 AND closed_at IS NULL)
+                    AND NOT EXISTS (SELECT 1 FROM room_lines WHERE room_id = $3 AND seq = $1)`,
 					l.Seq, l.ID, room, side, HeldTaken)
 				if err != nil {
 					return err
@@ -499,7 +509,8 @@ func (s Store) Release(ctx context.Context, id string, number bool, from ...stri
 		if number {
 			set += `, seq = ` + next
 		}
-		if _, err := tx.Exec(ctx, `UPDATE room_lines SET `+set+` WHERE id = $1 AND room_id = $2`, id, l.Room); err != nil {
+		if res, err := tx.Exec(ctx, `UPDATE room_lines SET `+set+` WHERE id=$1 AND room_id=$2
+            AND EXISTS(SELECT 1 FROM rooms WHERE id=$2 AND closed_at IS NULL)`, id, l.Room); err != nil || res.RowsAffected() == 0 {
 			return err
 		}
 		l.Held = ""
@@ -593,15 +604,15 @@ func (s Store) Covered(ctx context.Context, room string, after int64) (int64, er
 	return after, rows.Err()
 }
 
-// SyncLines filters before pagination so a page of held moves cannot starve
+// Outgoing filters before pagination so a page of held moves cannot starve
 // ordinary messages. Only the host reads numbered lines (empty member).
-func (s Store) SyncLines(ctx context.Context, room, member string, after int64, tasks bool) ([]Line, error) {
+func (s Store) Outgoing(ctx context.Context, room, member string, after int64, tasks bool, anchors []string) ([]Line, error) {
 	const limit = assistantwire.RoomCallLines
 	if tasks {
 		if member == "" {
 			return s.After(ctx, room, after, limit)
 		}
-		return s.Unsent(ctx, room, member, limit)
+		return s.Unsent(ctx, room, member, limit, anchors...)
 	}
 	const legacy = `SELECT ` + lineColumns + ` FROM room_lines WHERE room_id=$1 AND kind<>'room_task'
    AND (kind<>'said' OR (json_extract(body,'$.outcome') IS NULL AND json_extract(body,'$.room_task_id') IS NULL))`
@@ -624,12 +635,12 @@ func (s Store) PageAfter(ctx context.Context, room string, seq int64, limit int)
 }
 
 // Unsent is side's lines that have no number and are not held, in the order they were written.
-func (s Store) Unsent(ctx context.Context, room, side string, limit int) ([]Line, error) {
+func (s Store) Unsent(ctx context.Context, room, side string, limit int, anchors ...string) ([]Line, error) {
+	ids, _ := json.Marshal(anchors)
 	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND side_id = $2
 		AND held = '' AND (kind <> 'room_task' OR json_extract(body,'$.op') <> 'step'
-          OR EXISTS(SELECT 1 FROM room_lines anchor WHERE anchor.id=json_extract(room_lines.body,'$.room_task_id')
-            AND anchor.room_id=$1 AND anchor.seq IS NOT NULL))
-        ORDER BY rowid LIMIT $3`, room, side, limit)
+          OR json_extract(body,'$.room_task_id') IN (SELECT value FROM json_each($4)))
+        ORDER BY rowid LIMIT $3`, room, side, limit, string(ids))
 }
 
 // Page is up to limit numbered lines before a number (0: the newest ones) and, when before is 0, the lines without a
@@ -734,7 +745,7 @@ func (s Store) Cards(ctx context.Context, room string) ([]Line, error) {
 // WriteCard writes l, a task line of our to-do l.Todo, when it says something the to-do's card does not: l.Body carries
 // the id a new card gets, a card there is keeps its own. A title that differs on a card that is gone is nothing new, and
 // a to-do without a card gets none that is gone. It answers the line written and whether it wrote one.
-func (s Store) WriteCard(ctx context.Context, l Line, number bool, check StepCheck) (Line, bool, error) {
+func (s Store) WriteCard(ctx context.Context, l Line, number, ready bool, check StepCheck) (Line, bool, error) {
 	var out Line
 	written := false
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
@@ -749,7 +760,7 @@ func (s Store) WriteCard(ctx context.Context, l Line, number bool, check StepChe
 			if room != l.Room {
 				return ErrBinding
 			}
-			out, written, err = writeStep(ctx, tx, l, number, task, step, next, check)
+			out, written, err = writeStep(ctx, tx, l, number && ready, task, step, next, check)
 			return err
 		}
 		if !errors.Is(err, db.ErrNoRows) {

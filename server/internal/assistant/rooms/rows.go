@@ -382,6 +382,11 @@ func (d *Domain) ownerBook(ctx context.Context, r roomstore.Room, me string) (ta
 	if err != nil {
 		return taskBook{}, nil, err
 	}
+	for id, l := range b.rejected {
+		if l.Side != me {
+			delete(b.rejected, id)
+		}
+	}
 	st := d.store()
 	talk, err := st.Talk(ctx, r.ID, talkLines)
 	if err != nil {
@@ -390,6 +395,9 @@ func (d *Domain) ownerBook(ctx context.Context, r roomstore.Room, me string) (ta
 	calls := map[string]roomstore.Line{}
 	for _, l := range b.exchanges(talk) {
 		if !localCall(l, me) {
+			if t := l.Task; t != nil && t.Rev == l.Seq && t.NextActor != nil && t.NextActor.Kind == assistantwire.RoomActorAssistant && t.NextActor.Side == me && t.State == assistantwire.RoomTaskWaitingPeer {
+				t.DeliveryError = assistantwire.CodeRoomNames
+			}
 			continue
 		}
 		calls[l.ID] = l
@@ -433,6 +441,10 @@ func (d *Domain) ownerBook(ctx context.Context, r roomstore.Room, me string) (ta
 			if s.Side == me {
 				t.Steps[i].LocalTodoID = steps[s.StepID]
 			}
+		}
+		if t.DeliveryError != "" {
+			t.SyncStatus = "failed"
+			continue
 		}
 		if p, ok := t.latest[me]; ok {
 			if p.seq == 0 {
