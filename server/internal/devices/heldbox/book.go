@@ -188,9 +188,8 @@ type Book struct {
 	revoked map[string]bool       // credentials this manager was told were signed out
 	// sending: the sessions (machine + "/" + session) a delivery runs in: one at a time each.
 	sending map[string]bool
-	// gone: messages sent whose row the store kept (its delete failed), by seq, with the attempts of that try:
-	// heldRepair deletes them.
-	gone map[int64]int
+	// The node owns these inputs. Repair retries only their receipts, keyed by sequence.
+	gone map[int64]heldReceipt
 	// unsure: holds the store may have kept though neither its answer nor a look-up said so: the app was told they
 	// failed, so heldRepair drops them (untried, waiting) unless held here since.
 	unsure map[heldKey]bool
@@ -266,7 +265,7 @@ func (h *Book) Load(ctx context.Context) bool {
 		machines = append(machines, machine)
 	}
 	h.mu.Lock()
-	h.rows, h.sending, h.gone, h.unsure, h.loaded = rows, map[string]bool{}, map[int64]int{}, map[heldKey]bool{}, true
+	h.rows, h.sending, h.gone, h.unsure, h.loaded = rows, map[string]bool{}, map[int64]heldReceipt{}, map[heldKey]bool{}, true
 	h.holding, h.repairing = map[heldKey]int{}, map[heldKey]chan struct{}{}
 	h.mu.Unlock()
 	for _, machine := range machines { // rows drawn before the load showed none

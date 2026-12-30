@@ -818,6 +818,9 @@ func (d *Devices) callNodeAdmitted(ctx context.Context, m *Machine, p devicewire
 	err := m.callWithSnapshot(ctx, p.Method, nodeParams, &out, snapshot)
 	if try, ok := ctx.Value(heldDeliveryKey{}).(*heldTry); ok {
 		try.called, try.err = true, err // a held delivery is judged on this call alone (held.go)
+		if err == nil {
+			_ = json.Unmarshal(out, &try.receipt)
+		}
 	}
 	if recordMode && err == nil {
 		m.recordModeSet(p.Actor, modeSID, modeFrom, modeTo, out)

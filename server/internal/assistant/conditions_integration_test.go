@@ -209,6 +209,82 @@ func TestA2ACreateWakesMainOnceWhenItsStandalonePeerFinishes(t *testing.T) {
 	}
 }
 
+func TestLeaseWakeAdmissionAfterSessionLookup(t *testing.T) {
+	for _, scenario := range []string{"release during lookup", "idle after unrelated signal", "handover during send"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			s, f := newQuietServiceOn(t, todoTestDB(t))
+			pinConditionClock(s)
+			owner := conditions.Ref{Machine: "server", Session: "conv1"}
+			row := proto.Session{MachineID: owner.Machine, SessionID: owner.Session, Status: proto.StatusIdle}
+			successor := proto.Session{MachineID: owner.Machine, SessionID: "conv2", Status: proto.StatusIdle}
+			f.setSessions("server", row, successor)
+			acquire := func(ref conditions.Ref) conditions.Lease {
+				t.Helper()
+				l, err := s.conditions.Acquire(ctx, ref, assistantwire.ResourceRequest{Key: "build", Mode: "exclusive"}, time.Second, time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return l
+			}
+			first := acquire(conditions.Ref{Machine: "server", Session: "builder"})
+			next := acquire(owner)
+			if err := s.conditions.Release(ctx, first.Owner, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "release during lookup":
+				released := false
+				f.mu.Lock()
+				f.beforeSessionGet = func() {
+					if err := s.conditions.Release(ctx, owner, next.ID); err != nil {
+						t.Fatal(err)
+					}
+					released = true
+				}
+				f.mu.Unlock()
+				stepConditions(t, s)
+				if !released || len(sendOnces(f)) != 0 {
+					t.Fatalf("released=%v, sends=%v", released, sendOnces(f))
+				}
+			case "idle after unrelated signal":
+				row.Status = proto.StatusWorking
+				f.setSessions("server", row)
+				stepConditions(t, s)
+				s.conditions.SessionsChanged()
+				stepConditions(t, s)
+				if len(sendOnces(f)) != 0 {
+					t.Fatal("busy owner was interrupted")
+				}
+				row.Status = proto.StatusIdle
+				f.setSessions("server", row)
+				s.conditions.SessionsChanged()
+				stepConditions(t, s)
+				if got := sendOnces(f); len(got) != 1 || got[0]["client_msg_id"] != next.Wait {
+					t.Fatalf("idle edge before expiry: %v", got)
+				}
+			case "handover during send":
+				f.mu.Lock()
+				f.onSendOnce = func(f *fakeHub, _ map[string]any) {
+					f.onSendOnce = nil
+					if err := s.conditions.ReassignSession(ctx, owner.Session, successor.MachineID, successor.SessionID); err != nil {
+						t.Error(err)
+					}
+				}
+				f.mu.Unlock()
+				stepConditions(t, s)
+				stepConditions(t, s)
+				stepConditions(t, s)
+				got := sendOnces(f)
+				if len(got) != 2 || got[0]["client_msg_id"] != next.Wait || got[1]["client_msg_id"] == next.Wait ||
+					got[1]["session_id"] != successor.SessionID || !strings.Contains(got[1]["text"].(string), next.Wait) {
+					t.Fatalf("send-once bindings: %v", got)
+				}
+			}
+		})
+	}
+}
+
 func TestConditionMCPQuiescesAnAttachedTaskAndWakesItsSessionOnce(t *testing.T) {
 	ctx := t.Context()
 	s, f := newQuietServiceOn(t, todoTestDB(t))

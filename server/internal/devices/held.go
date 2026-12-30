@@ -13,7 +13,7 @@ package devices
 // "unknown", the manager stopped during it) never does: it fails as unclear, and the later ones of its session wait
 // behind it until the owner retries or deletes it, or its transcript, read once per connection, has a line the node
 // tied to its client_msg_id (it did arrive: it leaves the rows). A delivery is judged on the node's call alone: refused when the
-// node refused it or it was never asked (its preparation here failed), with why; delivered once the node took it.
+// node refused it or it was never asked (its preparation here failed). Queued A2A inputs still await confirmation.
 // A message still waiting for its computer a day after it was held fails as expired (not one behind a message that may
 // have arrived: that one waits for the owner). Retry and Delete are the owner's
 // (POST …/held/{msg}/retry, DELETE …/held/{msg}; the assistant's undelivered routes end here for older apps).
@@ -67,10 +67,7 @@ func (d *Devices) heldQueue() *heldbox.Book {
 				raw, _ := json.Marshal(proto.SessionEchoParams{SessionID: session})
 				return d.admitAgentInput(ctx, machine, "session.send", raw)
 			},
-			Machine: d.heldMachine, Changed: d.heldChanged, Deliver: func(ctx context.Context, raw json.RawMessage, lang string, checkUnseen bool) (heldbox.Outcome, string) {
-				outcome, reason := d.heldDeliver(ctx, raw, lang, checkUnseen)
-				return heldDeliveryOutcome(outcome), reason
-			}, Logf: d.logf,
+			Machine: d.heldMachine, Changed: d.heldChanged, Deliver: d.heldDeliver, Logf: d.logf,
 			Dispatch: func(run func()) {
 				d.workers.Add(1)
 				go func() {
@@ -325,6 +322,9 @@ type heldTry struct {
 	called      bool
 	checkUnseen bool
 	err         error
+	receipt     struct {
+		Queued bool `json:"queued"`
+	}
 }
 
 // heldDeliveryKey marks a held message's delivery in its context (a *heldTry): its share receipt is settled only by an
@@ -333,7 +333,7 @@ type heldDeliveryKey struct{}
 
 // heldDeliver sends held call raw as the hub sent it (its caller, submission and share authority with it), and says
 // what came of it, judged on the node's call alone: stopped before the node was asked (its preparation here failed),
-// nothing was written and it is refused, with why; the node took it, it was delivered whatever came after.
+// nothing was written and it is refused, with why. A node queue owns its input before it is delivered.
 func (d *Devices) heldDeliver(ctx context.Context, raw json.RawMessage, lang string, checkUnseen bool) (heldOutcome, string) {
 	l := i18n.Lang(lang)
 	var p devicewire.NodeCall
@@ -369,8 +369,8 @@ func (d *Devices) heldDeliver(ctx context.Context, raw json.RawMessage, lang str
 		return heldNotSent, "" // the manager stopping before the node was asked: it waits again
 	case !try.called:
 		return heldRefused, heldReason(l, err)
-	case try.err == nil:
-		return heldDelivered, "" // the node took it (an answer too large to pass on comes after)
+	case try.receipt.Queued:
+		return heldbox.Queued, ""
 	}
 	return heldOutcomeOf(try.err)
 }
@@ -385,39 +385,34 @@ func heldReason(l i18n.Lang, err error) string {
 	return i18n.T(l, "devices-held.not_prepared")
 }
 
-type heldOutcome = inputdelivery.Outcome
+type heldOutcome = heldbox.Outcome
 
 const (
-	heldDelivered   = inputdelivery.OutcomeDelivered
-	heldNotSent     = inputdelivery.OutcomeNotSent
-	heldBusy        = inputdelivery.OutcomeBusy
-	heldRefused     = inputdelivery.OutcomeRefused
-	heldUnclear     = inputdelivery.OutcomeUnclear
-	heldEchoUnknown = inputdelivery.OutcomeEchoUnknown
-	heldSignedOut   = inputdelivery.OutcomeSignedOut
+	heldDelivered = heldbox.Delivered
+	heldNotSent   = heldbox.NotSent
+	heldRefused   = heldbox.Refused
+	heldUnclear   = heldbox.Unclear
+	heldSignedOut = heldbox.SignedOut
 )
 
 // heldOutcomeOf is what a node call that ended with err did, and the node's words for a refusal.
 func heldOutcomeOf(err error) (heldOutcome, string) {
-	return inputdelivery.ClassifyOutcome(err, heldNotWritten(err), errors.Is(err, errEchoStatusUnsupported))
-}
-
-func heldDeliveryOutcome(outcome heldOutcome) heldbox.Outcome {
+	outcome, reason := inputdelivery.ClassifyOutcome(err, heldNotWritten(err), errors.Is(err, errEchoStatusUnsupported))
 	switch outcome {
-	case heldDelivered:
-		return heldbox.Delivered
-	case heldNotSent:
-		return heldbox.NotSent
-	case heldBusy:
-		return heldbox.Busy
-	case heldRefused:
-		return heldbox.Refused
-	case heldEchoUnknown:
-		return heldbox.EchoUnknown
-	case heldSignedOut:
-		return heldbox.SignedOut
+	case inputdelivery.OutcomeDelivered:
+		return heldDelivered, reason
+	case inputdelivery.OutcomeNotSent:
+		return heldNotSent, reason
+	case inputdelivery.OutcomeBusy:
+		return heldbox.Busy, reason
+	case inputdelivery.OutcomeRefused:
+		return heldRefused, reason
+	case inputdelivery.OutcomeEchoUnknown:
+		return heldbox.EchoUnknown, reason
+	case inputdelivery.OutcomeSignedOut:
+		return heldSignedOut, reason
 	default:
-		return heldbox.Unclear
+		return heldUnclear, reason
 	}
 }
 

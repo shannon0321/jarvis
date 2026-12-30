@@ -185,8 +185,7 @@ func advance(s *State, now time.Time, dead map[Ref]bool) bool {
 			queued[l.Key] = true
 			continue
 		}
-		s.Fence++
-		l.State, l.Fence, l.ExpiresAt = held, s.Fence, now.Add(l.TTL)
+		l.State, l.Fence, l.ExpiresAt = held, s.nextFence(), now.Add(l.TTL)
 		finishLeaseWatch(s, l, matched)
 		s.Leases[i], heldByKey[l.Key] = l, l.Mode
 		updated = true
@@ -194,12 +193,74 @@ func advance(s *State, now time.Time, dead map[Ref]bool) bool {
 	return updated
 }
 
+func (s *State) nextFence() uint64 {
+	s.Fence++
+	return s.Fence
+}
+
 func finishLeaseWatch(s *State, l Lease, outcome string) {
 	w, exists := s.Watches[l.Wait]
-	if exists && w.State == waiting {
-		complete(&w, outcome)
-		w.StateHash = fingerprint(proto.ConditionSample{State: outcome, Matched: outcome == matched, Value: l.ID})
-		s.Watches[l.Wait] = w
+	if !exists {
+		return
+	}
+	if w.State != waiting {
+		// Release or expiry revokes a grant that has not reached its holder yet.
+		delete(s.Watches, l.Wait)
+		return
+	}
+	complete(&w, outcome)
+	w.StateHash = leaseHash(l, outcome)
+	s.Watches[l.Wait] = w
+}
+
+func leaseHash(l Lease, outcome string) string {
+	value := l.ID
+	if outcome == matched {
+		value = fmt.Sprintf("%s:%d", l.ID, l.Fence)
+	}
+	return fingerprint(proto.ConditionSample{State: outcome, Matched: outcome == matched, Value: value})
+}
+
+// Older stores hashed only the lease ID. Those grants never changed fence or owner in place.
+func (s State) pinLegacyGrants() {
+	for _, l := range s.Leases {
+		w, ok := s.Watches[l.Wait]
+		if !ok || w.State != matched || w.Owner != l.Owner || w.Probe.Target != l.ID {
+			continue
+		}
+		if w.StateHash == fingerprint(proto.ConditionSample{State: matched, Matched: true, Value: l.ID}) {
+			w.StateHash = leaseHash(l, matched)
+			s.Watches[l.Wait] = w
+		}
+	}
+}
+
+// A lease watch represents a queue position or one specific grant, never a later holder.
+func (s State) watchedLease(w Watch, now time.Time) *Lease {
+	for i := range s.Leases {
+		l := &s.Leases[i]
+		if l.ID != w.Probe.Target || l.Wait != w.ID || l.Owner != w.Owner {
+			continue
+		}
+		if w.State == waiting && l.State == waiting ||
+			w.State == matched && l.State == held && now.Before(l.ExpiresAt) && w.StateHash == leaseHash(*l, matched) {
+			return l
+		}
+		return nil
+	}
+	return nil
+}
+
+// Transfer a queue position with its watch. A pending grant needs a new fence for its new holder.
+func (s *State) moveLease(w *Watch, owner Ref, now time.Time) {
+	l := s.watchedLease(*w, now)
+	if l == nil {
+		return
+	}
+	l.Owner, l.SessionID = owner, owner.Session
+	if l.State == held {
+		l.Fence = s.nextFence()
+		w.StateHash = leaseHash(*l, matched)
 	}
 }
 

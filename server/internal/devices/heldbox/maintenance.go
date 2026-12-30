@@ -156,7 +156,6 @@ func (h *Book) heldSync(ctx context.Context, machine string, seq int64) {
 func (h *Book) Repair(ctx context.Context) {
 	now := h.clock.Now()
 	var dues []heldRow
-	gone := map[int64]int{}
 	h.mu.Lock()
 	for machine, rows := range h.rows {
 		for _, r := range rows {
@@ -166,7 +165,7 @@ func (h *Book) Repair(ctx context.Context) {
 			}
 		}
 	}
-	maps.Copy(gone, h.gone)
+	gone := maps.Clone(h.gone)
 	type unsureKey struct {
 		key  heldKey
 		done chan struct{}
@@ -200,9 +199,9 @@ func (h *Book) Repair(ctx context.Context) {
 			h.logf("[%s] %s: a message the app was told failed, kept all the same, dropped", u.key.machine, u.key.session)
 		}
 	}
-	for seq, attempts := range gone {
+	for seq, receipt := range gone {
 		sctx, cancel := storeContext(ctx)
-		_, err := st.DeleteHeldTry(sctx, seq, attempts)
+		_, err := receipt.save(sctx, st, seq)
 		cancel()
 		if err == nil { // deleted, or that try is not there any more
 			h.mu.Lock()
