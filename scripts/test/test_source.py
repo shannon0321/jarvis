@@ -125,47 +125,33 @@ class SourceInstall(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             source.source(action, self.root, self.services)
 
-    def test_legacy_edge_holds_child_reservation_until_ack(self):
+    def test_legacy_edge_refuses_child_switch_even_during_recovery(self):
         self.invoke("install")
+        self.web_key = self.commit
         self.commit = "b" * 40
-        busy = []
-        calls = []
+        joined = {"since": "old", "deploy": "child", "version": self.serving}
+        journal = {}
 
-        @contextlib.contextmanager
-        def reserve(path, request, deadline):
-            self.assertEqual(path, self.root / "run/manager-handover.sock")
-            self.assertEqual(request, {"op": "reserve", "parent": 42})
-            busy.append(True)
-            try:
-                yield
-            finally:
-                busy.pop()
-
-        def checked(root, request, deadline):
-            if request["t"] == "switch":
-                self.assertTrue(busy)
-                calls.append(request["kind"])
+        def legacy(root, request, deadline):
+            self.assertEqual(request["t"], "status")
+            journal.update(json.loads(self.receipt.read_text()))
             return self.edge(root, request, deadline)
 
-        joined = {"since": "old", "deploy": "child", "version": self.serving}
         with patch.object(source.update.Live, "roster", return_value=([], joined)), \
-                patch.object(source.update, "control_request", reserve), \
-                patch.object(source.update, "edge", checked):
-            self.invoke("upgrade")
-        self.assertEqual(calls, ["deploy"])
-        self.assertFalse(busy)
-
-    def test_busy_legacy_child_refusal_issues_no_switch(self):
-        self.invoke("install")
-        self.commit = "b" * 40
-        joined = {"since": "old", "deploy": "child", "version": self.serving}
-        with patch.object(source.update.Live, "roster", return_value=([], joined)), \
-                patch.object(source.update, "control_request", side_effect=RuntimeError("busy")):
-            with self.assertRaisesRegex(RuntimeError, "busy"):
+                patch.object(source.update, "edge", legacy), patch.object(source.update, "control") as control:
+            with self.assertRaisesRegex(RuntimeError, "source_barrier"):
                 self.invoke("upgrade")
-        self.assertNotIn("switch", self.calls)
-        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
-        self.assertEqual(self.current.read_text(), self.serving)
+            self.assertFalse(journal["pending"]["edge_requested"])
+            self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+            self.assertEqual(self.current.read_text(), self.serving)
+
+            # An older updater may already have timed out with a switch in flight.
+            journal["pending"]["edge_requested"] = True
+            source.update.save(self.receipt, journal)
+            with self.assertRaisesRegex(RuntimeError, "rollback_blocked: .*source_barrier"):
+                self.invoke("upgrade")
+            self.assertEqual(json.loads(self.receipt.read_text())["pending"]["phase"], "rollback_blocked")
+            control.assert_not_called()
 
     def test_ordinary_upgrade_refreshes_known_and_registered_platforms_then_retires(self):
         self.invoke("install")

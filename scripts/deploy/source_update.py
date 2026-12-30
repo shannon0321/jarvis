@@ -1,6 +1,6 @@
 """One local source transaction. Git identity, installed files and serving processes are independent."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import signal
 import datetime
 import hashlib
@@ -123,12 +123,6 @@ def edge(root, message, deadline):
 
 
 def control(path, message, deadline):
-    with control_request(path, message, deadline) as reply:
-        return reply
-
-
-@contextmanager
-def control_request(path, message, deadline):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(remaining(deadline))
         sock.connect(str(path))
@@ -140,8 +134,7 @@ def control_request(path, message, deadline):
                 if answer.get("t") != "progress":
                     if message.get("t") != "status" and not answer.get("ok"):
                         raise RuntimeError(answer.get("reason") or "manager busy")
-                    yield answer
-                    return
+                    return answer
 
 
 def database_versions(paths):
@@ -615,24 +608,18 @@ class Executor:
         request = dict(t="switch", kind="rollback" if recovery or pending["rollback"] else "deploy",
                        binary=str(self.root / record["path"]), prev=str(self.stored(prior)),
                        version=record["version"], source_from=prior["version"], child=child)
-        # Status identifies the parent of a legacy child, never the outcome
-        # of a queued switch. Recovery always waits for the queue barrier.
         status = edge(self.root, {"t": "status"}, deadline) if child or not recovery else {}
+        # A switch can outlive the caller's deadline. Only the Edge can hold
+        # the child Manager's admission fence until that switch finishes.
+        if child and not status.get("source_barrier"):
+            raise RuntimeError("child Manager handover requires a Hub Edge with source_barrier")
         if not recovery:
             if status.get("version") != prior["version"]:
                 raise ValueError("serving slot changed during transaction")
             request["pid"] = status["pid"]
-        reservation = nullcontext()
-        if child and not status.get("source_barrier"):
-            # An older edge can still hand over safely when the executor
-            # holds the same parent-bound Manager reservation across the call.
-            message = {"op": "reserve", "parent": status["pid"]}
-            reservation = control_request(self.root / "run/manager-handover.sock", message, deadline)
-        with reservation:
-            if not recovery:
-                pending["edge_requested"] = True
-                save(self.receipt, self.state)
-            edge(self.root, request, deadline)
+            pending["edge_requested"] = True
+            save(self.receipt, self.state)
+        edge(self.root, request, deadline)
 
     def outcome(self, result):
         pending = self.state["pending"]
