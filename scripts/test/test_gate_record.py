@@ -374,13 +374,16 @@ with open(os.environ["HOLD"]) as f:
             self.assertEqual(self.run_command("sh", self.record, "check", "HEAD", "0" * 40).returncode, 1)
             self.commit("same tree, different head")
             self.assertEqual(self.check().returncode, 1)
+            worktrees = self.git("worktree", "list", "--porcelain", "-z").split("\0")
+            _, checkout = [Path(item.removeprefix("worktree ")) for item in worktrees if item.startswith("worktree ")]
             if move:
-                checkout, = (self.repo / ".git/release-gate-jobs").glob("full-*")
                 self.git("checkout", "-q", "--detach", "main", cwd=checkout)
         with (self.repo / ".git/release-gate-jobs" / (self.commit_id + ".log")).open() as log:
             fcntl.flock(log, fcntl.LOCK_SH)
             output = log.read()
         self.assertEqual(self.git("worktree", "list").count("\n"), 0, output)
+        self.assertFalse(checkout.exists(), output)
+        self.assertNotIn(".git", checkout.parts, "Vite denies every module under .git")
         self.assertFalse(self.git("for-each-ref", "refs/release-gate-fast"))
         if move or failure:
             self.assertIn("full verification failed", output)

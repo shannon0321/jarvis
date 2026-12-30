@@ -51,7 +51,7 @@ commit, tree, base, jobs = sys.argv[1:]
 log = Path(jobs, commit + ".log")
 with log.open("a") as output:
     fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    checkout = tempfile.mkdtemp(prefix="full-", dir=jobs)
+    checkout = tempfile.mkdtemp(prefix="persona-full-")
     subprocess.run(["git", "worktree", "add", "--quiet", "--detach", checkout, commit], check=True)
     env = os.environ.copy()
     env.pop("PERSONA_TEST_GATE_HELD", None)

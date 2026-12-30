@@ -120,8 +120,12 @@ unless it fails. Full races concurrent packages and all packages on a production
 change. The background full gate after fast acceptance races every package.
 
 **Records.** `scripts/test/gate_record.sh` binds the full pass to `refs/release-gate/<tree>`. A fast pass
-starts a detached worktree at the exact commit. Its provisional `refs/release-gate-fast/<commit>` pins the
-tested base and is usable only for that commit while the worker holds its log lock. The worker checks the
+starts a temporary detached worktree at the exact commit. Keep its checkout outside Git metadata.
+Reject a checkout under `.git` because Vite denies loading modules there. The worker tests in
+`scripts/test/test_gate_record.py` verify placement and cleanup.
+
+The provisional `refs/release-gate-fast/<commit>` pins the tested base and is usable only for that
+commit while the worker holds its log lock. The worker checks the
 expected commit and tree again before recording a verdict. Inspect `release-gate-jobs/<commit>.log` in
 the common Git directory. A failed full gate invalidates the prior pass and records `refs/release-gate-failed/<tree>`.
 Use `sh scripts/test/gate_record.sh check-failures <commit>` before switching to a candidate. It vetoes
