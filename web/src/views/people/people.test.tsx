@@ -10,6 +10,7 @@ import { connect, reset } from "../../lib/store";
 import type { ExternalDecision, RoomRow } from "../../lib/types";
 import { Toasts } from "../../ui/atoms";
 import { MissionProvider } from "../cockpit/mission-context";
+import { markSeen } from "../../lib/rooms";
 import { PeopleList } from "./PeopleList";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -109,6 +110,19 @@ async function open(initial: RoomRow[]) {
 }
 
 describe("the sidebar's People", () => {
+  it("hides a read dot before the server push and shows the next message", async () => {
+    const first = room("room_first", { unread: 1 });
+    await open([first]);
+    const dot = () => chatRows()[0].querySelector('[data-state="unread"]');
+    expect(dot()?.matches('span[data-shape="dot"]:empty')).toBe(true);
+    await act(async () => markSeen(first, 4));
+    expect(dot()).toBeNull();
+    await push([{ ...first, unread: 0 }]);
+    expect(dot()).toBeNull();
+    await push([{ ...first, rev: 2 }]);
+    expect(dot()).toBeTruthy();
+  });
+
   it("says how to begin while nobody is there, and not once somebody is", async () => {
     await open([]);
     const hint = () => host.querySelector("[data-people] p")?.textContent;

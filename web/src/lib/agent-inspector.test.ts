@@ -133,6 +133,9 @@ describe("inspectorSubagents & Model B helpersAtWork parity", () => {
     expect(subs.waiting.map((w) => w.id)).toEqual(["child-agy-wait"]);
     expect(subs.ended.map((e) => e.id)).toEqual(["sub-a-end", "child-codex-done"]);
 
+    expect(subs.ended[1].unread).toBe(false);
+    expect(inspectorSubagents(parent, [{ ...childDone, state: "unread" }], []).ended[1].unread).toBe(true);
+
     // Model B footer helper jump resolves childSessionId for Codex / live AGY child sessions
     const helpers = helpersAtWork(baseSession({ agent: "codex" }), "2026-12-25T09:55:00Z", [childRunning, childDone]);
     expect(helpers).toMatchObject({ running: 1, name: "Codex Worker", childSessionId: "child-codex-1" });

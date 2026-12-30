@@ -1002,6 +1002,12 @@ describe("what the owner has read", () => {
     expect(sent("PATCH", `/rooms/${ID}`).map((call) => call.body)).toEqual([{ seen: 25 }]);
   });
 
+  it("counts the owner's assistant as a sender and skips the owner's own message", async () => {
+    lines = [said(4, ME, "Report", { assistant: true }), said(5, ME, "Thanks")];
+    await show(open({ unread: 1 }));
+    expect(sent("PATCH", `/rooms/${ID}`).map((call) => call.body)).toEqual([{ seen: 4 }]);
+  });
+
   it("is told the newest line of the others once it is on screen", async () => {
     lines = [said(3, BOB, "one"), said(4, ME, "mine"), said(5, BOB, "two")];
     await show(open({ unread: 2 }));

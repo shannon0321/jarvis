@@ -13,17 +13,18 @@ vi.mock("../lib/row-line", async (load) => {
   return { ...real, rowEnd: (...a: Parameters<typeof real.rowEnd>) => (ends.push(a[0].session_id), real.rowEnd(...a)) };
 });
 import { t } from "../i18n";
+import { markRead, resetAgents } from "../lib/agents";
 import { storeValue } from "../lib/compatibility";
 import { resetSessionAlertViews } from "../lib/session-list-state";
 import { stateName } from "../lib/state-labels";
 import { ariaKeyshortcuts, BINDINGS } from "../lib/shortcuts";
-import { reset, upsertSession } from "../lib/store";
+import { markResultSeen, reset, upsertSession } from "../lib/store";
 import { set } from "../lib/store-state";
 import type { Todo } from "../lib/todos";
 import type { Session } from "../lib/types";
 import { AgentList } from "./agents/AgentList";
 import { MissionProvider } from "./cockpit/mission-context";
-import { PersonaRow, SessionRow } from "./SidebarRows";
+import { AgentRow, PersonaRow, SessionRow } from "./SidebarRows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,6 +50,7 @@ afterEach(() => {
   host.remove();
   reset();
   resetSessionAlertViews();
+  resetAgents();
   vi.unstubAllGlobals();
 });
 
@@ -80,14 +82,32 @@ describe("an Agent's mark", () => {
     };
     const finished = { agent: "codex", completed_at: ago(3), seen_at: ago(2) };
     const reaped = { ...finished, status: "offline", capabilities: { stop_cause: "idle" } };
-    const green = ["dot", "var(--green)", t("cockpit.turn_finished")];
-    expect(await dot({ ...finished, agent: "agy" })).toEqual(green);
-    expect(await dot(finished)).toEqual(green);
-    expect(await dot(reaped)).toEqual(green);
-    expect(await dot({ ...reaped, state: "unread", seen_at: ago(4) })).toEqual(["tick", "var(--status-unread)", stateName("unread")]);
+    const read = ["blank", "var(--status-idle)", t("cockpit.turn_finished")];
+    expect(await dot({ ...finished, agent: "agy" })).toEqual(read);
+    expect(await dot(finished)).toEqual(read);
+    expect(await dot(reaped)).toEqual(read);
+    expect(await dot({ ...reaped, state: "unread", seen_at: ago(4) })).toEqual(["dot", "var(--status-unread)", stateName("unread")]);
     expect(await dot(reaped, true)).toEqual(["ring", "var(--status-offline)", null]);
     expect(await dot({ awaiting_first_message: true })).toEqual(["dot", "var(--status-idle)", stateName("not_started")]);
     expect(await dot({ completed_at: ago(3) }, true)).toEqual(["ring", "var(--status-offline)", null]);
+  });
+
+  it.each(["main", "agent"])("clears the %s dot for the observed turn only", async (kind) => {
+    const turn = agent({ assistant: kind === "main", session_id: kind, state: "unread", status: "done", completed_at: ago(3) });
+    const draw = async (s: Session) => {
+      const go = () => (event: React.MouseEvent) => { event.preventDefault(); markResultSeen(s); };
+      await act(async () => root.render(kind === "main"
+        ? <PersonaRow main={s} active={false} seen={false} go={go} />
+        : <SessionRow s={s} active={false} go={go} onMenu={onMenu} place="" />));
+    };
+    const dot = () => host.querySelector('.status-mark[data-state="unread"]');
+    await draw(turn);
+    expect(dot()?.matches('span[data-shape="dot"]:empty')).toBe(true);
+    await act(async () => host.querySelector("a")!.click());
+    expect(dot()).toBeNull();
+    expect(host.querySelector('[style*="--green"]')).toBeNull();
+    await draw({ ...turn, completed_at: ago(1) });
+    expect(dot()).toBeTruthy();
   });
 
   it("is no alarm any more once its task is closed, or it was opened", async () => {
@@ -118,6 +138,21 @@ describe("what else there is to know of an Agent", () => {
     act(() => set({ todos: [{ id: "t", title: "发布 2.18", created_at: ago(90), updated_at: ago(1), agents: [{ machine_id: "m1", session_id: "s1", linked_at: ago(80), source: "leader" }] } as unknown as Todo] }));
     expect((await show({ todo_role: "leader" })).title).toContain("督办：发布 2.18");
   });
+});
+
+it("shows a single personal Agent dot for unread messages and drops it after a read", async () => {
+  const row = { id: "ex:one", sessionKey: "one", provider: "example", source: "example", title: "Notes", rankTimeMs: NOW, canSend: true };
+  const render = (unreadCount: number, rankTimeMs = NOW) => act(async () => root.render(
+    <AgentRow s={{ ...row, unreadCount, rankTimeMs }} active={false} go={go} onMenu={onMenu} />));
+  await render(7);
+  expect(host.querySelectorAll('span[data-state="unread"][data-shape="dot"]:empty')).toHaveLength(1);
+  expect(host.textContent).not.toContain("7");
+  await act(async () => markRead(row.id, { ...row, unreadCount: 7 }));
+  expect(state()).toBeUndefined();
+  await render(0);
+  expect(state()).toBeUndefined();
+  await render(1, NOW + 1);
+  expect(state()).toBe("unread");
 });
 
 describe("Main's row", () => {

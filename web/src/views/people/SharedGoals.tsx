@@ -7,7 +7,7 @@ import { Collapse } from "../../ui/atoms";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Mark, Row, Zone } from "../cockpit/Row";
 import { actorName, asksMe, GoalSteps } from "./GoalParts";
-import { cardLook } from "./RoomCard";
+import { cardLook, GoalResult } from "./RoomCard";
 import "./people.css";
 import { TaskPageEnd } from "./TaskPageEnd";
 
@@ -19,7 +19,7 @@ export function SharedGoals({ room }: { room: RoomRow }) {
     const actor = task.next_actor;
     const next = actor ? [actorName(room, actor), task.next_action].filter(Boolean).join(" · ") : task.result;
     return <li key={task.room_task_id} data-shared-goal={task.room_task_id}>
-      <Row mark={<Mark calm state={mark} />} title={task.title} tip={next} end={label} warn={mark === "needs"} faint={!actor}
+      <Row mark={mark === "done" ? <GoalResult room={room} task={task} /> : <Mark calm state={mark} />} title={task.title} tip={next} end={label} warn={mark === "needs"} faint={!actor}
         onOpen={() => openChatBeside(room.id, "tasks", task.room_task_id)}
         branch={!actor && next && <span className="ck-holder ck-wait pointer-events-none"><span className="truncate">{next}</span></span>} />
       {actor && <GoalSteps room={room} task={task} />}

@@ -99,7 +99,7 @@ session therefore carries `work.just_finished` (`state` is unchanged):
   when each machine's first Just finished row runs out and tells that list again once it has (`republishFinished`,
   looked at every 30 seconds).
 - **Lists**: a Just finished, not muted agent is marked, not moved, so opening it only takes its dot away. A muted one is plain Seen, as a muted Awaiting reply is. Its row
-  draws the unread tint as a plain dot (not the glowing Unread one), names its state "Just finished"
+  draws the same plain dot as Unread, names its state "Just finished"
   (`lib-state-labels.just_finished`, the To-dos' "Just finished" section's word), and keeps to its title: the triage's
   "✓ conclusion" is in the row's tooltip. Opening it, or Mark all as seen, takes it out at once and waits in the
   seen outbox for the hub ("Seen" below).

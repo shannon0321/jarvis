@@ -1,6 +1,7 @@
 // Pure projection model for the lazy right-rail Agent Live Inspector (Option A):
 // 3-tier background items (running / waiting / ended) and 3-tier CLI internal subagents (Model A + Model B).
 import { t } from "../i18n";
+import { unseen } from "./seen-outbox";
 import { childStatus } from "./child-cards";
 import { sessionTitle, stateOf } from "./format";
 import { overviewBackgroundTasks } from "./session-overview-data";
@@ -43,6 +44,7 @@ export interface InspectorSubagentItem {
   startedAt?: number;
   status?: AgentStatus;
   embedded?: boolean;
+  unread?: boolean;
 }
 
 function toAgentStatus(status: string | undefined): AgentStatus | undefined {
@@ -215,7 +217,7 @@ export function inspectorSubagents(session: Session | undefined, listed: readonl
     const tier = state === "needs_you" || (state !== "working" && wait) ? "waiting" : status === "running" ? "running" : "ended";
     rows.set(id, {
       id, sessionId: id, parentId: child.parent_session_id, embedded: false,
-      title: sessionTitle(child), status, tier, depth: 0,
+      title: sessionTitle(child), status, tier, depth: 0, unread: unseen(child),
       model: child.model ? modelChipLabel(child.model) : undefined,
       doing: tier !== "ended" ? child.activity?.trim() || waitLine(wait, Date.now()) || undefined : undefined,
       startedAt: tsMs(child.started_at ?? child.updated_at) ?? undefined,

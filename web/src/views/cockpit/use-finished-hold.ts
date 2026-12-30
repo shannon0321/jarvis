@@ -44,7 +44,7 @@ function isRowPinned(root: HTMLElement | null, id: string): boolean {
 
 /**
  * Tracks rows that just moved from an open tier (`run` | `wait`) to `done`.
- * Returns the map of currently held IDs (`from` tier they stay in while showing DrawnTick).
+ * Returns the map of currently held IDs (`from` tier they stay in before moving).
  */
 export function useFinishedHold(
   openTiers: ReadonlyMap<string, OpenTier>,

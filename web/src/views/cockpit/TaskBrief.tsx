@@ -17,6 +17,7 @@ import { askOf, rowAlone, taskLook, type Mission } from "../../lib/mission";
 import { refreshTodos, useStore } from "../../lib/store";
 import { partsOf } from "../../lib/baton";
 import { calledIn, everyone, sameWait, taskTeam } from "../../lib/task-tree";
+import { taskResult, useTaskSeen } from "../../lib/task-seen";
 import { timeMs } from "../../lib/times";
 import { taskWait } from "../../lib/task-wait-info";
 import { isPersonalTodo } from "../../lib/todo-actions";
@@ -125,6 +126,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   // the bar takes the title over once that has scrolled away
   const title = useRef<HTMLHeadingElement>(null);
   const [gone, setGone] = useState(false);
+  useTaskSeen(state === "done" ? taskResult(todo) : undefined, title);
   // its code can come after the turn: until then its place has had the keyboard
   useEffect(() => { if (document.activeElement?.matches("[data-column-page]")) title.current?.focus({ preventScroll: true }); }, []);
   // what is wrong is said in words, which lead to the question; what the page has below is not said here too, as a question that is the

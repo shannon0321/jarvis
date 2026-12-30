@@ -17,7 +17,7 @@ import { ErrorNotice } from "../../ui/ErrorNotice";
 import { PageHead } from "../../ui/PageHead";
 import { useShownOffline } from "../ManagerParts";
 import "./cockpit.css";
-import { DrawnTick, Glide } from "./Glide";
+import { Glide } from "./Glide";
 import { useMission, useRailClock } from "./mission-context";
 import type { AgentRef } from "./rail-context";
 import { tookWord } from "./rail-rows";
@@ -72,7 +72,7 @@ function FreshRow({ row, now, hold }: { row: MissionRow; now: number; hold: (on:
   useEffect(() => () => hold(false), [hold]);
   return (
     <li data-flip={`fresh:${row.id}`} onPointerEnter={() => hold(true)} onPointerLeave={() => hold(false)}>
-      <TaskRow row={row} now={now} mark={<span className="ck-mark-cell"><DrawnTick /></span>} end={tookWord(row)} />
+      <TaskRow row={row} now={now} end={tookWord(row)} />
     </li>
   );
 }

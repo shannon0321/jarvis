@@ -1,6 +1,6 @@
 import { Component, createRef, type ReactNode } from "react";
 import { exitsPlay, prefersReducedMotion } from "../../lib/busy-motion";
-import { COLLAPSE_MS, DEPTH, HEAD_ANSWER_DELAY_MS, HEAD_LIT_MS, play, SPRING_END, SPRING_TIMES, springDone, TICK_MS, Way } from "./motion";
+import { COLLAPSE_MS, DEPTH, HEAD_ANSWER_DELAY_MS, HEAD_LIT_MS, play, SPRING_END, SPRING_TIMES, springDone, Way } from "./motion";
 
 /** The part of the page a row, or the ground under some, takes up (legacy flat-list mode for MissionRail). */
 interface Span { top: number; bottom: number }
@@ -1157,19 +1157,4 @@ export class Glide extends Component<GlideProps> {
       </div>
     );
   }
-}
-
-/** The tick of finished work: its stroke is drawn once. */
-export function DrawnTick({ className = "size-4" }: { className?: string } = {}) {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden className={`${className} shrink-0 text-green`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="10" cy="10" r="8.6" opacity=".35" />
-      <path pathLength="1" d="m6.2 10.4 2.6 2.6 5-5.6" ref={(el) => {
-        if (!el || el.dataset.drawn) return;
-        el.dataset.drawn = "true";
-        el.style.strokeDasharray = "1";
-        play(el, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: TICK_MS, delay: 40, fill: "backwards" });
-      }} />
-    </svg>
-  );
 }

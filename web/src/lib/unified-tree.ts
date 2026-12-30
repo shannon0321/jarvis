@@ -5,6 +5,7 @@
 import { agentLook, agentWorkMark, type AgentWorkMark } from "./agent-look";
 import { agentKey } from "./agent-role";
 import { runsOn } from "./agent-runs";
+import { unseen } from "./seen-outbox";
 import { foldedState } from "./child-sessions";
 import type { MissionRow, TaskState } from "./mission";
 import { taskTeam, type TaskTeam, type TeamRow } from "./task-tree";
@@ -46,10 +47,14 @@ export interface SubtaskMembers {
 const dots = (...words: (string | false | undefined)[]) => words.filter(Boolean).join(" · ");
 
 /** What one dot of a fold says of a row it holds: an Agent's mark, or where a subtask stands. */
-export type DotState = AgentMarkState | TaskState;
+export type DotState = AgentMarkState | TaskState | "unread";
+
+/** A released worker and its conversation can finish independently. */
+export const memberMark = ({ mark, session }: ClassifiedMember) =>
+  (mark === "agent" || mark === "done") && session && unseen(session) ? "unread" : mark;
 
 /** Most urgent first; an idle Agent and a subtask called off weigh the same, and least. */
-const DOT_RANK: Record<DotState, number> = { needs: 0, failed: 1, live: 2, handed: 2, waits: 3, away: 4, done: 5, agent: 6, undone: 6, not_started: 6, unknown: 6 };
+const DOT_RANK: Record<DotState, number> = { needs: 0, failed: 1, live: 2, handed: 2, waits: 3, away: 4, unread: 5, done: 5, agent: 6, undone: 6, not_started: 6, unknown: 6 };
 export const byUrgency = (a: DotState, b: DotState) => DOT_RANK[a] - DOT_RANK[b];
 
 /** The dots a fold draws for the rows it holds, most urgent first: one for each up to five. Past five, four: one at least of

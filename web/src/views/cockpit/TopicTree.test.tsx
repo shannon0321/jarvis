@@ -245,14 +245,14 @@ describe("a topic in a goal", () => {
     expect([opened("c"), q('[data-agent-row="mac/c-probe"]') !== null]).toEqual([true, true]);
   });
 
-  it("keeps a topic open through the tick of its Agent's part, and shuts it once that is seen", async () => {
+  it("keeps a topic open through the completion of its Agent's part, and shuts it once that is seen", async () => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 320, 20));
     const { todos, sessions } = crowd();
     await open(todos, sessions, [], "c-on");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const part = todos.find((todo) => todo.id === "c-on")!;
     await act(async () => { putTodo({ ...part, updated_at: new Date(Date.now() + 1).toISOString(), ...completed, agents: [link("c-on", left)] }); });
-    expect([opened("c"), row("c-on")?.closest(".ut-u")?.querySelector("[data-drawn]") != null]).toEqual([true, true]);
+    expect([opened("c"), row("c-on")?.closest(".ut-u")?.querySelector("[data-fresh-done]") != null]).toEqual([true, true]);
     await act(async () => { vi.advanceTimersByTime(800); });
     expect(opened("c")).toBe(false);
   });
@@ -306,19 +306,20 @@ describe("a topic in a goal", () => {
     });
   });
 
-  it("holds a part that finishes in place with its tick before it goes to the finished ones", async () => {
+  it("holds a part that finishes in place with its unread dot before it goes to the finished ones", async () => {
     // on screen, as far as the hold can tell
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 320, 20));
     await open(small, smallSessions);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     await act(async () => { putTodo({ ...layout, updated_at: new Date(Date.now() + 1).toISOString(), ...completed }); });
     const held = () => row("layout")?.closest<HTMLElement>(".ut-u");
-    expect([held()?.getAttribute("data-up"), held()?.querySelector("[data-drawn]") !== null]).toEqual(["grp:polish", true]);
+    expect([held()?.getAttribute("data-up"), held()?.querySelector("[data-fresh-done]") !== null]).toEqual(["grp:polish", true]);
+    expect(held()?.querySelector('span[data-state="unread"][data-shape="dot"]')).toBeTruthy();
     expect(node("polish").querySelector(".ck-end")!.textContent).toBe("2/4");
     await act(async () => { vi.advanceTimersByTime(800); });
     // then it goes among the finished ones, at the bottom of the topic, newest first
     expect([...host.querySelectorAll<HTMLElement>('[data-up="grp:polish"] [data-rail-task]')].map((el) => el.dataset.railTask)).toEqual(["type", "contrast", "layout", "icons"]);
-    expect(row("layout")!.closest(".ut-u")!.querySelector("[data-drawn]")).toBeNull();
+    expect(row("layout")!.closest(".ut-u")!.querySelector("[data-fresh-done]")).toBeNull();
   });
 
   // the manager files the topic by its parts, which all wait; the Agent of a finished one goes on all the same

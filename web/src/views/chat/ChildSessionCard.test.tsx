@@ -191,12 +191,14 @@ describe("ChildSessionCard: opened in place", () => {
     draw();
     await flush();
     expect(asked).toEqual([]);
+    expect(head().querySelector('[data-state="unread"]')).toBeTruthy();
     act(() => head().click());
     expect(head().getAttribute("aria-expanded")).toBe("true");
     // while the transcript is read, the row's last words
     expect(host.querySelector("[data-subagent-summary]")?.textContent).toContain("Reading how the token is refreshed.");
     await flush();
-    expect(asked).toEqual(["/api/v1/sessions/m/kid/items"]);
+    expect(asked).toEqual(["/api/v1/sessions/m/kid/items", "/api/v1/sessions/m/kid/seen"]);
+    expect(head().querySelector('[data-state="unread"]')).toBeNull();
     expect(host.querySelector("[data-subagent-prompt]")?.textContent).toBe("Review the session handling after the refresh moved into the middleware.");
     expect(host.querySelector("[data-subagent-summary]")?.textContent).toContain("No token leaks");
     expect(host.querySelector("[data-subagent-last-tool]")?.textContent).toMatch(/^最近工具：/);

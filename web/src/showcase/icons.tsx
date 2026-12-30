@@ -17,7 +17,7 @@ const MOVING = NAMES.filter((name) => typeof DRAWINGS[name] !== "string" && (DRA
 
 const STATES: [string, GlyphState, number?][] = [
   ["idle: somebody is there, with nothing to do", "idle"], ["away: nobody is there", "away"], ["next: a task nobody is on yet", "next"], ["quiet: begun, and waits", "quiet"], ["live: an Agent is at it", "live"],
-  ["needs: it waits for you", "needs"], ["unseen: finished, and you have not looked", "unseen"], ["claimed: said to be done, not checked", "claimed"], ["done", "done"], ["refused: checked, and it did not pass", "refused"], ["undone: called off", "undone"], ["failed", "failed"], ["reminder", "reminder"],
+  ["needs: it waits for you", "needs"], ["claimed: said to be done, not checked", "claimed"], ["done", "done"], ["refused: checked, and it did not pass", "refused"], ["undone: called off", "undone"], ["failed", "failed"], ["reminder", "reminder"],
   ["0 of 5 parts", "next", 0], ["2 of 5, an Agent is at it", "live", .4], ["3 of 5, it waits", "quiet", .6], ["4 of 5, it waits for you", "needs", .8],
 ];
 

@@ -1,5 +1,5 @@
 // A task as one row of the right column, the same wherever it is listed: among all of them, or as a part of its goal.
-import { useContext, type ReactNode } from "react";
+import { useContext } from "react";
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { agentKey } from "../../lib/agent-role";
@@ -40,8 +40,8 @@ function endOf(row: MissionRow, { state, why }: TaskLook, now: number): string {
 export const closedEnd = (row: MissionRow) =>
   [closedUndone(row.todo!) || heldDelivery(row.todo!) ? closedWord(row) : prLink(row.todo!.pr_url)?.text, clock(todoClosedAt(row.todo!))].filter(Boolean).join(" · ");
 
-/** `mark`: in place of its own. `end`: before its own. */
-export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: number; agent?: AgentRef; mark?: ReactNode; end?: string }) {
+/** `end` comes before the row's own details. */
+export function TaskRow({ row, now, agent, end }: { row: MissionRow; now: number; agent?: AgentRef; end?: string }) {
   const { needs, tasks, online } = useMission(), todos = useScopedTodos(), lookup = useTodoLookup(), machines = useStore((s) => s.machines);
   const look = useLookOf()(row), { state } = look, baton = batonOf(row, todos), parts = row.group && state !== "undone" && state !== "done" ? partsOf(row, tasks, online) : undefined;
   // its own question, else a part's, or a topic's part's
@@ -58,7 +58,7 @@ export function TaskRow({ row, now, agent, mark, end }: { row: MissionRow; now: 
   const broke = parts?.failed ? <span className="shrink-0 text-red">{t("cockpit.parts_failed", { count: parts.failed })}</span> : null;
   return (
     <Row task={row.id} title={row.title} ids={taskAnchorIds(row, tasks)} current={isOn(row, agent)} faint={state === "done" || state === "undone"} warn={row.place?.nudge && state === "waits"}
-      mark={mark ?? <Mark calm state={row.failed && row.asking ? "failed" : state} />} onOpen={() => openTask(row.id, row.title)} onAsk={need ? () => revealNeed(need.key) : undefined}
+      mark={<Mark task={row.id} calm state={row.failed && row.asking ? "failed" : state} />} onOpen={() => openTask(row.id, row.title)} onAsk={need ? () => revealNeed(need.key) : undefined}
       end={broke ? <span className="flex gap-1">{says && <><span className="truncate">{says}</span>·</>}{broke}</span> : says} roomy={Boolean(broke)}
       tip={parts && partWords(parts)}
       badge={forThem && <PeerBadge peer={forThem} />}

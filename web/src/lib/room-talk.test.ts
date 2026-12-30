@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import samples from "../../../spec/fixtures/wire/rooms.json";
+import { markSeen } from "./rooms";
 import * as talkOf from "./room-talk";
 import * as store from "./store-state";
 import * as socket from "./store-socket";
@@ -522,10 +523,10 @@ describe("an invitation", () => {
 
 describe("what the owner has read", () => {
   it("is told once for each newer line", async () => {
-    talkOf.markSeen(ROOM.id, 4);
-    talkOf.markSeen(ROOM.id, 4);
-    talkOf.markSeen(ROOM.id, 3);
-    talkOf.markSeen(ROOM.id, 9);
+    markSeen(ROOM, 4);
+    markSeen(ROOM, 4);
+    markSeen(ROOM, 3);
+    markSeen(ROOM, 9);
     expect(calls.map((call) => [call.method, call.body])).toEqual([["PATCH", { seen: 4 }], ["PATCH", { seen: 9 }]]);
   });
 });

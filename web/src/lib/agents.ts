@@ -109,8 +109,25 @@ export function sendMessage(id: string, clientId: string, text: string) {
   return api<SendResult>(`${agentPath(id)}/messages`, { method: "POST", json: { clientId, text, origin: "app" } });
 }
 
-export function markRead(id: string) {
-  return api(`${agentPath(id)}/read`, { method: "POST" });
+/** The paged list and its filtered pages can still hold the row from before the transcript opened. */
+const readThrough = new Map<string, number>();
+
+export function usePersonalUnread(row: AgentSession): boolean {
+  const read = () => row.unreadCount > 0 && readThrough.get(row.id) !== row.rankTimeMs;
+  return useSyncExternalStore(subscribeAgents, read, read);
+}
+
+export async function markRead(id: string, session?: AgentSession) {
+  const rank = (session ?? list.sessions.find((s) => s.id === id))?.rankTimeMs;
+  if (rank !== undefined) {
+    readThrough.set(id, rank);
+    listeners.forEach((notify) => notify());
+  }
+  try {
+    await api(`${agentPath(id)}/read`, { method: "POST" });
+  } catch {
+    if (readThrough.get(id) === rank && readThrough.delete(id)) listeners.forEach((notify) => notify());
+  }
 }
 
 // "Remove from list" (POST …/hide): the conversation stays in its source and comes back by itself when it gets a new
@@ -335,11 +352,8 @@ export function onAgentsChanged(l: (ids: string[]) => void) {
   };
 }
 
-export function setLocalRead(id: string) {
-  if (list.sessions.some((s) => s.id === id && s.unreadCount)) emit({ sessions: list.sessions.map((s) => (s.id === id ? { ...s, unreadCount: 0 } : s)) });
-}
-
 export function resetAgents() {
+  readThrough.clear();
   personalSessions.reset();
   listGen++;
   // the next login's first pull starts right away instead of waiting behind the old one
@@ -350,14 +364,13 @@ export function resetAgents() {
   emit({ sessions: [], loaded: false, error: "", hints: [], sources: null });
 }
 
+function subscribeAgents(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function useAgentList(): ListState {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => list,
-  );
+  return useSyncExternalStore(subscribeAgents, () => list);
 }
 
 // ── list prefs: pins, view (group / sort / show / providers), custom sections — shared on the hub ─

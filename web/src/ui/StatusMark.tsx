@@ -7,17 +7,10 @@ import { StateGlyph } from "./icons/StateGlyph";
 import type { AgentState } from "../lib/types";
 import { STATE_LABEL, stateName } from "../lib/state-labels";
 
-/** How a state is drawn (#3559, after Moshi). The shapes differ, so a state never rests on color alone:
- *  - arc: working, a short arc that turns;
- *  - alert: needs you, a glowing dot with a thin ring around it;
- *  - tick: finished, and nobody has looked: a solid disc with its tick cut out, whether it is unread, Just finished (#9751) or, past its
- *    three hours, Finished, not opened (#14447).
- *  - dot: green after a turn or awaiting a reply, muted before the first message or without a known result;
- *  - ring: offline, a hollow ring;
- *  - wait: nothing of its own moves, and it goes on by itself or with its task (lib/agent-look.ts): a clock in the faded working color. */
-export type MarkShape = "arc" | "alert" | "tick" | "dot" | "ring" | "wait";
+/** Seen turns keep the same space and spoken state without painting a mark. */
+export type MarkShape = "arc" | "alert" | "dot" | "blank" | "ring" | "wait";
 
-const SHAPE: Record<AgentState, MarkShape> = { working: "arc", needs_you: "alert", unread: "tick", idle: "dot", unknown: "dot", offline: "ring" };
+const SHAPE: Record<AgentState, MarkShape> = { working: "arc", needs_you: "alert", unread: "dot", idle: "blank", unknown: "dot", offline: "ring" };
 
 /** The shape and the color token a state is drawn with. */
 export function markOf(state: AgentState): { shape: MarkShape; color: string } {
@@ -31,11 +24,10 @@ export function StatusMark({ state: mark, size = "md", label = true, awaiting = 
   const state = mark === "turn_finished" || mark === "not_started" ? "idle" : mark;
   const waits = waiting && state !== "needs_you" && state !== "offline";
   const reply = awaiting && state === "idle" && !waits;
-  const done = (finished || unopened) && state === "idle" && !reply && !waits;
+  const done = (finished || unopened) && state === "idle";
   const doneState = finished ? "just_finished" : "unopened";
   const { shape, color } = waits ? { shape: "wait" as const, color: "var(--status-waiting)" }
-    : reply || done ? { shape: done ? "tick" as const : "dot" as const, color: stateColor("unread") }
-    : mark === "turn_finished" ? { shape: "dot" as const, color: "var(--green)" } : markOf(state);
+    : done ? markOf("unread") : markOf(mark === "not_started" ? "unknown" : state);
   const style = { "--mark-color": color } as CSSProperties;
   const name = waits ? stateName("waiting") : reply ? stateName("awaits_reply") : done ? stateName(doneState)
     : mark === "turn_finished" ? t("cockpit.turn_finished") : mark === "not_started" ? stateName(mark) : STATE_LABEL[state];
@@ -57,7 +49,6 @@ export function StatusMark({ state: mark, size = "md", label = true, awaiting = 
     );
   }
   const shown = reply ? "awaits_reply" : done ? doneState : state;
-  if (shape === "tick") return <StateGlyph state="unseen" label={label ? name : undefined} className="status-mark" data-shape={shape} data-state={shown} data-size={size} style={style} />;
   return <span {...a11y} className="status-mark" data-shape={shape} data-state={shown} data-size={size} style={style} />;
 }
 

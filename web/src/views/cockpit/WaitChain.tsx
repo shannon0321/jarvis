@@ -80,7 +80,7 @@ function Blocker({ item }: { item: WaitUpstream }) {
   const shape = "ut-wait grid w-full min-h-10 items-start gap-x-2.5 px-2.5 py-2 text-left pointer-coarse:min-h-11";
   const body = (
     <>
-      <span {...spoken ? { role: "img", "aria-label": spoken } : { "aria-hidden": true }}><Mark state={item.state} calm={item.state !== "live"} /></span>
+      <span {...spoken ? { role: "img", "aria-label": spoken } : { "aria-hidden": true }}><Mark task={item.kind === "task" ? item.todoId : undefined} state={item.state} calm={item.state !== "live"} /></span>
       <span className="min-w-0">
         <span data-blocker-title className={cx("block truncate text-meta leading-5 font-medium", broken ? "text-ink-3 line-through" : "text-ink")}>{title}</span>
         <Context item={item} />

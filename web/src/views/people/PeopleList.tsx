@@ -6,7 +6,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
 import { href, type Route } from "../../lib/router";
-import { groupsHere, isGroup, partnerOf, readersOf, roomName, roomUnread, useRoomNeeds, useRooms, wantsToConnect } from "../../lib/rooms";
+import { groupsHere, isGroup, partnerOf, readersOf, roomName, useRoomNeeds, useRooms, useRoomUnread, wantsToConnect } from "../../lib/rooms";
 import type { RoomRow } from "../../lib/types";
 import { useFolded } from "../../lib/use-folded";
 import { Collapse, cx, Menu, useMenu } from "../../ui/atoms";
@@ -101,7 +101,7 @@ const ChatRow = memo(function ChatRow({ room, needs, active, go, onConnect }: { 
   // an invitation nobody took and four words nobody agreed on have no chat yet: the dialog stands for them
   const connecting = room.state === "invited" || room.state === "comparing";
   const waits = room.state === "invited" || room.state === "comparing" && !wantsToConnect(room);
-  const unread = !connecting && roomUnread(room);
+  const unread = useRoomUnread(room) && !connecting;
   const tone = needs || unread ? "text-ink" : room.state === "closed" || room.muted ? "text-ink-3" : "text-ink-2";
   const title = them && wantsToConnect(room) ? t("rooms.wants_to_connect", { person: them.name }) : roomName(room);
   const inside = <>

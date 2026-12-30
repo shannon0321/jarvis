@@ -9,8 +9,8 @@ import { useMissionPart } from "../../lib/mission-store";
 import { openChatBeside } from "../../lib/panel";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { roomMentionTargets } from "../../lib/room-mentions";
-import { questionOf, readOlder, saidText, markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
-import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
+import { questionOf, readOlder, saidText, useRoomTalk, type TalkLine } from "../../lib/room-talk";
+import { isGroup, markSeen, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
 import { documentPage } from "../../lib/visible-poll";
@@ -89,12 +89,12 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   }, [talk.lines, blocks, needs, room.me, talk.more, group]);
   const latestQuestions = rows.findLast((row) => row.kind === "private" && row.blocks.some((block) => block.kind === "question"));
 
-  // what of others is on screen is read, once the reader is at the end and looking
-  const newest = useMemo(() => talk.lines.reduce((seq, line) => line.side !== room.me && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
+  // Only the owner's own lines are excluded. Their assistant also sends unread messages.
+  const newest = useMemo(() => talk.lines.reduce((seq, line) => (line.side !== room.me || line.assistant) && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
   const visible = useSyncExternalStore(documentPage.subscribe, documentPage.visible);
   const onEnd = useCallback(() => {
-    if (visible && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room.id, newest);
-  }, [visible, newest, room.id, room.unread]);
+    if (visible && talk.current && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room, newest);
+  }, [visible, talk.current, newest, room]);
   const { onScroll, atEnd } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
   // The shell can uncover a mounted conversation without changing the room.
   useEffect(() => { if (atEnd.current) onEnd(); });
@@ -200,7 +200,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const what = row.line.body.what;
         return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}{room.paused === row.line.id && <RoomAnswer room={room.id} line={row.line.id} resume />}</Note>;
       }
-      case "goal": return <RoomCard key={row.key} goal={row.key} title={row.task.title} state={row.task.state}
+      case "goal": return <RoomCard key={row.key} goal={{ room, task: row.task }} title={row.task.title} state={row.task.state}
         needsYou={asksMe({ room, task: row.task })} onOpen={() => openChatBeside(room.id, "tasks", row.key)}
         className={cx("w-full", !narrow && "sm:mr-10.5 sm:w-fit sm:max-w-[78%] sm:self-end")} />;
       case "ask": return <RollCall key={row.key} room={room} line={row.line} />;

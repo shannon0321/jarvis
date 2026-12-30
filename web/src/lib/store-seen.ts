@@ -39,8 +39,9 @@ export function markSeen(list: Session[]) {
 /** The user saw this finished turn. Hold the same turn seen here while the receipt reaches the manager. */
 export function markResultSeen(s: Session) {
   const id = runtimeIdentity(s);
-  if (state.seen[id]) return;
-  const now = Date.now();
+  const now = Date.now(), previous = state.seen[id];
+  // A child listed only under its parent can advance without going through the main session list.
+  if (previous && settleMark(s, previous, now)) return;
   const pending = newMark(s, now);
   if (!pending) return;
   // A paged list can move on before the transcript does. Reconcile before publishing or sending a receipt.

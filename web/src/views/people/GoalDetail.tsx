@@ -1,6 +1,8 @@
+import { useRef } from "react";
 import { t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { leaveColumn } from "../../lib/panel";
+import { goalResult, useTaskSeen } from "../../lib/task-seen";
 import { moveOf, useTaskDetail } from "../../lib/room-tasks";
 import type { RoomLine, RoomRow } from "../../lib/types";
 import { Button } from "../../ui/atoms";
@@ -36,7 +38,9 @@ function Reply({ room, task }: Goal) {
 export function GoalDetail({ room, id }: { room: RoomRow; id: string }) {
   const read = useTaskDetail(room, id);
   const page = read.page;
-  return <div data-goal-detail="" className="space-y-3 text-(length:--chat-secondary) text-ink [overflow-wrap:anywhere]">
+  const detail = useRef<HTMLDivElement>(null);
+  useTaskSeen(goalResult(room.id, page?.task), detail);
+  return <div ref={detail} data-goal-detail="" className="space-y-3 text-(length:--chat-secondary) text-ink [overflow-wrap:anywhere]">
     {page && <>
       <GoalHeading room={room} task={page.task} />
       {page.task.result && <p className="whitespace-pre-wrap">{page.task.result}</p>}

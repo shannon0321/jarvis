@@ -149,7 +149,8 @@ describe("a task without parts", () => {
       putTodo({ ...building, ...supervised("pending_review"), view: todoView("finished_unseen"), updated_at: later });
     });
     await settle();
-    expect([mark(heading()), mark(people()[0]), people()[0].getAttribute("aria-current")]).toEqual(["handed", "done", "true"]);
+    expect([mark(heading()), mark(people()[0]), people()[0].getAttribute("aria-current")]).toEqual(["handed", "unread", "true"]);
+    expect(people()[0].querySelector('span[data-state="unread"][data-shape="dot"]')).toBeTruthy();
     expect(turning()).toEqual([]);
   });
 

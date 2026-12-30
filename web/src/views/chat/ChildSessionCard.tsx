@@ -5,14 +5,16 @@
 // child's own row (lib/use-child-sessions.ts), which the card reads itself (a child's update redraws only its card). The head opens the card in
 // place, remembered per card: what it was asked, its latest words (folded past four lines) and its last tool, read from
 // the child's transcript only while it is open (lib/child-detail.ts).
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { sessionAgent, agentName, codexChildThread } from "../../lib/agent-kind";
 import { codexTaskText } from "../../lib/turn-upcast";
 import { childCall, childCardKey, childStatus } from "../../lib/child-cards";
 import { readChildDetail, type ChildDetail } from "../../lib/child-detail";
 import { effortTitle } from "../../lib/session-actions";
-import { getSession, useStore } from "../../lib/store";
+import { unseen } from "../../lib/seen-outbox";
+import { documentPage } from "../../lib/visible-poll";
+import { getSession, markResultSeen, useStore } from "../../lib/store";
 import { modelChipLabel } from "../../lib/tasks";
 import { useChildRow } from "../../lib/use-child-sessions";
 import { toolWords } from "../../lib/turn-labels";
@@ -79,6 +81,7 @@ export const ChildSessionCard = memo(function ChildSessionCard({ mid, sid, scope
       label={t("chat-subagentcard.subagent")}
       title={title}
       status={status}
+      unread={unseen(child)}
       meta={parts}
       onClick={() => setOpen((o) => !o)}
       expanded={open}
@@ -96,11 +99,17 @@ export const ChildSessionCard = memo(function ChildSessionCard({ mid, sid, scope
  *  and when it has no words of the child's, the row's last words stand for its result. */
 function ChildDetails({ card, mid, child, running, instruction }: { card: string; mid: string; child: Session; running: boolean; instruction?: string }) {
   const sid = child.session_id;
-  const detail = useChildDetail(mid, sid, child.updated_at, running);
+  const version = child.completed_at ?? child.updated_at;
+  const detail = useChildDetail(mid, sid, running ? child.updated_at : version, running);
+  const visible = useSyncExternalStore(documentPage.subscribe, documentPage.visible);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (visible && !running && detail && detail.version === version && !body.current?.closest("[inert]")) markResultSeen(child);
+  }, [visible, running, detail, version, child]);
   const prompt = instruction || codexTaskText(detail?.prompt);
   const tool = detail?.lastTool;
   return (
-    <div className="mt-2 border-l-2 border-tool-rail pl-3 text-[13px] leading-5 text-ink-2" data-subagent-details data-child-details={detail ? "read" : "reading"}>
+    <div ref={body} className="mt-2 border-l-2 border-tool-rail pl-3 text-[13px] leading-5 text-ink-2" data-subagent-details data-child-details={detail ? "read" : "reading"}>
       {prompt && <p className="mb-1" data-subagent-prompt>{compactText(prompt, 260)}</p>}
       <SubagentResult card={card} item={detail?.result} fallback={child.last_text ?? ""} mid={mid} sid={sid} />
       {tool && <p className="text-[12px] leading-4 text-ink-3" data-subagent-last-tool>{t("chat-subagentcard.last_tool", { tool: toolWords(tool) })}</p>}
@@ -110,8 +119,8 @@ function ChildDetails({ card, mid, child, running, instruction }: { card: string
 
 /** The child's transcript as the opened card shows it: read on opening, and again as the child's row moves while it
  *  runs (at most every CHILD_REREAD_MS) and once more when it stops. A failed read keeps what was shown. */
-function useChildDetail(mid: string, sid: string, rev: string | undefined, running: boolean): ChildDetail | null {
-  const [detail, setDetail] = useState<ChildDetail | null>(null);
+function useChildDetail(mid: string, sid: string, rev: string | undefined, running: boolean) {
+  const [detail, setDetail] = useState<(ChildDetail & { version?: string }) | null>(null);
   const [read, setRead] = useState(0);
   const last = useRef(0);
   // the row moved: read again now, or once the wait since the last read is over (a burst of pushes is one read)
@@ -127,7 +136,7 @@ function useChildDetail(mid: string, sid: string, rev: string | undefined, runni
     const ctl = new AbortController();
     last.current = Date.now();
     readChildDetail(mid, sid, ctl.signal).then(
-      (d) => live && setDetail(d),
+      (d) => live && setDetail({ ...d, version: rev }),
       () => {},
     );
     return () => {

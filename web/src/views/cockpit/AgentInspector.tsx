@@ -1,7 +1,7 @@
 // Session info in the right column or phone page for the selected conversation.
 // 1. Context usage, compaction and the session's work location.
 // 2. Foreground running commands / wait / interactive terminal (sanitized commandName, jumpToCall)
-// 3. Background commands & tasks (3-tier running / waiting / ended inside one flat Glide, 700ms DrawnTick, 2s log tail)
+// 3. Background commands & tasks (3-tier running / waiting / ended inside one flat Glide, 700ms hold, 2s log tail)
 // 4. CLI internal subagents (Model A + Model B with model & activity parity, 3-tier inside one flat Glide)
 // 5. On-demand changes, team/sides and independent output files.
 // Blocks with no data hide completely (0px).
@@ -48,11 +48,11 @@ import { SessionLocation } from "../chat/SessionLocation";
 import { OverviewContext, overviewButton, overviewRow } from "../chat/SessionOverviewCards";
 import { turnPhaseWords } from "../chat/WorkGroup";
 import type { TaskStep } from "../../lib/entry";
-import { DrawnTick, Glide } from "./Glide";
+import { Glide } from "./Glide";
 import type { AgentRef } from "./rail-context";
 import { RollCount } from "./RollCount";
 
-/** Hold duration for a newly-finished row showing DrawnTick before gliding into the ended fold (motion physics §4). */
+/** Hold duration for a newly-finished row before gliding into the ended fold (motion physics §4). */
 const FINISHED_HOLD_MS = 700;
 const MAX_DIRECT_FOREGROUND = 3;
 const normalizeLine = (text: string) => text.trim().replace(/\s+/g, " ");
@@ -144,7 +144,7 @@ function foregroundScreens(items: readonly Item[] | undefined, tools: readonly F
 }
 
 /** Holds items that just transitioned from running → ended in their EXACT original slot for 700ms
- *  so DrawnTick draws cleanly in place without shifting order or changing data-flip keys (motion physics §4). */
+ *  so the result stays visible without shifting order or changing data-flip keys (motion physics §4). */
 function useOrderedWithHold<T extends { id: string }>(
   running: readonly T[],
   ended: readonly T[],
@@ -774,7 +774,6 @@ function BackgroundSection({ mid, sid, bg, topActive, settledEnded, heldDone, wa
       <>
         <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
           {item.status === "failed" ? <Icon name="alertCircle" size={14} className="text-red" />
-            : fresh && item.status === "completed" ? <DrawnTick />
             : isWaiting ? <Icon name="clock" size={13} className="text-status-waiting" />
               : isRunning && spins && index === 0 ? <Spinner size={12} className="text-status-working" />
                 : <Icon name={iconName} size={14} className="text-ink-3" />}
@@ -966,7 +965,7 @@ function SubagentsSection({ subs, topRunning, settledEnded, heldDone, waitingOpe
             {isWaiting ? <Icon name="clock" size={12} className="text-status-waiting" />
               : isRunning ? (spins && index === 0 ? <Spinner size={12} className="text-status-working" /> : <span aria-hidden className="size-2 rounded-full bg-status-working" />)
               : item.status === "failed" ? <Icon name="alertCircle" size={14} className="text-red" />
-              : item.status === "completed" ? (fresh ? <DrawnTick /> : <Icon name="check" size={14} className="text-green" />)
+              : item.status === "completed" ? item.unread && <StatusMark state="unread" />
               : <Icon name="stop" size={12} className="text-ink-3" />}
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

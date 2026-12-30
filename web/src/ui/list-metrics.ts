@@ -6,6 +6,5 @@ export const SESSION_LIST_STYLE = {
   personalPage: "mx-auto max-w-[760px] px-5 py-6 sm:px-8",
   personalRow: "flex items-center gap-2 px-4 py-2 hover:bg-hover",
   personalTitle: "min-w-0 flex-1 truncate text-[13px] text-ink",
-  personalBadge: "rounded-full bg-accent px-1.5 text-[10.5px] font-semibold text-white tabular-nums",
   pinButton: "flex size-6 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover",
 } as const;

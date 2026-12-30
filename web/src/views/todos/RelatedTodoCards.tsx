@@ -24,7 +24,7 @@ export function RelatedTodoCards({ peers, onSelect, selectedId }: { peers: reado
             key={peer.id}
             data={{ "data-related-todo": peer.id }}
             current={selectedId === undefined ? undefined : selectedId === peer.id}
-            lead={<Mark state={state} inline />}
+            lead={<Mark state={state} task={peer.id} inline />}
             title={peer.title}
             jumpIcon="chevronRight"
             status={

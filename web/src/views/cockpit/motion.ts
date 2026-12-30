@@ -55,10 +55,9 @@ export class Way {
   v(t: number): number { return (this.to - this.from) * springSpeed(t, this.s); }
 }
 
-export const TICK_MS = 220;
 export const COLLAPSE_MS = 460;
 export const ROLL_MS = 180;
-/** Finished work in the unified tree: tick (40 + 220 ms) + 440 ms to read before descending. */
+/** Finished work in the unified tree: time to read before descending. */
 export const DONE_HOLD_MS = 700;
 /** Latest a batched completion leaves after the first one finished. */
 export const DONE_MAX_BATCH_MS = 1200;

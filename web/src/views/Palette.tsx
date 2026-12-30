@@ -537,7 +537,7 @@ export function Palette({ open: asked, onClose, onNewAgent, pane, route = MAIN }
                 heading: (shown[i - 1] as Row | undefined)?.kind !== r.kind ? <GroupHeading>{t("cockpit.palette_tasks")}</GroupHeading> : null,
                 row: (
                   <button ref={ref} type="button" {...option} data-palette-task={r.row.id} onMouseMove={() => setActive(i)} onClick={() => pick(r)} className={rowClass}>
-                    <span className="flex size-5 shrink-0 items-center justify-center"><Mark state={lookOf(r.row).state} /></span>
+                    <span className="flex size-5 shrink-0 items-center justify-center"><Mark task={r.row.id} state={lookOf(r.row).state} /></span>
                     <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink">{r.row.title}</span>
                     <span className="shrink-0 text-label text-ink-3">{lookOf(r.row).word}</span>
                   </button>

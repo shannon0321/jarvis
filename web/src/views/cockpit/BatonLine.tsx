@@ -88,7 +88,7 @@ export function WaitBranch({ waits, baton = "outside", nudge }: { waits: readonl
   const body = (
     <>
       <span className="shrink-0">{t("cockpit.waits_for")}</span>
-      <span role="img" aria-label={said} className="inline-flex shrink-0"><Mark state={first.state} inline calm /></span>
+      <span role="img" aria-label={said} className="inline-flex shrink-0"><Mark task={first.kind === "task" ? first.todoId : undefined} state={first.state} inline calm /></span>
       <span className="ck-wait-title" data-broken={broken || undefined}>{title}</span>
       {more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}
       {clickable && <Icon name="chevronRight" size={10} className="ck-wait-go" />}

@@ -4,7 +4,7 @@ import { memo, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { formatDate, t } from "../../i18n";
 import { clock } from "../../lib/format";
 import { openChatBeside } from "../../lib/panel";
-import { groupsHere, isGroup, partnerOf, readersOf, roomName, useRooms } from "../../lib/rooms";
+import { groupsHere, isGroup, partnerOf, readersOf, roomName, useRooms, useRoomUnread } from "../../lib/rooms";
 import { href, navigate, type Route } from "../../lib/router";
 import { stateName } from "../../lib/state-labels";
 import type { RoomRow } from "../../lib/types";
@@ -155,6 +155,7 @@ const PeopleRow = memo(function PeopleRow({ room, needs, says, loud, time, onCon
 }) {
   const group = isGroup(room), them = partnerOf(room), readers = group ? readersOf(room) : [];
   // an invitation nobody took and words nobody agreed on have no chat yet: the dialog stands for them
+  const unread = useRoomUnread(room);
   const connecting = room.state === "invited" || room.state === "comparing";
   const look = "grid h-14 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_4rem] items-center gap-x-3 rounded-control px-2 text-left transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover @[34rem]/people:h-11 @[34rem]/people:grid-cols-[minmax(0,13.5rem)_minmax(0,8rem)_minmax(0,1fr)_2rem_3.5rem] @[34rem]/people:gap-x-2.5";
   const inside = <>
@@ -174,7 +175,7 @@ const PeopleRow = memo(function PeopleRow({ room, needs, says, loud, time, onCon
       </> : them?.team && <span className="truncate" title={them.team}>{them.team}</span>}
     </span>
     <span data-says="" title={says} className={cx("truncate text-label @max-[34rem]/people:hidden", loud ? "text-attention" : "text-ink-3")}>{says}</span>
-    <span className="flex justify-end">{needs > 0 ? <NeedsMark count={needs} /> : !connecting && room.unread > 0 && !room.muted && <StatusMark state="unread" />}</span>
+    <span className="flex justify-end">{needs > 0 ? <NeedsMark count={needs} /> : !connecting && unread && <StatusMark state="unread" />}</span>
     <span className="text-right text-label text-ink-3 tabular-nums">{time}</span>
   </>;
   if (connecting) return <button type="button" data-people-row={room.id} aria-haspopup="dialog" onClick={() => onConnect({ room: room.id })} className={look}>{inside}</button>;

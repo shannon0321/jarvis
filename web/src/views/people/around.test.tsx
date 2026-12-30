@@ -212,6 +212,36 @@ describe("the column beside a chat", () => {
     expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Released");
   });
 
+  it("clears only the opened shared result, including after remount, until a later update", async () => {
+    const done: RoomTaskSummary = { room_task_id: "line_done", creator_side: OPEN.me, title: "Earlier work", goal: "Publish",
+      acceptance: "Pass", state: "done", result: "Released", rev: 5, updated_seq: 5, steps: [] };
+    const other = { ...done, room_task_id: "line_other" };
+    readGoals = ({ pathname, searchParams }) => {
+      const page = { more: false, complete: true, as_of_seq: 9 };
+      return Response.json(pathname.endsWith("/line_done") ? { ...page, task: done, history: [] }
+        : { ...page, tasks: searchParams.get("filter") === "recent" ? [done, other] : [] });
+    };
+    const dots = () => [...host.querySelectorAll('[data-shared-goal] span[data-state="unread"][data-shape="dot"]:empty')]
+      .map((mark) => mark.closest<HTMLElement>("[data-shared-goal]")!.dataset.sharedGoal);
+    await draw(<Column chat={ROOM} />);
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(dots()).toEqual(["line_done", "line_other"]);
+    await click(host.querySelector("[data-shared-goal=line_done] button"));
+    expect(host.querySelector("[data-goal-detail]")?.textContent).toContain(done.result);
+    expect(dots()).toEqual(["line_other"]);
+    await act(async () => root.render(null));
+    const reload = async (rev: number) => {
+      await act(async () => root.render(<SharedGoals room={{ ...OPEN, rev }} />));
+      await settle();
+    };
+    await reload(7);
+    await click(host.querySelector("[data-finished-goals]"));
+    expect(dots()).toEqual(["line_other"]);
+    done.updated_seq = 8;
+    await reload(8);
+    expect(dots()).toEqual(["line_done", "line_other"]);
+  });
+
   it("shows a completed goal once when the live refresh fails and the finished list advances", async () => {
     const ask: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Publish", acceptance: "Pass",
       state: "waiting_human", next_actor: { side: OPEN.me, kind: "human" }, next_action: "Confirm", rev: 3, updated_seq: 3, steps: [] };

@@ -6,16 +6,14 @@ import { BUSY_MOTION, inStep } from "../../lib/busy-motion";
 import { lineWeight } from "../icons";
 import "./icons.css";
 
-/** A task: `next`, nobody is on it yet; `quiet`, begun, and waits; `live`; `needs`, it waits for the owner; `unseen`, finished, and
- *  nobody has looked; `claimed`, said to be done, and nobody has checked; `done`; `refused`, checked, and it did not pass; `undone`,
+/** A task: `next`, nobody is on it yet; `quiet`, begun, and waits; `live`; `needs`, it waits for the owner; `claimed`, said to be done, and nobody has checked; `done`; `refused`, checked, and it did not pass; `undone`,
  *  called off; `failed`; `reminder`.
  *  Somebody without a task: `idle`, there; `away`, out of reach. */
-export type GlyphState = "live" | "quiet" | "next" | "needs" | "unseen" | "claimed" | "done" | "refused" | "undone" | "failed" | "reminder" | "idle" | "away";
+export type GlyphState = "live" | "quiet" | "next" | "needs" | "claimed" | "done" | "refused" | "undone" | "failed" | "reminder" | "idle" | "away";
 
 const RING = { cx: 8, cy: 8, r: 5.75 };
 const BROKEN = { ...RING, pathLength: 12, strokeDasharray: "1.05 .95", strokeLinecap: "butt", transform: "rotate(-105.75 8 8)" } as const;
-/** A tick and a "!" cut out of what is solid, so that they show the ground whatever it is. */
-const SEEN = "M1.5 8a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0zM5.72 7.73l1.37 1.37 3.19-3.81a.875.875 0 0 1 1.34 1.12l-3.8 4.55a.875.875 0 0 1-1.29.06L4.48 8.97a.875.875 0 0 1 1.24-1.24z";
+/** A "!" cut out of what is solid, so that they show the ground whatever it is. */
 const ALERT = "M6.66 2.24a1.9 1.9 0 0 1 2.68 0l4.42 4.42a1.9 1.9 0 0 1 0 2.68l-4.42 4.42a1.9 1.9 0 0 1-2.68 0L2.24 9.34a1.9 1.9 0 0 1 0-2.68zM7.1 4.85v3.4a.9.9 0 0 0 1.8 0v-3.4a.9.9 0 0 0-1.8 0zM6.95 11a1.05 1.05 0 1 0 2.1 0a1.05 1.05 0 1 0-2.1 0z";
 
 const Dot = ({ x = 8, y = 8, r }: { x?: number; y?: number; r: number }) => <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />;
@@ -29,7 +27,6 @@ function draw(state: GlyphState, line: number) {
     case "quiet": return <><path d="M4.46 12.53A5.75 5.75 0 1 1 11.54 12.53" /><Dot y={13.35} r={1.2 * line} /></>;
     case "next": return <circle {...BROKEN} />;
     case "needs": return <><circle {...RING} className="state-call" opacity=".45" /><Dot r={2.9} /></>;
-    case "unseen": return <path d={SEEN} fill="currentColor" stroke="none" fillRule="evenodd" />;
     case "failed": return <path d={ALERT} fill="currentColor" stroke="none" fillRule="evenodd" />;
     case "done": return <><circle {...RING} className="state-close" pathLength={1} opacity=".4" transform="rotate(-90 8 8)" /><path className="state-tick" pathLength={1} d="M5.4 8.3l1.95 1.95 3.4-4" /></>;
     case "claimed": return <><circle {...BROKEN} /><path d="M5.4 8.3l1.95 1.95 3.4-4" /></>;

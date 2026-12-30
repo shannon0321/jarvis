@@ -4,6 +4,7 @@
 // each second, while it runs). The head is one button: it opens the card in place, or opens where the task lives.
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
+import { StatusMark } from "../../ui/StatusMark";
 import { cx, Spinner, useNow } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
@@ -15,11 +16,12 @@ export function taskStatusWord(status: AgentStatus): string {
 }
 
 /** The status mark: a unified circular spinner while it runs, otherwise the outcome's icon; only a failure is red. */
-function StatusMark({ status }: { status: AgentStatus }) {
+function TaskStatus({ status, unread }: { status: AgentStatus; unread?: boolean }) {
+  if (status === "completed") return unread ? <StatusMark state="unread" /> : null;
   if (status === "running") return <Spinner size={13} className="text-status-working" />;
   return (
     <span className="inline-flex shrink-0 items-center justify-center">
-      <Icon name={status === "failed" ? "warning" : status === "stopped" ? "stop" : "check"} size={12} />
+      <Icon name={status === "failed" ? "warning" : "stop"} size={12} />
     </span>
   );
 }
@@ -49,6 +51,7 @@ export interface TaskCardProps {
   label?: string;
   title: string;
   status?: AgentStatus;
+  unread?: boolean;
   /** The second line's pieces, in order (the harness, the model chip, tokens, tool uses, the time). */
   meta: ReactNode[];
   /** Lines under the second one (a workflow's phase and its agents). */
@@ -65,7 +68,7 @@ export interface TaskCardProps {
   data?: Record<string, string | undefined>;
 }
 
-export function TaskCard({ icon, label, title, status, meta, extra, onClick, ariaLabel, expanded, trailing, children, data }: TaskCardProps) {
+export function TaskCard({ icon, label, title, status, unread, meta, extra, onClick, ariaLabel, expanded, trailing, children, data }: TaskCardProps) {
   const running = status === "running";
   return (
     <div className="flex w-full min-w-0" {...data}>
@@ -88,7 +91,7 @@ export function TaskCard({ icon, label, title, status, meta, extra, onClick, ari
               {label && <span className="shrink-0 text-[11px] text-ink-3 transition-colors duration-150 group-hover/task:text-ink-2 motion-reduce:transition-none">{label}</span>}
               <span className="min-w-0 flex-1 truncate text-[length:var(--chat-secondary)] leading-[1.428571] font-medium text-ink">{title}</span>
               {status && <span className={cx("inline-flex shrink-0 items-center gap-1.5 text-[12px] leading-[1.333333] whitespace-nowrap transition-colors duration-150 motion-reduce:transition-none", status === "failed" ? "text-red" : running ? "text-ink" : "text-ink-2 group-hover/task:text-ink")} data-task-status={status}>
-                <StatusMark status={status} />
+                <TaskStatus status={status} unread={unread} />
                 {taskStatusWord(status)}
               </span>}
             </span>

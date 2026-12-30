@@ -3,8 +3,8 @@
 // it waits for the owner. Its lines and what the owner does with them are lib/room-talk.ts, which loads with the chat.
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { apiBlob, enc, onCredentialChange } from "./api";
-import { useShownManager } from "./manager-choice";
+import { api, apiBlob, enc, onCredentialChange } from "./api";
+import { shownManager, useShownManager } from "./manager-choice";
 import { listManager, ManagerList } from "./manager-list";
 import { useMissionPart } from "./mission-store";
 import type { OwnerAction } from "./owner-actions";
@@ -90,6 +90,34 @@ export function roomName(room: RoomRow): string {
 export const wantsToConnect = (room: RoomRow): boolean => room.state === "comparing" && !room.agreed?.includes(room.me);
 /** Lines of others the owner has not seen; a muted chat stays quiet about them. */
 export const roomUnread = (room: RoomRow): boolean => room.unread > 0 && !room.muted;
+
+const seen = new Map<string, { seq: number; rev: number }>();
+const listeners = new Set<() => void>();
+const followSeen = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+onCredentialChange(() => seen.clear());
+
+/** Hold only the revision the transcript actually displayed while the manager publishes its receipt. */
+export function markSeen(room: RoomRow, seq: number) {
+  const key = `${shownManager()}/${room.id}`;
+  if ((seen.get(key)?.seq ?? 0) >= seq) return;
+  const mark = { seq, rev: room.rev };
+  seen.set(key, mark);
+  listeners.forEach((notify) => notify());
+  void api(`/rooms/${enc(room.id)}`, { method: "PATCH", json: { seen: seq } }).catch(() => {
+    if (seen.get(key) !== mark) return;
+    seen.delete(key);
+    listeners.forEach((notify) => notify());
+  });
+}
+
+export function useRoomUnread(room: RoomRow): boolean {
+  const manager = useShownManager();
+  return useSyncExternalStore(followSeen, () => roomUnread(room) && seen.get(`${manager}/${room.id}`)?.rev !== room.rev);
+}
+
 /** What of a chat a thing that waits for the owner is about: its questions, and whatever the assistant's conversation of the chat
  *  asks. Told once, by the mission (views/cockpit/mission-context.tsx), for every place that shows or counts it. */
 export interface ChatPlace { id: string; name: string; machine_id?: string; session_id?: string }

@@ -100,12 +100,12 @@ describe("an owner's fold", () => {
     const mark = (id: string) => q(`[data-agent-row="box/${id}"] [data-mark]`)!;
     expect(mark("work").querySelector("[data-spinner].busy-motion")).not.toBeNull();
     for (const id of ["ready", "reaped"]) {
-      expect(mark(id).querySelector('.ck-dot[data-s="agent"]')).not.toBeNull();
+      expect(mark(id).childElementCount).toBe(0);
       expect(mark(id).parentElement!.getAttribute("aria-label")).toBe(t("cockpit.turn_finished"));
       expect(mark(id).closest("button")!.textContent).not.toContain(stateName("offline"));
     }
     expect(mark("off").closest("button")!.textContent).toContain(stateName("offline"));
-    expect(mark("past").querySelector('[data-icon="check"]')).not.toBeNull();
+    expect(mark("past").childElementCount).toBe(0);
     expect([mark("new").dataset.mark, mark("off").dataset.mark]).toEqual(["not_started", "away"]);
   });
 
@@ -166,8 +166,8 @@ describe("an owner's fold", () => {
       upsertSession(session("busy", { state: "idle", status: "idle", updated_at: new Date(Date.now() + 1).toISOString() }));
       putTodo({ ...todo, agents: [agent("work"), helper("busy", { released_at: new Date().toISOString() }), done("old")], updated_at: new Date(Date.now() + 1).toISOString() });
     });
-    // the tick first: it holds its place for 700 ms, then slips under its owner
-    expect([drawn(dots("x:worker:box/work")), q('[data-agent-row="box/busy"] [data-drawn]') !== null]).toEqual([["done"], true]);
+    // the completion first: it holds its place for 700 ms, then slips under its owner
+    expect([drawn(dots("x:worker:box/work")), q('[data-agent-row="box/busy"][data-fresh-done]') !== null]).toEqual([["done"], true]);
     await act(async () => { vi.advanceTimersByTime(800); });
     const [arrival] = arrivals();
     expect([arrivals().length, arrival?.options.delay]).toEqual([1, 220]);

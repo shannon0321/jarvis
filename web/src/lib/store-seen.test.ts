@@ -2,7 +2,7 @@
 // Viewing a chat marks it seen locally and on the hub, even across stale pushes and reconnects.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./api";
-import { connect, flushPushes, getSession, getState, markSeen, reset, subscribe, upsertSession } from "./store";
+import { connect, flushPushes, getSession, getState, markResultSeen, markSeen, reset, subscribe, upsertSession } from "./store";
 import { viewSession as openView } from "../views/chat/result-seen";
 import { runtimeIdentity, runtimeSessions } from "./runtime-list";
 import { SEEN_CONFIRM_MS } from "./seen-outbox";
@@ -230,6 +230,15 @@ describe("viewing a chat marks it seen", () => {
     finish(s, { ...completed(), completed_at: "2026-01-01T00:01:00.120002Z" });
     expect(shown()).toBe("unread");
     expect(getState().seen[ID]).toBeUndefined();
+  });
+
+  it("acknowledges each result once when a child lives only in its parent's page", () => {
+    const first = { ...completed(), parent_session_id: "parent", is_subagent: true };
+    const second = { ...first, completed_at: "2026-01-01T00:01:00.120002Z" };
+    for (const row of [first, first, second, first, second]) markResultSeen(row);
+    expect(seenPosts().map(([path]) => path)).toEqual([first, second].map((row) =>
+      "/sessions/mac/s1/seen?completed_at=" + encodeURIComponent(row.completed_at!)));
+    expect(getState().seen[ID]?.completedAt).toBe(second.completed_at);
   });
 
   it("keeps the completion receipt while a paged list still has the previous working row", () => {

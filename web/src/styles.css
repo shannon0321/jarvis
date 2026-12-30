@@ -770,10 +770,10 @@ section[data-segment] { contain-intrinsic-block-size: auto var(--seg-est, 0px); 
 
 /* ══ #3559 status marks and the segmented thumb (follows Moshi; own block, kept apart from the reduced-motion work of #3475) ══ */
 /* One mark per agent state (ui/StatusMark.tsx). Shapes differ so state does not rest on color alone: working is an arc
-   that turns, needs-you a glowing dot with a ring, done a solid disc with a tick, idle a plain dot, offline a hollow ring. All
-   marks take the same layout box (the dot's); the arc and the tick are bigger and overhang it. */
+   that turns, needs-you a glowing dot with a ring, unread a solid dot, seen an empty slot, offline a hollow ring. All
+   marks take the same layout box (the dot's); the arc overhangs it. */
 :root {
-  --mark-dot: 7px; --mark-dot-sm: 6px; --mark-spin: 9px; --mark-spin-sm: 8px; --mark-clock: 12px; --mark-clock-sm: 11px; --mark-tick: 12px; --mark-tick-sm: 11px;
+  --mark-dot: 7px; --mark-dot-sm: 6px; --mark-spin: 9px; --mark-spin-sm: 8px; --mark-clock: 12px; --mark-clock-sm: 11px;
   --mark-glow: 6px; --mark-glow-mix: 50%; --mark-ring-gap: 1.5px; --mark-ring-mix: 40%; --mark-hollow: 1.5px;
   --mark-spin-dur: .9s;
   --status-offline: var(--ink-3);
@@ -795,8 +795,6 @@ section[data-segment] { contain-intrinsic-block-size: auto var(--seg-est, 0px); 
 .status-mark[data-shape="dot"] { background: var(--mark-color); }
 .status-mark[data-shape="alert"] { background: var(--mark-color); box-shadow: 0 0 var(--mark-glow) color-mix(in srgb, var(--mark-color) var(--mark-glow-mix), transparent); }
 .status-mark[data-shape="alert"] { outline: 1px solid color-mix(in srgb, var(--mark-color) var(--mark-ring-mix), transparent); outline-offset: var(--mark-ring-gap); }
-.status-mark[data-shape="tick"] { --mark-tick-size: var(--mark-tick); width: var(--mark-tick-size); height: var(--mark-tick-size); margin: calc((var(--mark-size) - var(--mark-tick-size)) / 2); color: var(--mark-color); border-radius: 0; }
-.status-mark[data-shape="tick"][data-size="sm"] { --mark-tick-size: var(--mark-tick-sm); }
 .status-mark[data-shape="ring"] { box-shadow: inset 0 0 0 var(--mark-hollow) var(--mark-color); }
 .status-mark[data-shape="wait"] { --mark-clock-size: var(--mark-clock); display: inline-flex; width: var(--mark-clock-size); height: var(--mark-clock-size); margin: calc((var(--mark-size) - var(--mark-clock-size)) / 2); color: var(--mark-color); border-radius: 0; }
 .status-mark[data-shape="wait"][data-size="sm"] { --mark-clock-size: var(--mark-clock-sm); }

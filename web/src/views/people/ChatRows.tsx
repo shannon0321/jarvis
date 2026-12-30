@@ -154,7 +154,7 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
             </span>
           </span>
         ) : <span className="sr-only">{assistant ? person.assistant : person.name}</span>}
-        {card ? <RoomCard title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={cx(corner, stacked ? "w-full" : "w-full sm:w-auto")} /> : (
+        {card ? <RoomCard task={mine ? line.todo_id : undefined} title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={cx(corner, stacked ? "w-full" : "w-full sm:w-auto")} /> : (
           <div data-held={held || undefined} className={cx("room-prose max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.55] text-ink [overflow-wrap:anywhere] sm:leading-[1.6]", corner, assistant && cx("room-written", stacked ? "w-full" : "w-full sm:w-auto"), held ? "room-private px-[11px] py-[7px] sm:px-[13px]" : cx("px-3 py-2 sm:px-3.5", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
             {quote && (
               <blockquote data-reply-quote={quote.id} className="mb-1.5 max-w-full">
@@ -329,7 +329,7 @@ export function Fold({ row, room, narrow, revealLine, mentions }: { row: Extract
             if (under && inside.card) {
               return (
                 <li key={inside.key} data-line={inside.line.id} className={cx("-mt-0.5 min-w-0", !narrow && "sm:pl-6")}>
-                  <RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} />
+                  <RoomCard task={inside.mine ? inside.line.todo_id : undefined} title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} />
                 </li>
               );
             }
@@ -339,7 +339,7 @@ export function Fold({ row, room, narrow, revealLine, mentions }: { row: Extract
                 <b className="min-w-0 truncate text-label font-medium text-ink sm:text-meta">{person.assistant}</b>
                 <div className={cx("room-private-prose col-span-full min-w-0 [overflow-wrap:anywhere]", !narrow && "sm:col-span-1 sm:col-start-2")}>
                   {inside.card
-                    ? <div className="mt-0.5"><RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} /></div>
+                    ? <div className="mt-0.5"><RoomCard task={inside.mine ? inside.line.todo_id : undefined} title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} /></div>
                     : <Markdown text={saidText(inside.line)} lineBreaks untrusted={!inside.mine} roomMentions={inside.line.human_mentions !== undefined ? roomMentionTargets(room, inside.line.human_mentions) : mentions} />}
                   <RoomAttachments room={room.id} line={inside.line} />
                 </div>

@@ -190,7 +190,7 @@ export function SpacePage({ mid, space }: { mid: string; space: string }) {
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{x.title}</span>
                         <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">{x.via === "space" ? t("space-page.todo_via_space") : t("space-page.todo_via_agent")}</span>
                         {x.todo?.kind === "concern" && <Tag><span data-testid="todo-concern">{t("todos.concern")}</span></Tag>}
-                        {look && <span title={look.why || undefined} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-label text-ink-2"><Mark state={look.state} inline />{look.word}</span>}
+                        {look && <span title={look.why || undefined} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-label text-ink-2"><Mark state={look.state} task={x.todo?.id} inline />{look.word}</span>}
                         <Icon name="chevronRight" size={13} className="shrink-0 text-ink-3" />
                       </a>
                     );

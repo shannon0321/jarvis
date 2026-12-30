@@ -156,12 +156,16 @@ Agent states and their marks (`StatusMark`, `lib/state-labels.ts`, `AGENTS/proto
 | Needs you | glowing dot with a ring (`alert`) | `--status-needs` (`--amber`, sole warm emphasis) |
 | Working | turning arc | `--status-working` (`--hue-blue`, cool blue) |
 | Waiting | clock (`wait`), still | `--status-waiting` (cool blue mixed with `--ink-3`) |
-| Unread, Just finished, Finished not opened | solid disc with its tick cut out: finished, and nobody has looked | `--status-unread` (`--green`) |
-| Awaiting reply | plain dot in the unread colour | `--status-unread` (`--green`) |
+| Unread, Just finished, Finished not opened | plain solid dot | `--status-unread` (`--green`) |
+| Seen, including a turn awaiting reply | empty slot with the spoken state | — |
 | Ended unexpectedly (red dot) | alert dot (`ended_unexpectedly`) | `--red`, strictly gated by all 5 checks: abnormal stop, open linked to-do, no newer task successor, unviewed, non-restart |
-| Standing by after a turn | solid green dot in the sidebar and task tree | `--green` |
 | No turn yet or unknown / Interrupted (demoted) | plain dot / muted second-line text | `--status-idle` / `--ink-3` |
 | Offline | hollow ring | `--status-offline` |
+
+**Rule.** Main, room chats, Agents and completed tasks share one unread dot. Viewing the latest result clears it.
+**Reject** a permanent completion tick or a green mark on a read row. The same task has the same receipt in every list.
+Task views stay in the browser, scoped to the signed-in manager and result revision. A view never answers Ship or Leave.
+Progress totals and computer presence describe separate facts.
 
 The shapes differ so a state never rests on colour alone. Cool blue (`--status-working`) keeps active work distinct from
 warm `--attention` (Needs you) and `--red` (gated failure). State words come from `stateName` in
@@ -308,8 +312,8 @@ reduced motion the icon stands still and breathes (`web/src/ui/icons/icons.css`,
 
 Where a task or an Agent stands is `StateGlyph` (`web/src/ui/icons/StateGlyph.tsx`), on the same grid. **A ring is a task, a dot is somebody:
 an ink one an Agent, the orange one you.** It is the same dot in every state, and where it is says how it goes: by itself (`idle`), on its way round
-(`live`), hanging where the ring is open (`quiet`: begun, and waits), or in the middle (`needs`). A broken ring is a task nobody is on (`next`), a solid
-disc with its tick cut out one that is finished and not looked at (`unseen`), a pale ring with a tick `done`, with a cross `refused` (checked, and it
+(`live`), hanging where the ring is open (`quiet`: begun, and waits), or in the middle (`needs`). A broken ring is a task nobody is on (`next`), a pale
+ring with a tick `done`, with a cross `refused` (checked, and it
 did not pass), with a dash `undone`, a broken one with a tick `claimed`; a red diamond is `failed`, an empty small ring `away`. With `share` the ring is
 filled as far as a task's parts are done. A mark stands still unless it `turns`. A clock (`clock`) is a time, or how long, and before a task or an Agent it says
 that it waits (`ui/WorkMark.tsx`); with its bells (`alarm`) it is a check that is set.
@@ -985,8 +989,8 @@ tests read and a preview can serve.
     one only where it asks, failed or has the Agent in the middle; a press stands.
   - *No row is there only to be pressed* (`FoldDots`): what waits and what is over folds behind a dot each at the end of its owner's
     first line. Each worker holds its helpers. The task holds unassigned helpers and closed workers. In a
-    goal the root holds waiting and finished subtasks and topics. An Agent standing by after a turn has a solid green dot
-    (`--green`) in both the row and the fold. A completed task or released worker has a green check in its row. An empty session
+    goal the root holds waiting and finished subtasks and topics. A finished task or Agent keeps its green dot only until read.
+    The empty slot keeps the title aligned. An empty session
     stays grey, an unreachable Agent has a hollow ring and a cancelled task a dash. The most urgent come first, one each up to five.
     Past five, four stand for the most urgent states, followed by `+N`. A press opens them where they hang, and the dots give way
     to an arrow that shuts them, at the same width. They open
@@ -1038,7 +1042,7 @@ tests read and a preview can serve.
   it, on its row or on its mark in the strip lights all of them.
 - **Historical Agent offers** appear as grey steps that open to the recorded offer. The execution row identifies the follow-up plan.
 - **Motion** says what happened and nothing else: a row glides to its new place (`Glide.tsx`) and lies over no other on the way; finished
-  work draws its tick, stands 2.3 s, then folds into today's count, which rolls over. Under `prefers-reduced-motion` places change without travel.
+  work shows its unread dot, stands 2.3 s, then folds into today's count, which rolls over. Under `prefers-reduced-motion` places change without travel.
 - **Unknown is not empty.** While a list loads, could not be read, or belongs to an offline assistant, no surface says
   that nothing runs or needs you (`MissionView.known`). Nor is a part a count: the list draws no row and no number until
   every list it is made of was read, or had 1.5 s to be.

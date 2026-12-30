@@ -21,6 +21,8 @@ import { getState, putTodo, refresh, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
+import { TaskDetails } from "../../test-support/task-details";
+import { ChatTasks } from "../people/ChatTasks";
 import { MissionProvider } from "./mission-context";
 import { MissionRail } from "./MissionRail";
 
@@ -79,6 +81,35 @@ describe("the rail beside the main conversation", () => {
     await act(async () => root.render(<MissionProvider><MissionRail /></MissionProvider>));
     await act(async () => vi.dynamicImportSettled());
   }
+
+  it("shares a completion receipt with Room Tasks and shows only a newer result again", async () => {
+    localStorage.clear();
+    const done = new Date().toISOString().replace("Z", "001Z");
+    const result = task("parcel", { updated_at: done, done_at: done, room_id: "chat", view: todoView("closed_unseen") });
+    todos = [{ ...result, delivery: { state: "merged", at: done } }];
+    await refresh();
+    getState().features = ["todo_seen"];
+    const saves = vi.fn(() => Response.json({ todo: result }));
+    answer = saves;
+    await act(async () => root.render(<MissionProvider><MissionRail /><ChatTasks room="chat" /><TaskDetails /></MissionProvider>));
+    const dots = () => host.querySelectorAll('[data-rail-task="parcel"] span[data-state="unread"][data-shape="dot"]:empty');
+    expect(dots()).toHaveLength(2);
+    expect(host.querySelector('[data-rail-task] [data-icon="check"]')).toBeNull();
+    await click(zone("done")!.querySelector<HTMLButtonElement>("[data-rail-task]")!);
+    expect(dots()).toHaveLength(0);
+    // The server's Got it action also settles Ship or Leave. Opening the detail is neither.
+    expect(saves).not.toHaveBeenCalled();
+    expect(getState().todos[0].seen_at).toBeUndefined();
+    await act(async () => root.render(null));
+    await openRail();
+    expect(listed("done")).toEqual(["parcel"]);
+    expect(dots()).toHaveLength(0);
+    const later = done.replace("001Z", "002Z");
+    await act(async () => putTodo({ ...todos[0], updated_at: later }));
+    expect(dots()).toHaveLength(1);
+    await act(async () => putTodo({ ...todos[0], done_at: later, updated_at: later }));
+    expect(dots()).toHaveLength(1);
+  });
 
   it("never folds away a task that waits for the owner, also while one that just finished stands over it", async () => {
     const owned = Array.from({ length: 8 }, (_, i) => asking(`ask${i}`));

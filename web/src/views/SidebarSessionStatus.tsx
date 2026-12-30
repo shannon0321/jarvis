@@ -20,12 +20,14 @@ import { useStore } from "../lib/store";
 import type { Session } from "../lib/types";
 import { EndedMark, StatusMark } from "../ui/StatusMark";
 
-export function useSessionListRow(row: Session): Session {
-  const answered = useStore((s) => sessionAfterAnswer(row, s.interactions, s.answered));
-  const seen = useStore((s) => s.seen[runtimeIdentity(row)]);
-  const launch = useStore((s) => launchForSession(s.launches, row));
+export function useSessionListRow(row: Session): Session;
+export function useSessionListRow(row?: Session): Session | undefined;
+export function useSessionListRow(row?: Session) {
+  const answered = useStore((s) => row && sessionAfterAnswer(row, s.interactions, s.answered));
+  const seen = useStore((s) => row && s.seen[runtimeIdentity(row)]);
+  const launch = useStore((s) => row && launchForSession(s.launches, row));
   const now = Date.now();
-  return heldLaunchWorking(heldSeen(answered, seen, now), launch, now);
+  return answered && heldLaunchWorking(heldSeen(answered, seen, now), launch, now);
 }
 
 /**

@@ -131,7 +131,9 @@ describe("the composer opens Session info", () => {
     expect(host.querySelector("[data-inspector-subagents]")?.textContent).toContain("Reviewer");
     await act(async () => host.querySelector<HTMLButtonElement>("[data-sub-ended-toggle]")!.click());
     expect(host.querySelector('[data-inspector-subagent="two"] .text-red')?.closest("button")?.textContent).toContain(t("chat-sessionoverview.task_failed"));
-    expect(host.querySelector('[data-inspector-subagent="three"] .text-green')).not.toBeNull();
+    const finished = host.querySelector('[data-inspector-subagent="three"]')!;
+    expect(finished.textContent).toContain(t("chat-sessionoverview.task_completed"));
+    expect(finished.querySelector('.text-green, [data-state="unread"]')).toBeNull();
     await act(async () => {
       const pop = new Promise<void>((done) => addEventListener("popstate", () => done(), { once: true }));
       ring().click();
@@ -398,7 +400,7 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     }
   });
 
-  it("holds a newly finished background task in its exact slot with the same data-flip key and DrawnTick for 700ms before gliding into the ended fold", async () => {
+  it("holds a newly finished background task in its exact slot with the same data-flip key for 700ms before gliding into the ended fold", async () => {
     vi.useFakeTimers();
     upsertSession(baseSession({
       background: [
@@ -421,6 +423,7 @@ describe("AgentInspector telemetry blocks and zero-data auto-hide", () => {
     // Still held at index 0 with IDENTICAL data-flip="bg:bg-live" (no fresh: prefix, no reordering!)
     expect([...host.querySelectorAll("[data-bg-task]")].map((e) => e.getAttribute("data-flip"))).toEqual(["bg:bg-live", "bg:bg-second"]);
     expect(host.querySelector('[data-bg-task="bg-live"]')?.getAttribute("data-fresh-done")).toBe("true");
+    expect(host.querySelector('[data-bg-task="bg-live"] svg.text-green')).toBeNull();
     // After 700ms it glides into the collapsed ended fold
     await act(async () => { vi.advanceTimersByTime(720); });
     expect([...host.querySelectorAll("[data-bg-task]")].map((e) => e.getAttribute("data-flip"))).toEqual(["bg:bg-second"]);

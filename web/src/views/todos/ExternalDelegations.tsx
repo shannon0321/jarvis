@@ -183,7 +183,6 @@ function TaskRow({ task, peerName, focused, busy, onCancel }: {
       )}
       {task.summary && (
         <div className="flex items-start gap-1.5 rounded-control bg-inset px-2.5 py-1.5 text-meta text-ink-2" data-a2a-summary="">
-          {task.state === "completed" && <Icon name="check" size={12} className="mt-1 shrink-0 text-green" />}
           <span className="min-w-0 break-words"><span className="font-medium">{t("outbox.a2a_summary")}</span> {task.summary}</span>
         </div>
       )}

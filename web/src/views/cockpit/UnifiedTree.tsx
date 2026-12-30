@@ -1,12 +1,12 @@
 // One Single Unified Tree for BOTH parent goals (`UnifiedGoalTree`) and single tasks (`UnifiedSingleTree`):
 // - A shared subtask starts at its workers. A goal or an independently supervised task starts at its supervisor.
 // - Strict 3-tier gravity ordering applied recursively to tasks AND collaborating sub-agents:
-//   Top (Running, pinned on flat --rail-tint ground) -> Lower (Waiting) -> Most Bottom (Completed, green check).
+//   Top (Running, pinned on flat --rail-tint ground) -> Lower (Waiting) -> Most Bottom (Completed).
 // - Every row is a task or an Agent. What waits and what is over folds behind a dot each at the end of its owner's line
 //   (`FoldDots`) and opens where it hangs; a topic, a fold itself, lists all of its own once open.
 // - Zero duplicate right-side supervisor icons; permanent static `folder · model · effort` metadata; `#45` `lookup.gone` preserved.
 // - Driven by ONE `<Glide tree>` transaction engine (440 ms DEPTH spring, velocity-preserving interruption, opaque plates,
-//   card-into-slot tuck-in, per-parent solid trunks, rounded clip-path ground, 700 ms DrawnTick dwell).
+//   card-into-slot tuck-in, per-parent solid trunks, rounded clip-path ground, 700 ms completion dwell).
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { agentKey } from "../../lib/agent-role";
@@ -24,7 +24,7 @@ import type { TaskTeam as Team } from "../../lib/task-tree";
 import { ownerAgent } from "../../lib/todo-members";
 import { handedIn } from "../../lib/todo-supervisor";
 import { closedUndone, todoClosedAt, type SessionLookup, type Todo } from "../../lib/todos";
-import { memberAgentsList, subtaskMembers, teamMembers, workerBranches, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
+import { memberAgentsList, memberMark, subtaskMembers, teamMembers, workerBranches, type ClassifiedMember, type SubtaskMembers } from "../../lib/unified-tree";
 import { waitChainOf, type WaitUpstream } from "../../lib/wait-chain";
 import { waitLine } from "../../lib/waits";
 import { cx } from "../../ui/atoms";
@@ -50,7 +50,7 @@ const HEALTHY_RUN_VISIBLE = 6;
 /** At or past the foot of a shut topic's two lines: 56 px high under a finger, 52 with a mouse (unified-tree.css). */
 const SHUT_TOPIC_PX = 56;
 
-/** Keeps running/held helpers in their exact prior slot order across `released_at` and the 700 ms DrawnTick hold. */
+/** Keeps running/held helpers in their exact prior slot order across `released_at` and the 700 ms completion hold. */
 function keepSlotOrder(
   list: readonly ClassifiedMember[],
   priorOrder: readonly string[] | undefined,
@@ -110,7 +110,7 @@ const heldIn = (ownerId: string, helpers: readonly ClassifiedMember[]) => helper
 
 /**
  * Unified single tree for a goal (parent task with subtasks): Root -> Running subtasks (+ recursive collabs) -> behind the
- * root's dots, the Waiting ones (+ recursive collabs) and then the Completed ones (green ✓) at the very bottom. A subtask
+ * root's dots, the Waiting ones (+ recursive collabs) and then the Completed ones at the very bottom. A subtask
  * with subtasks of its own, a topic, is one node that opens them where it stands, in the same order.
  */
 export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup, agent, header, headerKey, footer }: UnifiedGoalTreeProps) {
@@ -153,7 +153,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
   const waitChains = useMemo(() => new Map(everyPart.flatMap((part) => part.group || !part.todo || part.place?.zone === "done" ? []
     : [[part.id, waitChainOf(part.todo, part, rows, lookup, machines, needs, online).waitingOn] as const])), [everyPart, rows, lookup, machines, needs, online]);
 
-  // Classify every subtask AND every collaborating sub-agent into open (run | wait) vs done for unified 700 ms DrawnTick hold.
+  // Classify every subtask AND every collaborating sub-agent into open (run | wait) vs done for unified 700 ms completion hold.
   const { openTiers, doneSet } = useMemo(() => {
     const open = new Map<string, OpenTier>();
     const finished = new Set<string>();
@@ -175,7 +175,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
 
   const held = useFinishedHold(openTiers, doneSet, treeRef);
 
-  // Preserve collaborator trees of freshly completed subtasks during their 700 ms DrawnTick hold (zero height collapse
+  // Preserve collaborator trees of freshly completed subtasks during their 700 ms completion hold (zero height collapse
   // at t=0), and preserve helper slot order across `released_at` and the 700 ms hold before descending into Completed.
   const prevMembersRef = useRef<Map<string, SubtaskMembers>>(new Map());
   const effectiveMembers = useMemo(() => {
@@ -238,7 +238,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
   const seqRef = useRef(0);
   const tiers = new Map<string, "run" | "wait" | "done">();
 
-  // A part showing its tick stays where it was until the tick has been seen, and so does a topic with one in it.
+  // A newly completed part stays in place during the hold, and so does a topic with one in it.
   const heldTier = (part: MissionRow): OpenTier | undefined => {
     const own = held.get(flipKey(part));
     if (own) return own.from;
@@ -304,7 +304,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
   // only one that asks or has failed, and the one with the Agent that has the middle of the page. A press stands.
   const all = partsOf(row, rows, online);
   const small = topics.filter((topic) => topic.place?.zone !== "done").length <= 2 && all.live + all.needs + all.failed <= 8;
-  // A topic has that Agent while it is on one of its parts, unless that part is over and its tick seen; on a row of its
+  // A topic has that Agent while it is on one of its parts, unless that part is over and the hold has ended; on a row of its
   // own beside them; or a helper in a fold the owner opened there. One that a part let go of opens nothing.
   const focus = agent && `${agent.mid}/${agent.sid}`;
   const holdsFocus = (helpers: readonly ClassifiedMember[]) => helpers.some((h) => h.key === focus);
@@ -429,7 +429,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
   };
   const rowSig = (p: MissionRow, tier: "run" | "wait"): string => {
     if (!p.group) return partHeightSig(p, tier);
-    // shut, it is two lines until it is over and its tick has been seen, then one
+    // shut, it is two lines until it is over and the hold has ended, then one
     if (!isOpen(p)) return `grp:${p.id}:shut:${p.place?.zone}${held.has(flipKey(p)) ? ":held" : ""}`;
     const inner = inside.get(p.id)!, innerRun = topicRuns.get(p.id)!;
     const list = (slices: readonly MissionRow[], at: "run" | "wait") => slices.map((s) => partHeightSig(s, at)).join(",");
@@ -455,7 +455,7 @@ export function UnifiedGoalTree({ todo, row, rows, team, supervisor, now, lookup
     const { tier, d, up, zone, last, divided } = spot;
     const m = tier === "done" ? undefined : effectiveMembers.get(part.id);
     const collabs = m && (m.runningHelpers.length || m.waitingHelpers.length || m.doneHelpers.length) ? m : undefined;
-    const hidden = folded(collabs), fold = `x:${part.id}`, open = foldOpen(whole, fold, holdsFocus(hidden)), marks = hidden.map((h) => h.mark);
+    const hidden = folded(collabs), fold = `x:${part.id}`, open = foldOpen(whole, fold, holdsFocus(hidden)), marks = hidden.map(memberMark);
     return (
       <Fragment key={part.id}>
         <div
@@ -687,7 +687,7 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
   const treeRef = useRef<HTMLElement>(null);
   const members = teamMembers(team, task, { lookup, online }, machines);
 
-  // 700 ms DrawnTick hold for collaborating sub-agents transitioning Running/Waiting -> Completed (Scene 11!).
+  // 700 ms completion hold for collaborating sub-agents transitioning Running/Waiting -> Completed (Scene 11!).
   const { openTiers, doneSet } = useMemo(() => {
     const open = new Map<string, OpenTier>();
     const finished = new Set<string>();
@@ -762,7 +762,7 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
   const folds = branches.filter((b) => b.hidden.length).map((b) => b.key);
   if (rootHidden.length) folds.push(rootFold);
   const controls = <>
-    <FoldDots foldKey={rootFold} marks={rootHidden.map((h) => h.mark)} open={rootOpen} onToggle={() => setFold(rootFold, !rootOpen)} />
+    <FoldDots foldKey={rootFold} marks={rootHidden.map(memberMark)} open={rootOpen} onToggle={() => setFold(rootFold, !rootOpen)} />
     {folds.length > 0 && <TreeMenu onAll={(open) => { for (const key of folds) setFold(key, open); }} />}
   </>;
   const holds = !rootOpen && rootHidden.length ? [...heldIn(todo.id, hidden), ...ended.map((w) => `worker:${w.key}`)].join(" ") : undefined;
@@ -804,7 +804,7 @@ export function UnifiedSingleTree({ todo, task, team, supervisor, checked, now, 
             {branches.map(({ worker, members, key, open, hidden }, i) => {
               const last = !after && i === workers.length - 1;
               const visible = members.runningHelpers.length > 0 || open && hidden.length > 0;
-              const marks = hidden.map((h) => h.mark);
+              const marks = hidden.map(memberMark);
               const flip = `worker:${worker.key}`;
               return <Fragment key={worker.key}>
                 <div data-flip={flip} data-up={direct ? undefined : up} data-d={direct ? 0 : 1} data-zone="run"

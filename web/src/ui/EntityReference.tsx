@@ -225,7 +225,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
           busy && "opacity-70",
         )}
       >
-        {live.mark ? <span className="self-center"><Mark state={live.mark} inline calm /></span> : live.tone && (
+        {live.mark ? <span className="self-center"><Mark state={live.mark} task={fullId} inline calm /></span> : live.tone && (
           <span
             aria-hidden
             data-entity-dot={live.tone}
@@ -279,7 +279,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
                 <span aria-hidden>·</span>
                 <span className="inline-flex items-center gap-1 text-tooltip-fg" data-entity-tooltip-status>
                   {/* the card is dark in both themes, and its marks are those of the dark one */}
-                  {live.mark ? <span className="dark"><Mark state={live.mark} inline calm /></span>
+                  {live.mark ? <span className="dark"><Mark state={live.mark} task={fullId} inline calm /></span>
                     : live.tone && <span aria-hidden className={cx("dark size-1.5 rounded-full", DOT_CLASS[live.tone])} />}
                   {live.statusLabel}
                 </span>

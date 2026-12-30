@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useState, useSyncExternalStore, type Reac
 import { t } from "../i18n";
 import { isSupervisorRow } from "../lib/agent-filter";
 import { agentLook, type AgentLook } from "../lib/agent-look";
-import { assignSection, personalHideDeps, personalSessions, providerLabel, removeAgentSession, togglePin, updateAgentPrefs, useAgentList, useAgentPrefs, useGoingIds, type AgentPrefs, type AgentSession } from "../lib/agents";
+import { assignSection, personalHideDeps, personalSessions, providerLabel, removeAgentSession, togglePin, updateAgentPrefs, useAgentList, useAgentPrefs, useGoingIds, usePersonalUnread, type AgentPrefs, type AgentSession } from "../lib/agents";
 import { sessionAgent } from "../lib/agent-kind";
 import { useHerdrTabName } from "../lib/agents-display";
 import { useLeftDraft } from "../lib/drafts";
@@ -13,7 +13,6 @@ import { needsYouCountLabel } from "../lib/needs-you";
 import { agentKey } from "../lib/pins";
 import { href, type Route } from "../lib/router";
 import { draftLine, rowEnd, rowReason } from "../lib/row-line";
-import { sessionAfterAnswer } from "../lib/session-answers";
 import { markSessionAlertViewed, sessionAbnormallyEnded, sessionListState } from "../lib/session-list-state";
 import { ariaKeyshortcuts } from "../lib/shortcuts";
 import { countSides } from "../lib/side-fold";
@@ -43,7 +42,8 @@ const MAIN: Route = { name: "persona" };
 /** The main conversation. What waits for the owner there is said here unless it is on the screen (`seen`): there its own tray
  *  has it. A phone's column, and a drawer, lie over it. */
 export const PersonaRow = memo(function PersonaRow({ active, seen, go, main, chord }: { active: boolean; seen: boolean; go: GoFn; main?: Session; /** The "Open Persona" shortcut as bound now ("": none). */ chord?: string }) {
-  const state = useStore((s) => main && sessionListState(sessionAfterAnswer(main, s.interactions, s.answered)));
+  const session = useSessionListRow(main);
+  const state = session && sessionListState(session);
   const needs = useMissionPart((mission) => mission.needs.length);
   return (
     <a href={href(MAIN)} onClick={go(MAIN)} aria-current={active ? "page" : undefined} aria-keyshortcuts={chord ? ariaKeyshortcuts(chord) : undefined} className={rowClass(active)}>
@@ -181,13 +181,14 @@ function PagedPersonalAgents({ activeKey, go }: { activeKey: string; go: GoFn })
 }
 
 export const AgentRow = memo(function AgentRow({ s, active, go, lit, onMenu }: { s: AgentSession; active: boolean; go: GoFn; /** Its menu is open. */ lit?: boolean; onMenu: (s: AgentSession, at: MenuAt) => void }) {
+  const unread = usePersonalUnread(s);
   const to: Route = { name: "agents", id: s.id }, title = s.title || t("lib-format.untitled_session");
   return <WithMenu title={title} active={active} lit={lit} onMenu={(at) => onMenu(s, at)}>{({ near, end }) => (
     <a href={href(to)} onClick={go(to)} aria-current={active ? "page" : undefined} title={`${title} · ${providerLabel(s.provider)}`}
-      className={cx(rowClass(active, { lit: lit || near, tone: s.unreadCount > 0 ? "text-ink" : undefined }), "select-none [-webkit-touch-callout:none]")}>
+      className={cx(rowClass(active, { lit: lit || near, tone: unread ? "text-ink" : undefined }), "select-none [-webkit-touch-callout:none]")}>
       <span className={MARK}><AgentAvatar s={s} size={16} /></span>
       <span className="min-w-0 flex-1 truncate">{title}</span>
-      {s.unreadCount > 0 ? <span className={cx("shrink-0 text-label font-semibold text-accent-ink tabular-nums", end)}>{s.unreadCount}</span>
+      {unread ? <span className={cx("flex shrink-0", end)}><StatusMark state="unread" /></span>
         : s.rankTimeMs > 0 && <span className={cx("shrink-0 text-label text-ink-3 tabular-nums", end)}>{ago(s.rankTimeMs)}</span>}
     </a>
   )}</WithMenu>;

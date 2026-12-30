@@ -1,6 +1,6 @@
 /* Unified single tree (UnifiedTree.tsx / TreeRows.tsx): one Root (Supervisor Agent or Main Conversation), one continuous
    solid trunk across four narrow-rail axes (x0 = 16 px -> x1 = 36 px -> x2 = 52 px -> x3 = 68 px; depth >= 4 clamped at
-   x3 with a leading arrow), running pinned on top on a flat --rail-tint ground, waiting below it, completed (green check)
+   x3 with a leading arrow), running pinned on top on a flat --rail-tint ground, waiting below it, completed
    at the very bottom; what waits and what is over folds behind a dot each at the end of its owner's line. Every subtask,
    Agent and helper is one node: its state mark on its axis, its name, and on a second line flush under the name what it
    runs on. A topic, a subtask with subtasks of its own, is a node that opens them one axis further in. A branch is drawn
@@ -789,8 +789,8 @@
   background: var(--status-waiting);
 }
 
-.ut-fold-dots [data-state="agent"] {
-  background: var(--green);
+.ut-fold-dots [data-state="unread"] {
+  background: var(--status-unread);
 }
 
 /* over is green (the owner's ask, 2026-12-25) */

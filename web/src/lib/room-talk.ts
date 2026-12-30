@@ -442,14 +442,6 @@ export const leaveRoom = (room: string) => act(room, "/leave");
 export const setRoomPermission = (room: string, mode: string) => api<unknown>(roomPath(room), { method: "PATCH", json: { permission_mode: mode } });
 export const setRoomMuted = (room: string, muted: boolean) => api<unknown>(roomPath(room), { method: "PATCH", json: { muted } });
 
-const seen = new Map<string, number>();
-/** The owner has read the lines up to `seq`. */
-export function markSeen(room: string, seq: number): void {
-  if ((seen.get(room) ?? 0) >= seq) return;
-  seen.set(room, seq);
-  void api(roomPath(room), { method: "PATCH", json: { seen: seq } }).catch(() => seen.delete(room));
-}
-
 /** Where this hub can be reached, for an invitation: the address this page is open at and every other one the hub knows (the
  *  assistant picks those a colleague can reach), and the pin of the hub's own certificate. */
 async function reach(): Promise<{ addresses: string[]; pin: string }> {
@@ -511,7 +503,6 @@ export async function joinRoom(invitation: string): Promise<string> {
 
 onCredentialChange(() => {
   talks.clear();
-  seen.clear();
   preparing = undefined;
   starting = undefined;
   setSending([]);
@@ -553,7 +544,7 @@ export function useRoomTalk(room: RoomRow | undefined) {
   const older = useCallback(() => void readOlder(key), [key]);
   const retry = talk.error ? () => void readRoom(key, rev) : older;
   return {
-    lines, top: talk.top, more: talk.more, older, retry,
+    lines, current: talk.rev === rev && !talk.loading, top: talk.top, more: talk.more, older, retry,
     loading: !!talk.loading, loadingOlder: !!talk.older, error: talk.error ?? talk.olderError,
   };
 }

@@ -13,14 +13,14 @@ describe("state → mark", () => {
     expect(mark).toContain('width="12"');
     expect(mark).not.toContain("busy");
     expect(renderToStaticMarkup(<StatusMark state="idle" waiting />)).toContain('data-shape="wait"');
-    expect(renderToStaticMarkup(<StatusMark state="idle" />)).toContain('data-shape="dot"');
+    expect(renderToStaticMarkup(<StatusMark state="idle" />)).toContain('data-shape="blank"');
   });
   it("draws each state with the shape and color it is known by", () => {
     const want: Record<AgentState, [MarkShape, string]> = {
       working: ["arc", "var(--status-working)"],
       needs_you: ["alert", "var(--status-needs)"],
-      unread: ["tick", "var(--status-unread)"],
-      idle: ["dot", "var(--status-idle)"],
+      unread: ["dot", "var(--status-unread)"],
+      idle: ["blank", "var(--status-idle)"],
       unknown: ["dot", "var(--status-idle)"],
       offline: ["ring", "var(--status-offline)"],
     };
@@ -56,11 +56,10 @@ describe("state → mark", () => {
 });
 
 describe("a finished turn nobody has looked at (#9751, #14447)", () => {
-  it("draws Just finished and Finished, not opened as the tick of what is unread, each under its own word", () => {
+  it("draws Just finished and Finished, not opened as the dot of what is unread, each under its own word", () => {
     const unopened = renderToStaticMarkup(<StatusMark state="idle" unopened />);
-    // not a green dot: that says a computer is there (Here)
-    expect(unopened).toContain('data-shape="tick"');
-    expect(unopened).toContain('data-glyph="unseen"');
+    expect(unopened).toContain('data-shape="dot"');
+    expect(unopened).not.toContain("<svg");
     expect(unopened).toContain('data-state="unopened"');
     expect(unopened).toContain("--mark-color:var(--status-unread)");
     expect(unopened).toContain(`aria-label="${stateName("unopened")}"`);
@@ -69,6 +68,7 @@ describe("a finished turn nobody has looked at (#9751, #14447)", () => {
     expect(finished).toContain('data-state="just_finished"');
     expect(finished).toContain(`aria-label="${stateName("just_finished")}"`);
     expect(renderToStaticMarkup(<StatusMark state="idle" awaiting unopened />)).toContain('data-state="awaits_reply"');
+    expect(renderToStaticMarkup(<StatusMark state="idle" awaiting />)).not.toContain("--status-unread");
   });
 
   it("leaves every other state as it is", () => {

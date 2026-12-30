@@ -59,7 +59,7 @@
   .state-glyph { flex: none; color: var(--ink-3); }
   .state-glyph:is([data-glyph="idle"], [data-share]) { color: var(--ink-2); }
   .state-glyph[data-glyph="needs"]:not([data-share]), .state-you { color: var(--amber); }
-  .state-glyph:is([data-glyph="live"], [data-glyph="unseen"]) { color: var(--ink); }
+  .state-glyph[data-glyph="live"] { color: var(--ink); }
   .state-glyph[data-glyph="failed"] { color: var(--red); }
   .state-glyph[data-plain] { color: inherit; }
 }
