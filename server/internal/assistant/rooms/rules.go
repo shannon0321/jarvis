@@ -13,9 +13,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 )
 
-// The rules of a room as functions of its stored lines and people: what state it is in, who wakes the assistant, when
-// the assistants stop, and what a turn tells.
-
 const (
 	fiveSeconds = 5 * time.Second // the owner's line waits that long before it leaves
 	inviteLife  = 24 * time.Hour  // a room that does not open in this time is deleted
@@ -93,10 +90,6 @@ func state(r roomstore.Room) string {
 
 // personsLine reports that a person said l.
 func personsLine(l roomstore.Line) bool { return l.Kind == assistantwire.RoomKindSaid && !l.Assistant }
-
-func assistantsLine(l roomstore.Line) bool {
-	return l.Assistant && l.Kind == assistantwire.RoomKindSaid
-}
 
 // eventID is the id of an event the host writes once for key in a room, so that writing it again writes nothing.
 func eventID(room, key string) string {

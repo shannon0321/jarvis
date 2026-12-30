@@ -315,7 +315,7 @@ func TestAGroupsLineSaysWhomItWakes(t *testing.T) {
 		t.Fatalf("to-dos %+v", todos)
 	}
 	say("@Kira can you check?")
-	if out := say("@Otto continue"); !strings.Contains(out, "three calls") {
+	if out := say("@Otto continue"); !strings.Contains(out, "It names Otto: their assistant reads it now.") {
 		t.Fatal(out)
 	}
 }

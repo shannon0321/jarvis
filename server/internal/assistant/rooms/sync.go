@@ -538,23 +538,14 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 	if err != nil {
 		return err
 	}
-	spoke, questions := false, false
+	questions := false
 	for _, l := range added {
-		switch {
-		case personsLine(l):
+		if personsLine(l) {
 			d.notify(ctx, r, l)
-		case assistantsLine(l):
-			spoke = true
 		}
 		questions = questions || l.Kind == assistantwire.RoomKindAsk || l.Kind == assistantwire.RoomKindAnswer
 	}
-	if fromHost {
-		return nil
-	}
-	if spoke {
-		d.stopped(ctx, r, me, them)
-	}
-	if questions {
+	if !fromHost && questions {
 		if fresh, found, err := d.store().Room(ctx, r.ID); err != nil || !found {
 			return err
 		} else {
@@ -596,32 +587,6 @@ func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line)
 func (d *Domain) connected(ctx context.Context, r roomstore.Room, me string) {
 	d.event(ctx, r.ID, me, assistantwire.RoomEventBody{What: assistantwire.RoomConnected},
 		eventID(r.ID, assistantwire.RoomConnected))
-}
-
-// stopped writes the host's line that the assistants stopped answering each other, once until a person writes: in a
-// chat of two after an assistant's line of side by, when the other's assistant answers no more; in a group when all of
-// them together have written their twelve.
-func (d *Domain) stopped(ctx context.Context, r roomstore.Room, me, by string) {
-	side, limit := "", groupStopAfter
-	if r.Name == "" {
-		other, ok := partner(r, me)
-		if !ok {
-			return
-		}
-		side, limit = me, stopAfter
-		if by == me {
-			side = other.Side
-		}
-	}
-	talk, err := d.store().Talk(ctx, r.ID, talkLines)
-	if err != nil {
-		d.deps.Logf("rooms: %s: %v", r.ID, err)
-		return
-	}
-	if stops(talk, side, limit) {
-		d.event(ctx, r.ID, me, assistantwire.RoomEventBody{What: assistantwire.RoomStopped},
-			eventID(r.ID, assistantwire.RoomStopped+":"+lastPersonLine(talk)))
-	}
 }
 
 // event writes the host's line of what happened, once by its id.

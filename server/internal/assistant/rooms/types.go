@@ -77,7 +77,7 @@ type Store interface {
 	// Talk returns pending dialogue, or the last n lines of context when n is positive.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
 	SetSession(ctx context.Context, room, session string) error
-	Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error
+	Admit(ctx context.Context, room, session string, heard int64, collected, pending string) error
 	Published(ctx context.Context, room, id string) error
 	// Waiting are the lines of every room that are in their five seconds.
 	Waiting(ctx context.Context) ([]roomstore.Line, error)
@@ -259,7 +259,6 @@ type Turn struct {
 	Quote     *LineOf // The public message quoted by the call, even outside the unread lines.
 	First     bool
 	Returned  bool
-	Resumed   bool
 	Answers   string
 	Lines     []LineOf // Background on a call, answers on a return.
 	Earlier   bool
@@ -313,12 +312,9 @@ type Said struct {
 	Cursor   int64 // last observed sequence when posting, even before the host assigns a number
 	Repeated bool  // this public call already has a reply
 	Line     string
-	Seq      int64 // 0 until the host numbered it
-	Away     bool  // the other side cannot be reached now: it goes when they are back
-	// Wakes, in a group, are the others whose assistants read the line now because its words name them; the rest see
-	// it. Stopped: the assistants have written as much as they may since a person did, so this line wakes nobody.
-	Wakes   []Mention
-	Stopped bool
+	Seq      int64     // 0 until the host numbered it
+	Away     bool      // the other side cannot be reached now: it goes when they are back
+	Wakes    []Mention // the assistants addressed by a group message
 }
 
 // Mention is a side that a text names.

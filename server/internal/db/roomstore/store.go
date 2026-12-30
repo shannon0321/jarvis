@@ -658,12 +658,12 @@ func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
   ),0)) ORDER BY seq IS NULL,seq,rowid`, room, sideKey)
 }
 
-// Admit stores the conversation, input cursor, return receipt and pending
+// Admit stores the conversation, input cursor, call receipt and pending
 // response together so a crash cannot acknowledge an untracked request.
-func (s Store) Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error {
+func (s Store) Admit(ctx context.Context, room, session string, heard int64, collected, pending string) error {
 	return s.db.Transaction(ctx, func(tx *db.Tx) error {
-		if returned != "" {
-			if _, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, returned); err != nil {
+		if collected != "" {
+			if _, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, collected); err != nil {
 				return err
 			}
 		}

@@ -126,8 +126,12 @@ reading the host as away.
 - The owner's line waits five seconds. The look may keep it (`for_assistant`, `private`) and the red line holds a
   secret for good. A line taken back that may have arrived comes back if the host numbered it.
 - Assistant messages and task cards leave directly. A password, key or private path is refused before storage.
-- The host writes `connected` once and `stopped` after three consecutive assistant calls. A person writing resets
-  the budget. A Continue action names the pause it releases. A second tap on the same pause grants nothing.
+- The host writes `connected` once. Historical `stopped` events and `continue` lines from storage or older
+  peers remain in the numbered log. A stale Continue action writes nothing.
+- An older manager may have advanced the input cursor past a queued call while processing a completion.
+  Between a historical stop and its matching continuation or a person's next message, the per-line
+  receipt proves which peer calls were admitted. Deliver a missed call once, even without a continuation.
+  See TestUpgradeDeliversAnOvertakenCallOnce.
 
 ## Groups
 
@@ -180,9 +184,15 @@ addresses start turns. Bare personal names still count for group notifications.
 or changing old mentions after a rename. See TestHumanMentionsAndQuoteAcrossAPair and
 TestGroupMentionsSurviveRelayWithoutWakingPeopleAsAssistants.
 
-The room host counts assistant calls, including calls to multiple recipients as one. A reply has an
-optional `answers` line ID. The caller receives one aggregate once every addressed assistant has replied
-to that call. Silence never schedules a turn.
+**Rule.** In both direct chats and groups, each explicit assistant call queues a turn for every addressed
+assistant, even when all previous calls came from assistants. Busy recipients take their turns in order.
+
+**Reject.** Counting consecutive calls to pause a room, requiring a person to write or press Continue,
+or replaying a delivered call when a legacy control arrives. See TestAssistantsCallEachOtherWithoutHumanInput,
+TestGroupCallsKeepWakingTheNamedAssistant and TestLegacyRoomPauseLinesAreOnlyHistory.
+
+A reply has an optional `answers` line ID. The caller receives one aggregate once every addressed
+assistant has replied to that call. Silence never schedules a turn.
 A question ending and a public check finishing each return to the asker.
 
 Reject greeting turns, bare-name wakes and treating unrelated lines or elapsed time as answers.

@@ -1,7 +1,7 @@
 package hub
 
 // What a shared chat does over time across two installations: an hour away, a restart in the middle of the five
-// seconds, two assistants that would answer each other for ever, and the ways a chat ends.
+// seconds, consecutive assistant calls, and the ways a chat ends.
 
 import (
 	"bytes"
@@ -101,82 +101,30 @@ func TestARestartInTheFiveSecondsSendsTheLineOnce(t *testing.T) {
 	}
 }
 
-// Two assistants cannot keep calling each other after three calls.
-func TestTwoAssistantsThatAlwaysAnswerStop(t *testing.T) {
+func TestConsecutiveAssistantCallsAcrossInstallations(t *testing.T) {
 	t.Parallel()
 	n := newInstallations(t)
 	alice, bob := n.add("Alice", "Friday"), n.add("Bob", "Kira")
 	room := n.connect(alice, bob)
-	chats := map[*installation]string{alice: n.chat(alice, room), bob: n.chat(bob, room)}
-	for side, session := range chats {
-		side.awaitReply(session)
+	friday, kira := n.chat(alice, room), n.chat(bob, room)
+	var calls []string
+	for i := range 5 {
+		call := "@Kira check item " + strconv.Itoa(i+1)
+		alice.turn(friday, func() { alice.must(friday, "room_send", map[string]any{"text": call}) })
+		calls = append(calls, call)
 	}
-	alice.say(room, "@Friday Talk it through, you two.")
-	stopped := func() bool {
-		return slices.ContainsFunc(bob.lines(room), func(l assistantwire.RoomLineView) bool {
-			return l.Kind == assistantwire.RoomKindEvent && bytes.Contains(l.Body, []byte(assistantwire.RoomStopped))
-		})
-	}
-	// Each assistant answers whatever it is told until the chat says they stopped.
-	answered := 0
-	answer := func() (some bool) {
-		for _, side := range []*installation{alice, bob} {
-			if session := chats[side]; side.told(session) {
-				peer := alice
-				if side == alice {
-					peer = bob
-				}
-				// The next call can already be running when this reply appears.
-				// Wait for this line, not for the whole conversation to go idle.
-				reply := "@" + peer.assistant + " Reply " + strconv.Itoa(answered)
-				// Publishing this answer can immediately deliver another input.
-				side.awaitReply(session)
-				side.reply(session, reply)
-				turnEnded(t, side.hub, side.node.m.cfg.ID, session)
-				n.until(side.name+" published "+reply, func() bool {
-					_, _, ok := side.line(room, reply)
-					return ok
-				})
-				answered, some = answered+1, true
-			}
-		}
-		if answered > 8 {
-			t.Fatalf("they go on: %d replies", answered)
-		}
-		return some
-	}
-	// The guard is against a chat that hangs: a reply gives it its time again, as a wait of its own.
-	for deadline := time.Now().Add(20 * time.Second); !stopped(); {
-		if answer() {
-			deadline = time.Now().Add(20 * time.Second)
-		} else if time.Now().After(deadline) {
-			t.Fatalf("the chat never said they stopped: %d replies", answered)
+	n.until("all calls reached the member", func() bool { return len(bob.said(room)) == len(calls) })
+	for _, l := range bob.lines(room) {
+		if eventWhat(l).What == assistantwire.RoomStopped {
+			t.Fatal("a stop event crossed the link")
 		}
 	}
-	for answer() {
+	for _, call := range calls {
+		n.readsIn(bob, kira, call)
+		turnEnded(t, bob.hub, bob.node.m.cfg.ID, kira)
 	}
-	if answered < 3 || answered > 8 {
-		t.Fatalf("%d replies", answered)
-	}
-}
-
-// told reports and takes a message in session that i's scripted assistant has not answered yet.
-func (i *installation) told(session string) bool {
-	i.net.t.Helper()
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for {
-		i.list()
-		if m, ok := i.computer.take(func(m message) bool { return m.session == session }); ok {
-			if m.reply != "" {
-				i.net.t.Fatalf("%s already had a reply before the scripted turn: %q", i.name, m.reply)
-			}
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		i.net.clock.Advance(100 * time.Millisecond)
-		time.Sleep(time.Millisecond)
+	if got := bob.woken(); got != len(calls) {
+		t.Fatalf("Kira woke %d times for %d calls", got, len(calls))
 	}
 }
 
