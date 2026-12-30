@@ -46,39 +46,57 @@ export function taskError(e: unknown) {
 }
 
 type Page = RoomTaskList | RoomTaskDetail;
-type Read = { path: string; page?: Page; error?: string; loading: boolean };
+type Read = { path: string; page?: Page; depth: number; error?: string; loading: boolean; unsupported?: boolean };
+type Request = { path: string; depth: number; previous?: Page; rev?: number };
 
-/** One request at a time per view. A changed room revision invalidates continuation cursors.
- * Keep the last good page in sight during refresh or a failed read. */
-function usePage(room: RoomRow, path: string, detail: boolean) {
-  const [read, setRead] = useState<Read>({ path, loading: true });
-  const [request, setRequest] = useState<{ previous?: Page; rev?: number; path?: string }>({});
+async function nextPage(path: string, detail: boolean, signal: AbortSignal, previous?: Page): Promise<Page> {
+  const suffix = !previous ? "" : detail ? `?after=${previous.next}` : `&before=${previous.next}&as_of_seq=${previous.as_of_seq}`;
+  const value = await api<unknown>(path + suffix, { signal });
+  if (!isPage(value) || (value.more && (value.next === undefined || value.next === previous?.next))) throw new Error(t("lib-api.server_error"));
+  if (previous && previous.as_of_seq !== value.as_of_seq) throw new Error(t("rooms-tasks.changed"));
+  if (detail && isRoomTaskSummary(value.task) && path.endsWith("/" + enc(value.task.room_task_id)) && isHistory(value.history)) {
+    const history = previous && "history" in previous ? previous.history.concat(value.history) : value.history;
+    return { ...value, task: value.task, history };
+  }
+  if (!detail && isList(value.tasks)) {
+    const tasks = previous && "tasks" in previous ? previous.tasks.concat(value.tasks) : value.tasks;
+    return { ...value, tasks };
+  }
+  throw new Error(t("lib-api.server_error"));
+}
+
+/** Rebuild the pages the reader opened against one revision. Keep them visible until the
+ * replacement is complete, so a push cannot collapse history or lose the selected row. */
+function usePage(room: RoomRow, query: string, detail: boolean) {
+  const path = `/rooms/${enc(room.id)}/tasks${query}`;
+  const [read, setRead] = useState<Read>({ path, depth: 1, loading: true });
+  const [request, setRequest] = useState<Request>();
   useEffect(() => {
     const controller = new AbortController();
-    const previous = request.rev === room.rev && request.path === path ? request.previous : undefined;
-    const cursor = previous?.next;
-    const suffix = cursor === undefined ? "" : detail ? `?after=${cursor}` : `&before=${cursor}`;
-    setRead((was) => ({ path, page: was.path === path ? was.page : undefined, loading: true }));
-    void api<unknown>(`/rooms/${enc(room.id)}/tasks${path}${suffix}`, { signal: controller.signal }).then((value) => {
-      if (controller.signal.aborted) return;
-      if (!isPage(value) || (value.more && (value.next === undefined || value.next === cursor))) throw new Error(t("lib-api.server_error"));
-      if (previous && previous.as_of_seq !== value.as_of_seq) throw new Error(t("rooms-tasks.changed"));
-      let page: Page;
-      if (detail && isRoomTaskSummary(value.task) && path === "/" + enc(value.task.room_task_id) && isHistory(value.history)) {
-        const history = previous && "history" in previous ? previous.history.concat(value.history) : value.history;
-        page = { ...value, task: value.task, history };
-      } else if (!detail && isList(value.tasks)) {
-        const tasks = previous && "tasks" in previous ? previous.tasks.concat(value.tasks) : value.tasks;
-        page = { ...value, tasks };
-      } else throw new Error(t("lib-api.server_error"));
-      setRead({ path, page, loading: false });
-    }).catch((e) => {
-      if (!controller.signal.aborted) setRead((was) => ({ ...was, loading: false, error: taskError(e) }));
+    const { signal } = controller;
+    const load = async () => {
+      const wanted = request?.path === path ? request : undefined;
+      const previous = wanted?.rev === room.rev ? wanted.previous : undefined;
+      const limit = wanted?.depth ?? 1;
+      let depth = previous ? limit : 1;
+      let page = await nextPage(path, detail, signal, previous);
+      while (!signal.aborted && page.more && depth < limit) {
+        page = await nextPage(path, detail, signal, page);
+        depth++;
+      }
+      if (!signal.aborted) setRead({ path, page, depth, loading: false });
+    };
+    setRead((was) => was.path === path ? { ...was, error: undefined, loading: true } : { path, depth: 1, loading: true });
+    void load().catch((e) => {
+      if (signal.aborted) return;
+      const unsupported = !detail && e instanceof ApiError && e.status === 404;
+      setRead((was) => ({ ...was, loading: false, unsupported, error: taskError(e) }));
     });
     return () => controller.abort();
-  }, [room.id, room.rev, path, detail, request]);
-  const more = read.page?.more ? () => setRequest({ path, previous: read.page, rev: room.rev }) : undefined;
-  return { ...read, page: path === read.path ? read.page : undefined, more, refresh: () => setRequest({}) };
+  }, [room.rev, path, detail, request]);
+  const page = path === read.path ? read.page : undefined;
+  const more = page?.more ? () => setRequest({ path, previous: page, rev: room.rev, depth: read.depth + 1 }) : undefined;
+  return { ...read, page, more, refresh: () => setRequest({ path, depth: read.depth }) };
 }
 
 export function useTaskList(room: RoomRow, filter: TaskFilter) {

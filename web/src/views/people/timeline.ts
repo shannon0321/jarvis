@@ -1,6 +1,6 @@
 // The shared chat as its owner reads it: the room's lines and, merged in by time, the owner's own conversation with their
 // assistant about it (server/internal/assistant/rooms/roomagent), which only they see. Pure, so it is tested without a DOM.
-import { cardOf, foldCards, questionOf, type RoomCard, type TalkLine } from "../../lib/room-talk";
+import { cardOf, foldCards, isExchange, questionOf, type RoomCard, type TalkLine } from "../../lib/room-talk";
 import type { OutboxEntry } from "../../lib/outbox";
 import type { AnsweredCard } from "../../lib/store";
 import { stepPosition, type ChatLine, type Step } from "../../lib/timeline-types";
@@ -90,7 +90,7 @@ function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" 
 }
 
 /** A line of an assistant's chatter: said by one, to nobody in particular, and nothing the owner decided or holds. */
-const chatter = (row: Row) => row.kind === "said" && !row.card && !row.line.exchange_repeated && row.line.exchange_stopped === undefined && Boolean(row.line.assistant) && !row.line.held && !row.line.sending && row.line.body.decided !== true;
+const chatter = (row: Row) => row.kind === "said" && !row.card && !isExchange(row.line) && Boolean(row.line.assistant) && !row.line.held && !row.line.sending && row.line.body.decided !== true;
 
 /** Folds a run of such lines into one, the last of them left in sight; what the owner's assistant did between them folds
  *  with them. In a chat of two, more than CHATTER lines. In a group, GROUP_CHATTER or more by two or more assistants, and

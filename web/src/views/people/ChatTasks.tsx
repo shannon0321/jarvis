@@ -43,7 +43,7 @@ export function ChatTasks({ room: id, agent, goal }: { room: string; agent?: Age
     selected.current = goal;
   }, [goal]);
   const { room, here } = useRoom(id), mission = useMission(), now = useRailClock();
-  const shared = room && (room.tasks_ready || room.active_tasks !== undefined);
+  const shared = room && (room.state === "open" || room.state === "closed");
   const ofChat = (rows: readonly MissionRow[]) => rows.filter((row) => row.todo?.room_id === id);
   const active = ofChat([...mission.fresh, ...mission.active]), waiting = ofChat(mission.waiting), done = ofChat(mission.done), reminders = ofChat(mission.reminders);
   const some = active.length + waiting.length + done.length + reminders.length > 0;

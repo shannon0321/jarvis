@@ -8,7 +8,7 @@ import { clock } from "../../lib/format";
 import { useMissionPart } from "../../lib/mission-store";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { roomMentionTargets } from "../../lib/room-mentions";
-import { questionOf, readOlder, saidText, markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
+import { isExchange, questionOf, readOlder, saidText, markSeen, useRoomTalk, type TalkLine } from "../../lib/room-talk";
 import { isGroup, partnerOf, personOf, useRoom } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
@@ -232,7 +232,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const mentions = line.human_mentions !== undefined ? roomMentionTargets(room, line.human_mentions) : baseMentions;
         return person && <Fragment key={row.key}>
           <Said room={room.id} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} mentions={mentions} onReply={replyHandler} onJump={jumpToLine} narrow={narrow} waitsFor={away && keeper?.name} />
-          {(line.exchange_repeated || line.exchange_stopped !== undefined) && <Exchange room={room} line={line.id} state={line} />}
+          {isExchange(line) && <Exchange room={room} line={line.id} state={line} />}
           {peerActivity(line.id)}
         </Fragment>;
       }

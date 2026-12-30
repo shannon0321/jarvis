@@ -199,6 +199,17 @@ describe("a task that came from a chat", () => {
 });
 
 describe("the column beside a chat", () => {
+  it("keeps Recent readable when a downgrade omits readiness and the zero active count", async () => {
+    rooms = [{ ...OPEN, tasks_ready: undefined, active_tasks: undefined }];
+    const closed = { room_task_id: "line_done", creator_side: OPEN.me, title: "Earlier work", goal: "Publish", acceptance: "Pass",
+      state: "done", result: "Released", rev: 5, updated_seq: 5, steps: [] };
+    readGoals = ({ searchParams }) => Response.json({ as_of_seq: 6, complete: true, more: false,
+      tasks: searchParams.get("filter") === "recent" ? [closed] : [] });
+    await draw(<Column chat={ROOM} />);
+    await click(host.querySelectorAll("[data-shared-goals] [role=radio]")[2]);
+    expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Released");
+  });
+
   it("counts shared goals separately, filters waits and pages recent work without mixing revisions", async () => {
     const active: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Release", acceptance: "OK",
       state: "in_progress", next_actor: { side: OPEN.me, kind: "assistant" }, next_action: "Check", rev: 2, updated_seq: 5, steps: [] };

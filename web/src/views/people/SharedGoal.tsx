@@ -129,7 +129,7 @@ export function GoalDetail({ room, id, onReply }: { room: RoomRow; id: string; o
   </div>;
 }
 
-export function SharedGoal({ room, task, hold }: Goal & { hold: (row: Element) => void }) {
+export function SharedGoal({ room, task, hold }: Goal & { hold: (row: Element, closing: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const steps = currentSteps(task);
@@ -140,7 +140,7 @@ export function SharedGoal({ room, task, hold }: Goal & { hold: (row: Element) =
     <StepRows room={room} steps={steps} />
     <div className="mt-1 flex flex-wrap items-center justify-between">
       <Button ref={trigger} expanded={open} tone="quiet" className="-ml-2 min-h-11 px-2!" data-goal-timeline=""
-        onClick={() => { hold(trigger.current!); setOpen(!open); }}>
+        onClick={() => { hold(trigger.current!, open); setOpen(!open); }}>
         <Chevron open={open} from="right" size={13} />
         {t("rooms-tasks.timeline")}
         {extra > 0 && <span className="text-label text-ink-3">{t("rooms-tasks.extra", { count: extra })}</span>}

@@ -11,6 +11,8 @@ import { TaskPageEnd } from "./TaskPageEnd";
 export function SharedGoals({ room }: { room: RoomRow }) {
   const [filter, choose] = useState<TaskFilter>("active");
   const read = useTaskList(room, filter);
+  // A downgraded room still has history. Only an older Manager lacks the owner read route.
+  if (read.unsupported) return null;
   const page = read.page;
   const waits = page?.complete && filter !== "recent" ? page.tasks.filter(waiting).length : undefined;
   return <section data-shared-goals="" className="mb-4">

@@ -57,6 +57,22 @@ describe("following a chat", () => {
     height += 120;
     resize();
     expect(scrollTop).toBe(390);
+    // A disclosure at the tail expands below its trigger. Shrinking it back to the same
+    // offset produces no scroll event, but the next message must still be followed.
+    const trigger = host.querySelector("[data-line]")!;
+    scrollTop = height - 500;
+    follow!.onScroll();
+    follow!.hold(trigger, false);
+    height += 300;
+    resize();
+    expect(follow!.atEnd.current).toBe(false);
+    follow!.hold(trigger, true);
+    height -= 300;
+    resize();
+    expect(follow!.atEnd.current).toBe(true);
+    height += 80;
+    resize();
+    expect(scrollTop).toBe(height);
     act(() => root.unmount());
   });
 });

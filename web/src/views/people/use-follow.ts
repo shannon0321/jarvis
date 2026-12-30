@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 
 /** How near the end still counts as at it, and how near the top asks for older lines. */
 const AT_END = 48, NEAR_TOP = 240;
+const nearEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < AT_END;
 
 export function useFollow({ scroller, content, first, older, more, onEnd }: {
   scroller: RefObject<HTMLDivElement | null>;
@@ -16,7 +17,7 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
   onEnd: () => void;
 }) {
   const stick = useRef(true);
-  const anchors = useRef<{ row: Element; bottom: number }[]>([]);
+  const anchors = useRef<{ row: Element; bottom: number; closing?: boolean }[]>([]);
   const latest = useRef({ older, more, onEnd });
   useLayoutEffect(() => { latest.current = { older, more, onEnd }; });
   // An earlier row can settle after layout, and a burst below can arrive with a prepend.
@@ -31,6 +32,12 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
       const shift = held.row.getBoundingClientRect().bottom + el.scrollTop - held.bottom;
       el.scrollTop += shift;
       for (const anchor of anchors.current) anchor.bottom += shift;
+      // Shrinking to the tail need not fire a scroll event.
+      if (held.closing && nearEnd(el)) {
+        stick.current = true;
+        anchors.current = [];
+        latest.current.onEnd();
+      }
     }
   }, [scroller]);
   useLayoutEffect(align);
@@ -48,14 +55,15 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
     if (el && more && el.clientHeight && el.scrollHeight <= el.clientHeight) older();
   }, [scroller, first, more, older]);
   // A disclosure grows below its trigger, even when opened at the tail.
-  const hold = useCallback((row: Element) => {
-    stick.current = false;
-    anchors.current = [{ row, bottom: row.getBoundingClientRect().bottom + scroller.current!.scrollTop }];
+  const hold = useCallback((row: Element, closing: boolean) => {
+    const el = scroller.current!;
+    stick.current = closing && nearEnd(el);
+    anchors.current = [{ row, closing, bottom: row.getBoundingClientRect().bottom + el.scrollTop }];
   }, [scroller]);
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END;
+    stick.current = nearEnd(el);
     if (stick.current) {
       anchors.current = [];
       latest.current.onEnd();

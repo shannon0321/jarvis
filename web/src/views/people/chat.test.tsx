@@ -424,6 +424,11 @@ describe("a goal shared in the room", () => {
     expect(detail.querySelector("a")?.href).toBe("https://example.org/review");
     await press(button(t("rooms-tasks.more"), detail));
     expect([...detail.querySelectorAll("ol li p")].map((el) => el.textContent)).toEqual(["First", "Second"]);
+    taskRead = (url) => url.searchParams.get("after") === "2"
+      ? Response.json({ task, as_of_seq: 7, more: false, complete: true, history: [move(5, "Second"), move(7, "Third")] })
+      : Response.json({ task, as_of_seq: 7, more: true, complete: false, next: 2, history: [move(2, "First")] });
+    await advance(2);
+    expect([...detail.querySelectorAll("ol li p")].map((el) => el.textContent)).toEqual(["First", "Second", "Third"]);
     expect(detail.querySelectorAll(".room-private button")).toHaveLength(1);
     await press(button(t("rooms-tasks.my_work"), detail));
     expect(column().task?.id).toBe("todo_mine");
