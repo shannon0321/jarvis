@@ -17,7 +17,7 @@ export interface Outgoing {
   deliveryMode?: "steer";
   text: string;
   images: { mime: string; data: string; name?: string }[];
-  /** Picked files waiting for a new Agent. Ordinary chat files are already in the serialized text. */
+  /** Files sent with a room message or a new Agent's first input. Ordinary chat files are already in the serialized text. */
   localFiles?: File[];
   /** A real Quote action, not typed Markdown, a comment or an edit's restored quote (#10346): keep an earlier reader's
    *  place; already at the end, the send follows as usual. UI-only, never part of the hub's wire body. */

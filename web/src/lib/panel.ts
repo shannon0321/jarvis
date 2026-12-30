@@ -127,9 +127,9 @@ export function turnColumn(task: TaskStep | null) {
 
 /** Shows a shared chat beside the page: a quick look into it, or (`tasks`) the tasks that came of it and who reads it. One step
  *  in the column, like any other. */
-export function openChatBeside(id: string, view: ChatStep["view"] = "peek") {
-  if (panelHeld(() => openChatBeside(id, view))) return;
-  stepColumn({ task: column().task ?? null, chat: { id, view } });
+export function openChatBeside(id: string, view: ChatStep["view"] = "peek", goal?: string) {
+  if (panelHeld(() => openChatBeside(id, view, goal))) return;
+  stepColumn({ task: column().task ?? null, chat: { id, view, goal } });
 }
 
 /** The shared chat the column shows: the one asked for, or, beside a chat that has the middle (`middle`), its tasks while

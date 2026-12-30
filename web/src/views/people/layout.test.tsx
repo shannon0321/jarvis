@@ -132,6 +132,14 @@ describe("RoomChat responsive layout and prose contracts", () => {
     expect(priv.querySelectorAll("time[datetime]")).toHaveLength(2);
   });
 
+  it("shows just the peer message even when the room reports live activity", async () => {
+    lines = [{ id: "l1", seq: 1, kind: "said", side: BOB, assistant: true, at: room.at, body: { text: "Public reply" } }];
+    await mount(createElement(SharedChat, { id: ID }), makeRoom({ session: undefined, now: [{ side: BOB, doing: "checking" }] }));
+    expect(host.querySelector("[data-line]")?.textContent).toContain("Public reply");
+    expect(host.querySelector("[data-line]")?.textContent).toContain("Public reply");
+    expect(host.querySelector("[data-now], [data-work-group], [data-private]")).toBeNull();
+  });
+
   it("uses canvas ScrollFade and omits desktop side avatar gutter in narrow ChatPeek", async () => {
     lines = [{ id: "l1", seq: 1, kind: "said", side: BOB, at: "2030-01-01T11:01:00Z", body: { text: "Quick peek" } }];
     await mount(createElement(ChatPeek, { room: ID }));

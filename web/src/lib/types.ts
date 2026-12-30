@@ -890,6 +890,7 @@ export interface ExternalDecision extends DecisionRefWire {
 /** A person of a shared chat and their assistant (assistantwire.RoomPerson). `look` is one of the eight faces ("" and anything else
  *  unknown: the butler). Both photos are hashes for the room's photo route. */
 export interface RoomPerson {
+  human_mention?: string;
   away?: boolean;
   side: string;
   name: string;
@@ -908,6 +909,7 @@ export interface RoomPerson {
 export interface RoomPrompt { line: string; text: string; if_yes?: string; at: string }
 
 export interface RoomRow {
+  attachments?: boolean;
   tasks_ready?: boolean;
   active_tasks?: number;
   calls?: boolean;
@@ -978,9 +980,12 @@ export interface RoomTop {
   all: number;
 }
 
+export interface RoomAttachment { name: string; mime: string; size: number }
 export interface RoomTaskActor { side: string; kind: "assistant" | "human" }
 export interface RoomTaskLink { label: string; url: string }
 export interface RoomTaskStep {
+  /** Owner detail only. Never copied into a public move. */
+  local_todo_id?: string;
   step_id: string;
   version: number;
   public_title: string;
@@ -1004,6 +1009,13 @@ export interface RoomTaskAction {
 }
 export interface RoomTaskStepView extends RoomTaskStep { side: string; updated_seq: number }
 export interface RoomTaskSummary {
+  /** Local delivery and call state, independent of the shared goal. */
+  sync_status?: "synced" | "syncing" | "failed";
+  last_synced_at?: string;
+  delivery_error?: string;
+  exchange_line_id?: string;
+  exchange_repeated?: boolean;
+  exchange_stopped?: boolean;
   room_task_id: string;
   creator_side: string;
   title: string;
@@ -1026,14 +1038,18 @@ export type RoomExchangeAction = "stop_exchange" | "resume_exchange";
 /** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task, event or ask, or one a
  *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private or secret. */
 export interface RoomLine {
+  reply_to?: string;
+  human_mentions?: string[];
   room_task?: RoomTaskSummary;
+  exchange_repeated?: boolean;
+  exchange_stopped?: boolean;
   id: string;
   seq?: number;
   kind: string;
   side: string;
   assistant?: boolean;
   at: string;
-  body: Record<string, unknown> & { answers?: string; outcome?: string; room_task_id?: string };
+  body: Record<string, unknown> & { answers?: string; attachments?: RoomAttachment[]; outcome?: string; room_task_id?: string };
   held?: string;
   leaves_at?: string;
   todo_id?: string;

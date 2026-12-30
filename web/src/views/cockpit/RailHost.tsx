@@ -92,6 +92,7 @@ function useBar(column: Column, agent?: AgentRef, chat?: string): Bar {
   }
   if (beside) {
     const tasks = beside.view === "tasks";
+    if (beside.goal) return { name: t("rooms-tasks.tasks_in_chat"), under: t("rooms-tasks.tasks_in_chat"), back: () => goBack() };
     // the chat's own tasks lead to all of them; anything else leads back to what it was opened from
     const under = was?.chat ? chatPage(was.chat.view, wasName) : was?.inspector ? live : was?.task ? fromTitle || t("assistant-tasks.task_fallback")
       : tasks ? t("rooms-tasks.all_tasks") : all;
@@ -128,7 +129,7 @@ export function ColumnPage({ column, agent, chat, bar, hidden }: RailProps & { b
     <PageBoundary bar page={page}>
       <Suspense fallback={<><EmptyHead /><div className="flex flex-1 items-center justify-center"><Loading /></div></>}>
         {panel ? <PanelBody panel={panel} />
-          : beside ? beside.view === "tasks" ? <ChatTasks key={beside.id} room={beside.id} agent={agent} /> : <ChatPeek key={beside.id} room={beside.id} />
+          : beside ? beside.view === "tasks" ? <ChatTasks key={beside.id} room={beside.id} goal={beside.goal} agent={agent} /> : <ChatPeek key={beside.id} room={beside.id} />
           : inspecting ? <AgentInspector agent={inspecting} task={task} /> : task ? <TaskPage id={task.id} title={task.title} agent={agent} /> : <MissionRail agent={agent} className="flex flex-1" />}
       </Suspense>
     </PageBoundary>
@@ -173,8 +174,14 @@ export function FloatingRail({ column, agent, chat, bar, connection }: RailProps
   useEffect(() => {
     const el = box.current!;
     enter(el.querySelector<HTMLElement>("[data-column-page]") ?? el);
-    return () => returnFocus(el, opener, () => document.querySelector<HTMLElement>("[data-strip-message]")?.focus({ preventScroll: true }));
-  }, [opener]);
+    return () => {
+      // On a phone, let the page underneath become visible again before restoring focus.
+      const restore = () => returnFocus(el, opener, () => document.querySelector<HTMLElement>("[data-strip-message]")?.focus({ preventScroll: true }));
+      const reveal = phone && opener?.closest("main")?.getAnimations?.().find((a) => a instanceof CSSTransition && a.transitionProperty === "visibility");
+      if (reveal) void reveal.finished.then(restore, restore);
+      else restore();
+    };
+  }, [opener, phone]);
   useEffect(() => {
     if (phone) return;
     play(box.current, [{ opacity: 0, transform: "translateX(24px)" }, { opacity: 1, offset: .4 }, { opacity: 1, transform: "none" }], DEPTH);

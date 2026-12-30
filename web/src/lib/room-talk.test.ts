@@ -82,6 +82,27 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it("refreshes an older shared goal at its original position when progress never reaches the newest page", async () => {
+  const anchor = { ...said(1, ""), kind: "room_task", assistant: true, body: { op: "create" }, room_task: {
+    room_task_id: "line_1", creator_side: BOB, title: "Check", goal: "Run checks", acceptance: "Green",
+    state: "open", rev: 1, updated_seq: 1, steps: [],
+  } };
+  const page = { lines: [said(51, "after")], more: true };
+  answer = (call) => json(call.url.includes("before=51") ? { lines: [anchor, said(2, "before", BOB, { exchange_repeated: true })], more: false } : page);
+  await show(ROOM);
+  await act(async () => { await talkOf.readOlder(ROOM.id); });
+  const done = { ...anchor, room_task: { ...anchor.room_task, state: "done", result: "Passed", rev: 52, updated_seq: 52 } };
+  answer = (call) => json(call.url.includes("before=2&limit=1") ? { lines: [done], more: false } : page);
+  await show({ ...ROOM, rev: ROOM.rev + 1 });
+  expect(talk.lines.map((line) => line.id)).toEqual(["line_1", "line_2", "line_51"]);
+  expect(talk.lines[0].room_task?.result).toBe("Passed");
+  const synced = { ...done, room_task: { ...done.room_task, sync_status: "synced" } };
+  answer = ({ url }) => json(url.includes("before=2") ? { lines: [synced], more: false } : page);
+  await show({ ...ROOM, rev: ROOM.rev + 2 });
+  expect(talk.lines[0].room_task?.sync_status).toBe("synced");
+  expect(calls.some((call) => call.url.includes("before=3&limit=1"))).toBe(false);
+});
+
 describe("a group's page", () => {
   const asking = (seq: number, patch: Partial<RoomLine["ask"]> = {}): RoomLine => ({ ...said(seq, ""), kind: "ask", assistant: true,
     body: { question: "At 22:00?", people: [BOB] }, ask: { answers: [], missing: [BOB], over: false, agreed: false, ...patch } });
@@ -220,6 +241,29 @@ describe("a chat's lines", () => {
     await settle();
     expect(calls.at(-1)?.url).toContain("before=11");
     expect([talk.error, texts().length]).toEqual([undefined, 60]);
+  });
+
+  it("readOlder awaits an in-flight older fetch and reports false on failure", async () => {
+    const older = deferred();
+    answer = (call) => call.url.includes("before=11") ? older.promise : page(11, 60);
+    await show(ROOM);
+    let first!: Promise<boolean>, second!: Promise<boolean>;
+    await act(async () => {
+      first = talkOf.readOlder(ROOM.id);
+      second = talkOf.readOlder(ROOM.id);
+    });
+    expect(calls.filter((c) => c.url.includes("before=11"))).toHaveLength(1);
+    older.resolve(page(1, 10));
+    await settle();
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    // Exhausted (more === false) resolves false without issuing another request.
+    expect(await talkOf.readOlder(ROOM.id)).toBe(false);
+    // Transient failure resolves false cleanly.
+    answer = (call) => call.url.includes("before=51") ? refused("offline", 503) : page(51, 100);
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    let failed!: boolean;
+    await act(async () => { failed = await talkOf.readOlder(ROOM.id); });
+    expect(failed).toBe(false);
   });
 
   it("retries just the failed revision on authenticated hello, even inside the online grace period", async () => {

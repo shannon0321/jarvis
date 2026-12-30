@@ -9,7 +9,7 @@ import type { Panel } from "./panel";
 export interface SessionStep { mid: string; sid: string }
 export interface TaskStep { id: string; title: string }
 /** A shared chat in the column: a quick look into it, or the tasks that came of it and who reads it. */
-export interface ChatStep { id: string; view: "peek" | "tasks" }
+export interface ChatStep { id: string; view: "peek" | "tasks"; goal?: string }
 
 /** The right column. `task`: the one it shows; null: the list of all; without it nobody has said, and an Agent's page
  *  shows its live inspector while resolving its task. `inspector`: the selected session, or true for the focused Agent, with

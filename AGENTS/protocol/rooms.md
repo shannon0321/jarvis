@@ -319,9 +319,9 @@ post followed by one final message must leave exactly those two lines in order.
   to-do keeps both. The card shows working, waiting, done or blocked. An approval pause remains working.
   Withdrawing a card still uses the gone record. In a closed chat's
   conversation a task without `public_title` is the owner's own.
-- **Activity** A colleague sees public activity under the call. The owner sees private steps in time order
-  alongside the shared lines. A reply quotes the call without moving the work back to it. Private messages,
-  room permissions and approval cards stay on the owner's side.
+- **Display** RoomChat renders published lines and a compact link for each shared goal. Participant steps
+  belong to the room's task column. Neither side displays execution traces or live activity in the chat.
+  Private messages, room permissions and approval cards stay on the owner's side.
 - **Push**: a line a colleague wrote themselves, unless the chat is muted or read meanwhile; never an assistant's.
   In a group it is titled with the group and names the writer under it.
 - **The look** at the owner's line is one short call of the model that judges Inbox messages, at most 4 s.

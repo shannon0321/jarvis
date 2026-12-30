@@ -25,6 +25,8 @@ export interface ComposerFile {
   state: "local" | "waiting" | "uploading" | "ready" | "failed";
   /** Why it did not get there (failed). */
   error?: string;
+  /** Stays in the draft until the message itself is sent. */
+  local?: File;
   /** Set once it is on the machine: what the message carries. */
   file?: AttachedFile;
 }
@@ -101,26 +103,30 @@ export function addFiles(key: string, mid: string, picked: File[], deferred = fa
       continue;
     }
     const id = `f${++seq}`;
-    jobs.set(id, { key, mid, blob, dest: "attachment", owner: currentOwner() });
-    added.push({ id, name: blob.name, size: blob.size, sent: 0, state: deferred ? "local" : "waiting" });
+    if (deferred) added.push(localFile(id, blob));
+    else {
+      jobs.set(id, { key, mid, blob, dest: "attachment", owner: currentOwner() });
+      added.push({ id, name: blob.name, size: blob.size, sent: 0, state: "waiting" });
+    }
   }
   if (added.length) set(key, [...getComposerFiles(key), ...added]);
   pump(key);
   return { tooMany: Math.max(0, picked.length - room), tooBig };
 }
 
-/** Sends the files with a new Agent's first input. They had no conversation to upload into before that. */
+function localFile(id: string, local: File): ComposerFile {
+  return { id, name: local.name, size: local.size, sent: 0, state: "local", local };
+}
+
+/** Files for a message that carries its own bytes, already checked against its destination's limits. */
+export function addLocalFiles(key: string, files: File[]) {
+  set(key, [...getComposerFiles(key), ...files.map((file) => localFile(`f${++seq}`, file))]);
+}
+
 export function takeLocalFiles(key: string): File[] {
   const list = getComposerFiles(key);
-  const files: File[] = [];
-  const remaining = list.filter((f) => {
-    if (f.state !== "local") return true;
-    const job = jobs.get(f.id);
-    if (job) files.push(job.blob);
-    jobs.delete(f.id);
-    return false;
-  });
-  if (remaining.length !== list.length) set(key, remaining);
+  const files = list.flatMap((f) => f.local ?? []);
+  if (files.length) set(key, list.filter((f) => !f.local));
   return files;
 }
 

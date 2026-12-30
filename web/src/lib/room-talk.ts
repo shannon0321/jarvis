@@ -3,17 +3,20 @@
 // lib/rooms.ts has the rooms themselves; this loads with the chat's pages.
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { api, ApiError, credentialOwner, enc, errorText, isTransient, onCredentialChange } from "./api";
+import { api, apiBlob, ApiError, credentialOwner, enc, errorText, isTransient, onCredentialChange } from "./api";
+import { imagePayload } from "./attachments";
 import { BASE } from "./base";
 import { keepChoice, storedValue } from "./compatibility";
 import { credentialEpoch } from "./credential-epoch";
 import { issueScopedDevice, revokeDeviceToken } from "./devices";
 import { uuid } from "./format";
+import { shownManager } from "./manager-choice";
+import { xhrPost } from "./progress-post";
 import { isGroup, readersOf, roomName } from "./rooms";
 import { sameValue } from "./stable-lines";
 import { onAppSocket } from "./store";
-import type { RoomAnswer, RoomAskState, RoomLine, RoomRow, RoomTaskSummary, RoomTop } from "./types";
-import { boolean, id, list, oneOf, record, sequence, shape, string } from "./wire-guards";
+import type { RoomAnswer, RoomAskState, RoomAttachment, RoomExchangeAction, RoomLine, RoomRow, RoomTaskSummary, RoomTop } from "./types";
+import { boolean, id, list, oneOf, positive, record, sequence, shape, string } from "./wire-guards";
 
 const PAGE = 50;
 /** How long after each failed try a line of ours is sent again by itself; then it says why and waits for the owner. */
@@ -26,23 +29,30 @@ const roomPath = (room: string, rest = "") => `/rooms/${enc(room)}${rest}`;
 const unreadable = () => new Error(t("lib-api.server_error"));
 const newId = (prefix: "room" | "line") => `${prefix}_${uuid().replaceAll("-", "").slice(0, 24)}`;
 
+export const roomAttachment = (room: string, line: string, index: number, inline = false, signal?: AbortSignal) =>
+  apiBlob(roomPath(room, "/lines/" + enc(line) + "/attachments/" + index + (inline ? "?inline=1" : "")), { signal });
+
 // ---- lines ----
 
 export const isRoomTaskSummary = shape<RoomTaskSummary>({
   room_task_id: id, creator_side: id, title: string, goal: string, acceptance: string, state: id, rev: sequence, updated_seq: sequence,
   steps: list(shape<RoomTaskSummary["steps"][number]>({
     side: id, step_id: id, version: sequence, public_title: string, state: id, updated_seq: sequence,
-  })),
+  }, { local_todo_id: id })),
 }, {
+  sync_status: oneOf("synced", "syncing", "failed"), last_synced_at: string, delivery_error: string,
+  exchange_line_id: id, exchange_repeated: boolean, exchange_stopped: boolean,
   next_actor: shape<NonNullable<RoomTaskSummary["next_actor"]>>({ side: id, kind: oneOf("assistant", "human") }),
   next_action: string, result: string, read_only: boolean,
 });
 
 const isLine = shape<Omit<RoomLine, "ask">>(
   { id, kind: id, side: id, at: string, body: record },
-  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string, room_task: isRoomTaskSummary },
+  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string, reply_to: id, human_mentions: list(id),
+    room_task: isRoomTaskSummary, exchange_repeated: boolean, exchange_stopped: boolean },
 );
 
+const isAttachments = list(shape<RoomAttachment>({ name: id, mime: id, size: positive }));
 const isAskState = shape<RoomAskState>({
   answers: list(shape<RoomAnswer>({ side: id, yes: boolean, at: string }, { note: string, person: boolean })),
   missing: list(id), over: boolean, agreed: boolean,
@@ -56,8 +66,13 @@ interface Page { lines: RoomLine[]; more: boolean; /** What was agreed last: a g
 
 /** A line, read at the boundary: what it says of its question is left out where that cannot be read. */
 function readLine(value: unknown): RoomLine | undefined {
-  if (!isLine(value)) return;
-  return value.ask === undefined || isAskState(value.ask) ? value as RoomLine : { ...value, ask: undefined };
+  if (!isLine(value) || value.body.room_task_id !== undefined && !id(value.body.room_task_id)) return;
+  let line: RoomLine = value.ask === undefined || isAskState(value.ask) ? value as RoomLine : { ...value, ask: undefined };
+  // Never filter individual entries: the array index identifies the bytes on the server.
+  if (line.body.attachments !== undefined && !isAttachments(line.body.attachments)) {
+    line = { ...line, body: { ...line.body, attachments: undefined } };
+  }
+  return line;
 }
 
 /** A page of lines (assistantwire.RoomLines), read at the boundary: a line that cannot be read is left out, and so is what
@@ -71,7 +86,7 @@ export function decodeRoomLines(value: unknown): Page | undefined {
 /** A line as a page shows it: the server's, or one of ours it does not have yet. */
 export type TalkLine = RoomLine & {
   /** Not on the server: being asked right now (`busy`), about to be asked again, or `failed` with why. */
-  sending?: { busy: boolean; failed?: string; uncertain?: boolean };
+  sending?: { files?: File[]; progress?: number; busy: boolean; failed?: string; uncertain?: boolean };
 };
 
 export interface RoomCard { card: string; title: string; state: string }
@@ -123,7 +138,7 @@ interface Talk extends Page {
   /** The room revision requested, cleared on failure. */
   rev?: number;
   loading?: { again: boolean; taken: Set<string> };
-  older?: { before: number };
+  older?: { before: number; promise: Promise<boolean> };
   error?: string;
   olderError?: string;
 }
@@ -149,7 +164,10 @@ function merge(held: Talk, page: Page): Partial<Talk> {
   const prefix = joins ? held.lines.filter((line) => line.seq !== undefined && line.seq < first) : [];
   const lines = prefix.concat(page.lines.map((line) => {
     const was = known.get(line.id);
-    return was && sameValue(was, line) ? was : line;
+    if (was && sameValue(was, line)) return was;
+    const files = was && heldFiles.get(was);
+    if (files && line.seq === undefined) heldFiles.set(line, files);
+    return line;
   }));
   return {
     lines, more: prefix.length ? held.more : page.more,
@@ -182,7 +200,7 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
       if (read.taken.size) page.lines = page.lines.filter((line) => line.seq !== undefined || !read.taken.has(line.id));
       change(room, { ...merge(held, page), error: undefined });
       arrived(page.lines);
-      await readOpenQuestions(room, page, current);
+      await refreshAnchors(room, page, current);
     } catch (e) {
       if (!current()) return;
       if (!read.again) change(room, { rev: undefined, error: errorText(e) });
@@ -191,13 +209,13 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
   if (current()) change(room, { loading: undefined });
 }
 
-/** A question further back than the newest page that still waits for answers: they are read with its own line, which the
- *  page before the next number holds. */
-async function readOpenQuestions(room: string, newest: Page, current: () => boolean): Promise<void> {
+/** Delivery can change even after a goal is complete. */
+async function refreshAnchors(room: string, newest: Page, current: () => boolean): Promise<void> {
   const first = firstSeq(newest.lines);
   if (first === undefined) return;
   for (const held of talks.get(room)?.lines ?? []) {
-    if (held.kind !== "ask" || held.seq === undefined || held.seq >= first || held.ask?.over) continue;
+    if (held.seq === undefined || held.seq >= first) continue;
+    if (!held.room_task && !(held.kind === "ask" && !held.ask?.over)) continue;
     const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?before=${held.seq + 1}&limit=1`)));
     if (!current()) return;
     const line = page?.lines.find((one) => one.id === held.id);
@@ -205,33 +223,45 @@ async function readOpenQuestions(room: string, newest: Page, current: () => bool
   }
 }
 
-/** Reads the page of lines before the ones held. */
-export async function readOlder(room: string): Promise<void> {
+/** Reads the page of lines before the ones held. Resolves true only when older lines were added. */
+export async function readOlder(room: string): Promise<boolean> {
   const held = talks.get(room);
-  if (!held?.more || held.older) return;
+  if (!held?.more) return false;
+  if (held.older) return held.older.promise;
   const before = firstSeq(held.lines);
-  if (before === undefined) return;
-  const older = { before };
+  if (before === undefined) return false;
+  let resolveDone!: (loaded: boolean) => void;
+  const promise = new Promise<boolean>((resolve) => { resolveDone = resolve; });
+  const older = { before, promise };
   change(room, { older });
   try {
     const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?before=${older.before}&limit=${PAGE}`)));
     if (!page) throw unreadable();
     const now = talks.get(room);
-    if (now?.older !== older) return;
+    if (now?.older !== older) {
+      resolveDone(false);
+      return false;
+    }
     const known = new Set(now.lines.map((line) => line.id));
-    change(room, { lines: [...page.lines.filter((line) => !known.has(line.id)), ...now.lines], more: page.more, older: undefined, olderError: undefined });
+    const added = page.lines.filter((line) => !known.has(line.id));
+    change(room, { lines: [...added, ...now.lines], more: page.more, older: undefined, olderError: undefined });
     arrived(page.lines);
+    const loaded = added.length > 0;
+    resolveDone(loaded);
+    return loaded;
   } catch (e) {
     if (talks.get(room)?.older === older) change(room, { older: undefined, olderError: errorText(e) });
+    resolveDone(false);
+    return false;
   }
 }
 
 // ---- our own lines on their way ----
 
-interface Sending { id: string; room: string; text: string; at: string; epoch?: string; failed?: string; uncertain?: boolean }
-interface Pending extends Sending { retry?: ReturnType<typeof setTimeout>; withdrawing?: boolean }
+interface Sending { id: string; room: string; text: string; reply_to?: string; room_task_id?: string; at: string; epoch?: string; failed?: string; uncertain?: boolean }
+interface Pending extends Sending { manager?: string; files?: File[]; progress?: number; retry?: ReturnType<typeof setTimeout>; withdrawing?: boolean }
 const SENDING_KEY = "persona.roomSending";
-const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { epoch: string, failed: string, uncertain: boolean });
+const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { reply_to: id, room_task_id: id, epoch: string, failed: string, uncertain: boolean });
 function restored(): Sending[] {
   try {
     const kept: unknown = JSON.parse((typeof localStorage === "undefined" ? null : storedValue(SENDING_KEY)) ?? "[]");
@@ -254,26 +284,36 @@ const onSending = (listener: () => void) => {
   return () => void sendingListeners.delete(listener);
 };
 
+function publishSending(next: Pending[]): void {
+  sending = next;
+  sendingListeners.forEach((listener) => listener());
+}
+
 function setSending(next: Pending[]): void {
   for (const line of sending) if (line.retry && !next.includes(line)) clearTimeout(line.retry);
-  sending = next;
   // Older pages use a nonempty failure to stop automatic replay. Keep that signal
   // on disk until the server confirms delivery or the withdrawal succeeds.
-  const saved = next.map(({ retry, withdrawing, ...line }) => withdrawing || line.uncertain
+  // Local files live with the page. Never persist or replay their caption as a separate text line.
+  const saved = next.filter((line) => !line.files).map(({ retry, withdrawing, ...line }) => withdrawing || line.uncertain
     ? { ...line, uncertain: true, failed: t("lib-outbox.delivery_unknown") } : line);
   keepChoice(SENDING_KEY, saved.length ? JSON.stringify(saved) : null);
-  sendingListeners.forEach((listener) => listener());
+  publishSending(next);
 }
 
 function replace(line: Pending, next: Pending): void {
   setSending(sending.map((one) => one === line ? next : one));
 }
 
+// Keep the picked bytes available for immediate withdrawal during the hold.
+const heldFiles = new WeakMap<RoomLine, File[]>();
+export const localRoomFiles = (line: TalkLine) => line.sending?.files ?? heldFiles.get(line);
+
 /** A held echo settles a send, but only numbered delivery settles an uncertain withdrawal. */
 function arrived(lines: readonly RoomLine[]): void {
   const held = new Map(lines.map((line) => [line.id, line]));
   const next = sending.filter((line) => {
     const echo = held.get(line.id);
+    if (echo && echo.seq === undefined && line.files) heldFiles.set(echo, line.files);
     return !echo || (line.withdrawing || line.uncertain) && echo.seq === undefined;
   });
   if (next.length !== sending.length) setSending(next);
@@ -291,11 +331,27 @@ function place(room: string, line: RoomLine): void {
 const gap = (e: unknown) => isTransient(e) || e instanceof ApiError && (e.code === "assistant_offline" || e.status === 429);
 
 async function post(line: Pending, attempt = 0): Promise<void> {
-  const { room, id, text } = line;
+  const { room, id, text, reply_to, room_task_id, files } = line;
   const owner = credentialOwner();
   const current = () => owner === credentialOwner() && sending.includes(line);
   try {
-    const answer = readLine(await api<unknown>(roomPath(room, "/lines"), { method: "POST", json: { id, text } }));
+    const message = { id, text, reply_to, room_task_id };
+    let response: unknown;
+    if (files) {
+      const attachments = await Promise.all(files.map(async (file) => ({ name: file.name, data: (await imagePayload(file)).data })));
+      if (!current()) return;
+      response = await xhrPost(roomPath(room, "/attachments"), { ...message, attachments }, {
+        manager: line.manager,
+        onProgress(sent, total) {
+          if (!current()) return;
+          line.progress = Math.round(sent / total * 100);
+          publishSending([...sending]);
+        },
+      });
+    } else {
+      response = await api(roomPath(room, "/lines"), { method: "POST", json: message });
+    }
+    const answer = readLine(response);
     if (answer?.id !== id) throw unreadable();
     if (!current()) return; // already reconciled by the room, withdrawn or signed out
     // A numbered receipt proves delivery, never coverage of the intervening history.
@@ -304,6 +360,7 @@ async function post(line: Pending, attempt = 0): Promise<void> {
     arrived([answer]);
   } catch (e) {
     if (!current()) return;
+    line.progress = undefined;
     if (gap(e) && attempt < RETRY_MS.length) {
       const waiting: Pending = { ...line, retry: setTimeout(() => {
         if (owner !== credentialOwner()) return;
@@ -322,8 +379,8 @@ function refreshHistory(room: string): void {
 }
 
 /** The owner's own words to everybody: on screen at once, on the server under this id however often it takes. */
-export function say(room: string, text: string): void {
-  const line = { id: newId("line"), room, text, at: new Date().toISOString(), epoch: credentialEpoch() };
+export function say(room: string, text: string, replyTo?: string, files?: File[], task?: string): void {
+  const line: Pending = { ...(files && { files, manager: shownManager() }), id: newId("line"), room, text, reply_to: replyTo, room_task_id: task, at: new Date().toISOString(), epoch: credentialEpoch() };
   setSending([...sending, line]);
   void post(line);
 }
@@ -348,7 +405,9 @@ export async function takeBack(room: string, id: string): Promise<boolean> {
   if (!line || pending?.withdrawing) return false;
   const taking: Pending = {
     room, id, epoch: credentialEpoch(), withdrawing: true,
+    files: "text" in line ? line.files : heldFiles.get(line),
     text: "text" in line ? line.text : saidText(line), at: line.at,
+    reply_to: line.reply_to, room_task_id: "text" in line ? line.room_task_id : line.body.room_task_id,
   };
   if (pending) replace(pending, taking);
   else setSending([...sending, taking]);
@@ -374,7 +433,7 @@ export async function takeBack(room: string, id: string): Promise<boolean> {
   return true;
 }
 /** Lets a line go that the server held back ("Send it anyway"). */
-export const answerLine = (room: string, line: string, choice: "yes" | "no" | "continue") => act(room, "/lines/" + enc(line), { do: choice });
+export const answerLine = (room: string, line: string, choice: "yes" | "no" | "continue" | RoomExchangeAction) => act(room, "/lines/" + enc(line), { do: choice });
 export const sendAnyway = (room: string, line: string) => act(room, `/lines/${enc(line)}`, { do: "send" });
 /** "Same words, connect". */
 export const agreeRoom = (room: string) => act(room, "/agree");
@@ -485,8 +544,9 @@ export function useRoomTalk(room: RoomRow | undefined) {
   const lines = useMemo((): TalkLine[] => {
     const held = new Set(talk.lines.map((line) => line.id));
     const ours = waiting.filter((line) => line.room === key && !held.has(line.id)).map((line): TalkLine => ({
-      id: line.id, kind: "said", side: me, at: line.at, body: { text: line.text },
-      sending: { busy: !line.retry && !line.failed && !line.uncertain, failed: line.failed, uncertain: line.uncertain },
+      id: line.id, kind: "said", side: me, at: line.at, body: { text: line.text, ...(line.room_task_id && { room_task_id: line.room_task_id }) },
+      ...(line.reply_to && { reply_to: line.reply_to }),
+      sending: { files: line.files, progress: line.progress, busy: !line.retry && !line.failed && !line.uncertain, failed: line.failed, uncertain: line.uncertain },
     }));
     return ours.length ? [...talk.lines, ...ours] : talk.lines;
   }, [talk.lines, waiting, key, me]);
