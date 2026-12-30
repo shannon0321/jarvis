@@ -12,8 +12,8 @@ import { uuid } from "./format";
 import { isGroup, readersOf, roomName } from "./rooms";
 import { sameValue } from "./stable-lines";
 import { onAppSocket } from "./store";
-import type { RoomAnswer, RoomAskState, RoomLine, RoomRow, RoomTop } from "./types";
-import { boolean, id, list, record, sequence, shape, string } from "./wire-guards";
+import type { RoomAnswer, RoomAskState, RoomLine, RoomRow, RoomTaskSummary, RoomTop } from "./types";
+import { boolean, id, list, oneOf, record, sequence, shape, string } from "./wire-guards";
 
 const PAGE = 50;
 /** How long after each failed try a line of ours is sent again by itself; then it says why and waits for the owner. */
@@ -28,9 +28,19 @@ const newId = (prefix: "room" | "line") => `${prefix}_${uuid().replaceAll("-", "
 
 // ---- lines ----
 
+export const isRoomTaskSummary = shape<RoomTaskSummary>({
+  room_task_id: id, creator_side: id, title: string, goal: string, acceptance: string, state: id, rev: sequence, updated_seq: sequence,
+  steps: list(shape<RoomTaskSummary["steps"][number]>({
+    side: id, step_id: id, version: sequence, public_title: string, state: id, updated_seq: sequence,
+  })),
+}, {
+  next_actor: shape<NonNullable<RoomTaskSummary["next_actor"]>>({ side: id, kind: oneOf("assistant", "human") }),
+  next_action: string, result: string, read_only: boolean,
+});
+
 const isLine = shape<Omit<RoomLine, "ask">>(
   { id, kind: id, side: id, at: string, body: record },
-  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string },
+  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string, room_task: isRoomTaskSummary },
 );
 
 const isAskState = shape<RoomAskState>({

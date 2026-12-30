@@ -908,6 +908,8 @@ export interface RoomPerson {
 export interface RoomPrompt { line: string; text: string; if_yes?: string; at: string }
 
 export interface RoomRow {
+  tasks_ready?: boolean;
+  active_tasks?: number;
   calls?: boolean;
   prompts?: RoomPrompt[];
   paused?: string;
@@ -976,16 +978,62 @@ export interface RoomTop {
   all: number;
 }
 
+export interface RoomTaskActor { side: string; kind: "assistant" | "human" }
+export interface RoomTaskLink { label: string; url: string }
+export interface RoomTaskStep {
+  step_id: string;
+  version: number;
+  public_title: string;
+  state: "waiting" | "working" | "blocked" | "done" | "withdrawn" | (string & {});
+}
+export interface RoomTaskAction {
+  op: "create" | "join" | "handoff" | "wait_human" | "block" | "cancel" | "done" | "update" | "step" | (string & {});
+  room_task_id: string;
+  answers?: string;
+  text?: string;
+  links?: RoomTaskLink[];
+  if_rev?: number;
+  if_updated_seq?: number;
+  title?: string;
+  goal?: string;
+  acceptance?: string;
+  to?: RoomTaskActor;
+  human_reply?: string;
+  step_id?: string;
+  step?: RoomTaskStep;
+}
+export interface RoomTaskStepView extends RoomTaskStep { side: string; updated_seq: number }
+export interface RoomTaskSummary {
+  room_task_id: string;
+  creator_side: string;
+  title: string;
+  goal: string;
+  acceptance: string;
+  state: "open" | "in_progress" | "waiting_peer" | "waiting_human" | "blocked" | "done" | "cancelled" | (string & {});
+  next_actor?: RoomTaskActor;
+  next_action?: string;
+  rev: number;
+  updated_seq: number;
+  steps: RoomTaskStepView[];
+  result?: string;
+  read_only?: boolean;
+}
+export interface RoomTaskPage { as_of_seq: number; next?: number; more: boolean; complete: boolean }
+export interface RoomTaskList extends RoomTaskPage { tasks: RoomTaskSummary[] }
+export interface RoomTaskDetail extends RoomTaskPage { task: RoomTaskSummary; history: RoomLine[] }
+export type RoomExchangeAction = "stop_exchange" | "resume_exchange";
+
 /** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task, event or ask, or one a
  *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private or secret. */
 export interface RoomLine {
+  room_task?: RoomTaskSummary;
   id: string;
   seq?: number;
   kind: string;
   side: string;
   assistant?: boolean;
   at: string;
-  body: Record<string, unknown> & { answers?: string };
+  body: Record<string, unknown> & { answers?: string; outcome?: string; room_task_id?: string };
   held?: string;
   leaves_at?: string;
   todo_id?: string;

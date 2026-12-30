@@ -93,6 +93,8 @@
     "derived": true,
     "decoder": "room_row",
     "input": {
+      "tasks_ready": true,
+      "active_tasks": 1,
       "attachments": true,
       "calls": true,
       "prompts": [
@@ -152,6 +154,7 @@
     "expected": {
       "accepted": true,
       "fields": {
+        "/active_tasks": 1,
         "/attachments": true,
         "/default_permission_mode": "default",
         "/groups": true,
@@ -162,6 +165,7 @@
         "/people/1/human_mention": "@Bob",
         "/permission_mode": "bypassPermissions",
         "/session/machine_id": "m_example",
+        "/tasks_ready": true,
         "/unread": 2
       }
     }
@@ -539,6 +543,326 @@
       "accepted": true,
       "fields": {
         "/rooms/0/lines/0/kind": "poll_v2"
+      }
+    }
+  },
+  {
+    "name": "room_task_list",
+    "description": "Active shared goals in the room.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_task_list",
+    "input": {
+      "as_of_seq": 9,
+      "more": false,
+      "complete": true,
+      "tasks": [
+        {
+          "room_task_id": "line_000000000000000000000021",
+          "creator_side": "side_0000000000000000000000a1",
+          "title": "Verify rollout",
+          "goal": "Check the release",
+          "acceptance": "Smoke test passes",
+          "state": "in_progress",
+          "next_actor": {
+            "side": "side_0000000000000000000000b1",
+            "kind": "assistant"
+          },
+          "next_action": "Testing the release",
+          "rev": 8,
+          "updated_seq": 9,
+          "steps": [
+            {
+              "step_id": "card_000000000000000000000001",
+              "version": 1,
+              "public_title": "Run smoke test",
+              "state": "working",
+              "side": "side_0000000000000000000000b1",
+              "updated_seq": 9
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/tasks/0/next_actor/side": "side_0000000000000000000000b1",
+        "/tasks/0/rev": 8,
+        "/tasks/0/updated_seq": 9
+      }
+    }
+  },
+  {
+    "name": "room_task_detail",
+    "description": "A shared task with its ordered public history.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_task_detail",
+    "input": {
+      "as_of_seq": 9,
+      "more": false,
+      "complete": true,
+      "task": {
+        "room_task_id": "line_000000000000000000000021",
+        "creator_side": "side_0000000000000000000000a1",
+        "title": "Verify rollout",
+        "goal": "Check the release",
+        "acceptance": "Smoke test passes",
+        "state": "in_progress",
+        "next_actor": {
+          "side": "side_0000000000000000000000b1",
+          "kind": "assistant"
+        },
+        "next_action": "Testing the release",
+        "rev": 8,
+        "updated_seq": 9,
+        "steps": [
+          {
+            "step_id": "card_000000000000000000000001",
+            "version": 1,
+            "public_title": "Run smoke test",
+            "state": "working",
+            "side": "side_0000000000000000000000b1",
+            "updated_seq": 9
+          }
+        ]
+      },
+      "history": [
+        {
+          "id": "line_000000000000000000000021",
+          "seq": 7,
+          "kind": "room_task",
+          "side": "side_0000000000000000000000a1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "op": "create",
+            "room_task_id": "line_000000000000000000000021",
+            "text": "@Kira check the release",
+            "title": "Verify rollout",
+            "goal": "Check the release",
+            "acceptance": "Smoke test passes",
+            "to": {
+              "side": "side_0000000000000000000000b1",
+              "kind": "assistant"
+            }
+          }
+        },
+        {
+          "id": "line_000000000000000000000022",
+          "seq": 8,
+          "kind": "room_task",
+          "side": "side_0000000000000000000000b1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "op": "join",
+            "room_task_id": "line_000000000000000000000021",
+            "answers": "line_000000000000000000000021",
+            "text": "Testing the release",
+            "if_rev": 7
+          }
+        },
+        {
+          "id": "line_000000000000000000000023",
+          "seq": 9,
+          "kind": "room_task",
+          "side": "side_0000000000000000000000b1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "op": "step",
+            "room_task_id": "line_000000000000000000000021",
+            "step": {
+              "step_id": "card_000000000000000000000001",
+              "version": 1,
+              "public_title": "Run smoke test",
+              "state": "working"
+            }
+          }
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/complete": true,
+        "/history/1/body/answers": "line_000000000000000000000021",
+        "/history/2/body/step/version": 1
+      }
+    }
+  },
+  {
+    "name": "room_task_anchor",
+    "description": "The first line shows current work and the closing message keeps its context.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_lines",
+    "input": {
+      "lines": [
+        {
+          "room_task": {
+            "room_task_id": "line_000000000000000000000021",
+            "creator_side": "side_0000000000000000000000a1",
+            "title": "Verify rollout",
+            "goal": "Check the release",
+            "acceptance": "Smoke test passes",
+            "state": "in_progress",
+            "next_actor": {
+              "side": "side_0000000000000000000000b1",
+              "kind": "assistant"
+            },
+            "next_action": "Testing the release",
+            "rev": 8,
+            "updated_seq": 9,
+            "steps": [
+              {
+                "step_id": "card_000000000000000000000001",
+                "version": 1,
+                "public_title": "Run smoke test",
+                "state": "working",
+                "side": "side_0000000000000000000000b1",
+                "updated_seq": 9
+              }
+            ]
+          },
+          "id": "line_000000000000000000000021",
+          "seq": 7,
+          "kind": "room_task",
+          "side": "side_0000000000000000000000a1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "op": "create",
+            "room_task_id": "line_000000000000000000000021",
+            "text": "@Kira check the release",
+            "title": "Verify rollout",
+            "goal": "Check the release",
+            "acceptance": "Smoke test passes",
+            "to": {
+              "side": "side_0000000000000000000000b1",
+              "kind": "assistant"
+            }
+          }
+        },
+        {
+          "id": "line_000000000000000000000024",
+          "seq": 10,
+          "kind": "said",
+          "side": "side_0000000000000000000000a1",
+          "assistant": true,
+          "at": "2026-01-02T03:04:05Z",
+          "body": {
+            "outcome": "conclusion",
+            "room_task_id": "line_000000000000000000000021",
+            "text": "Thanks."
+          }
+        }
+      ],
+      "more": false
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/lines/0/room_task/steps/0/side": "side_0000000000000000000000b1",
+        "/lines/1/body/outcome": "conclusion",
+        "/lines/1/body/room_task_id": "line_000000000000000000000021"
+      }
+    }
+  },
+  {
+    "name": "room_task_sync",
+    "description": "The host confirms support and numbers public moves.",
+    "source": [
+      "server/internal/assistantwire/rooms.go",
+      "server/internal/assistant/rooms"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "room_tasks_v1": true,
+      "agreed": true,
+      "rooms": [
+        {
+          "tasks_ready": true,
+          "id": "room_000000000000000000000001",
+          "have": 9,
+          "lines": [
+            {
+              "id": "line_000000000000000000000021",
+              "seq": 7,
+              "kind": "room_task",
+              "side": "side_0000000000000000000000a1",
+              "assistant": true,
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "op": "create",
+                "room_task_id": "line_000000000000000000000021",
+                "text": "@Kira check the release",
+                "title": "Verify rollout",
+                "goal": "Check the release",
+                "acceptance": "Smoke test passes",
+                "to": {
+                  "side": "side_0000000000000000000000b1",
+                  "kind": "assistant"
+                }
+              }
+            },
+            {
+              "id": "line_000000000000000000000022",
+              "seq": 8,
+              "kind": "room_task",
+              "side": "side_0000000000000000000000b1",
+              "assistant": true,
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "op": "join",
+                "room_task_id": "line_000000000000000000000021",
+                "answers": "line_000000000000000000000021",
+                "text": "Testing the release",
+                "if_rev": 7
+              }
+            },
+            {
+              "id": "line_000000000000000000000023",
+              "seq": 9,
+              "kind": "room_task",
+              "side": "side_0000000000000000000000b1",
+              "assistant": true,
+              "at": "2026-01-02T03:04:05Z",
+              "body": {
+                "op": "step",
+                "room_task_id": "line_000000000000000000000021",
+                "step": {
+                  "step_id": "card_000000000000000000000001",
+                  "version": 1,
+                  "public_title": "Run smoke test",
+                  "state": "working"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/room_tasks_v1": true,
+        "/rooms/0/lines/0/body/to/side": "side_0000000000000000000000b1",
+        "/rooms/0/lines/2/body/step/step_id": "card_000000000000000000000001",
+        "/rooms/0/tasks_ready": true
       }
     }
   },

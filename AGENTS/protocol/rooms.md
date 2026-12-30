@@ -121,6 +121,68 @@ host counts a member away after 60 s without a call, a member counts the host aw
 one a second, taken before anything is read. Over budget answers `room_busy`, which a member waits out without
 reading the host as away.
 
+## Cooperative tasks
+
+**Rule.** A shared goal is addressed by its room and its create line ID. The host orders immutable
+moves on the version 1 log. Each side publishes its own steps. Local plans and legacy `task` cards
+keep their existing identities. **Reject** sharing a to-do ID, guessing ownership from text, counting
+a number as acceptance, or using a peer's decision to authorize local work.
+
+### Capability
+
+Advertise `room_tasks_v1` on authenticated exchange halves. Only the host of each room sets
+`rooms[].tasks_ready`, after every active member advertises support. A group host can be the
+caller on a link. Members require both the capability and their own host's confirmation. Start
+unconfirmed after restart. Ignore a delayed capability observation from an earlier local call.
+The shared write gate is `Domain.TasksReady`. The row projects it as `tasks_ready` alongside
+`active_tasks` (zero when omitted).
+
+Without support, keep unnumbered task moves and typed messages pending under their original IDs.
+Ordinary lines can still leave. Hold a numbered suffix at the first unsupported move so `have`
+never acknowledges a hole. Resume from that cursor when support returns. Keep existing history,
+quotes, ordinary cards and local tracking. Explicit unsupported writes fail with `room_tasks_unavailable`.
+Reject stripping routing fields from a typed reply or synthesizing a second legacy card.
+
+### Public moves
+
+`kind=room_task` carries `RoomTaskAction`. The envelope owns `side`, `assistant`, ID, time and
+host sequence. Only assistants publish moves. The body carries `op`, `room_task_id` and the
+fields below. Authored moves require public `text` and may carry `answers` and `links` (label and
+HTTPS URL). No userinfo, query, fragment, encoded credentials, local address or private path.
+Titles and labels take 80 characters, goal and acceptance 280 each, text 8000, body 64 KiB.
+
+| Operation | Additional fields and effect |
+| --- | --- |
+| `create` | `room_task_id` equals the line ID. Require `title`, `goal`, `acceptance`. Start open or hand off with `to`. |
+| `join` | `if_rev`, plus `human_reply` to resume after a public human response. Start work. |
+| `handoff`, `wait_human` | `if_rev` and `to:{side,kind}`, respectively assistant or human. Verify the address locally. |
+| `block`, `cancel`, `done` | `if_rev` and reason or result in text. Completion also checks `if_updated_seq`. |
+| `update` | A public note. Optional `step_id` identifies a step of the author. |
+| `step` | Only `step:{step_id,version,public_title,state}`. An opaque card ID scoped by task and side, increasing positive version, waiting, working, blocked, done or withdrawn. |
+
+The reducer consumes numbered lines. Check authority and references against the preceding prefix.
+`rev` tracks the last control move, `updated_seq` the last applied move including notes and steps.
+Stale proposals have no effect and yield `room_task_conflict`. A future operation retains its task ID
+and operation name only. `RoomTaskAction.Known()` is false, so the projection must set `read_only`
+and never apply it or wake anyone. Ignore unknown fields and reject forged actor or state claims.
+
+### Consumers
+
+- `RoomTaskSummary` is the shared projection on the create anchor (`RoomLineView.room_task`) and in
+  `RoomTaskList.tasks`. `RoomTaskDetail` contains `task` and ordered public `history`. Empty collections are arrays. Lists page before
+  a sequence, detail after one. Both return `as_of_seq`, `more`, `complete` and optional `next`.
+  Only complete coverage proves absence. Owner reads use `RoomTasksRoute` and `RoomTaskRoute`.
+- `room_read` selects `tasks` (active, waiting or recent) and optional `before`, or `room_task_id`
+  and optional `after`. `task_plan` binds the batch with `room_task_id` and a public title per item.
+  `room_send` accepts `task` (`RoomTaskInput`) beside text. Routing and worker snapshots stay Manager-owned.
+- A contextual `said` or owner post may name `room_task_id`. An assistant's `outcome` is `message`
+  or `conclusion`. Only a deliberate assistant address in a message or handoff requests a turn.
+  The prompt guides the assistant to conclude without requesting more work. Owner line actions
+  `stop_exchange` and `resume_exchange` control future local calls in that exchange. Untyped lines
+  retain the ordinary reply contract below.
+
+See TestRoomTaskPair, TestRoomTaskGroup, TestRoomTaskLegacy and TestRoomTaskBoundary.
+
 ## When lines leave
 
 - The owner's line waits five seconds. The look may keep it (`for_assistant`, `private`) and the red line holds a
@@ -216,12 +278,27 @@ TestRoomCallQuotesAnOlderMessageAsBoundedContext and TestRoomSendQuotesWithoutCh
 
 ## The assistant in a chat
 
-Opening a room reserves an empty conversation. The manager admits one public input at a time and records
-its identity with the input cursor. A direct reply and automatic final text share one delivery ID. The first
-published reply wins, including after restart. Its line ID
-includes the responding side and the input identity. A public answer is processed through the outgoing rules.
-Only a call is a request. Other words are quoted background and task cards stay out of it. Private inputs and
-intermediate work have no public reply.
+**Rule.** Opening a room reserves an empty conversation. The Manager admits one public input at
+a time and records its identity with the input cursor. Publish the assistant's final message for
+every public turn as a real `said` line, including after `room_send` or a shared task action.
+Stream plain natural text live. Stateful task actions and multiple mid-turn updates use `room_send`.
+When those posts already say everything, the assistant can explicitly choose the prompt's silent
+marker. Only that deliberate signal means there is no final text to publish.
+The Room Chat prompt guides the assistant to give the result in its own words, conclude when
+settled, use an assistant @ address for a concrete request, and use a task action for shared work.
+An @ address in final text behaves as it does in any other message. Outcomes describe intent.
+Keep the original text when a peer needs the untyped message format.
+
+Keep one stable `DeliveryID` for the admitted input. Derive distinct publication identities from
+the responding side, that delivery and the output occurrence (the tool invocation ID or the final
+message). A retry reuses its occurrence's line ID, including after restart. Correlate replies with
+`answers` independently of publication identity. Apply the ordinary outgoing privacy rules to each
+publication. Only a call is a request. Other words are quoted background, and task cards stay
+out of it. Private inputs and intermediate work stay private.
+
+**Reject** treating a tool post as proof the final message was sent, dropping or rewriting the final
+text to enforce etiquette, or merging two outputs because their words match. A replay of one tool
+post followed by one final message must leave exactly those two lines in order.
 
 - **Tools** `room_read` looks up earlier lines. `room_send` posts directly. `room_confirm` asks the named
   people a question. Only they can answer it.

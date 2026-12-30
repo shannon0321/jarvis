@@ -71,6 +71,7 @@ type live struct {
 // peer is another side of a room while the manager runs: what its assistant is at, what it was last told, and for a
 // group's host what it has.
 type peer struct {
+	taskPeer
 	doing string
 	at    time.Time // when doing was heard
 	told  told

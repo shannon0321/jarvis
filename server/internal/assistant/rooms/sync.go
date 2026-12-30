@@ -127,7 +127,7 @@ func (d *Domain) Sync(ctx context.Context, room string, in assistantwire.RoomSyn
 		d.forget(other.Side) // a side that sends its profile is sent ours and its groups again: an answer may be lost
 	}
 	if r.Closed == nil && !expired(r, d.now()) {
-		if err := d.apply(ctx, r, other.Side, in, false); err != nil {
+		if err := d.apply(ctx, r, other.Side, in, false, d.taskExchange(room, other.Side)); err != nil {
 			return out, err
 		}
 		if r, found, err = st.Room(ctx, room); err != nil {
@@ -377,12 +377,18 @@ func profileJSON(p assistantwire.RoomProfile) json.RawMessage {
 
 // apply keeps what a colleague's half says over the link room r, bounded: of the link itself and of the groups it
 // carries. fromHost: the link host's, whose lines of that room have numbers.
-func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in assistantwire.RoomSync, fromHost bool) error {
+func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in assistantwire.RoomSync, fromHost bool, order uint64) error {
 	// Budget the whole half before applying any of its frames. Each line's
 	// decoded bytes and file count are checked by describe on receipt.
 	attached := false
+	count, size := 0, 0
 	for _, frame := range in.Rooms {
 		for _, line := range frame.Lines {
+			count++
+			size += len(line.Body)
+			if count > assistantwire.RoomCallLines || size > assistantwire.RoomCallBytes {
+				return badRequest(errors.New("room line budget exceeded"))
+			}
 			if len(line.Attachments) == 0 {
 				continue
 			}
@@ -418,6 +424,10 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 		return err
 	}
 	frame := frameOf(in, room)
+	d.observeTasks(r, them, order, in.RoomTasksV1, frame)
+	if !in.Groups || !in.RoomTasksV1 {
+		d.forgetTaskGroups(room, them, order)
+	}
 	changed := false // what a page shows without a new rev
 	if frame != nil {
 		now := theirNow(frame.Now)
@@ -439,7 +449,7 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 		if in.Groups && !in.Closed {
 			for _, f := range in.Rooms[:min(len(in.Rooms), framesMax)] {
 				if f.ID != room {
-					if err := d.applyGroup(ctx, r, me, them, f); err != nil {
+					if err := d.applyGroup(ctx, r, me, them, f, order, in.RoomTasksV1); err != nil {
 						return err
 					}
 				}
@@ -489,17 +499,21 @@ func (d *Domain) keepTheirProfile(ctx context.Context, link, me, them string, ra
 // take keeps the lines of a frame of r: from a member them, its own, which the host numbers; from the host, the numbered
 // ones. A line a person of theirs wrote tells the owner.
 func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, lines []assistantwire.RoomLine, fromHost bool) error {
-	if len(lines) > assistantwire.RoomCallLines {
-		lines = lines[:assistantwire.RoomCallLines]
-	}
 	if !fromHost {
 		n := 0
 		d.with(r.ID, func(l *live) { n = l.peer(them).lines.take(d.now(), len(lines), lineBurst, linesPerSecond) })
 		lines = lines[:n]
 	}
 	var kept []roomstore.Line
+	ready := d.TasksReady(r, me)
 	now := d.now()
 	for _, in := range lines {
+		if (!ready || !fromHost && in.Side != them) && needsTasks(in.Kind, in.Body) {
+			if fromHost {
+				break
+			}
+			continue
+		}
 		if fromHost && in.Side == me {
 			if validID(in.ID, linePrefix) && in.Seq > 0 { // of a line of ours only the number counts
 				kept = append(kept, roomstore.Line{ID: in.ID, Seq: in.Seq, Side: me})
@@ -508,6 +522,9 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 		}
 		l, ok := theirLine(in, now)
 		if !ok {
+			if fromHost && needsTasks(in.Kind, in.Body) {
+				break
+			}
 			continue
 		}
 		if fromHost {

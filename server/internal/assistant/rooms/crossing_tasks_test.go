@@ -1,0 +1,116 @@
+package rooms
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+	"github.com/shannon0321/jarvis/server/internal/dlp"
+)
+
+func TestRoomTaskBoundary(t *testing.T) {
+	const id = "line_000000000000000000000001"
+	const task = "line_000000000000000000000002"
+	const note = `{"op":"update","room_task_id":"` + task + `","text":"Verified"`
+	incoming := func(body string) (roomstore.Line, bool) {
+		return theirLine(assistantwire.RoomLine{ID: id, Kind: "room_task", Assistant: true, Body: json.RawMessage(body)}, time.Time{})
+	}
+	for _, field := range []string{
+		`"author":"Bob"`, `"state":"done"`, `"side":"Alice"`, `"next_actor":{}`, `"if_rev":1`,
+		`"links":[{"label":"Review","url":"https://example.org/t?token=private"}]`,
+		`"links":[{"label":"Review","url":"https://example.org/t#key"}]`,
+		`"links":[{"label":"Review","url":"https://user@example.org/t"}]`,
+		`"links":[{"label":"Review","url":"https://127.0.0.1/t"}]`,
+		`"links":[{"label":"Review","url":"https://localhost/t"}]`,
+		`"links":[{"label":"Review","url":"file:///tmp/x"}]`,
+		`"links":[{"label":"` + strings.Repeat("a", 81) + `","url":"https://example.org"}]`,
+	} {
+		if _, ok := incoming(note + "," + field + "}"); ok {
+			t.Errorf("accepted invalid field %s", field)
+		}
+	}
+	if _, ok := incoming(strings.Replace(note, "Verified", strings.Repeat("x", 8001), 1) + "}"); ok {
+		t.Error("accepted oversized text")
+	}
+	if _, ok := incoming(`{"op":"create","room_task_id":"` + task + `","text":"Go","title":"Plan","goal":"Run","acceptance":"Pass"}`); ok {
+		t.Error("accepted another line's identity")
+	}
+	if _, ok := incoming(`{"op":"step","room_task_id":"` + task + `","step":{"step_id":"card_000000000000000000000002","version":1,"state":"open","public_title":"Check"}}`); ok {
+		t.Error("accepted task state on step")
+	}
+	const public = note + `,"links":[{"label":"Review","url":"https://example.org/change/1"}]}`
+	l, ok := incoming(public)
+	if !ok {
+		t.Fatal("lost public update")
+	}
+	l.Body = json.RawMessage(strings.Replace(public, `"text":`, `"prompt":"private","text":`, 1))
+	l.Todo = "private"
+	line, ok := publicLine(l, true, false, dlp.Scan)
+	if !ok || string(line.Body) != public {
+		t.Errorf("public projection = %s", line.Body)
+	}
+}
+
+func TestRoomTaskActions(t *testing.T) {
+	const task = "line_000000000000000000000010"
+	const reply = "line_000000000000000000000011"
+	to := &assistantwire.RoomTaskActor{Side: them, Kind: assistantwire.RoomActorAssistant}
+	for _, a := range []assistantwire.RoomTaskAction{
+		{Op: "create", Title: "Goal", Goal: "Verify", Acceptance: "Pass", Text: "@Peer check", To: to},
+		{Op: "join", IfRev: 1, Text: "Checking", HumanReply: reply},
+		{Op: "handoff", IfRev: 2, Text: "@Peer please check", To: to},
+		{Op: "wait_human", IfRev: 3, Text: "@Owner review", To: &assistantwire.RoomTaskActor{Side: us, Kind: "human"}},
+		{Op: "update", Text: "Passed", StepID: "card_000000000000000000000002"},
+		{Op: "block", Text: "Awaiting the build", IfRev: 4},
+		{Op: "cancel", Text: "Cancelled", IfRev: 4},
+		{Op: "done", Text: "Complete", IfRev: 4, IfUpdatedSeq: 5},
+	} {
+		a.RoomTaskID = task
+		raw, _ := json.Marshal(a)
+		id := reply
+		if a.Op == "create" {
+			id = task
+		}
+		line, ok := theirLine(assistantwire.RoomLine{Kind: "room_task", ID: id, Assistant: true, Body: raw}, time.Time{})
+		if !ok || string(line.Body) != string(raw) {
+			t.Errorf("lost %s: %s", a.Op, line.Body)
+		}
+	}
+	future := assistantwire.RoomLine{Kind: "room_task", ID: reply, Assistant: true, Body: json.RawMessage(`{"op":"split","room_task_id":"` + task + `","metadata":"private"}`)}
+	line, ok := theirLine(future, time.Time{})
+	var a assistantwire.RoomTaskAction
+	if !ok || json.Unmarshal(line.Body, &a) != nil || a.Known() || a.RoomTaskID != task || strings.Contains(string(line.Body), "private") {
+		t.Errorf("future action marker = %s", line.Body)
+	}
+	future.Assistant = false
+	if _, ok := theirLine(future, time.Time{}); ok {
+		t.Fatal("non-assistant task")
+	}
+	for _, outcome := range []string{"conclusion", "message"} {
+		body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: "Thank you", Outcome: outcome, RoomTaskID: task})
+		l, ok := theirLine(assistantwire.RoomLine{ID: reply, Assistant: true, Kind: "said", Body: body}, time.Time{})
+		if !ok || string(l.Body) != string(body) || len(taskLines([]roomstore.Line{l}, false)) != 0 {
+			t.Fatalf("lost or downgraded %s", body)
+		}
+	}
+}
+
+func TestRoomTaskNegotiation(t *testing.T) {
+	d := New(Dependencies{})
+	at := time.Unix(1, 0)
+	r := roomstore.Room{ID: "room", Host: them, People: []roomstore.Person{{Side: us, Agreed: &at}, {Side: them, Agreed: &at}}}
+	f := &assistantwire.RoomFrame{TasksReady: true}
+	older, newer := d.taskExchange(r.ID, them), d.taskExchange(r.ID, them)
+	d.observeTasks(r, them, newer, false, f)
+	d.observeTasks(r, them, older, true, f)
+	if d.TasksReady(r, us) {
+		t.Fatal("delayed reply enabled a downgraded link")
+	}
+	d.observeTasks(r, them, d.taskExchange(r.ID, them), true, &assistantwire.RoomFrame{})
+	if d.TasksReady(r, us) {
+		t.Fatal("host must confirm readiness")
+	}
+}
