@@ -476,3 +476,19 @@ func TestUnreadableHubFileStopsTheSupervisor(t *testing.T) {
 		t.Fatal("the supervisor did not stop")
 	}
 }
+
+func TestRestartRevalidatesTheManagersProgram(t *testing.T) {
+	f := newFixture(t, "")
+	builds := map[string]string{}
+	f.split(t, builds)
+	first, file := f.e.programOf(t.Context(), "manager")
+	if file == nil || filepath.Base(first.Path) != "persona-manager" {
+		t.Fatal("manager sibling was not selected")
+	}
+	file.Close()
+	builds["persona-manager"] = "other build"
+	next, file := f.e.programOf(t.Context(), "manager")
+	if file != nil || next.Path != f.e.self || strings.Join(next.Args[1:], " ") != "assistant" {
+		t.Fatalf("restart retained the rejected sibling: %v", next.Args)
+	}
+}

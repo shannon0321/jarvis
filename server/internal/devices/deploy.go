@@ -224,15 +224,8 @@ func (m *Machine) deployTarget(auto bool, expected string) (*deployRun, error) {
 		return nil, err
 	}
 	if auto {
-		m.mu.Lock()
-		current := m.info
-		m.mu.Unlock()
-		now := m.d.packageKey(current.OS, current.Arch, current.Program)
-		if !m.d.config().AutoUpdateNodes {
-			return nil, errAutoNodeUpdatesDisabled
-		}
-		if now != key || pkg.Fallback || pkg.Version != now.desired() || expected != "" && pkg.Version != expected {
-			return nil, errFallbackOnRedeploy
+		if err := m.checkAutoPackage(key, pkg, expected, false); err != nil {
+			return nil, err
 		}
 	}
 	if linked {
@@ -284,6 +277,29 @@ func (m *Machine) deployTarget(auto bool, expected string) (*deployRun, error) {
 		m.d.changed()
 	}()
 	return run, nil
+}
+
+// checkAutoPackage rechecks policy and the exact selection after lookup,
+// including an unsent transfer recovered from a deployment record.
+func (m *Machine) checkAutoPackage(key packageKey, pkg nodePackage, expected string, allowFallback bool) error {
+	m.mu.Lock()
+	current := m.info
+	m.mu.Unlock()
+	now := m.d.packageKey(current.OS, current.Arch, current.Program)
+	if !m.d.config().AutoUpdateNodes {
+		return errAutoNodeUpdatesDisabled
+	}
+	if now != key || expected != "" && pkg.Version != expected {
+		return errFallbackOnRedeploy
+	}
+	if pkg.Fallback {
+		if !allowFallback {
+			return errFallbackOnRedeploy
+		}
+	} else if pkg.Version != now.desired() {
+		return errFallbackOnRedeploy
+	}
+	return nil
 }
 
 // stagePackage gives the path-based SSH uploader a private copy of exactly

@@ -627,12 +627,15 @@ func (m *Machine) nodeUpdateConnected(ctx context.Context, peer *rpc.Peer, info 
 		default:
 			pkg := nodePackage{Version: record.Target} // running it already: only confirmed
 			if info.Version != record.Target {
-				pkg, err = m.d.nodePackageFor(ctx, info.OS, info.Arch, info.Program)
-				if err == nil && (pkg.Version != record.Target || pkg.Fallback && !record.Fallback) {
-					// The build found now is another one than the record's, or the same version now as a fallback (the
-					// hub moved to a version without a release of its own): what was queued for the hub's version
-					// does not go out as a fallback by itself.
-					err = i18n.Err("devices-deploy.hub_changed")
+				key := m.d.packageKey(info.OS, info.Arch, info.Program)
+				pkg, err = m.d.lookupShared(ctx, key)
+				if err == nil {
+					switch m.checkAutoPackage(key, pkg, record.Target, record.Fallback) {
+					case errAutoNodeUpdatesDisabled:
+						return // leave the unsent record queued while automatic updates are off
+					case errFallbackOnRedeploy:
+						err = i18n.Err("devices-deploy.hub_changed")
+					}
 				}
 			}
 			if err == nil {

@@ -3,6 +3,8 @@ package devices
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,7 +168,7 @@ func (d *Devices) keyForSource(source *nodeSource, goos, arch, program string) p
 	}
 	if source != nil {
 		k.managed = true
-		k.role = source.active.Program(source.root, "node", goos, arch, program)
+		k.role = source.active.NodePackage(source.root, goos, arch, program)
 		return k
 	}
 	cfg := d.config()
@@ -248,6 +250,11 @@ func (d *Devices) nodePackageFor(ctx context.Context, goos, arch, program string
 // lookupShared looks k up and remembers it, or waits for the lookup of k that is running already and takes its
 // result: the machines of one platform make one lookup between them.
 func (d *Devices) lookupShared(ctx context.Context, k packageKey) (nodePackage, error) {
+	// The receipt already owns managed availability. Verify the current file
+	// on every transfer and never retain a failed digest after a repair.
+	if k.managed {
+		return d.lookupPackage(ctx, k)
+	}
 	p := &d.packages
 	p.mu.Lock()
 	if ch, ok := p.looking[k]; ok {
@@ -414,19 +421,13 @@ func (d *Devices) lookupPackage(ctx context.Context, k packageKey) (nodePackage,
 			} else {
 				inferred = true
 			}
-			if err := checkPackagePlatform(path, k.goos, k.arch, k.program); err != nil {
+			digest, err := d.packages.localDigest(path, k, version, inferred)
+			if err != nil {
 				d.logf("node package for %s: ignore local %s: %v", plat, local, err)
 				continue
 			}
-			// A build without a version file is taken for the hub's own; one that cannot be it (an older build a hub
-			// update or a deploy left in place) would only fail the node's self-check (#12958).
-			if inferred {
-				if carries, err := d.packages.carriesVersion(path, version); err != nil || !carries {
-					d.logf("node package for %s: ignore local %s: it is not build %s (%v)", plat, local, version, err)
-					continue
-				}
-			}
-			return nodePackage{Version: version, Program: k.program, goos: k.goos, arch: k.arch, path: path, Fallback: version != k.hub}, nil
+			return nodePackage{Version: version, Program: k.program, goos: k.goos, arch: k.arch, path: path,
+				Fallback: version != k.hub, file: update.File{BinarySHA256: digest}}, nil
 		}
 	}
 	if k.base == "" || k.hub == "dev" || !safeVersion.MatchString(k.hub) {
@@ -559,6 +560,36 @@ func (p *nodePackages) localStamp(k packageKey) (stamp string, recent bool) {
 		}
 	}
 	return b.String(), recent
+}
+
+// localDigest binds the legacy package's program, platform and bytes to one
+// open file. A concurrent publication must not change the image selected here.
+func (p *nodePackages) localDigest(path string, k packageKey, version string, inferred bool) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if err := update.CheckProgramFile(f, k.goos, k.arch, k.program); err != nil {
+		return "", err
+	}
+	if inferred {
+		carries, err := p.carriesVersion(path, version)
+		if err != nil {
+			return "", err
+		}
+		if !carries {
+			return "", fmt.Errorf("not build %s", version)
+		}
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return "", err
+	}
+	if err := update.CheckPath(f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 // versionScan is carriesVersion's answer for a file as it was then.

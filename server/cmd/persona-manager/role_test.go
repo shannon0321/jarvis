@@ -97,3 +97,29 @@ func TestManagedCombinedNodeCannotProbeRejectedPendingSibling(t *testing.T) {
 		t.Fatalf("combined role should stay on personad, got %q (%s)", got, note)
 	}
 }
+
+func TestFleetPackageMatchesTheResidentPlatformAndProgram(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	key, digest := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	var state update.SourceState
+	raw := `{"active":{"platform":"linux-amd64","packages":{"darwin-arm64":{"personad":{
+		"input_key":"` + key + `","version":"` + key + `","file_sha256":"` + digest + `","path":"bin/nodes/personad-darwin-arm64"
+	}}}}}`
+	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+		t.Fatal(err)
+	}
+	g := state.Active
+	r := g.NodePackage(root, "darwin", "arm64", "personad")
+	if r.Path != filepath.Join(root, "bin", "nodes", "personad-darwin-arm64") || r.InputKey != key || r.FileSHA256 != digest {
+		t.Fatalf("wrong package: %+v", r)
+	}
+	if g.NodePackage(root, "darwin", "amd64", "personad").Path != "" || g.NodePackage(root, "darwin", "arm64", "persona-node").Path != "" {
+		t.Fatal("selected a different platform or program")
+	}
+	r.Path = "../other"
+	g.Packages["darwin-arm64"]["personad"] = r
+	if g.NodePackage(root, "darwin", "arm64", "personad").Path != "" {
+		t.Fatal("accepted a path outside the installation")
+	}
+}

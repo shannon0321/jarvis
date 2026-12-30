@@ -45,10 +45,7 @@ func probeBuild(ctx context.Context, path string, file *os.File) (string, error)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version", "-v")
 	if file != nil {
-		if runtime.GOOS == "linux" {
-			cmd.Path = "/proc/self/fd/3"
-			cmd.ExtraFiles = []*os.File{file}
-		} else if _, err := ExecPath(file); err != nil {
+		if err := BindProgram(cmd, file); err != nil {
 			return "", err
 		}
 	}
@@ -60,15 +57,19 @@ func probeBuild(ctx context.Context, path string, file *os.File) (string, error)
 // SplitBeside checks a managed sibling against its role receipt. Legacy siblings
 // share the same build, including channel and build number.
 func SplitBeside(ctx context.Context, bin, name string, version func(context.Context, string) (string, error)) (path, note string) {
-	f, note := openBeside(ctx, bin, name, version)
+	f, note := OpenBeside(ctx, bin, name, version)
 	if f == nil {
 		return "", note
 	}
 	defer f.Close()
+	if err := CheckPath(f); err != nil {
+		return "", err.Error()
+	}
 	return f.Name(), note
 }
 
-func openBeside(ctx context.Context, bin, name string, version func(context.Context, string) (string, error)) (*os.File, string) {
+// OpenBeside returns the verified sibling for one launch. The caller closes it after Start.
+func OpenBeside(ctx context.Context, bin, name string, version func(context.Context, string) (string, error)) (*os.File, string) {
 	role := strings.TrimPrefix(name, "persona-")
 	if name == nodeproto.ProgramPersonad {
 		role = "node"
@@ -93,9 +94,7 @@ func openBeside(ctx context.Context, bin, name string, version func(context.Cont
 	if version != nil {
 		theirs, err = version(ctx, p)
 	} else {
-		if role == "node" {
-			err = checkProgram(f, runtime.GOOS, runtime.GOARCH, name)
-		}
+		err = CheckProgramFile(f, runtime.GOOS, runtime.GOARCH, name)
 		if err == nil {
 			theirs, err = probeBuild(ctx, f.Name(), f)
 		}
@@ -122,18 +121,35 @@ func ExecPath(f *os.File) (string, error) {
 	if runtime.GOOS == "linux" {
 		return fmt.Sprintf("/proc/self/fd/%d", f.Fd()), nil
 	}
+	return f.Name(), CheckPath(f)
+}
+
+// BindProgram carries the verified executable into the child without changing argv[0].
+func BindProgram(cmd *exec.Cmd, f *os.File) error {
+	if err := CheckPath(f); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		cmd.Path = fmt.Sprintf("/proc/self/fd/%d", 3+len(cmd.ExtraFiles))
+		cmd.ExtraFiles = append(cmd.ExtraFiles, f)
+	}
+	return nil
+}
+
+// CheckPath refuses a pathname that no longer names the selected file.
+func CheckPath(f *os.File) error {
 	opened, err := f.Stat()
 	if err != nil {
-		return "", err
+		return err
 	}
 	current, err := os.Stat(f.Name())
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !os.SameFile(opened, current) {
-		return "", fmt.Errorf("executable changed: %s", f.Name())
+		return fmt.Errorf("executable changed: %s", f.Name())
 	}
-	return f.Name(), nil
+	return nil
 }
 
 func firstLine(s string) string {
@@ -148,10 +164,11 @@ func CheckProgram(path, goos, goarch, program string) error {
 		return err
 	}
 	defer f.Close()
-	return checkProgram(f, goos, goarch, program)
+	return CheckProgramFile(f, goos, goarch, program)
 }
 
-func checkProgram(f *os.File, goos, goarch, program string) error {
+// CheckProgramFile validates the command and platform on the open file.
+func CheckProgramFile(f *os.File, goos, goarch, program string) error {
 	info, err := buildinfo.Read(f)
 	if err != nil {
 		return fmt.Errorf("not a Go executable: %w", err)
@@ -184,8 +201,9 @@ type SourceRole struct {
 }
 
 type SourceGeneration struct {
-	Platform string                `json:"platform"`
-	Roles    map[string]SourceRole `json:"roles"`
+	Platform string                           `json:"platform"`
+	Roles    map[string]SourceRole            `json:"roles"`
+	Packages map[string]map[string]SourceRole `json:"packages"`
 }
 
 // SourceState reads only the installation owner's receipt. A missing file denotes
@@ -214,10 +232,28 @@ func ReadSourceState(root string) (*SourceState, error) {
 
 var roleKey = lazyre.New(`^[0-9a-f]{64}$`)
 
+func (r SourceRole) valid() bool {
+	return roleKey.MatchString(r.InputKey) && r.Version == r.InputKey && roleKey.MatchString(r.FileSHA256)
+}
+
+// NodePackage selects the installed node on its own platform, or the executor's
+// package for the exact platform and resident command.
+func (g SourceGeneration) NodePackage(root, goos, arch, program string) SourceRole {
+	if local := g.Program(root, "node", goos, arch, program); local.Path != "" {
+		return local
+	}
+	r := g.Packages[goos+"-"+arch][program]
+	if !r.valid() || !filepath.IsLocal(r.Path) {
+		return SourceRole{}
+	}
+	r.Path = filepath.Join(root, r.Path)
+	return r
+}
+
 // Program returns the role selected for this platform and executable.
 func (g SourceGeneration) Program(root, role, goos, arch, program string) SourceRole {
-	r, ok := g.Roles[role]
-	if !ok || g.Platform != goos+"-"+arch || !roleKey.MatchString(r.InputKey) || r.Version != r.InputKey || !roleKey.MatchString(r.FileSHA256) {
+	r := g.Roles[role]
+	if g.Platform != goos+"-"+arch || !r.valid() {
 		return SourceRole{}
 	}
 	if !filepath.IsAbs(r.Path) {
@@ -243,7 +279,7 @@ func (r SourceRole) Open(goos, arch, program string) (*os.File, error) {
 		err = fmt.Errorf("%s does not match the installed digest", r.Path)
 	}
 	if err == nil {
-		err = checkProgram(f, goos, arch, program)
+		err = CheckProgramFile(f, goos, arch, program)
 	}
 	if err != nil {
 		f.Close()
@@ -300,7 +336,7 @@ func NodeBeside(ctx context.Context, self string, version func(context.Context, 
 		if path == self || name == nodeproto.ProgramPersonad && filepath.Base(self) == compat.DaemonBinary+filepath.Ext(self) {
 			break
 		}
-		if p, note := openBeside(ctx, self, name, version); p != nil {
+		if p, note := OpenBeside(ctx, self, name, version); p != nil {
 			return p, strings.Join(notes, "; ")
 		} else if note != "" {
 			notes = append(notes, note)
