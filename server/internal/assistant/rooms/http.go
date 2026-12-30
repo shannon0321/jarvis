@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -77,7 +79,10 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), owner func(http
 
 // read decodes a bounded body; false: it has answered.
 func (d *Domain) read(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(into)
+	return decoded(w, json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(into))
+}
+
+func decoded(w http.ResponseWriter, err error) bool {
 	if err == nil {
 		return true
 	}
@@ -265,6 +270,30 @@ func (d *Domain) photoRoute(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// Only the encoded file data earns extra space. Charge unknown fields, file
+// metadata and whitespace at their original wire size, even on a chunked request.
+func readSync(w http.ResponseWriter, r *http.Request, in *assistantwire.RoomSync) error {
+	raw, err := bus.ReadRelayed(w, r, assistantwire.RoomSyncBytes)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, in); err != nil {
+		return err
+	}
+	size := len(raw)
+	for _, frame := range in.Rooms {
+		for _, line := range frame.Lines {
+			for _, file := range line.Attachments {
+				size -= base64.StdEncoding.EncodedLen(len(file.Data))
+			}
+		}
+	}
+	if size > assistantwire.RoomSyncBaseBytes {
+		return &http.MaxBytesError{Limit: assistantwire.RoomSyncBaseBytes}
+	}
+	return nil
+}
+
 func (d *Domain) syncRoute(w http.ResponseWriter, r *http.Request) {
 	room := r.PathValue("room_id")
 	rooms, _ := extwire.A2APeers(r.Header.Values(assistantwire.ScopesHeader), extwire.ScopeA2ARoom)
@@ -273,7 +302,7 @@ func (d *Domain) syncRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in assistantwire.RoomSync
-	if !d.read(w, r, assistantwire.RoomSyncBytes, &in) {
+	if !decoded(w, readSync(w, r, &in)) {
 		return
 	}
 	out, err := d.Sync(r.Context(), room, in)
