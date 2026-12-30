@@ -475,15 +475,27 @@ func TestRestartKeepsSupersededCallsBehindTheCursor(t *testing.T) {
 	for range stale {
 		call()
 	}
+	completion := write(host, false, assistantwire.RoomKindEvent, assistantwire.RoomEventBody{
+		What: assistantwire.RoomAskClosed, Ask: roomstest.ID("line_"),
+	})
+	if err := alice.Store.SetHeard(t.Context(), room, completion.Seq); err != nil {
+		t.Fatal(err)
+	}
 	// An independent send pins the history for a possible return, without an answers ID.
 	write(host, true, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Kira handled"})
 	write(host, false, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "Next topic"})
+	alice.Told = nil
+	alice.Start()
+	alice.Domain.Tick(t.Context())
+	if len(alice.Told) != 0 {
+		t.Fatalf("replayed call %d with the cursor still at the completion", alice.Told[0].Call.Seq)
+	}
+
 	if err := alice.Store.SetHeard(t.Context(), room, call().Seq); err != nil {
 		t.Fatal(err)
 	}
 	fresh := call()
 
-	alice.Told = nil
 	alice.Start()
 	for range stale + 1 {
 		alice.Domain.Tick(t.Context())

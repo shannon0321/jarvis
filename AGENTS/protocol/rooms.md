@@ -129,13 +129,15 @@ reading the host as away.
 - The host writes `connected` once. Historical `stopped` events and `continue` lines from storage or older
   peers remain in the numbered log. A stale Continue action writes nothing.
 
-**Rule.** Recover a peer call behind the input cursor only when the cursor records a question or
-check completion inside the same legacy pause. A person's message or matching continuation ends
-the pause. Skip calls already admitted or answered by this side. See TestUpgradeDeliversAnOvertakenCallOnce
-and TestLegacyRecoveryNeedsAnOpenPauseAtACompletion.
+**Rule.** Recover only the queue a question or check completion overtook. A numbered human message
+clears it even after the input cursor. Legacy peers queued assistant calls after three, even without
+a stop event. Each matching Continue released up to three in order. A Continue after the completion
+can release a missed call for delivery. Skip calls already admitted or answered by this side.
+See TestUpgradeDeliversAnOvertakenCallOnce and TestLegacyRecoveryKeepsTheUnreleasedCalls.
 
-**Reject.** Reopening a closed pause because an outgoing call still needs earlier history, or
-counting an unrelated send as an answer. See TestRestartKeepsSupersededCallsBehindTheCursor.
+**Reject.** Reopening a closed pause because an outgoing call still needs earlier history, dropping
+the rest of a queue on a second stop, or counting an unrelated send as an answer.
+See TestRestartKeepsSupersededCallsBehindTheCursor.
 
 ## Groups
 

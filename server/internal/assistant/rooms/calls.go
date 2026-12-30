@@ -52,32 +52,45 @@ func closedQuestion(l roomstore.Line) string {
 	return ""
 }
 
-// callCursor admits calls behind Heard only for a completion that overtook
-// them during a legacy pause. Resolve the pause at Heard before picking a
-// call because pending returns can keep earlier, closed pauses in history.
-func callCursor(t []roomstore.Line, heard int64) int64 {
-	var stop roomstore.Line
-	for _, l := range t {
-		if l.Seq == 0 || l.Seq > heard {
-			break
-		}
-		if l.Seq == heard {
-			if stop.Seq != 0 && (l.Call != "" || closedQuestion(l) != "") {
-				return stop.Seq
-			}
-			break
-		}
+// callCursor recovers the queue a legacy completion overtook. A numbered
+// human message clears it even after Heard. A later Continue releases work
+// for delivery, so its calls still need their own admission receipts.
+func (c conversation) callCursor(t []roomstore.Line, heard int64) int64 {
+	end := slices.IndexFunc(t, func(l roomstore.Line) bool {
+		return l.Seq != 0 && l.Seq == heard && (l.Call != "" || closedQuestion(l) != "")
+	})
+	if end < 0 || slices.ContainsFunc(t[end+1:], func(l roomstore.Line) bool { return l.Seq != 0 && personsLine(l) }) {
+		return heard
+	}
+
+	// Legacy peers counted all assistant calls, even without a host stop.
+	// Each matching Continue spent its allowance on the oldest calls first.
+	const batch = 3
+	free := batch
+	var stop string
+	var pending []int64
+	for _, l := range t[:end] {
 		switch {
-		case l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomStopped:
-			stop = l
 		case personsLine(l):
-			stop = roomstore.Line{}
-		case l.Kind == assistantwire.RoomKindContinue:
+			free, stop, pending = batch, "", nil
+		case l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomStopped:
+			free, stop = 0, l.ID
+		case stop != "" && l.Kind == assistantwire.RoomKindContinue:
 			var action assistantwire.RoomContinue
-			if json.Unmarshal(l.Body, &action) == nil && action.Pause == stop.ID {
-				stop = roomstore.Line{}
+			if json.Unmarshal(l.Body, &action) == nil && action.Pause == stop {
+				n := min(batch, len(pending))
+				free, stop, pending = batch-n, "", pending[n:]
+			}
+		case l.Assistant && len(c.calls[l.ID]) > 0:
+			if free > 0 {
+				free--
+			} else {
+				pending = append(pending, l.Seq)
 			}
 		}
+	}
+	if len(pending) > 0 {
+		return pending[0] - 1
 	}
 	return heard
 }
@@ -86,7 +99,7 @@ func callCursor(t []roomstore.Line, heard int64) int64 {
 // numbered log, including ones arriving while another turn is busy.
 func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (Turn, int64) {
 	c := classify(t)
-	after := callCursor(t, r.Heard)
+	after := c.callCursor(t, r.Heard)
 	for i, l := range t {
 		if l.Seq == 0 {
 			continue

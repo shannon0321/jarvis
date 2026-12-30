@@ -116,6 +116,9 @@ func TestLegacyRecoveryNeedsAnOpenPauseAtACompletion(t *testing.T) {
 	result := roomstore.Line{Seq: 4, Kind: assistantwire.RoomKindTask, Side: us, Call: "task-call"}
 	reply := saidLine("reply", "room", us, assistantwire.RoomSaidBody{Text: "Done", Answers: call.ID})
 	reply.Seq, reply.Assistant = 3, true
+	nextTopic := roomstore.Line{Seq: 6, Kind: assistantwire.RoomKindSaid}
+	lateResume := resume
+	lateResume.Seq = 5
 	for _, tc := range []struct {
 		name  string
 		log   []roomstore.Line
@@ -124,6 +127,7 @@ func TestLegacyRecoveryNeedsAnOpenPauseAtACompletion(t *testing.T) {
 	}{
 		{"later admission", []roomstore.Line{stop, call, later}, later.Seq, ""},
 		{"person resumed", []roomstore.Line{stop, call, person, result}, result.Seq, ""},
+		{"person after release", []roomstore.Line{stop, call, result, lateResume, nextTopic}, result.Seq, ""},
 		{"continue accepted", []roomstore.Line{stop, call, resume, result}, result.Seq, ""},
 		{"check overtook call", []roomstore.Line{stop, call, result}, result.Seq, call.ID},
 		{"already answered", []roomstore.Line{stop, call, reply, result}, result.Seq, ""},
@@ -132,6 +136,34 @@ func TestLegacyRecoveryNeedsAnOpenPauseAtACompletion(t *testing.T) {
 		turn, heard := nextTurn(tc.log, nil, roomstore.Room{Heard: tc.heard}, us)
 		if turn.Call.ID != tc.want || heard != tc.heard {
 			t.Errorf("%s: got call %q at cursor %d, want %q at %d", tc.name, turn.Call.ID, heard, tc.want, tc.heard)
+		}
+	}
+}
+
+func TestLegacyRecoveryKeepsTheUnreleasedCalls(t *testing.T) {
+	t.Parallel()
+	names, _ := json.Marshal([]assistantwire.RoomPerson{{Side: us, Assistant: "Blue"}})
+	call := func(seq int64) roomstore.Line {
+		l := saidLine(fmt.Sprint(seq), "room", them, assistantwire.RoomSaidBody{Text: "@Blue check"})
+		l.Seq, l.Assistant, l.Names = seq, true, names
+		return l
+	}
+	first := roomstore.Line{Seq: 4, ID: "first", Kind: assistantwire.RoomKindEvent, Body: json.RawMessage(`{"what":"stopped"}`)}
+	resume := roomstore.Line{Seq: 9, Kind: assistantwire.RoomKindContinue, Body: json.RawMessage(`{"pause":"first"}`)}
+	second := roomstore.Line{Seq: 10, ID: "second", Kind: assistantwire.RoomKindEvent, Body: first.Body}
+	result := roomstore.Line{Seq: 11, Kind: assistantwire.RoomKindTask, Side: us, Call: "task-call"}
+	for name, log := range map[string][]roomstore.Line{
+		"partial release": {call(1), call(2), call(3), first, call(5), call(6), call(7), call(8), resume, second, result},
+		"no stop event":   {call(1), call(2), call(3), call(8), result},
+	} {
+		room := roomstore.Room{Heard: result.Seq}
+		turn, heard := nextTurn(log, nil, room, us)
+		if turn.Call.Seq != 8 || heard != room.Heard {
+			t.Errorf("%s: got call %d at %d, want 8 at %d", name, turn.Call.Seq, heard, room.Heard)
+		}
+		log[slices.IndexFunc(log, func(l roomstore.Line) bool { return l.Seq == 8 })].Collected = true
+		if turn, _ := nextTurn(log, nil, room, us); turn.Call.ID != "" {
+			t.Errorf("%s: replayed call %d after admission", name, turn.Call.Seq)
 		}
 	}
 }
