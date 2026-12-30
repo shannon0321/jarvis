@@ -580,3 +580,10 @@ func TestACrashedSlotStartsAgainOnItsOwnBinary(t *testing.T) {
 		t.Fatalf("slot %s still serves after its crash", next)
 	}
 }
+
+func TestSourceSwitchRequiresCurrentPredecessor(t *testing.T) {
+	e := &edge{}
+	if err := e.switchTo(switchReq{m: Msg{PID: 123}}); err == nil || !strings.Contains(err.Error(), "serving slot changed") {
+		t.Fatalf("lost predecessor: %v", err)
+	}
+}

@@ -391,7 +391,9 @@ func TestBuiltinReloadAfterDrain(t *testing.T) {
 			}
 			return func() bool { return probes == 3 }, "" // a call got in during probe two
 		}
-		if !watch.next(ctx, func() assistant.Idle { return probe }) || probes != 3 {
+		// Drive the reconciliation tick with virtual time. An OS watcher is
+		// external I/O and would prevent the clock from advancing.
+		if !watch.monitor(ctx, func() assistant.Idle { return probe }, nil, nil) || probes != 3 {
 			t.Fatalf("still waiting for the replacement after %v", time.Since(start))
 		}
 	})

@@ -137,6 +137,11 @@ func (e *edge) clearConfirm() {
 // taking over is replaced by the binary that ran before (r's Prev, else the old slot's).
 func (e *edge) switchTo(r switchReq) error {
 	m, old := r.m, e.current()
+	// A queued source transaction may have lost its predecessor by the time
+	// the edge owns it. Never displace an unrelated active generation.
+	if m.PID != 0 && (old == nil || m.PID != old.cmd.Process.Pid) {
+		return errors.New("serving slot changed before handover")
+	}
 	progress := r.progress
 	if progress == nil {
 		progress = func(string) {}

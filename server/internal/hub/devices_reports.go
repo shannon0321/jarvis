@@ -751,3 +751,23 @@ func (h *Hub) updateNodes(ctx context.Context) {
 		}
 	}
 }
+
+// sourceInventory reports only connections confirmed by the current manager.
+// The display roster deliberately includes warm rows during a handover.
+func (h *Hub) sourceInventory() map[string]string {
+	live := make(map[string]string)
+	for _, m := range h.machinesNow() {
+		m.mu.Lock()
+		id, owner, version := m.cfg.ID, cmp.Or(m.owner, devicesOwner), m.info.Version
+		connected := m.connected && m.online && !m.connectedAt.IsZero()
+		m.mu.Unlock()
+		d := &h.devices
+		d.mu.Lock()
+		reported := d.upOpen[owner] && !d.fresh[owner]
+		d.mu.Unlock()
+		if connected && reported {
+			live[id] = version
+		}
+	}
+	return live
+}

@@ -59,6 +59,13 @@ type extServing interface{ Serving() int64 }
 // then check for outstanding replies, events, extension streams and manager-owned work.
 // A computer's pending card or question is taken up again after restart.
 func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident func(string) bool) (func() bool, string) {
+	// Wait before taking the admission snapshot. A reconnect may itself
+	// deliver requests while the node supplies its first real list.
+	if fleet, ok := b.opts.Devices.(interface{ AwaitTemporaryInventory(context.Context) error }); ok {
+		if err := fleet.AwaitTemporaryInventory(ctx); err != nil {
+			return nil, "waiting for temporary node inventory"
+		}
+	}
 	s.rooms.DrainSync()
 	commit, why := b.drainReplies(ctx)
 	if commit == nil {

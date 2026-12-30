@@ -1,9 +1,14 @@
 package hub
 
 import (
+	"crypto/subtle"
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -15,7 +20,8 @@ func (h *Hub) health(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf func(*http.Request) source) {
 	port, fp := h.tlsPin()
 	response := map[string]any{"ok": true, "hub_id": h.hubID(), "hub_name": h.hubName(), "tls_port": port, "fp": fp}
-	if sourceOf(r) != sourcePublic {
+	src := sourceOf(r)
+	if src != sourcePublic {
 		response["version"], response["features"] = h.version, h.features()
 		response["channel"], response["build"] = h.build.Channel, h.build.Number
 		// The commit it was built from ("-dirty" after it with changes not committed; "" when the build did not say):
@@ -24,7 +30,46 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 		response["protocol"], response["min_app_build"] = proto.Protocol, proto.MinAppBuild
 		response["update"] = map[string]any{"confirmed": h.upd == nil || h.upd.isConfirmed()} // the watchdog waits for this
 	}
+	if src == sourceLoopback && h.cfg != nil && h.cfg.dir != "" {
+		if state := sourceStatus(h.cfg.dir); state != nil {
+			response["source_update"] = state
+		}
+		if r.URL.Query().Has("source_probe") && h.cfg.Token != "" &&
+			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.cfg.Token)) == 1 {
+			response["source_inventory"] = h.sourceInventory()
+			if store, ok := h.store.(*hubstore.Store); ok {
+				if _, migrations, err := store.SnapshotSchema(r.Context()); err == nil && len(migrations) > 0 {
+					response["hub_schema"] = migrations[len(migrations)-1].Version
+				}
+			}
+		}
+	}
 	writeJSON(w, response)
+}
+
+// sourceStatus projects the executor's durable decision. The process commit
+// remains the one linked into this binary even on web-only updates.
+func sourceStatus(root string) map[string]any {
+	var state struct {
+		Epoch   uint64
+		Active  struct{ Commit string }
+		Pending *struct {
+			Phase     string
+			Candidate struct{ Commit string }
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, "releases", "hub", "source-state.json"))
+	if err != nil || json.Unmarshal(data, &state) != nil {
+		return nil
+	}
+	phase, commit := "active", state.Active.Commit
+	if p := state.Pending; p != nil {
+		phase = p.Phase
+		if phase == "verifying" || phase == "installing" {
+			commit = p.Candidate.Commit
+		}
+	}
+	return map[string]any{"epoch": state.Epoch, "phase": phase, "commit": commit}
 }
 
 // hello is the first message on every WebSocket. Fields added here must not reuse a key the iOS app decodes with a

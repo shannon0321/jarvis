@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
+
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
@@ -513,7 +515,7 @@ func (e *env) builtinStatus(ctx context.Context, always bool) {
 // file is there.
 var (
 	binaryCheck = time.Second      // how often to look for a replacement or recheck a pending one
-	idleCheck   = 10 * time.Second // how long a single idle probe may take
+	idleCheck   = 2 * time.Second  // how long a single idle probe may take
 	versionWait = 30 * time.Second // how long the new binary's `version -v` may take
 )
 
@@ -588,12 +590,38 @@ func newBinaryWatch(out io.Writer) *binaryWatch {
 // next returns once another file is there that runs and the manager is idle (idle gives its Idle, nil while it has
 // none yet). False when ctx ends first.
 func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool {
+	// The transaction's atomic rename of this exact program is its wakeup.
+	// The periodic check also reconciles a missed filesystem event.
+	var events <-chan fsnotify.Event
+	var faults <-chan error
+	if watcher, err := fsnotify.NewWatcher(); err == nil {
+		defer watcher.Close()
+		if watcher.Add(filepath.Dir(w.path)) == nil {
+			events, faults = watcher.Events, watcher.Errors
+		}
+	}
+	return w.monitor(ctx, idle, events, faults)
+}
+
+func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, events <-chan fsnotify.Event, faults <-chan error) bool {
 	t := time.NewTicker(binaryCheck)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return false
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+			if event.Name != w.path || !event.Has(fsnotify.Create) {
+				continue
+			}
+		case _, ok := <-faults:
+			if !ok {
+				faults = nil
+			}
 		case <-t.C:
 		}
 		fi, err := os.Stat(w.path)

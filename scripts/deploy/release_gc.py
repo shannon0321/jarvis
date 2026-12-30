@@ -102,6 +102,13 @@ def pinned(directory, names):
     for entry in directory.iterdir():
         if entry.is_symlink():
             pins |= read(str(entry.resolve(strict=True)))
+        elif entry.name == "source-state.json":
+            state = json.loads(entry.read_bytes())
+            if state.get("pending") or not state.get("active"):
+                return None
+            for generation in (state["active"], state.get("previous")):
+                if generation:
+                    pins.update(role["folder"] for role in generation["roles"].values())
         elif entry.name == "sqlite-cutover":
             for plan in entry.iterdir():
                 if plan.is_symlink() or not re.fullmatch("[0-9a-f]{40}", plan.name):

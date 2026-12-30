@@ -15,7 +15,6 @@ from pathlib import Path, PurePosixPath
 import re
 import ntpath
 import shutil
-import shlex
 import signal
 import subprocess
 import sys
@@ -168,44 +167,34 @@ def resolve(request):
     return {"branch": "main", "commit": match[1], "updated_at": updated_at}
 
 
-def build(request):
-    root = Path(request["work"])
-    source, artifacts = root / "source", root / "artifacts"
-    source.mkdir()
-    artifacts.mkdir()
-    selected = request["candidate"]
-    run(["git", "init", "--quiet", str(source)])
-    run(["git", "-C", str(source), "remote", "add", "origin", repository()])
-    # Fetch the captured object, never a moving branch head; detached checkout only.
-    run(["git", "-C", str(source), "fetch", f"--depth={HISTORY_LIMIT}", "--filter=blob:none", "--no-tags", "origin", selected["commit"]])
-    run(["git", "-C", str(source), "checkout", "--detach", selected["commit"]])
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", CGO_ENABLED="0")
-    web, server = source / "web", source / "server"
-    run(["npm", "ci", "--no-audit", "--no-fund"], web, env)
-    run(["npm", "run", "build:development"], web, env)
-    shutil.copytree(web / "dist", server / "internal/hub/webdist", dirs_exist_ok=True)
-    run(["go", "run", "./internal/webasset/precompress", "internal/hub/webdist"], server, env)
-    flags = (f'-s -w -X main.version={request["version"]} -X main.channel=release '
-             f'-X main.build={request["build"]} -X main.commit={selected["commit"]}')
-    if request.get("release_url"):
-        flags += " -X " + shlex.quote("main.updateURL=" + request["release_url"])
-    tags = (server / "build-tags.txt").read_text().strip()
-    platforms = request["platforms"]
-    if not set(platforms) <= PLATFORMS:
-        raise ValueError("unsupported node platform")
-    for platform in platforms:
-        goos, arch = platform.split("-")
-        programs = ["personad"]
-        if platform == request["platform"]:
-            programs += ["persona-hub", "persona-manager"]
-        for program in programs:
-            binary = root / (program + "-" + platform)
-            run(["go", "build", "-tags", tags, "-trimpath", "-ldflags", flags,
-                 "-o", str(binary), "./cmd/" + program], server, dict(env, GOOS=goos, GOARCH=arch))
-            with binary.open("rb") as src, gzip.open(artifacts / (binary.name + ".gz"), "wb", compresslevel=1) as dst:
-                shutil.copyfileobj(src, dst)
-    ancestors = run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", selected["commit"]], source, output=True).splitlines()
-    return {"ancestors": ancestors, "artifacts": str(artifacts)}
+def source_checkout(request):
+    """Keep dependency caches in the private checkout shared by successive source updates."""
+    source = Path(request["runtime"]) / "update/development/source"
+    commit = request["candidate"]["commit"]
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("invalid source commit")
+    if not (source / ".git").exists():
+        source.mkdir(parents=True, exist_ok=True)
+        run(["git", "init", "--quiet", str(source)])
+        run(["git", "remote", "add", "origin", repository()], source)
+    run(["git", "fetch", f"--depth={HISTORY_LIMIT}", repository(), commit], source)
+    run(["git", "checkout", "--quiet", "--detach", commit], source)
+    return {"ancestors": run(["git", "rev-list", f"--max-count={HISTORY_LIMIT}", commit],
+                             source, output=True).splitlines()}
+
+
+def source_update(request):
+    """The executor owns recovery and outlives the Hub slot making the request."""
+    source = Path(request["runtime"]) / "update/development/source"
+    commit = request["candidate"]["commit"]
+    if run(["git", "rev-parse", "HEAD"], source, output=True).strip() != commit:
+        raise ValueError("source checkout changed")
+    env = dict(os.environ, PERSONA_HOME=request["runtime"])
+    process = subprocess.Popen([sys.executable, "-I", "scripts/source.py", "upgrade"], cwd=source,
+                               env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    if process.wait():
+        raise RuntimeError("source update failed")
+    return {}
 
 
 def native_digest(path):
@@ -707,7 +696,8 @@ def main():
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
     operation = request["operation"]
-    result = {"resolve": resolve, "build": build, "backup": snapshot,
+    result = {"resolve": resolve, "source_checkout": source_checkout,
+              "source_update": source_update, "backup": snapshot,
               "backups": backups, "prepare_backup": prepare_backup}[operation](request)
     write_json(Path(request["result"]), result)
 

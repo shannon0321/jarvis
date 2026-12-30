@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import secrets
 import shutil
@@ -236,11 +237,137 @@ def scenario(base, old, new, seconds, strict):
     return result
 
 
+def source_rollback(base, old, new):
+    """Real split programs, one temporary local node and an injected post-swap failure.
+
+    old and new each contain persona-hub, persona-manager and persona-node. Run
+    inside a private PID namespace so CLI discovery cannot see host sessions.
+    """
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from deploy import source_update as update
+
+    state = base / "state"
+    (state / "bin").mkdir(parents=True)
+    (state / "releases/hub").mkdir(parents=True)
+    (base / "tmp").mkdir()
+    port = free_port()
+    address = f"http://127.0.0.1:{port}"
+    cfg = {"listen": f"127.0.0.1:{port}", "public_url": address, "token": secrets.token_hex(24),
+           "machines": [{"id": "fixture", "name": "fixture", "kind": "local"}],
+           "mesh": {"discovery": False}, "assistant": {"mode": "service"}}
+    (state / "hub.json").write_text(json.dumps(cfg))
+    env = {"HOME": str(base), "PERSONA_HOME": str(state), "XDG_CONFIG_HOME": str(base / "config"),
+           "XDG_DATA_HOME": str(base / "data"), "XDG_CACHE_HOME": str(base / "cache"), "TMPDIR": str(base / "tmp"),
+           "PATH": "/usr/bin:/bin", "TZ": "UTC", "PERSONA_ASSISTANT_DEPLOY": "service"}
+    measurements = {}
+
+    def generation(directory, n):
+        folder = state / "releases/hub" / f"trial-{n}"
+        web = folder / "web"
+        (web / "assets").mkdir(parents=True)
+        (web / ".vite").mkdir()
+        entry = f"assets/main-{n:08d}.js"
+        (web / entry).write_text(f"export default {n}")
+        (web / "index.html").write_text(f'<script type="module" src="./{entry}"></script>')
+        (web / ".vite/manifest.json").write_text(json.dumps({"index.html": {"isEntry": True, "file": entry}}))
+        roles = {}
+        commit = f"{n:040d}"
+        for role in ("hub", "manager", "web"):
+            name = "web" if role == "web" else "persona-" + role
+            if role != "web":
+                shutil.copy2(directory / name, folder / name)
+            roles[role] = update.describe(folder, role, name, str(n) * 64, commit)
+        if n == 1:
+            shutil.copy2(directory / "persona-node", folder / "persona-node")
+            roles["node"] = update.describe(folder, "node", "persona-node", "1" * 64, commit)
+        else:
+            roles["node"] = active["roles"]["node"]
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+        return dict(commit=commit, roles=roles, tree=commit, managed=True, platform=platform.system().lower() + "-" + arch,
+                    min_schema_version=update.DEFAULT_POLICY["min_schema_version"])
+
+    class RejectCandidate(update.Live):
+        def smoke(self, generation, pending, deadline):
+            start = time.monotonic()
+            super().smoke(generation, pending, deadline)
+            now = time.monotonic()
+            if pending["phase"] == "verifying":
+                measurements.update(forward=now - began, smoke=now - start)
+                raise ValueError("injected smoke rejection")
+            measurements.update(reverse_smoke=now - start, rollback=now - began - measurements["forward"])
+
+    live = RejectCandidate(cfg, dict(update.release_report.databases(state, cfg)))
+    executor = update.Executor(state, live)
+    active = generation(old, 1)
+    candidate = generation(new, 2)
+    executor.state["active"] = active
+    update.save(executor.receipt, executor.state)
+    for role in active["roles"].values():
+        if role["path"] == "web":
+            shutil.copytree(executor.stored(role), state / "web")
+        else:
+            os.link(executor.stored(role), state / role["path"])
+    hub, manager = (state / "bin" / ("persona-" + name) for name in ("hub", "manager"))
+    processes = []
+    with (base / "fixture.log").open("wb") as log:
+        def start(*argv):
+            processes.append(subprocess.Popen(argv, cwd=base, env=env, stdout=log, stderr=log, start_new_session=True))
+
+        try:
+            start(hub, "run")
+            until("Hub", lambda: health(port), 15)
+            code = subprocess.check_output([hub, "manager-code"], env=env, text=True).splitlines()[0]
+            subprocess.run([manager, "join", "--builtin", address], env=dict(env, PERSONA_MANAGER_CODE=code),
+                           check=True, stdout=log, stderr=log)
+            start(manager, "assistant")
+            version = active["roles"]["manager"]["version"]
+            until("Manager join", lambda: update.release_report.manager(cfg, version) == (version, True), 10)
+            initial = dict(epoch=0, phase="active", machines=["fixture"])
+            update.Live.smoke(live, active, initial, time.monotonic() + 9)
+            began = time.monotonic()
+            try:
+                executor.activate(candidate)
+            except ValueError as error:
+                if str(error) != "injected smoke rejection":
+                    raise
+            else:
+                raise AssertionError("failed smoke was accepted")
+            executor.verify(active, installed=True)
+            prior_tab = candidate["roles"]["web"]["entry"]
+            assert live.read(prior_tab, time.monotonic() + 1)[0] == b"export default 2"
+            assert "pending" not in json.loads(executor.receipt.read_bytes())
+            assert measurements["forward"] < 5 and measurements["rollback"] < 5, measurements
+            return measurements
+        finally:
+            for process in reversed(processes):
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    try:
+                        process.wait(10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--seconds", type=int, default=15, help="how long the slow download takes (default 15)")
     parser.add_argument("--keep", action="store_true", help="keep the temporary directory (logs) and print its path")
+    parser.add_argument("--source-rollback", action="store_true", help="exercise split source handover and automatic reversal")
     args = parser.parse_args()
+    if args.source_rollback:
+        with tempfile.TemporaryDirectory(prefix="source-edge-", dir="/tmp") as tmp:
+            base = Path(tmp)
+            for n in (1, 2):
+                folder = base / str(n)
+                folder.mkdir()
+                flags = f"-s -w -X main.version={str(n) * 64} -X main.commit={n:040d}"
+                subprocess.run(["go", "build", "-trimpath", "-tags", (SERVER / "build-tags.txt").read_text().strip(),
+                                "-ldflags", flags, "-o", str(folder) + "/", "./cmd/persona-hub",
+                                "./cmd/persona-manager", "./cmd/persona-node"], cwd=SERVER,
+                               env=dict(os.environ, CGO_ENABLED="0"), check=True)
+            print(json.dumps(source_rollback(base, base / "1", base / "2")))
+        return 0
     # Short: the edge's socket paths must stay under the platform's limit for a Unix socket address.
     base = Path(tempfile.mkdtemp(prefix="pov-", dir=Path("/tmp").resolve()))
     try:

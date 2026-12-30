@@ -435,6 +435,7 @@ restart_resident() { ../scripts/deploy/node-launchd.sh restart-verify "$@"; }
 # It is what was given, else a question when it was never chosen and there is a terminal, else the default and one line.
 hub_admin_access() {
   local current out cmd='"$PERSONA_HOME/releases/hub/next/bin/persona-hub" hub admin access'
+  if [ -n "${LOCAL_SOURCE:-}" ]; then cmd='"$PERSONA_HOME/bin/'"$HUB_PROGRAM"'" hub admin access'; fi
   if [ -z "$ADMIN_ACCESS" ]; then
     current=$(on_hub "$cmd --get" 2>/dev/null || true)
     [ -n "$current" ] && return 0
@@ -575,6 +576,23 @@ land() {
   echo "main: $COMMIT"
 }
 
+# The local edge and the source CLI share a transaction and publication lock.
+# Remote staging and first service installation still need their transports.
+LOCAL_SOURCE=
+if [ -n "$HUB_HERE" ] && [ -n "$WEB$ROLLBACK" ] && on_hub '[ -S "$PERSONA_HOME/run/hub-edge.sock" ] || [ -f "$PERSONA_HOME/releases/hub/source-state.json" ]'; then
+  LOCAL_SOURCE=1
+  if [ -n "$ROLLBACK" ]; then
+    exec python3 -I ../scripts/source.py revert
+  fi
+  if [ -n "$HUB_TOO" ]; then
+    python3 -I ../scripts/source.py prepare
+  else
+    python3 -I ../scripts/source.py prepare-web
+  fi
+  HUB_TOO=
+  WEB=
+fi
+
 if [ -n "$ROLLBACK" ]; then
   if ! on_hub 'cd "$PERSONA_HOME/releases/hub/previous" && [ -n "$(find bin web -type f | head -n 1)" ]' 2>/dev/null; then
     echo "deploy: nothing to go back to: deploy.sh has replaced no build on this hub" >&2
@@ -632,7 +650,7 @@ PROGRAMS=(persona-hub persona-manager)
 if [ "$HUB_PROGRAM" != persona-hub ] || ! on_hub '[ -S "$PERSONA_HOME/node-attach.sock" ]'; then PROGRAMS+=(personad); fi
 hub_plat=
 if [ -n "$HUB_TOO" ]; then hub_plat=$(machine_platform "$HUB") || exit 2; fi
-build_all
+if [ -z "$LOCAL_SOURCE" ] || [ ${#NODES[@]} -gt 0 ]; then build_all; fi
 if [ -n "$HUB_TOO" ]; then
   python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out bin/deployed-commits.txt
 fi
@@ -680,7 +698,12 @@ if [ -n "$HUB_TOO" ] && { [ -z "$live" ] || [ -n "$(git diff --name-only --diff-
 fi
 
 # 3. Switch the hub to what is staged, and read back what is live.
-if [ -n "$WEB" ]; then
+if [ -n "$LOCAL_SOURCE" ]; then
+  if [ -n "$ADMIN_ACCESS" ]; then hub_admin_access; fi
+  python3 -I ../scripts/source.py publish
+  python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out "$(state_root hub)/bin/deployed-commits.txt"
+  echo "live: $COMMIT"
+elif [ -n "$WEB" ]; then
   go_live || exit 1
   if [ -n "$HUB_TOO" ] || hub_commit >/dev/null; then # a web client alone can go to a hub that is stopped
     if ! verify_live "${HUB_TOO:+$COMMIT}"; then

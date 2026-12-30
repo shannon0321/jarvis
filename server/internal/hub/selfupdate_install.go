@@ -138,7 +138,22 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 			fail(i18n.Err("hub-selfupdate.err_development_recovery"))
 			return
 		}
-		if err := u.buildDevelopment(ctx, r); err != nil {
+		if r.Development.BackupID == "" {
+			var err error
+			backup, err = u.applyDevelopmentSource(ctx, r, auto)
+			if err != nil {
+				fail(err)
+				return
+			}
+			u.mu.Lock()
+			u.running, u.now, u.release = false, false, nil
+			u.mu.Unlock()
+			u.record(ctx, updateRecord{FromVersion: u.h.version, ToVersion: u.h.version, ToBuild: u.h.build.Number,
+				Started: started, Ended: time.Now(), Result: "updated", Auto: auto, Source: "web-dev", Commit: r.Manifest.Commit, Backup: backup})
+			u.setState("updated")
+			return
+		}
+		if err := u.prepareDevelopmentBackup(ctx, r); err != nil {
 			fail(err)
 			return
 		}

@@ -1,7 +1,6 @@
 """Isolated Git, process and history fixtures for Web development updates."""
 import contextlib
 import fcntl
-import gzip
 import importlib.util
 import io
 import json
@@ -75,24 +74,20 @@ class DevelopmentFixtures(unittest.TestCase):
         self.fail("timed out waiting for " + path.name)
 
 
-    def test_development_build_uses_fast_gzip_for_each_local_program(self):
-        def run(argv, cwd=None, env=None, output=False):
-            if argv[0] == "git" and "checkout" in argv:
-                (self.root / "source/web/dist").mkdir(parents=True)
-                (self.root / "source/server").mkdir()
-                (self.root / "source/server/build-tags.txt").write_text("tags")
-            if argv[:2] == ["go", "build"]:
-                Path(argv[argv.index("-o") + 1]).write_bytes(argv[-1].encode())
-            if output:
-                return "commit"
-
-        with patch.object(webdev, "run", run), patch.object(webdev, "repository", return_value="repo"):
-            webdev.build(dict(work=str(self.root), candidate={"commit": "commit"}, platform="linux-amd64",
-                              platforms=["linux-amd64"], version="v1", build=1))
-        for name in ("personad", "persona-hub", "persona-manager"):
-            archive = (self.root / "artifacts" / f"{name}-linux-amd64.gz").read_bytes()
-            self.assertEqual(archive[8], 4)  # gzip XFL for fastest compression
-            self.assertEqual(gzip.decompress(archive), f"./cmd/{name}".encode())
+    def test_development_delegates_only_the_selected_source(self):
+        commit = "a" * 40
+        request = {"runtime": str(self.root), "candidate": {"commit": commit}}
+        with patch.object(webdev, "run", return_value=commit), patch.object(webdev.subprocess, "Popen") as launch:
+            launch.return_value.wait.return_value = 0
+            webdev.source_update(request)
+            args, kwargs = launch.call_args
+            self.assertEqual(args[0][2:], ["scripts/source.py", "upgrade"])
+            self.assertTrue(kwargs["start_new_session"])
+            self.assertEqual(kwargs["env"]["PERSONA_HOME"], str(self.root))
+            request["candidate"]["commit"] = "b" * 40
+            with self.assertRaisesRegex(ValueError, "checkout changed"):
+                webdev.source_update(request)
+            launch.assert_called_once()
 
     def test_builtin_quiesce_custom_directory_and_retention(self):
         request = self.history_fixture()

@@ -27,52 +27,78 @@ class SourceInstall(unittest.TestCase):
         self.failure = None
         self.services = {}
         self.backups = []
-        for target, method, result in ((subprocess, "run", self.run_command),
-                                       (subprocess, "check_output", self.output),
-                                       (source.release_report, "ask", self.ask)):
+        self.builds = []
+        self.tree = None
+        self.web_key = self.node_key = None
+        self.floor = {"hub": 1, "manager": 1}
+        self.receipt = self.root / "releases/hub/source-state.json"
+        for target, method, result in (
+                (subprocess, "run", self.run_command),
+                (source.update, "version_of", lambda path: path.read_text()),
+                (source.update, "source_revision", self.revision),
+                (source.update, "git", self.git),
+                (source.update, "build_role", self.build),
+                (source.update, "edge", self.edge),
+                (source.update.Live, "roster", lambda _: ([], {"since": "before", "version": self.serving})),
+                (source.update.Live, "smoke", self.smoke),
+                (source.update, "database_versions", lambda _: {"hub": 1, "manager": 1})):
             stub = patch.object(target, method, side_effect=result)
             stub.start()
             self.addCleanup(stub.stop)
 
-    def output(self, command, **kwargs):
-        if command == ["git", "rev-parse", "HEAD"]:
-            return self.commit
-        self.assertEqual(command[1:], ["version"])
-        return command[0].read_text()
+    def revision(self, repo, platform):
+        tree = self.tree or self.commit
+        keys = {role: tree for role in ("hub", "manager", "node")}
+        keys["web"] = self.web_key or tree
+        keys["node"] = self.node_key or tree[0] * 64
+        return dict(tree=tree, commit=self.commit, platform=platform, keys=keys, min_schema_version=self.floor)
 
-    def ask(self, config, path):
-        self.assertEqual(path, "/api/v1/health")
-        self.assertEqual(config, {"listen": ":8800"})
-        return json.dumps({"ok": True, "version": self.serving})
+    def git(self, repo, *args):
+        if args[0] == "status":
+            return ""
+        self.assertEqual(args, ("rev-parse", "HEAD"))
+        return self.commit
 
-    def run_command(self, command, *, check, cwd=None):
+    def build(self, repo, folder, role, name, key, commit):
+        self.builds.append(role)
+        if role != "web":
+            (folder / name).write_text(key if role == "node" else commit)
+            return
+        web = folder / "web"
+        (web / "assets").mkdir(parents=True)
+        asset = f"assets/main-{commit}.js"
+        (web / asset).write_text(commit)
+        (web / "index.html").write_text(f'<script type="module" src="./{asset}"></script>')
+        (web / ".vite").mkdir()
+        (web / ".vite/manifest.json").write_text(json.dumps({"index.html": {"isEntry": True, "file": asset}}))
+
+    def edge(self, root, request, deadline):
+        if request["t"] == "status":
+            return {"version": self.serving, "pid": 42}
+        self.assertEqual(request["pid"], 42)
+        self.calls.append("switch")
+        if self.failure == "interrupt":
+            self.failure = None
+            raise KeyboardInterrupt()
+        if self.failure in ("switch", "lost"):
+            if self.failure == "lost":
+                self.serving = self.current.read_text()
+            self.failure = None
+            raise subprocess.CalledProcessError(1, "switch")
+        self.serving = self.current.read_text()
+
+    def smoke(self, generation, pending, deadline):
+        self.assertEqual(self.serving, generation["roles"]["hub"]["version"])
+        if self.failure == "health":
+            self.failure = None
+            raise RuntimeError("smoke failed")
+        if self.failure == "blocked":
+            raise RuntimeError("manager not joined")
+
+    def run_command(self, command, *, check):
         self.assertTrue(check)
         program, *args = command
-        if program == "git" and args[0] == "clone":
-            (args[-1] / "web").mkdir(parents=True)
-            (args[-1] / "server").mkdir()
-            (args[-1] / "server/build-tags.txt").write_text("public")
-        elif program == "git":
-            self.assertEqual(args, ["checkout", "--quiet", "--detach", self.commit])
-        elif program == "npm":
-            if args[0] == "ci":
-                return
-            self.assertEqual(args, ["run", "build"])
-            (cwd / "dist").mkdir()
-            (cwd / "dist/index.html").write_text(self.commit)
-            asset = f"assets/main-{self.commit}.js"
-            (cwd / "dist/assets").mkdir()
-            (cwd / "dist" / asset).write_text(self.commit)
-            (cwd / "dist/.vite").mkdir()
-            (cwd / "dist/.vite/manifest.json").write_text(json.dumps({"index.html": {"isEntry": True, "file": asset}}))
-        elif program == "go" and args[0] == "run":
-            self.assertEqual((args[-1] / "index.html").read_text(), self.commit)
-        elif program == "go":
-            self.assertEqual((args[0], args[-1]), ("build", "./cmd/personad"))
-            version = args[args.index("-ldflags") + 1].split("main.version=")[1].split()[0]
-            self.assertIn(self.commit, version)
-            args[args.index("-o") + 1].write_text(version)
-        elif args == ["hub", "setup"]:
+        if args == ["hub", "setup"]:
             (self.root / "hub.json").write_text('{"listen":":8800"}')
             if self.failure == "setup":
                 raise subprocess.CalledProcessError(1, command)
@@ -80,30 +106,12 @@ class SourceInstall(unittest.TestCase):
             shutil.copyfile(program, self.current)
             self.serving = self.current.read_text()
             self.calls.append("setup")
-        elif args == ["hub", "switch", "--status"]:
-            self.calls.append("status")
-        elif args[:2] == ["backup", "sqlite"]:
+        else:
+            self.assertEqual(args[:2], ["backup", "sqlite"])
             self.calls.append(args[3])
             self.backups.append(args[5])
             if self.failure == "backup":
                 raise subprocess.CalledProcessError(1, command)
-        else:
-            self.assertEqual(args[:4], ["hub", "switch", "--binary", self.current])
-            self.calls.append("switch")
-            if self.failure:
-                self.assertEqual(args[-1].read_text(), self.serving)
-                stage, self.failure = self.failure, None
-                if stage == "interrupt":
-                    raise KeyboardInterrupt()
-                if stage == "switch":
-                    raise subprocess.CalledProcessError(1, command)
-                if stage == "health":
-                    self.serving = "unexpected"
-                    return
-                if stage == "lost":
-                    self.serving = self.current.read_text()
-                    raise subprocess.CalledProcessError(1, command)
-            self.serving = self.current.read_text()
 
     def invoke(self, action):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -117,7 +125,7 @@ class SourceInstall(unittest.TestCase):
         self.assertIn(self.commit, self.serving)
         self.invoke("rollback")
         self.assertEqual(self.serving, installed)
-        self.assertEqual(self.calls, ["setup"] + ["status", "hub", "manager", "switch"] * 2)
+        self.assertEqual(self.calls, ["setup", "hub", "manager", "switch", "switch"])
 
     def test_failed_backup_switch_or_confirmation_keeps_the_installed_build(self):
         self.invoke("install")
@@ -134,10 +142,9 @@ class SourceInstall(unittest.TestCase):
         self.invoke("install")
         self.commit = "b" * 40
         self.invoke("upgrade")
-        store = self.root / "releases/source"
-        previous = json.loads((store / "state.json").read_text())["previous"]
-        (store / previous / "personad").write_text("corrupt")
-        with self.assertRaisesRegex(RuntimeError, "digest"):
+        previous = json.loads(self.receipt.read_text())["previous"]["roles"]["hub"]
+        (self.receipt.parent / previous["folder"] / "personad").write_text("corrupt")
+        with self.assertRaisesRegex(ValueError, "corrupt"):
             self.invoke("rollback")
         self.assertIn(self.commit, self.serving)
 
@@ -214,7 +221,7 @@ class SourceInstall(unittest.TestCase):
         self.invoke("rollback")
         self.assertIn("c" * 40, self.serving)
         web = self.root / "web"
-        self.assertFalse((web / "index.html").exists())
+        self.assertIn("c" * 40, (web / "index.html").read_text())
         self.assertEqual({p.read_text() for p in (web / "assets").iterdir()}, {x * 40 for x in "bcd"})
 
     def test_unowned_web_content_survives_install_and_upgrade_without_a_switch(self):
@@ -222,13 +229,106 @@ class SourceInstall(unittest.TestCase):
         web.mkdir(parents=True)
         note = web / "notes.txt"
         note.write_text("keep me")
-        with self.assertRaisesRegex(RuntimeError, "unmanaged web"):
+        with self.assertRaisesRegex((RuntimeError, ValueError), "unmanaged web"):
             self.invoke("install")
         self.assertEqual((note.read_text(), self.calls), ("keep me", []))
         note.unlink()
         self.invoke("install")
         note = web / "assets/extra-12345678.js"
         note.write_text("keep me too")
-        with self.assertRaisesRegex(RuntimeError, "unmanaged web"):
+        with self.assertRaisesRegex((RuntimeError, ValueError), "unmanaged web"):
             self.invoke("upgrade")
         self.assertEqual((note.read_text(), self.calls), ("keep me too", ["setup"]))
+
+    def test_mirrored_tree_and_web_only_update_skip_unchanged_builds(self):
+        self.invoke("install")
+        self.builds.clear()
+        self.tree, self.commit = self.commit, "b" * 40
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, [])
+        self.assertEqual(json.loads(self.receipt.read_text())["active"]["commit"], self.commit)
+        self.web_key = self.commit
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, ["web"])
+        self.assertEqual(self.calls, ["setup"])
+        self.assertEqual(self.serving, "a" * 40)
+
+    def test_blocked_rollback_is_reconciled_before_next_update(self):
+        self.invoke("install")
+        self.commit, self.failure = "b" * 40, "blocked"
+        with self.assertRaisesRegex(RuntimeError, "rollback_blocked"):
+            self.invoke("upgrade")
+        failed = json.loads(self.receipt.read_text())
+        self.assertEqual(failed["pending"]["phase"], "rollback_blocked")
+        self.assertEqual(failed["active"]["commit"], "a" * 40)
+        self.failure = None
+        self.invoke("upgrade")
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+    def test_schema_floor_precedes_activation(self):
+        self.invoke("install")
+        self.floor["manager"] = 2
+        self.commit = "b" * 40
+        with self.assertRaisesRegex(ValueError, "manager schema"):
+            self.invoke("upgrade")
+        self.assertEqual(self.calls, ["setup"])
+
+    def test_node_only_receipt_is_the_installed_program_and_host_platform(self):
+        self.invoke("install")
+        self.builds.clear()
+        self.tree, self.commit, self.node_key = self.commit, "b" * 40, "2" * 64
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, ["node"])
+        self.assertEqual(self.calls, ["setup"])
+        active = json.loads(self.receipt.read_text())["active"]
+        self.assertRegex(active["platform"], r"^(linux|darwin)-(arm64|amd64)$")
+        role = active["roles"]["node"]
+        self.assertEqual(role["path"], "bin/persona-node")
+        self.assertEqual(role["input_key"], self.node_key)
+        self.assertEqual(role["version"], self.node_key)
+        self.assertEqual(role["file_sha256"], source.digest(self.root / role["path"]))
+
+    def test_server_change_never_builds_web(self):
+        self.invoke("install")
+        self.builds.clear()
+        self.web_key = self.commit
+        self.node_key = self.commit[0] * 64
+        self.commit = "b" * 40
+        self.invoke("upgrade")
+        self.assertEqual(self.builds, ["hub"])
+        self.assertEqual(self.calls.count("switch"), 1)
+
+    def test_retention_keeps_reused_roles_and_an_unfinished_switch(self):
+        from deploy.release_gc import pinned
+
+        self.invoke("install")
+        self.web_key = "f" * 64
+        self.invoke("upgrade")
+        state = json.loads(self.receipt.read_text())
+        expected = {record["folder"] for gen in ("active", "previous") for record in state[gen]["roles"].values()}
+        self.assertEqual(pinned(self.receipt.parent, set()), expected)
+        state["pending"] = {"phase": "reverting"}
+        source.update.save(self.receipt, state)
+        self.assertIsNone(pinned(self.receipt.parent, set()))
+
+
+class SourcePolicy(unittest.TestCase):
+    def test_no_signer_needed_and_opt_in_checks_the_receipt(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            policy = root / source.update.POLICY
+            policy.parent.mkdir(parents=True)
+            policy.write_text(json.dumps(source.update.DEFAULT_POLICY))
+            tree = "a" * 40
+            keys = {role: "b" * 64 for role in ("web", "hub", "manager", "node", "link")}
+            with patch.object(source.update, "git", side_effect=["c" * 40, tree, "", "false"]), \
+                    patch.object(source.update, "compute_role_keys", return_value=keys) as classify:
+                result = source.update.source_revision(root, "linux-amd64")
+                classify.assert_called_once_with(root, tree, "linux-amd64")
+                self.assertEqual(result["keys"], keys)
+            policy.write_text(json.dumps(dict(source.update.DEFAULT_POLICY, require_signed_tag=True)))
+            failed = {"gate_receipt": {"result": "fail"}, "tree": tree}
+            with patch.object(source.update, "git", side_effect=["c" * 40, tree, "", "signers"]), \
+                    patch.object(subprocess, "check_output", return_value=json.dumps(failed)):
+                with self.assertRaisesRegex(ValueError, "signed receipt"):
+                    source.update.source_revision(root, "linux-amd64")
