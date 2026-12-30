@@ -44,7 +44,7 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 			return Selection{}, err
 		}
 	}
-	if req.Model == "" && req.Effort == "" && !req.RequireDefault && !req.ReadContext && req.NamesDefault == nil {
+	if req.Model == "" && req.Effort == "" && !req.RequireDefault && !req.ReadContext {
 		return Selection{}, nil
 	}
 	if req.Model != "" && !proto.ValidModelID(req.Model) {
