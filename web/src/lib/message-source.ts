@@ -102,7 +102,8 @@ export function displayContext(c: Context, source?: MessageSource): Context | un
   if (c.kind === "message-source" || isRelayContext(c)) return;
   if (c.kind === "room-notice") return { ...c, text: roomNotice(c.text) };
   if (c.kind === "owner-request") {
-    return { ...c, text: c.text.replace(/^Below (?:are the user's own words|is an excerpt of the user's own words), checked by the hub [^\n]*\nWhen you hand out work from this [^\n]*\n/, "") };
+    const text = c.text.replace(/^Below (?:are the user's own words|is an excerpt of the user's own words), checked by the hub [^\n]*\nWhen you hand out work from this [^\n]*(?:\n|$)/, "");
+    return text ? { ...c, text } : undefined;
   }
   return c;
 }
@@ -144,8 +145,8 @@ export function sourceOf(item: Item, injected: Injected | null): MessageSource |
   if (item.from) return undefined;
   const metadata = sourceMetadata(item.text ?? "");
   if (!injected && metadata.author === "persona") return { kind: "system" };
-  const relay = item.client_msg_id ? /^(?:segment-once:)?relay-[0-9a-f]{24}$/.test(item.client_msg_id) : !item.facets?.input;
-  if (relay && !metadata.found && !injected) {
+  // Native transcripts mark even chat replies as typed. Explicit author and delivery evidence take precedence.
+  if (!metadata.found && !injected && (!item.client_msg_id || /^(?:segment-once:)?relay-[0-9a-f]{24}$/.test(item.client_msg_id))) {
     const reply = chatReplyFrame(item.text ?? "");
     if (reply) return { kind: "system", title: reply.title };
   }

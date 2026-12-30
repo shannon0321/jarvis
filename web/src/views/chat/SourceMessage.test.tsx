@@ -88,6 +88,29 @@ describe("source messages in the actual transcript renderer", () => {
     expect(host.querySelector("strong")?.textContent).toBe("Review this");
   });
 
+  it("omits the empty owner quote of an image-only first turn", () => {
+    const relay = prompt("relay.quote").replace('message_id="msg-1"', 'message_id=""');
+    const item = input(18, relay.replace(relay.split("\n").at(-3)!, ""));
+    const host = render([item]);
+    expect(host.querySelector("[data-message-source]")?.textContent).toBe("@Build review" + relay.split("\n").at(-1));
+    expect(host.querySelector("button[aria-expanded]")).toBeNull();
+    expect(searchFields(item)).toEqual([["text", relay.split("\n").at(-1)]]);
+  });
+
+  it("recognizes a native chat reply with a typed facet and no delivery ID", () => {
+    const text = prompt("chat_reply.dm_earlier.en");
+    const item = { ...input(19, text), source: undefined, facets: { input: { via: "typed" } } };
+    const host = render([item]);
+    expect(host.querySelector("[data-user-bubble]")).toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>("[data-message-source] button[aria-expanded]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    act(() => toggle.click());
+    expect(host.textContent).toContain("Got it.");
+    expect(searchFields(item).flat().join(" ")).not.toMatch(/Relayed by Persona|user's consent/);
+    const quoted = '<persona-context kind="message-source">{"author":"user"}</persona-context>\n' + text;
+    expect(segments([{ ...item, text: quoted }])[0].user?.text).toContain("Relayed by Persona");
+  });
+
   it("shows only the forwarded messages in a chat reply notice", () => {
     const raw = prompt("chat_reply.group");
     const item = { ...input(14, raw), source: undefined };
