@@ -5340,6 +5340,11 @@ Persona-authored system envelopes can carry client IDs. Earlier receipts with ID
 delivery family and matching prompt. Scheduled runs and supervision require their own matching provenance.
 Never classify quoted owner text as a handoff by its title or English body.
 
+Task closeouts in side conversations carry Persona authorship and project as `system` with state
+`task_end`. Earlier records require both the task outcome header and the notification marker, with a
+`relay-` delivery when an ID is present. A private room audience protects the owner's words even after
+that ID expires. Shared chats omit the entire record turn from private exchanges.
+
 A `decision_resumed` system injection, and a `decision` one (an approval passed to Main to act on; its rows have no
 `status`), carries `injected.decisions[]` when details are available. The Manager
 retains the delivered question, selected answer, notes, evidence, task, outcome and available times separately

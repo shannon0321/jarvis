@@ -145,6 +145,41 @@ func TestLogicalInputIdentityIgnoresRetiredSupervisionField(t *testing.T) {
 	}
 }
 
+func TestRoomSwitchConsumesOldCloseoutWithoutTakingTheFirstOwnerTurn(t *testing.T) {
+	s, f, d, c := logicalPair(t, "codex")
+	ctx := t.Context()
+	s.originSet(ctx, c.MachineID, c.SessionID, OriginRoom, "", "")
+	legacy, _ := prompts.BeforePersonaAuthorship(prompts.RenderTaskEnded(prompts.TaskEnded{
+		ID: "todo_check", Title: "Check export", Verdict: "accepted"}))
+	var sends []string
+	f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
+		var p struct{ Text string }
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		sends = append(sends, p.Text)
+		return map[string]bool{"ok": true}, nil
+	})
+	for _, params := range []map[string]string{
+		{"once_id": "relay-example", "text": prompts.RoomAudience(legacy, false)},
+		{"client_msg_id": "owner", "text": prompts.RoomAudience(legacy, true)},
+	} {
+		params["session_id"] = c.SessionID
+		raw, _ := json.Marshal(params)
+		if _, handled, err := s.logicalCall(ctx, c.MachineID, DeviceAssistantSend, raw); err != nil || !handled {
+			t.Fatalf("queue input: handled=%v err=%v", handled, err)
+		}
+	}
+	active := activatePair(t, d)
+	if err := s.drainLogicalInput(ctx, d, active); err != nil || len(sends) != 0 {
+		t.Fatalf("record started a turn: sends=%d err=%v", len(sends), err)
+	}
+	if err := s.drainLogicalInput(ctx, d, active); err != nil || len(sends) != 1 ||
+		!strings.Contains(sends[0], "fake source summary") || !strings.Contains(sends[0], prompts.RoomAudience(legacy, true)) {
+		t.Fatalf("owner lost the handoff or quoted text: sends=%d err=%v", len(sends), err)
+	}
+}
+
 func TestDecisionReplayKeepsAuthorshipAndItsOriginalReceipt(t *testing.T) {
 	legacy := prompts.RenderDecisionAnswered(prompts.DecisionAnswered{ID: "odc_example", Question: "Ready?", Answer: "Yes"})
 	for _, tc := range []struct{ name, once, previous, body string }{

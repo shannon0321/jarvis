@@ -9,6 +9,7 @@ import { record } from "./wire-guards";
 
 // The hub writes these in English; each LEGACY shape is the Chinese one it wrote before, which old transcripts keep.
 const NOTICE_HEAD = /^🔔 Task “(.+)” (finished|is waiting for the user|was interrupted by a model service error|did not start)(?: \((.+)\))?$/u;
+const TASK_END = /^(🔔 The task “.+?” that this conversation handed out (?:was accepted and is finished|was cancelled)(?:: \/todos\/\S+| \(\S+\)))\n(?:Acceptance note: [^\n]*\n)?\(This is a Persona notification, not a message from the user\./su;
 const LEGACY_NOTICE_HEAD = /^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$/u; // i18n-ignore: matches the hub's injected text
 const FOLLOWUP_HEAD = /^⏰ (.+) \((a follow-up you scheduled|scheduled task(?:, every [^)]+)?)\)$/u;
 const LEGACY_FOLLOWUP_HEAD = /^⏰ (.+)（(你之前安排的跟进|定时任务(?:，每 [^）]+)?)）$/u; // i18n-ignore: matches the hub's injected text
@@ -142,6 +143,8 @@ function decodeLegacyInjectedBody(text: string, clippedReceipt = false): Injecte
     const { level, count } = supervision;
     return { kind: "system", state: "supervise", level, line: t("lib-injected.supervise", { count }) };
   }
+  const end = TASK_END.exec(text);
+  if (end) return { kind: "system", state: "task_end", line: end[1].replace(/\s+/gu, " ") };
   if (head.startsWith("🔔 Task “") || head.startsWith("🔔 任务「")) { // i18n-ignore: matches the hub's injected text
     const m = (rest.includes(NOTICE_MARKER) && NOTICE_HEAD.exec(head)) || (rest.includes(LEGACY_NOTICE_MARKER) && LEGACY_NOTICE_HEAD.exec(head));
     if (!m) return null;
@@ -235,9 +238,10 @@ function hasDecisionReference(row: string): boolean {
   return row.startsWith("decision=") && fields > "decision=".length && fields < row.length - 1;
 }
 
-function legacyDecisionID(state: string | undefined, body: string, id: string): boolean {
+function legacyDeliveryID(state: string | undefined, body: string, id: string): boolean {
   let prefix: string;
   switch (state) {
+    case "task_end": prefix = "relay-"; break;
     case "decision_resumed": prefix = body.startsWith("- decision=", body.indexOf("\n") + 1) ? "dcrb_" : "dcr_"; break;
     case "decision": prefix = "dcd_"; break;
     case "decision_clarification": prefix = "dcc_"; break;
@@ -278,12 +282,11 @@ export function decodeLegacyItemInjection(item: Item): Injected | null {
     return decodeEnvelopeInjection(envelope, personaAuthored);
   }
 
-  const legacyResumption = Boolean(id) && legacyDecisionID("decision_resumed", body, id);
+  const legacyResumption = Boolean(id) && legacyDeliveryID("decision_resumed", body, id);
   const injected = decodeLegacyInjectedBody(body, Boolean(item.full_size) && (personaAuthored || legacyResumption));
   if (!injected || !item.client_msg_id || personaAuthored) return injected;
   if (injected.state === "supervise" && metadata.source?.kind === "supervision") return injected;
-  const legacyDecision = injected.state === "decision_resumed" ? legacyResumption : legacyDecisionID(injected.state, body, id);
-  return legacyDecision ? injected : null;
+  return legacyDeliveryID(injected.state, body, id) ? injected : null;
 }
 
 /** Some scheduled runs carried a structured source before storing the prompt detail. */

@@ -616,6 +616,44 @@ func TestATrackedQuestionIsClosedByTheChatsConversation(t *testing.T) {
 	}
 }
 
+func TestRoomCloseoutDoesNotWakeOrQueueThePlanningChat(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	before := r.f.sent()
+	task := Todo{ID: "todo_check", Title: "Check export", Origin: session, RoomID: testRoom,
+		Supervision: &Supervision{Supervisor: "conv1"}}
+	r.s.taskEndedNotice(t.Context(), task, true, "Verified")
+	r.list(session, proto.StatusWorking)
+	r.s.taskEndedNotice(t.Context(), task, false, "")
+	if sent, queued := r.f.sent()-before, len(queuedRelays(r.s, session)); sent != 0 || queued != 0 {
+		t.Fatalf("room closeout sent %d, queued %d", sent, queued)
+	}
+}
+
+func TestRoomDrainDiscardsOldCloseoutsButDeliversDecisions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const session = "former-room"
+		f := newFakeHub()
+		f.ownModels = true
+		f.known[session] = true
+		s := newTestService(t, f)
+		s.originSet(t.Context(), "server", session, OriginRoom, "", "")
+		chat := proto.Session{SessionID: session, MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+		f.setSessions("server", chat)
+		end, _ := prompts.BeforePersonaAuthorship(prompts.RenderTaskEnded(prompts.TaskEnded{ID: "todo_check", Title: "Check export", Verdict: "accepted"}))
+		s.queueRelay(session, relayMsg{Tool: taskEndTool, From: "todo_check", Text: end})
+		// Decisions also travel under taskEndTool.
+		decision := prompts.RenderDecisionWake(prompts.DecisionResumeWake, "Continue the export.")
+		s.queueRelay(session, relayMsg{Tool: taskEndTool, OnceID: "dcr_example", From: "dcr_example", Text: decision})
+		s.drainRelays("server", []proto.Session{chat})
+		synctest.Wait()
+		sends := f.noticesTo(session)
+		if len(sends) != 1 || !strings.Contains(sends[0], decision) || len(queuedRelays(s, session)) != 0 {
+			t.Fatalf("drained %d messages, %d still queued, want just the decision", len(sends), len(queuedRelays(s, session)))
+		}
+	})
+}
+
 // Main plans a task for a chat: it needs what the others read of it, and the card is written.
 func TestMainPlansATaskForAChat(t *testing.T) {
 	r := newRoomFixture(t)

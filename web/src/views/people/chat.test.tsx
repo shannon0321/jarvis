@@ -11,6 +11,7 @@ vi.hoisted(() => {
 });
 
 import { initI18n, t } from "../../i18n";
+import injections from "../../../../spec/fixtures/injected/cases.json";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { clearEchoes } from "../../lib/decision-echo";
 import { resetCachedDecisions } from "../../lib/decisions";
@@ -520,6 +521,39 @@ describe("what the owner has read", () => {
 });
 
 describe("the private side of a shared chat", () => {
+  it("keeps only the owner's private exchange across historical and live room notices", async () => {
+    const notice = (name: string) => injections.cases.find((sample) => sample.name === name)!;
+    const item = (seq: number, role: Item["role"], text: string, extra: Partial<Item> = {}): Item => ({
+      id: `i${seq}`, seq, role, kind: "text", ts: `2030-01-01T11:0${seq}:00Z`, text, ...extra,
+    });
+    const legacy = notice("room_task_end");
+    items = [
+      item(1, "user", legacy.input.text, { ...legacy.input, facets: { input: { via: "typed" } } }),
+      item(2, "assistant", "Noted and closed."),
+      item(3, "user", notice("room_task_cancelled").input.text, { facets: { input: { via: "typed" } } }),
+      item(4, "assistant", "Cancellation noted."),
+      item(5, "user", "Check my draft in private.", { client_msg_id: "private" }),
+      item(6, "assistant", "Your draft is ready."),
+    ];
+    lines = [said(1, ME, "", { kind: "task", assistant: true, body: { card: "check", title: "Export", state: "done" } })];
+    await show();
+    const check = () => {
+      expect([...host.querySelectorAll("[data-private-words]")].map((row) =>
+        [row.getAttribute("data-private-words"), row.querySelector(".prose-j")?.textContent])).toEqual([
+        ["owner", "Check my draft in private."], ["assistant", "Your draft is ready."],
+      ]);
+      expect(host.querySelector('[data-task-card="done"]')?.textContent).toContain("Export");
+    };
+    check();
+    const live = [
+      item(7, "user", legacy.input.text, { injected: legacy.expected as Item["injected"] }),
+      item(8, "assistant", "Acknowledged."),
+    ];
+    await act(async () => Socket.last.push({ type: "items", ...room.session, items: live, from_seq: 7, to_seq: 8 }));
+    await settle();
+    check();
+  });
+
   it.each([["en", "Only you see this"], ["zh-Hans", "只有你看得到"]] as const)(
     "keeps live and completed private work, approval and reply together in %s",
     async (language, heading) => {

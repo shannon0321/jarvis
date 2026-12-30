@@ -11,6 +11,23 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+func TestHistoricalRoomCloseoutKeepsItsSystemAuthorship(t *testing.T) {
+	h := &Hub{}
+	record := prompts.RenderTaskEnded(prompts.TaskEnded{ID: "todo_check", Title: "Check export", Verdict: "accepted"})
+	legacy, _ := prompts.BeforePersonaAuthorship(record)
+	input := proto.Item{Role: "user", Kind: proto.KindText, Text: prompts.RoomAudience(legacy, false),
+		ClientMsgID: "segment-once:relay-example", Facets: &proto.ItemFacets{Input: &proto.InputFacet{Via: proto.InputViaTyped}}}
+	quote := input
+	quote.Text = prompts.RoomAudience(prompts.ProtectUserMessage(legacy), true)
+	got := h.withInjected([]proto.Item{input, quote})
+	if in := got[0].Injected; in == nil || in.Kind != proto.InjectedSystem || in.State != "task_end" || got[0].Text != input.Text {
+		t.Fatalf("lost historical closeout: %+v", got[0])
+	}
+	if got[1].Injected != nil || got[1].Source != nil {
+		t.Fatal("private quote lost owner authorship")
+	}
+}
+
 func TestWithInjected(t *testing.T) {
 	h := &Hub{}
 	h.takeTodoReport(assistantwire.AssistantID, &assistantwire.TodoReport{Links: []assistantwire.TodoLink{

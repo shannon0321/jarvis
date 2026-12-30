@@ -63,6 +63,11 @@
 - **Reject.** Forwarding owner authority, inviting a reply, exposing private work in a room or waking
   on local messages, task cards or replayed history.
 
+- **Rule.** A room keeps the outcome of a task supervised elsewhere on the to-do. Only its own
+  result queue requests a public reply. See the [room delivery tests](../../server/internal/assistant/rooms_agent_test.go).
+- **Reject.** Sending a record-only closeout as a room turn, including on queue replay, or attributing
+  its historical model input to the owner.
+
 ## Full access
 
 - **Rule.** In `bypassPermissions`, execute permitted tools without asking the owner or supervisor.

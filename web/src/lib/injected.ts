@@ -58,6 +58,8 @@ export function injectedOf(item: Item): Injected | null {
   }
   if (item.from) return null;
   const brief = decodeSupervisorBrief(item.text ?? "");
-  if (brief || item.facets) return brief;
-  return item.source ? decodeLegacyScheduledInjection(item) : decodeLegacyItemInjection(item);
+  if (brief) return brief;
+  const decoded = item.source ? decodeLegacyScheduledInjection(item) : decodeLegacyItemInjection(item);
+  // Earlier runtimes recorded closeouts as typed input, including on history pages without a delivery ID.
+  return item.facets && decoded?.state !== "task_end" ? null : decoded;
 }

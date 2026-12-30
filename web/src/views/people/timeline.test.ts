@@ -66,6 +66,19 @@ describe("the owner's private conversation", () => {
     ];
     expect(shape(timeline([], privateBlocks(chatLines(items, { role: "assistant" })), ME, false))).toEqual([]);
   });
+
+  it("respects Persona, peer and owner authorship independently of input delivery", () => {
+    const marker = '<persona-context kind="message-source">{"kind":"system","author":"persona"}</persona-context>\n';
+    const items = [
+      item(1, "user", "text", { text: marker + "Internal record", client_msg_id: "delivery", facets: { input: { via: "queued" } } }),
+      item(2, "assistant", "text", { text: "Internal reply" }),
+      item(3, "user", "text", { text: "Peer request", from: "peer" }),
+      item(4, "user", "text", { text: "🔔 The task “Check export” that this conversation handed out was cancelled (todo_check)" }),
+      item(5, "assistant", "text", { text: "Noted." }),
+    ];
+    const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
+    expect(blocks.map((block) => block.id)).toEqual(["i4", "i5"]);
+  });
 });
 
 describe("the chat's rows", () => {

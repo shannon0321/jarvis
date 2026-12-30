@@ -5,6 +5,7 @@ import type { OutboxEntry } from "../../lib/outbox";
 import type { AnsweredCard } from "../../lib/store";
 import { stepPosition, type ChatLine, type Step } from "../../lib/timeline-types";
 import { workToolFailed } from "../../lib/tool-outcome";
+import { isOwnMessage } from "../../lib/turn-input";
 import { personaCall } from "../../lib/turn-labels";
 import type { Item } from "../../lib/types";
 import { workBlocks, type WorkGroupNode, type WorkNode } from "../../lib/work-groups";
@@ -58,7 +59,7 @@ export function privateBlocks(lines: readonly ChatLine[]): Block[] {
     if (!user) return [];
     const roomTurn = user.source?.kind === ROOM_SOURCE && user.source.turn_id;
     if (!roomTurn) {
-      if (user.injected || user.source || !user.text && !user.images.length) return [];
+      if (!isOwnMessage(user) || !user.text && !user.images.length) return [];
       out.push({ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } });
     }
     for (const node of workBlocks(seg.steps.filter((step) => !saidInChat(step)), { live, turnStart: seg.start })) {

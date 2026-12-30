@@ -10,6 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 // The hub types some messages into conversations as the user would, for the model: a quiet task's notice
@@ -23,6 +24,7 @@ import (
 // The templates are written in English. Each shape below is the one they render now; the "legacy" ones are the
 // Chinese shapes they rendered before, still read: transcripts keep them.
 var (
+	taskEndRe            = lazyre.New(`(?s)^(🔔 The task “.+?” that this conversation handed out (?:was accepted and is finished|was cancelled)(?:: /todos/\S+| \(\S+\)))\n(?:Acceptance note: [^\n]*\n)?\(This is a Persona notification, not a message from the user\.`)
 	noticeHeadRe         = lazyre.New(`^🔔 Task “(.+)” (finished|is waiting for the user|was interrupted by a model service error|did not start)(?: \((.+)\))?$`)
 	legacyNoticeHeadRe   = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$`)
 	followupHeadRe       = lazyre.New(`^⏰ (.+) \((a follow-up you scheduled|scheduled task(?:, every [^)]+)?)\)$`)
@@ -168,6 +170,10 @@ func parseLegacyInjection(text string, clippedReceipt bool) *proto.Injected {
 		return &proto.Injected{Kind: proto.InjectedSystem, State: "answer_again", Line: i18n.T(i18n.ZhHans, "injected.answer_again")}
 	case strings.HasPrefix(head, "<persona-wake"):
 		return parseWakeMarker(head, rest)
+	case strings.HasPrefix(head, "🔔 The task “"):
+		if m := taskEndRe.FindStringSubmatch(text); m != nil {
+			return &proto.Injected{Kind: proto.InjectedSystem, State: "task_end", Line: textfmt.OneLine(m[1])}
+		}
 	case strings.HasPrefix(head, "🔔 Task “"), strings.HasPrefix(head, "🔔 任务「"):
 		m, marker := noticeHeadRe.FindStringSubmatch(head), noticeMarker
 		if m == nil {
@@ -437,9 +443,9 @@ func TranscriptInjection(it proto.Item) *proto.Injected {
 		return nil
 	}
 	// Older decision deliveries can lose their closing instructions in a preview.
-	clipped := it.FullSize > 0 && (meta.personaAuthored() || legacyDecisionID("decision_resumed", body, id))
+	clipped := it.FullSize > 0 && (meta.personaAuthored() || legacyDeliveryID("decision_resumed", body, id))
 	in := parseLegacyInjection(body, clipped)
-	if in == nil || it.ClientMsgID == "" || meta.personaAuthored() || legacyDecisionID(in.State, body, id) {
+	if in == nil || it.ClientMsgID == "" || meta.personaAuthored() || legacyDeliveryID(in.State, body, id) {
 		return in
 	}
 	if in.State == "supervise" && source.Kind == proto.SourceSupervision || scheduledSource(source) && scheduledInjection(in) {
@@ -452,8 +458,10 @@ func scheduledInjection(in *proto.Injected) bool {
 	return in != nil && in.Kind == proto.InjectedFollowup && in.State != "wake" && in.State != "limit_continue"
 }
 
-func legacyDecisionID(state, body, id string) bool {
+func legacyDeliveryID(state, body, id string) bool {
 	switch state {
+	case "task_end":
+		return hasDeliveryPrefix(id, "relay-")
 	case "decision_resumed":
 		_, rows, _ := strings.Cut(body, "\n")
 		if strings.HasPrefix(rows, "- decision=") {

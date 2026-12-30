@@ -2,6 +2,92 @@
   "version": 1,
   "cases": [
     {
+      "name": "room_task_end",
+      "description": "An old room relay has a delivery receipt but no author block.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"room-audience\"\u003e\nThis is an intermediate step. Nobody reads your final text. Finish with a short internal status.\n\u003c/persona-context\u003e\n🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check\nAcceptance note: Verified\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": "segment-once:relay-0123456789abcdef01234567"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "task_end",
+        "line": "🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check"
+      }
+    },
+    {
+      "name": "room_multiline_end",
+      "description": "An edited title can span lines in a historical record.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"room-audience\"\u003e\nThis is an intermediate step. Nobody reads your final text. Finish with a short internal status.\n\u003c/persona-context\u003e\n🔔 The task “Check\nexport” that this conversation handed out was accepted and is finished: /todos/todo_check\nAcceptance note: Verified\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": ""
+      },
+      "expected": {
+        "kind": "system",
+        "state": "task_end",
+        "line": "🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check"
+      }
+    },
+    {
+      "name": "room_task_cancelled",
+      "description": "Earlier cancelled tasks had no receipt or acceptance note.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "🔔 The task “Check export” that this conversation handed out was cancelled (todo_check)\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": ""
+      },
+      "expected": {
+        "kind": "system",
+        "state": "task_end",
+        "line": "🔔 The task “Check export” that this conversation handed out was cancelled (todo_check)"
+      }
+    },
+    {
+      "name": "room_owner_quote",
+      "description": "A private owner message can quote the same task notice.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"room-audience\"\u003e\nThis is your owner's private message. Only your owner reads your final text. An @ here calls nobody.\n\u003c/persona-context\u003e\n🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check\nAcceptance note: Verified\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": "client-example"
+      },
+      "expected": null
+    },
+    {
+      "name": "room_owner_quote_expired",
+      "description": "A private quote remains the owner's after the echo expires.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context\u003e\nRows of the live snapshot that changed since the previous one (rows not listed are unchanged):\n- 现在：……\n\u003c/persona-context\u003e\n\u003cpersona-context kind=\"room-audience\"\u003e\nThis is your owner's private message. Only your owner reads your final text. An @ here calls nobody.\n\u003c/persona-context\u003e\n🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check\nAcceptance note: Verified\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": ""
+      },
+      "expected": null
+    },
+    {
+      "name": "room_protected_quote",
+      "description": "Explicit user authorship protects quoted notices without a receipt.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"author\":\"user\"}\n\u003c/persona-context\u003e\n🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check\nAcceptance note: Verified\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": ""
+      },
+      "expected": null
+    },
+    {
+      "name": "task_end",
+      "description": "A side conversation receives the record with explicit authorship.",
+      "source": "server/internal/prompts/injected.go",
+      "input": {
+        "text": "\u003cpersona-context kind=\"message-source\" title=\"\"\u003e\n{\"kind\":\"system\",\"author\":\"persona\"}\n\u003c/persona-context\u003e\n🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check\nAcceptance note: Verified\n(This is a Persona notification, not a message from the user. This task is supervised by the main conversation; only a record is kept here, and no separate notification is sent for it.)\nNo need to respond, and do not supervise it any more; tell the user the result only if they ask about it here.",
+        "client_msg_id": "opaque_delivery"
+      },
+      "expected": {
+        "kind": "system",
+        "state": "task_end",
+        "line": "🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check"
+      }
+    },
+    {
       "name": "task_done",
       "description": "任务做完的通知：只留标题、电脑和一句话。",
       "source": "server/internal/prompts/assistant/task_notice.md",

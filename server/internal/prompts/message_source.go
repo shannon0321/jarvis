@@ -158,6 +158,10 @@ func readSourceMetadata(text string) (messageSourceMetadata, bool) {
 		if m == nil {
 			return messageSourceMetadata{}, false
 		}
+		// The private tab predates explicit authorship on quoted closeouts. Its audience survives echo expiry.
+		if strings.TrimSpace(m[1]) == `kind="room-audience"` && strings.TrimSpace(m[0]) == strings.TrimSpace(RoomAudience("", true)) {
+			return messageSourceMetadata{Author: "user"}, true
+		}
 		if sourceKindRe.MatchString(m[1]) {
 			var meta messageSourceMetadata
 			if json.Unmarshal([]byte(strings.TrimSpace(m[2])), &meta) != nil {

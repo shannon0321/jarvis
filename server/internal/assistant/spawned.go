@@ -76,14 +76,9 @@ func (s *Service) relayOrQueue(ctx context.Context, to string, msg relayMsg) {
 // conversation (a side conversation's task_plan, #4669), that t ended: accepted or cancelled, with its link. The main
 // conversation reviewed it; this is the planning conversation's record, so it is no hop and is not pushed.
 func (s *Service) taskEndedNotice(ctx context.Context, t Todo, accepted bool, note string) {
-	// Public check results enter the same ordered room queue as direct calls.
-	if t.RoomID != "" && t.PublicTitle != "" {
-		if room, ok := s.roomAgent.RoomOf(t.Origin); ok && room == t.RoomID {
-			return
-		}
-	}
 	v := t.Supervision
-	if t.Origin == "" || v == nil || v.Supervisor == "" || v.Supervisor == t.Origin || s.isMain(ctx, t.Origin) {
+	// The to-do is the room's record. Only the room's own result queue can request a public reply.
+	if t.Origin == "" || v == nil || v.Supervisor == "" || v.Supervisor == t.Origin || s.isMain(ctx, t.Origin) || s.chatConversation(ctx, t.Origin) {
 		return
 	}
 	verdict := reviewCancelled

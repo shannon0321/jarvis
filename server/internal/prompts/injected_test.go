@@ -65,8 +65,28 @@ func injectedCases() []injectedCase {
 	legacyWake, _ := BeforePersonaAuthorship(wake)
 	condition := &proto.Injected{Kind: proto.InjectedSystem, State: "changed", Line: "等待条件已结束，已唤醒会话"}
 	notice := "server/internal/prompts/assistant/task_notice.md"
+	end := TaskEnded{Title: "Check export", ID: "todo_check", Verdict: "accepted", Link: "/todos/todo_check", Note: "Verified"}
+	legacyEnd := render("assistant/task_ended", end)
+	multiline := end
+	multiline.Title = "Check\nexport"
+	record := &proto.Injected{Kind: proto.InjectedSystem, State: "task_end", Line: "🔔 The task “Check export” that this conversation handed out was accepted and is finished: /todos/todo_check"}
 	run := "server/internal/prompts/assistant/task_run.md"
 	return []injectedCase{
+		item("room_task_end", "An old room relay has a delivery receipt but no author block.",
+			RoomAudience(legacyEnd, false), "segment-once:relay-0123456789abcdef01234567", record),
+		item("room_multiline_end", "An edited title can span lines in a historical record.",
+			RoomAudience(render("assistant/task_ended", multiline), false), "", record),
+		item("room_task_cancelled", "Earlier cancelled tasks had no receipt or acceptance note.",
+			render("assistant/task_ended", TaskEnded{Title: end.Title, ID: end.ID}), "",
+			&proto.Injected{Kind: proto.InjectedSystem, State: "task_end", Line: "🔔 The task “Check export” that this conversation handed out was cancelled (todo_check)"}),
+		item("room_owner_quote", "A private owner message can quote the same task notice.",
+			RoomAudience(legacyEnd, true), "client-example", nil),
+		item("room_owner_quote_expired", "A private quote remains the owner's after the echo expires.",
+			legacyContext+"\n"+RoomAudience(legacyEnd, true), "", nil),
+		item("room_protected_quote", "Explicit user authorship protects quoted notices without a receipt.",
+			ProtectUserMessage(legacyEnd), "", nil),
+		item("task_end", "A side conversation receives the record with explicit authorship.",
+			RenderTaskEnded(end), "opaque_delivery", record),
 		c("task_done", "任务做完的通知：只留标题、电脑和一句话。", notice,
 			RenderTaskNotice(TaskNotice{Title: "README 去掉扩展列表", Machine: "公司电脑", State: "done", Text: "改好了，PR 在这里。"}),
 			&proto.Injected{Kind: "task_notice", State: "done", Title: "README 去掉扩展列表", Machine: "公司电脑", Line: "任务「README 去掉扩展列表」做完了"}),

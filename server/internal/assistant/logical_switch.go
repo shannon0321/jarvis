@@ -659,6 +659,17 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if mode, err := s.chatMode(ctx, c.SessionID); err != nil {
 		return err
 	} else if mode != "" {
+		// An older manager could queue the record during a switch. Consume it locally without
+		// settling the switch, so the next real input still gets the handoff.
+		text, _ := queued.Params["text"].(string)
+		item := proto.Item{Role: "user", Kind: proto.KindText, Text: text, ClientMsgID: input.ClientMsgID}
+		if in := prompts.TranscriptInjection(item); in != nil && in.State == "task_end" {
+			if err := st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, "", "accepted"); err != nil {
+				return err
+			}
+			s.historyWake()
+			return nil
+		}
 		queued.Params["permission_mode"] = mode
 	}
 	if c.Switch != nil {

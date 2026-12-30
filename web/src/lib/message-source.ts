@@ -21,6 +21,9 @@ export function* leadingContexts(raw: string, allowLegacy = false): Generator<{ 
 
 export function sourceMetadata(raw: string): { found: boolean; source?: MessageSource; author?: "user" | "persona" } {
   for (const context of leadingContexts(raw)) {
+    if (context.attrs.trim() === 'kind="room-audience"' && context.text === "This is your owner's private message. Only your owner reads your final text. An @ here calls nobody.") {
+      return { found: true, author: "user" };
+    }
     if (!/\bkind="message-source"/.test(context.attrs)) continue;
     try {
       const meta: unknown = JSON.parse(context.text);
@@ -91,8 +94,9 @@ export function isRolloverBriefSource(source?: MessageSource): boolean {
 export function sourceOf(item: Item, injected: Injected | null): MessageSource | undefined {
   if (item.source) return typeof item.source.kind === "string" && item.source.kind.trim() ? item.source : undefined;
   if (item.from) return undefined;
+  const metadata = sourceMetadata(item.text ?? "");
+  if (!injected && metadata.author === "persona") return { kind: "system" };
   if (item.client_msg_id) {
-    const metadata = sourceMetadata(item.text ?? "");
     const src = metadata.source;
     if (src?.turn_id && (src.kind === "conversation" || src.kind === "supervision" || src.kind === "rollover" || src.kind === "room") &&
         item.client_msg_id === `segment-once:${src.turn_id}`) {
@@ -101,7 +105,6 @@ export function sourceOf(item: Item, injected: Injected | null): MessageSource |
     return undefined;
   }
   if (item.injected || item.facets) return sourceFromInjection(item.injected);
-  const metadata = sourceMetadata(item.text ?? "");
   if (metadata.found) return metadata.source;
   return sourceFromInjection(injected) ?? legacyConversationSource(item.text ?? "");
 }

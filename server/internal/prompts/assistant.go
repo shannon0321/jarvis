@@ -311,7 +311,9 @@ type TaskEnded struct {
 	Note            string
 }
 
-func RenderTaskEnded(n TaskEnded) string { return render("assistant/task_ended", n) }
+func RenderTaskEnded(n TaskEnded) string {
+	return PersonaAuthoredText(render("assistant/task_ended", n))
+}
 
 // RelayRefused tells a conversation that the message it sent another with agent_send or conversation_new (Tool)
 // was refused for good by that conversation (Title, ID) with a refusal Code, and is not tried again (#11393). Excerpt

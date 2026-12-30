@@ -8,6 +8,7 @@ import { presentChat } from "../../lib/chat-lines";
 import { getSession, useStore } from "../../lib/store";
 import { projectInputs, type LocalInput } from "../../lib/timeline-inputs";
 import type { ChatLine } from "../../lib/timeline-types";
+import { isOwnMessage } from "../../lib/turn-input";
 import { useTranscript, type Transcript } from "../chat/useTranscript";
 import { privateBlocks, type Block } from "./timeline";
 
@@ -20,7 +21,7 @@ export interface PrivateChat {
 
 const NO_OUTBOX: OutboxEntry[] = [];
 /** The user messages of the newest lines: what a sent message is matched with. */
-const seen = (lines: readonly ChatLine[]) => lines.slice(-4).flatMap((line) => line.kind === "segment" && line.seg.user && !line.seg.user.injected ? [line.seg.user] : []);
+const seen = (lines: readonly ChatLine[]) => lines.slice(-4).flatMap((line) => line.kind === "segment" && line.seg.user && isOwnMessage(line.seg.user) ? [line.seg.user] : []);
 
 export function PrivateFeed({ mid, sid, report }: { mid: string; sid: string; report: (chat: PrivateChat) => void }) {
   const row = useStore(() => getSession(mid, sid));
