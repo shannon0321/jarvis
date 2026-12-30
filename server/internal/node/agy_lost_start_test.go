@@ -318,3 +318,58 @@ func TestAManagersLostAgyStartSettlesByWhatTheComputerSays(t *testing.T) {
 		})
 	}
 }
+
+// After a host replacement the runner that is already draining can reconnect
+// last, before the host has repeated runtime.drain.
+func TestTaskPlanStartsOnTheInstalledRunnerAfterReconnect(t *testing.T) {
+	find := findAgyExecutable
+	findAgyExecutable = func() string { return "agy" }
+	t.Cleanup(func() { findAgyExecutable = find })
+	m := newAgyMachine(t)
+	synctest.Test(t, func(t *testing.T) {
+		m.t = t
+		m.host()
+		m.n.machineID = "box"
+		old := m.generation("v1", "previous")
+		current := m.generation("v2", noderunner.Installed())
+		current.dial()
+		old.dial()
+		old.drv.Drain(true)
+		synctest.Wait()
+
+		const chat = "22222222-2222-4333-8444-555555555555"
+		m.n.state.Put(chat, sessions.Record{Launcher: "claude", Cwd: identity.AssistantDir(m.home), StartedAt: time.Now().Add(-time.Hour).UTC()})
+		service := assistant.New(assistant.Options{Hub: schedulePromptHub{node: m.n, wire: m.manager}})
+		args, _ := json.Marshal(map[string]any{"tasks": []any{map[string]any{
+			"title": "Check the example", "prompt": "Check the example workspace.", "machine": "box",
+			"cwd": filepath.Join(m.home, "work"), "done_when": []string{"The example is checked"},
+		}}})
+		if res := service.Tool(t.Context(), assistant.ToolCall{Name: "task_plan", MachineID: "box", SessionID: chat, Arguments: args}); res.IsError {
+			t.Fatalf("plan: %+v", res.Content)
+		}
+		time.Sleep(time.Second)
+		get := func(route string, dst any) {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			service.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil).WithContext(t.Context()))
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), dst) != nil {
+				t.Fatalf("%s: %d %s", route, rec.Code, rec.Body)
+			}
+		}
+		var health struct{ Records []assistant.LauncherHealth }
+		get("/api/v1/launchers/health?machine=box&state=failing", &health)
+		if len(health.Records) != 0 {
+			t.Errorf("runner rollover counted against the launcher: %+v", health.Records)
+		}
+		var list struct{ Todos []assistant.Todo }
+		get("/api/v1/todos", &list)
+		if len(list.Todos) != 1 {
+			t.Fatalf("got %d tasks", len(list.Todos))
+		}
+		task, open := list.Todos[0], m.open()
+		if task.StartError != "" || task.StartFailedAt != nil || len(task.Agents) != 1 || len(open) != 1 ||
+			open[0].gen != "v2" || task.Agents[0].SessionID != open[0].id || len(m.toolless()) != 0 {
+			t.Fatalf("start error %q, agents %v, open servers %d, missing tools %v", task.StartError, task.Agents, len(open), m.toolless())
+		}
+	})
+}

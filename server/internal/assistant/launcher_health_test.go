@@ -386,6 +386,7 @@ func TestLauncherHealthIgnoresRefusedStarts(t *testing.T) {
 		&rpc.Error{Message: "directory /home/me/nope does not exist"},
 		fmt.Errorf("session.start: %w", &rpc.Error{Message: `unknown permission mode "yolo"`}),
 		&rpc.Error{Message: "invalid model"},
+		&rpc.Error{Code: "draining"},
 		&rpc.Error{Code: "codex_needs_prompt", Message: "新建 Codex 会话要连第一条消息一起发"},
 		&rpc.Error{Code: proto.CodeNodeOutdated, Message: "node too old"},
 		&rpc.Error{Code: "ultracode_unsupported", Message: "Claude Code 版本太旧"},

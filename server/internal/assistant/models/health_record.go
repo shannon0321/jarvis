@@ -431,7 +431,7 @@ var startRequestErr = lazyre.New(`^directory .* does not exist$|^invalid launche
 // startRefusalCodes are the node's (and the hub's) coded refusals of the request itself (node/control.go,
 // node/codex_start.go, node/openelsewhere.go…). Codes about the machine's state (engine_missing, runtime_away,
 // not_running) are not here: the launcher cannot run there now, and a task may go elsewhere.
-var startRefusalCodes = []string{"codex_needs_prompt", "codex_resume", "codex_read_only", "open_elsewhere", "runtime_session",
+var startRefusalCodes = []string{"draining", "codex_needs_prompt", "codex_resume", "codex_read_only", "open_elsewhere", "runtime_session",
 	proto.CodeResumeUnknown, proto.CodeNoFolder, proto.CodeWorkdirGone, "identity_conflict", "ultracode_unsupported", "readonly_unsupported", proto.CodeDirectoryUntypable, proto.CodeNodeOutdated,
 	proto.CodeAgyCompanionOffline, proto.CodeLauncherOutOfScope, proto.CodeLauncherOwnService}
 
