@@ -1,9 +1,9 @@
 // Compile the same pinned RFC 9807 implementation used by the hub for the browser.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, copyFileSync, chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, realpathSync, mkdirSync, copyFileSync, chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { relative, resolve } from "node:path";
+import { delimiter, relative, resolve } from "node:path";
 import { goLicensePath } from "./go-license.mjs";
 
 const server = fileURLToPath(new URL("../../server/", import.meta.url));
@@ -23,7 +23,7 @@ function discover() {
   const runtime = resolve(goroot, "lib/wasm/wasm_exec.js");
   const licenses = new Map();
   const files = ["go.mod", "go.sum", "../web/scripts/build-pake.mjs", "../web/scripts/go-license.mjs",
-    resolve(goroot, "VERSION"), runtime];
+    resolve(goroot, "VERSION"), resolve(goroot, "bin/go"), runtime];
   const directories = [];
   const packages = go("list", "-deps", ...flags, "-f",
     "{{if .Module}}{{.Dir}}\t{{.Module.Dir}}\t{{.Module.Path}}\t{{.Module.Version}}\t{{join .GoFiles \"\\t\"}}{{range .SFiles}}\t{{.}}{{end}}{{range .EmbedFiles}}\t{{.}}{{end}}{{end}}", target);
@@ -42,17 +42,33 @@ function discover() {
   return { inputs: { files, directories, goenv }, runtime, notices };
 }
 
-// Added local files may change Go's selection even when every recorded source is unchanged.
+// Resolve Go as the build will, without starting it. PATH may select a different
+// launcher while the cached, automatically selected GOROOT is still installed.
+function goLauncher(root, path) {
+  for (const dir of path.split(delimiter)) {
+    const file = resolve(root, dir, "go");
+    try {
+      accessSync(file, constants.X_OK);
+      return realpathSync(file);
+    } catch { /* continue the executable search */ }
+  }
+  throw new Error("Go executable not found on PATH");
+}
+
+// An edit to a previously excluded file can change its build constraint.
 export function pakeKey(root, { files, directories, goenv }, env = process.env) {
   const settings = ["GOROOT", "GOTOOLCHAIN", "GOENV", "GOFLAGS", "GOWASM", "GOEXPERIMENT", "GOMODCACHE"];
   const hash = createHash("sha256").update(JSON.stringify(settings.map(name => env[name])));
   if (goenv && existsSync(goenv)) hash.update(readFileSync(goenv));
+  const sources = new Set([...files, goLauncher(root, env.PATH ?? process.env.PATH)]);
   for (const dir of directories) {
     const path = resolve(root, dir);
     if (!existsSync(path)) return;
-    hash.update(JSON.stringify(readdirSync(path).filter(name => /\.(go|s|syso)$/.test(name) && !name.endsWith("_test.go")).sort()));
+    for (const file of readdirSync(path).sort()) {
+      if (/\.(go|s|syso)$/.test(file) && !file.endsWith("_test.go")) sources.add(dir + "/" + file);
+    }
   }
-  for (const file of files) {
+  for (const file of sources) {
     const path = resolve(root, file);
     if (!existsSync(path)) return;
     hash.update(JSON.stringify(file)).update(sha(readFileSync(path)));
@@ -65,15 +81,23 @@ export function productKey(dir) {
   if (files.every(file => existsSync(file))) return sha(files.map(file => sha(readFileSync(file))).join(""));
 }
 
+function cachedPake(cache, stamp) {
+  if (!existsSync(stamp)) return;
+  try {
+    const saved = JSON.parse(readFileSync(stamp, "utf8"));
+    if (saved.key && saved.products && saved.key === pakeKey(server, saved.inputs) && saved.products === productKey(cache)) return saved;
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
+  }
+}
+
 export function buildPake(cache) {
   const stamp = resolve(cache, "inputs.json");
-  if (existsSync(stamp)) {
-    const saved = JSON.parse(readFileSync(stamp, "utf8"));
-    if (saved.key === pakeKey(server, saved.inputs) && saved.products === productKey(cache)) {
-      if (productKey(output) !== saved.products) copyProducts(cache);
-      console.log("pake: sources unchanged, client.wasm kept");
-      return saved;
-    }
+  const hit = cachedPake(cache, stamp);
+  if (hit) {
+    if (productKey(output) !== hit.products) copyProducts(cache);
+    console.log("pake: sources unchanged, client.wasm kept");
+    return hit;
   }
   const { inputs, runtime, notices } = discover();
   const key = pakeKey(server, inputs);

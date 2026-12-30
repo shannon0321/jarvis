@@ -143,6 +143,28 @@ func TestManagedGenerationsBindTheShellAndEntryAcrossExchanges(t *testing.T) {
 	if site.Build() != first.Entry {
 		t.Fatal("rollback lost the original generation")
 	}
+	for _, name := range []string{".vite/manifest.json", "assets/main-AAAA.js"} {
+		file := filepath.Join(live, name)
+		data, err := os.ReadFile(file)
+		must(err)
+		must(os.Chtimes(file, when, when))
+		if site.Build() != first.Entry {
+			t.Fatal("failed to prime cache")
+		}
+		must(os.WriteFile(file, make([]byte, len(data)), 0644))
+		must(os.Chtimes(file, when, when))
+		if site.Build() != "" {
+			t.Fatalf("advertised corrupt %s", name)
+		}
+		must(os.Remove(file))
+		if site.Build() != "" {
+			t.Fatalf("advertised missing %s", name)
+		}
+		must(os.WriteFile(file, data, 0644))
+		if site.Build() != first.Entry {
+			t.Fatalf("did not recover %s", name)
+		}
+	}
 	must(os.WriteFile(filepath.Join(live, "index.html"), []byte(shell("main-CCCC.js")), 0644))
 	if site.Build() != "" {
 		t.Fatal("a mismatched shell was served")
@@ -150,5 +172,34 @@ func TestManagedGenerationsBindTheShellAndEntryAcrossExchanges(t *testing.T) {
 	must(os.Remove(filepath.Join(live, "index.html")))
 	if current, _ := site.Current(); current != nil {
 		t.Fatal("embedded shell masked a missing deployment")
+	}
+}
+
+func TestManagedAuthoritySurvivesColdStartAndLegacyRollback(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	live := filepath.Join(home, "web")
+	embedded := fstest.MapFS{"index.html": {Data: []byte(shell("embedded.js"))}, StampFile: {Data: []byte(`{"built_at":"2099-01-01T00:00:00Z"}`)}}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(filepath.Join(home, ".web-managed"), nil, 0644))
+	if site, _ := New(live, embedded).Current(); site != nil {
+		t.Fatal("embedded fallback for absent managed tree")
+	}
+	must(os.MkdirAll(filepath.Join(live, "assets"), 0755))
+	writeCopy(t, live, "legacy.js", time.Unix(0, 0))
+	if site, _ := New(live, embedded).Current(); site != nil {
+		t.Fatal("unverified shell for missing record")
+	}
+	must(os.WriteFile(filepath.Join(live, "assets/legacy.js"), []byte("old"), 0644))
+	record, err := json.Marshal(map[string]string{"index": digest([]byte(shell("legacy.js"))), "manifest": "", "entry": digest([]byte("old"))})
+	must(err)
+	must(os.WriteFile(filepath.Join(live, GenerationFile), record, 0644))
+	if got := New(live, embedded).Build(); got != "/assets/legacy.js" {
+		t.Fatalf("pre-manifest rollback served %q", got)
 	}
 }

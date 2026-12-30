@@ -635,3 +635,90 @@ func TestAPIAnswersNameTheWebBuild(t *testing.T) {
 func webApp(dir string) http.Handler { return webServe(webSite(dir)) }
 
 func webFrom(dir string, embedded fs.FS) http.Handler { return webServe(webbuild.New(dir, embedded)) }
+
+func TestWebAppWasmRollbackUsesBytesInsteadOfModificationTime(t *testing.T) {
+	dir := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(filepath.Join(dir, "pake"), 0755))
+	must(os.WriteFile(filepath.Join(dir, "index.html"), []byte("shell"), 0644))
+	file := filepath.Join(dir, "pake/client.wasm")
+	newer := time.Unix(1700000000, 0)
+	must(os.WriteFile(file, []byte("candidate"), 0644))
+	must(os.Chtimes(file, newer, newer))
+	h := webFrom(dir, nil)
+	get := func(tag string, since bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/pake/client.wasm", nil)
+		if tag != "" {
+			r.Header.Set("If-None-Match", tag)
+		}
+		if since {
+			r.Header.Set("If-Modified-Since", newer.UTC().Format(http.TimeFormat))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	candidate := get("", false).Header().Get("ETag")
+	if candidate == "" || get(candidate, false).Code != 304 {
+		t.Fatal("candidate cannot revalidate by ETag")
+	}
+	must(os.WriteFile(file, []byte("old"), 0644))
+	old := newer.Add(-time.Hour)
+	must(os.Chtimes(file, old, old))
+	for _, tag := range []string{"", candidate} {
+		w := get(tag, true)
+		if w.Code != 200 || w.Body.String() != "old" || w.Header().Get("ETag") != contentTag([]byte("old")) {
+			t.Fatalf("stale validator %q: %d %v", tag, w.Code, w.Header())
+		}
+	}
+}
+
+func TestWebAppManagedAdminAndBrotliCannotBypassGeneration(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "web")
+	embedded := fstest.MapFS{"index.html": {Data: []byte("built-in")}, "admin/index.html": {Data: []byte("admin")}}
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".web-managed", "")
+	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept-Encoding", "br")
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := get(webFrom(dir, embedded), "/admin"); w.Code != 404 {
+		t.Fatal("missing managed tree exposed embedded admin")
+	}
+	index := `<script type="module" src="./assets/main-12345678.js"></script>`
+	script, compressed := "export {}", "encoded"
+	write("web/index.html", index)
+	write("web/assets/main-12345678.js", script)
+	write("web/assets/main-12345678.js.br", compressed)
+	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	write("web/"+webbuild.GenerationFile, fmt.Sprintf(`{"index":"%s","manifest":"","entry":"%s","brotli":{"assets/main-12345678.js":["%s","%s"]}}`, sum(index), sum(script), sum(script), sum(compressed)))
+	h := webFrom(dir, embedded)
+	if w := get(h, "/admin"); w.Code != 404 {
+		t.Fatal("managed client exposed embedded admin")
+	}
+	if w := get(h, "/assets/main-12345678.js"); w.Code != 200 || w.Body.String() != compressed || w.Header().Get("Content-Encoding") != "br" {
+		t.Fatalf("valid copy: %d %v", w.Code, w.Header())
+	}
+	write("web/assets/main-12345678.js.br", "corrupt")
+	if w := get(h, "/assets/main-12345678.js"); w.Code != 500 || strings.Contains(w.Header().Get("Cache-Control"), "immutable") || w.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("damaged copy: %d %v", w.Code, w.Header())
+	}
+}

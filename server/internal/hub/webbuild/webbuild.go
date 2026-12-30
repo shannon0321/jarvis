@@ -8,14 +8,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/webasset"
 )
 
 // Header carries the build on the hub's API answers; absent while the hub serves no web client.
@@ -71,10 +74,34 @@ type Generation struct {
 	Entry    string
 	ModTime  time.Time // legacy Last-Modified validator
 	identity string
+	proof    struct {
+		Index, Manifest, Entry string
+		Brotli                 map[string][2]string
+	}
 }
 
 // Managed reports whether the deployment has a verified generation record.
 func (g *Generation) Managed() bool { return g.identity != "" }
+
+// Brotli returns the exact bytes verified for this generation. A missing
+// optional representation and a damaged published copy are different outcomes.
+func (g *Generation) Brotli(name string) ([]byte, error) {
+	expected := g.proof.Brotli[name][1]
+	if g.Managed() && expected == "" {
+		return nil, nil
+	}
+	data, err := fs.ReadFile(g.Files, name+webasset.BrotliSuffix)
+	if !g.Managed() && os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if expected != "" && digest(data) != expected {
+		return nil, fs.ErrInvalid
+	}
+	return data, nil
+}
 
 // Site caches one verified disk generation. A directory exchange can happen
 // between any two requests, including a rollback to an older build.
@@ -101,27 +128,42 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func matches(site fs.FS, name, expected string) bool {
+	f, err := site.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return err == nil && hex.EncodeToString(h.Sum(nil)) == expected
+}
+
 func (s *Site) managed(site fs.FS, marker, index []byte) *Generation {
-	identity := string(marker)
-	if cached := s.disk.Load(); cached != nil && cached.identity == identity && bytes.Equal(cached.Index, index) {
-		return cached
+	current := s.disk.Load()
+	if current == nil || current.identity != string(marker) || !bytes.Equal(current.Index, index) {
+		current = &Generation{Files: os.DirFS(s.Dir), Index: index, Entry: Entry(index), identity: string(marker)}
+		if json.Unmarshal(marker, &current.proof) != nil || digest(index) != current.proof.Index || current.Entry == "" {
+			return nil
+		}
+		s.disk.Store(current)
 	}
-	var expected struct{ Index, Manifest, Entry string }
-	if json.Unmarshal(marker, &expected) != nil || digest(index) != expected.Index {
+	// The marker describes expected bytes. Even a warm lookup must prove the
+	// live files still match, including a same-size edit with restored times.
+	if current.proof.Manifest != "" && !matches(site, ".vite/manifest.json", current.proof.Manifest) {
 		return nil
 	}
-	manifest, err := fs.ReadFile(site, ".vite/manifest.json")
-	if err != nil || digest(manifest) != expected.Manifest {
+	if !matches(site, strings.TrimPrefix(current.Entry, "/"), current.proof.Entry) {
 		return nil
 	}
-	entry := Entry(index)
-	script, err := fs.ReadFile(site, strings.TrimPrefix(entry, "/"))
-	if err != nil || digest(script) != expected.Entry {
-		return nil
-	}
-	current := &Generation{Files: os.DirFS(s.Dir), Index: index, Entry: entry, identity: identity}
-	s.disk.Store(current)
 	return current
+}
+
+// The publisher keeps this installation-level fact outside the exchanged
+// directory. A missing directory must not change ownership on a cold start.
+func (s *Site) managedInstall() bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(s.Dir), "."+filepath.Base(s.Dir)+"-managed"))
+	return !os.IsNotExist(err)
 }
 
 // Current opens the directory once so the generation record, shell and entry
@@ -129,7 +171,7 @@ func (s *Site) managed(site fs.FS, marker, index []byte) *Generation {
 func (s *Site) Current() (*Generation, bool) {
 	root, err := os.OpenRoot(s.Dir)
 	if err != nil {
-		if s.disk.Load() != nil || !os.IsNotExist(err) {
+		if s.managedInstall() || !os.IsNotExist(err) {
 			return nil, false
 		}
 		return s.embedded, s.embedded != nil
@@ -144,7 +186,7 @@ func (s *Site) Current() (*Generation, bool) {
 		}
 		return s.managed(site, marker, index), false
 	}
-	if !os.IsNotExist(err) || s.disk.Load() != nil {
+	if !os.IsNotExist(err) || s.managedInstall() {
 		return nil, false
 	}
 	// Earlier publishers shipped the Vite manifest without a generation record.

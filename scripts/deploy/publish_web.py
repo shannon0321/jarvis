@@ -12,6 +12,7 @@ import sys
 
 MANIFEST = ".vite/manifest.json"
 GENERATION = ".web-generation.json"
+BROTLI = ".vite/brotli.json"
 HISTORY = ".asset-generations.json"
 HASHED = re.compile(r"(?:admin/)?assets/[\w.-]+-[\w-]{8,}\.[\w]+", re.ASCII)
 KEEP = 3
@@ -59,14 +60,33 @@ def manifest_assets(directory):
     return assets | inventory(directory)
 
 
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
 def generation_digests(directory):
-    manifest = (directory / MANIFEST).read_bytes()
-    entry = json.loads(manifest)["index.html"]["file"]
     index = (directory / "index.html").read_bytes()
-    if not HASHED.fullmatch(entry) or not entry.startswith("assets/") or f'src="./{entry}"'.encode() not in index:
-        raise ValueError("Web shell does not load its manifest entry")
-    return {"index": sha256(index).hexdigest(), "manifest": sha256(manifest).hexdigest(),
-            "entry": sha256((directory / entry).read_bytes()).hexdigest()}
+    manifest = directory / MANIFEST
+    if manifest.is_file():
+        entry = json.loads(manifest.read_bytes())["index.html"]["file"]
+        if not HASHED.fullmatch(entry) or not entry.startswith("assets/") or f'src="./{entry}"'.encode() not in index:
+            raise ValueError("Web shell does not load its manifest entry")
+    else:
+        # A pre-manifest predecessor identifies the entry in the shell itself.
+        match = re.search(rb"""<script\b[^>]*\bsrc=["']\.?/(assets/[\w.-]+\.js)["']""", index)
+        if not match:
+            raise ValueError("missing legacy Web entry")
+        entry = match[1].decode()
+    return {"index": sha256(index).hexdigest(), "manifest": digest(manifest) if manifest.is_file() else "",
+            "entry": digest(directory / entry)}
+
+
+def sidecars(directory):
+    marker = directory / GENERATION
+    if marker.exists():
+        return json.loads(marker.read_bytes()).get("brotli", {})
+    record = directory / BROTLI
+    return json.loads(record.read_bytes()) if record.is_file() else {}
 
 
 def prepare(live, dist, staged, former=False, *, reverse=None):
@@ -89,23 +109,50 @@ def prepare(live, dist, staged, former=False, *, reverse=None):
             (staged / (name + ".br")).unlink(missing_ok=True)
     for directory in ("assets", "admin/assets"):
         (staged / directory).mkdir(parents=True, exist_ok=True)
-    for name in retained - current:
-        shutil.copy2(live / name, staged / name)
-        if (live / (name + ".br")).is_file():
-            shutil.copy2(live / (name + ".br"), staged / (name + ".br"))
-    # An embedded-only installation can have an asset inventory without a shell.
-    if (staged / MANIFEST).is_file() or (staged / GENERATION).exists():
+    copies = {}
+    for source, names in ((dist, current), (live, retained - current)):
+        expected = sidecars(source)
+        for name in names:
+            if source == live:
+                shutil.copy2(source / name, staged / name)
+            copy = staged / (name + ".br")
+            if name not in expected:
+                # Old publishers did not authenticate compressed copies. Their
+                # retained tabs can still load the verified plain file.
+                copy.unlink(missing_ok=True)
+                continue
+            if source == live:
+                shutil.copy2(source / (name + ".br"), copy)
+            if [digest(staged / name), digest(copy)] != expected[name]:
+                raise ValueError(f"Web Brotli digest mismatch: {name}")
+            copies[name] = expected[name]
+    # Embedded-only installations retain assets without a disk shell.
+    marker = staged / GENERATION
+    if (staged / "index.html").exists() or (staged / MANIFEST).exists() or marker.exists():
         record = generation_digests(staged)
-        marker = staged / GENERATION
-        if marker.exists() and json.loads(marker.read_bytes()) != record:
-            raise ValueError("Web generation digest mismatch")
-        marker.write_text(json.dumps(record) + "\n")
+        if marker.exists():
+            previous = json.loads(marker.read_bytes())
+            if any(previous.get(key) != value for key, value in record.items()):
+                raise ValueError("Web generation digest mismatch")
+        marker.write_text(json.dumps({**record, "brotli": copies}, sort_keys=True) + "\n")
     (staged / HISTORY).write_text(json.dumps([sorted(generation) for generation in generations]) + "\n")
     if reverse is not None and live.is_dir():
         prepare(staged, live, reverse, former=True)
 
 
 def switch(live, staged):
+    # Ownership outlives the active directory. Only the tree being exchanged
+    # carries generation identity, so the switch needs no second pointer.
+    managed = live.with_name(f".{live.name}-managed")
+    exchange(live, staged)
+    if (live / GENERATION).is_file():
+        if not managed.exists():
+            managed.touch()
+    else:
+        managed.unlink(missing_ok=True)
+
+
+def exchange(live, staged):
     if not live.exists():
         os.replace(staged, live)
         return

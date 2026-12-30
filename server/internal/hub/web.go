@@ -15,6 +15,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/hub/webbuild"
 	"github.com/shannon0321/jarvis/server/internal/webasset"
@@ -46,6 +47,10 @@ func webServe(web *webbuild.Site) http.Handler {
 			return
 		}
 		site := generation.Files
+		if adminPath(r.URL.Path) {
+			serveAdminPage(w, r, site)
+			return
+		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		file := name
 		asset, hidden := strings.HasPrefix(name, "assets/"), strings.Contains("/"+name, "/.")
@@ -62,7 +67,7 @@ func webServe(web *webbuild.Site) http.Handler {
 				stored = true
 			case builtIn && asset && !hidden && !storedForm && isFile(os.DirFS(dir), name):
 				site, builtIn = os.DirFS(dir), false
-			case asset: // a missing hashed asset is a real 404, not the app
+			case asset || name == "pake/client.wasm": // missing executable content must not return the app
 				http.NotFound(w, r)
 				return
 			default:
@@ -87,11 +92,24 @@ func webServe(web *webbuild.Site) http.Handler {
 		if htmlRuntimeWorker(name) {
 			w.Header().Set("Content-Security-Policy", htmlRuntimeWorkerCSP)
 		}
+		if file == "pake/client.wasm" {
+			// A retained client may have an older timestamp after rollback.
+			// Serve and validate the same bytes, never an If-Modified-Since hint.
+			body, err := fs.ReadFile(site, file)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			setETag(w, r, contentTag(body), int64(len(body)), file)
+			http.ServeContent(w, r, path.Base(file), time.Time{}, bytes.NewReader(body))
+			return
+		}
 		if file == "index.html" {
 			serveIndex(w, r, generation)
 			return
 		}
-		if asset && (builtIn || generation.Managed()) && brotliWanted(r) && serveBrotli(w, r, site, name) {
+		if asset && (builtIn || generation.Managed()) && brotliWanted(r) && serveBrotli(w, r, generation, name) {
 			return
 		}
 		if stored {
@@ -211,26 +229,25 @@ func serveStored(w http.ResponseWriter, r *http.Request, site fs.FS, name string
 // stored, to a request brotliWanted took; gzipResponses passes an answer that has its Content-Encoding on as it is.
 // It reports false, having written nothing, when there is no copy or its type cannot be told by name: the request
 // then gets the gzip or plain file, as before.
-func serveBrotli(w http.ResponseWriter, r *http.Request, site fs.FS, name string) bool {
+func serveBrotli(w http.ResponseWriter, r *http.Request, generation *webbuild.Generation, name string) bool {
 	ct := mime.TypeByExtension(path.Ext(name))
 	if ct == "" {
 		return false
 	}
-	f, err := site.Open(name + webasset.BrotliSuffix)
+	body, err := generation.Brotli(name)
 	if err != nil {
-		return false
+		w.Header().Del("Cache-Control")
+		http.Error(w, "broken asset", http.StatusInternalServerError)
+		return true
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	rs, ok := f.(io.ReadSeeker)
-	if err != nil || !ok || st.IsDir() {
+	if body == nil {
 		return false
 	}
 	h := w.Header()
 	h.Set("Content-Type", ct)
 	h.Set("Content-Encoding", "br")
 	h.Add("Vary", "Accept-Encoding")
-	http.ServeContent(w, r, path.Base(name), st.ModTime(), rs)
+	http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(body))
 	return true
 }
 

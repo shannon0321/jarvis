@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from publish_web import GENERATION, HISTORY, MANIFEST, prepare, switch
+from publish_web import BROTLI, digest, GENERATION, HISTORY, MANIFEST, prepare, switch
 
 
 def shell(generation):
@@ -110,11 +110,49 @@ class WebPublishTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "generation digest"):
             prepare(self.live, second, self.root / "next", reverse=self.root / "back")
 
+    def test_reverse_adopts_a_pre_manifest_shell_and_preserves_disk_ownership(self):
+        first, old = self.build(1)
+        (first / MANIFEST).unlink()
+        first.rename(self.live)
+        second, new = self.build(2)
+        stage, reverse = self.root / "next", self.root / "back"
+        prepare(self.live, second, stage, reverse=reverse)
+        for tree in (stage, reverse):
+            switch(self.live, tree)
+            self.assertTrue((self.root / ".web-managed").is_file())
+            self.assertTrue(all((self.live / name).exists() for name in old + new))
+        record = json.loads((self.live / GENERATION).read_bytes())
+        self.assertEqual(record["entry"], digest(self.live / old[0]))
+        self.assertEqual(record["manifest"], "")
+        self.live.rename(self.root / "missing")
+        self.assertTrue((self.root / ".web-managed").exists())
+
+    def test_brotli_is_verified_on_publish_retention_and_reverse(self):
+        first, (entry, *_) = self.build(1)
+        second, _ = self.build(2)
+        copy = entry + ".br"
+        (first / copy).write_bytes(b"encoded")
+        pair = [digest(first / entry), digest(first / copy)]
+        (first / BROTLI).write_text(json.dumps({entry: pair}))
+        self.publish(first)
+        stage, reverse = self.root / "next", self.root / "back"
+        prepare(self.live, second, stage, reverse=reverse)
+        for tree in (stage, reverse):
+            self.assertEqual(json.loads((tree / GENERATION).read_bytes())["brotli"][entry], pair)
+            self.assertEqual((tree / copy).read_bytes(), b"encoded")
+        (first / copy).write_bytes(b"corrupted candidate")
+        with self.assertRaisesRegex(ValueError, "Brotli digest"):
+            prepare(self.live, first, self.root / "bad")
+        (self.live / copy).write_bytes(b"corrupted retained asset")
+        with self.assertRaisesRegex(ValueError, "Brotli digest"):
+            prepare(self.live, second, self.root / "damaged", reverse=self.root / "rollback")
+
     def test_going_back_to_no_bundle_takes_the_live_one_away(self):
         dist, _ = self.build(1)
         stage = self.publish(dist)
         self.assertFalse(stage.exists())
         switch(self.live, stage)
+        self.assertFalse((self.root / ".web-managed").exists())
         self.assertEqual((self.live.exists(), (stage / "index.html").read_text()), (False, shell(1)))
 
     def test_bad_manifest_leaves_the_published_bundle_in_place(self):

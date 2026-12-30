@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -186,20 +185,13 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 		}
 		signedIn.ServeHTTP(w, r)
 	}))
-	page := h.adminPage(filepath.Join(h.cfg.dir, "web"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !adminPath(r.URL.Path) {
-			web.ServeHTTP(w, r)
-			return
-		}
-		if !h.adminInScope(r) {
+		if adminPath(r.URL.Path) && !h.adminInScope(r) {
 			// What a hub without an admin UI answers for a path it does not have: the web client's own page.
-			r2 := r.Clone(r.Context())
-			r2.URL.Path, r2.URL.RawPath = "/", ""
-			web.ServeHTTP(w, r2)
-			return
+			r = r.Clone(r.Context())
+			r.URL.Path, r.URL.RawPath = "/", ""
 		}
-		page.ServeHTTP(w, r)
+		web.ServeHTTP(w, r)
 	})
 }
 
@@ -235,59 +227,44 @@ func adminWriteCheck(r *http.Request) (string, error) {
 	return "", nil
 }
 
-// adminPage serves web/admin/ (the admin UI's own page, built from web/admin/index.html): files under it as they are,
-// every other path below /admin its index.html (client-side routes).
-func (h *Hub) adminPage(dir string) http.Handler {
-	embedded, _ := fs.Sub(webDist, "webdist")
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var site fs.FS
-		if st, err := os.Stat(filepath.Join(dir, "admin", "index.html")); err == nil && !st.IsDir() {
-			site = os.DirFS(dir)
-		} else if embedded != nil {
-			if st, err := fs.Stat(embedded, "admin/index.html"); err == nil && !st.IsDir() {
-				site = embedded
-			}
-		}
-		if site == nil {
+// serveAdminPage serves the admin UI within the generation selected for the
+// client. adminRoutes has already applied the caller's access scope.
+func serveAdminPage(w http.ResponseWriter, r *http.Request, site fs.FS) {
+	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if strings.HasSuffix(name, ".br") {
+		http.NotFound(w, r)
+		return
+	}
+	file := name
+	if st, err := fs.Stat(site, name); err != nil || st.IsDir() || strings.HasPrefix(path.Base(name), ".") {
+		if strings.HasPrefix(name, "admin/assets/") {
 			http.NotFound(w, r)
 			return
 		}
-		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		file := name
-		if st, err := fs.Stat(site, name); err != nil || st.IsDir() || strings.HasPrefix(path.Base(name), ".") {
-			if strings.HasPrefix(name, "admin/assets/") {
-				http.NotFound(w, r)
-				return
-			}
-			file = "admin/index.html"
-		}
-		if file == "admin/index.html" {
-			w.Header().Set("Cache-Control", "no-cache")
-		} else if strings.HasPrefix(file, "admin/assets/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-		f, err := site.Open(file)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
-		st, err := f.Stat()
-		rs, ok := f.(io.ReadSeeker)
-		if err != nil || !ok {
-			http.NotFound(w, r)
-			return
-		}
-		http.ServeContent(w, r, path.Base(file), st.ModTime(), rs)
-	})
+		file = "admin/index.html"
+	}
+	if file == "admin/index.html" {
+		w.Header().Set("Cache-Control", "no-cache")
+	} else if strings.HasPrefix(file, "admin/assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	f, err := site.Open(file)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	rs, ok := f.(io.ReadSeeker)
+	if err != nil || !ok {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, path.Base(file), st.ModTime(), rs)
 }
 
 // readAdminJSON decodes a small JSON body into v (an empty body is {}).

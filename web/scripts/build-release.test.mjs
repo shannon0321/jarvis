@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { release, releaseKey } from "./build-release.mjs";
-
 import { pakeKey, productKey, productNames } from "./build-pake.mjs";
 
 let root, cache;
@@ -97,7 +96,20 @@ it("tracks only login packages, their selected sources, toolchain, runtime and n
   const inputs = { directories: ["login"], files: ["login/main.go", "VERSION", "wasm_exec.js", "LICENSE"] };
   const key = (env = {}) => pakeKey(root, inputs, env);
   for (const file of inputs.files) writeFileSync(join(root, file), "original");
+  const conditional = join(root, "login/conditional.go");
+  writeFileSync(conditional, "//go:build linux");
   const old = key();
+  writeFileSync(conditional, "//go:build js");
+  expect(key()).not.toBe(old);
+  writeFileSync(conditional, "//go:build linux");
+  for (const bin of ["one", "two"]) {
+    mkdirSync(join(root, bin));
+    writeFileSync(join(root, bin, "go"), bin, { mode: 0o755 });
+  }
+  const first = key({ PATH: "one" });
+  expect(key({ PATH: "two" })).not.toBe(first);
+  writeFileSync(join(root, "one/go"), "upgrade");
+  expect(key({ PATH: "one" })).not.toBe(first);
   writeFileSync(join(root, "server.go"), "unrelated");
   writeFileSync(join(root, "login/main_test.go"), "test");
   expect(key()).toBe(old);

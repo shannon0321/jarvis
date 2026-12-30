@@ -67,32 +67,48 @@ const showcaseImages: Plugin = {
   },
 };
 
+const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+function cachedBrotli(path: string, data: Buffer) {
+  if (!existsSync(path)) return;
+  const compressed = readFileSync(path);
+  try {
+    if (brotliDecompressSync(compressed).equals(data)) return compressed;
+  } catch {
+    // A damaged copy is a miss. The release encoder replaces it below.
+  }
+}
+
 // The encoder (including its quality and size hint) lives in startup-preload.
-// A cache hit must still decode to the bytes this release will serve.
+// The publisher checks both sides of each compressed representation.
 async function compressStartup(dir: string, files: string[]) {
-  const cache = join("node_modules/.cache/brotli", process.versions.brotli!,
-    createHash("sha256").update(readFileSync(new URL("./src/startup-preload.ts", import.meta.url))).digest("hex"));
+  const recipe = sha256(readFileSync(new URL("./src/startup-preload.ts", import.meta.url)));
+  const cache = join("node_modules/.cache/brotli", process.versions.brotli!, recipe);
   mkdirSync(cache, { recursive: true });
   const sizes = new Map<string, number>();
   const missing = new Map<string, string>();
+  const copies: Record<string, string[]> = {};
   for (const file of files) {
     const data = readFileSync(join(dir, file));
-    const path = join(cache, createHash("sha256").update(data).digest("hex"));
-    if (existsSync(path)) {
-      const compressed = readFileSync(path);
-      if (brotliDecompressSync(compressed).equals(data)) {
-        writeFileSync(join(dir, file + ".br"), compressed);
-        sizes.set(file, compressed.length);
-        continue;
-      }
+    const key = sha256(data);
+    const compressed = cachedBrotli(join(cache, key), data);
+    if (compressed) {
+      writeFileSync(join(dir, file + ".br"), compressed);
+      sizes.set(file, compressed.length);
+      copies[file] = [key, sha256(compressed)];
+    } else {
+      missing.set(file, key);
     }
-    missing.set(file, path);
   }
   for (const [file, size] of await brotliCopies(dir, [...missing.keys()])) {
     sizes.set(file, size);
     const copy = join(dir, file + ".br");
-    if (existsSync(copy)) copyFileSync(copy, missing.get(file)!);
+    if (!existsSync(copy)) continue;
+    const key = missing.get(file)!;
+    copyFileSync(copy, join(cache, key));
+    copies[file] = [key, sha256(readFileSync(copy))];
   }
+  writeFileSync(join(dir, ".vite/brotli.json"), JSON.stringify(copies) + "\n");
   return sizes;
 }
 

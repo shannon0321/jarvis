@@ -57,6 +57,12 @@ describe("installed dependencies against package-lock.json (#4776)", () => {
     expect(installed(dir)).toBe(false);
   });
 
+  it("rejects a clean stamp when npm omitted the native Rolldown binding", () => {
+    const dir = layout({ lock: { "node_modules/rolldown": { version: "1.6.0" } }, installed: { rolldown: "1.6.0" } });
+    writeFileSync(join(dir, "node_modules/.persona-lock-sha256"), installKey(dir));
+    expect(installed(dir)).toBe(false);
+  });
+
   it("leaves linked packages alone", () => {
     const dir = layout({ deps: { local: "file:../local" }, lock: { "node_modules/local": { resolved: "../local", link: true } } });
     expect(staleDependencies(dir)).toEqual([]);
