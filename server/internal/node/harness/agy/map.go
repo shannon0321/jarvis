@@ -13,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -27,6 +28,7 @@ type mappedCall struct {
 
 type stepMapping struct {
 	turnID                   string
+	roomTurn                 bool
 	afterWork                bool
 	wake                     []int
 	calls                    []*mappedCall
@@ -89,6 +91,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 		h.mapping = &stepMapping{tasks: make(map[string]launch), subagents: make(map[string]bool)}
 	}
 	turnID, afterWork, wake, calls := h.mapping.turnID, h.mapping.afterWork, h.mapping.wake, h.mapping.calls
+	roomTurn := h.mapping.roomTurn
 	plannerSeq, foreignSlots, tasks, subagents := h.mapping.plannerSeq, h.mapping.foreignSlots, h.mapping.tasks, h.mapping.subagents
 	var silentRestarts map[string]bool
 	doing := -1 // the latest tool call of these steps with nothing said after it
@@ -160,6 +163,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 			said()
 			calls, wake = nil, nil
 			turnID = "t" + strconv.Itoa(step.seq-1)
+			roomTurn = false
 			h.turnError, afterWork, h.turnErrorAfterWork = "", false, false
 			if step.Source != "" && step.Source != "USER_EXPLICIT" {
 				continue
@@ -183,6 +187,8 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				it := add("0", "user", proto.KindText, withRolloverCheckpoint(step.Content, text))
 				it.ClientMsgID = step.ClientMsgID
 				it.Facets.Input = &proto.InputFacet{Via: inputVia}
+				source := prompts.ItemSource(*it)
+				roomTurn = source != nil && source.Kind == proto.SourceRoom
 				if h.usage.first == "" {
 					h.usage.first = text
 					h.firstAt = nativeTime(step.CreatedAt)
@@ -210,7 +216,9 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				it.Model = stepModel
 				it.Facets.Progress = &proto.ProgressFacet{Phase: proto.ProgressPhaseThinking}
 			}
-			if text := textfmt.TranscriptProse(step.Content); text != "" {
+			// A room's silent reply is a delivery receipt. Only the room
+			// reader can decide whether its final text should be posted.
+			if text := textfmt.TranscriptProse(step.Content); text != "" && (roomTurn || !textfmt.LegacySilentReply(text)) {
 				said()
 				it := add(proto.KindText, "assistant", proto.KindText, agyAssistantText(text))
 				it.Model = stepModel
@@ -418,7 +426,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 		h.items = slices.DeleteFunc(h.items, func(it proto.Item) bool { return silentRestarts[it.ID] })
 		h.mapping = nil // Item indices can shift when hidden restart rows are removed.
 	} else {
-		*h.mapping = stepMapping{turnID, afterWork, wake, calls, plannerSeq, foreignSlots, tasks, subagents}
+		*h.mapping = stepMapping{turnID, roomTurn, afterWork, wake, calls, plannerSeq, foreignSlots, tasks, subagents}
 	}
 }
 
