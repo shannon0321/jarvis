@@ -7,7 +7,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
-	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type noLines struct{ roomagent.Rooms }
@@ -20,16 +19,14 @@ func (noTodos) Waiting(context.Context, string) []roomagent.Waiting { return nil
 
 type opened struct{ ids []string }
 
-func (o *opened) Look(context.Context, string) roomagent.Seen { return roomagent.Seen{} }
+func (o *opened) Look(context.Context, string) (roomagent.Seen, error) { return roomagent.Seen{}, nil }
 
-func (o *opened) Start(_ context.Context, id string, _ roomagent.Message) (string, error) {
+func (o *opened) Start(_ context.Context, id string, _ string) (string, error) {
 	o.ids = append(o.ids, id)
 	return id, nil
 }
 
 func (o *opened) Send(context.Context, string, roomagent.Message) error { return nil }
-
-func (o *opened) Row(context.Context, string) (proto.Session, bool) { return proto.Session{}, false }
 
 // Both installations have the chat under one id; each gives its conversation an id of its own, the same at a retry.
 func TestEachSideOfAChatOpensItsOwnConversation(t *testing.T) {

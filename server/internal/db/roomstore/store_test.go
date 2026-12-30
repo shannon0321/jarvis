@@ -644,3 +644,35 @@ func TestGroups(t *testing.T) {
 		t.Fatalf("after: %s", got)
 	}
 }
+
+func TestRoomPeerCursorExcludesLocalAndNonMessageLines(t *testing.T) {
+	t.Parallel()
+	_, s, ctx := open(t)
+	write := func(line Line) int64 {
+		t.Helper()
+		got, _, err := s.Write(ctx, line, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Seq
+	}
+	seq := write(said("first", roomA, member, "peer", t0))
+	write(said("mine", roomA, host, "local", t0))
+	write(Line{ID: "event", Room: roomA, Side: member, Kind: "event", At: t0, Body: json.RawMessage(`{"what":"stopped"}`)})
+	for _, after := range []int64{0, seq} {
+		if got, err := s.PeerMessagesAfter(ctx, roomA, host, after); err != nil || got.After(after, "") != (after < seq) {
+			t.Errorf("after=%d got=%v err=%v", after, got, err)
+		}
+	}
+	quote := said("quote", roomA, member, "reply", t0)
+	quote.ReplyTo = "mine"
+	quoted := write(quote)
+	answer := said("answer", roomA, member, "response", t0)
+	answer.Body = json.RawMessage(`{"answers":"second","text":"response"}`)
+	write(answer)
+	write(Line{ID: "vote", Room: roomA, Side: member, Kind: "answer", At: t0, Body: json.RawMessage(`{"ask":"question","yes":true}`)})
+	news, err := s.PeerMessagesAfter(ctx, roomA, host, seq)
+	if err != nil || !news.After(seq, "mine") || news.After(quoted, "mine") || !news.After(seq, "second") || !news.After(seq, "question") || news.After(seq, "unrelated") {
+		t.Fatalf("reply correlations: %v, %v", news, err)
+	}
+}

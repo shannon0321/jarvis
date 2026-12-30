@@ -119,31 +119,42 @@ func (d *Domain) roomOfSession(ctx context.Context, session string) (roomstore.R
 	if session == "" || st == nil {
 		return roomstore.Room{}, false, nil
 	}
+	// Snapshot the opening before reading the store. Admit takes ownership
+	// before this reservation is released.
+	var opening string
+	d.mu.Lock()
+	for id, l := range d.rooms {
+		if l.binding.session == session {
+			opening = id
+			break
+		}
+	}
+	d.mu.Unlock()
 	rooms, err := st.Rooms(ctx)
-	i := slices.IndexFunc(rooms, func(r roomstore.Room) bool { return r.Session == session && r.Removed == nil })
-	if err != nil || i < 0 {
+	if err != nil {
 		return roomstore.Room{}, false, err
 	}
-	return rooms[i], true, nil
+	for _, r := range rooms {
+		if r.Removed == nil && (r.Session == session || r.ID == opening) {
+			r.Session = session
+			return r, true, nil
+		}
+	}
+	return roomstore.Room{}, false, nil
 }
 
 // OfSession is the room whose conversation session is.
-func (d *Domain) OfSession(session string) (Room, bool) {
-	ctx, cancel := context.WithTimeout(d.background(), 10*time.Second)
-	defer cancel()
+func (d *Domain) OfSession(ctx context.Context, session string) (Room, bool, error) {
 	r, found, err := d.roomOfSession(ctx, session)
 	if err != nil || !found {
-		if err != nil {
-			d.deps.Logf("rooms: session %s: %v", session, err)
-		}
-		return Room{}, false
+		return Room{}, false, err
 	}
 	me, err := d.self(ctx)
 	if err != nil {
-		return Room{}, false
+		return Room{}, false, err
 	}
 	room, err := d.view(ctx, r, me)
-	return room, err == nil
+	return room, err == nil, err
 }
 
 // Conversations are the chats' conversations, each with its chat, read without counting anything.
@@ -194,21 +205,42 @@ func (d *Domain) List(ctx context.Context) ([]Room, error) {
 	return out, nil
 }
 
-// WaitCursor anchors a private wait at the current end of an open chat.
-func (d *Domain) WaitCursor(ctx context.Context, room string) (int64, error) {
-	if _, _, err := d.openRoom(ctx, room); err != nil {
-		return 0, err
-	}
-	return d.store().Last(ctx, room)
+// Observe records what Main actually saw or addressed. The private review
+// persists this cursor when it registers the wait.
+func (d *Domain) Observe(session, room string, seq int64, line string) {
+	d.with(room, func(l *live) {
+		o := &l.observed
+		if o.session != session {
+			o.seq = 0
+		}
+		if o.session == session && line == "" && seq <= o.seq {
+			return
+		}
+		o.session, o.seq, o.line = session, max(o.seq, seq), line
+	})
 }
 
-// PeerMessageAfter observes only the existence of new input across the shared boundary.
-func (d *Domain) PeerMessageAfter(ctx context.Context, room string, seq int64) (bool, error) {
+func (d *Domain) WaitCursor(ctx context.Context, room, session string) (int64, string, error) {
+	if _, _, err := d.openRoom(ctx, room); err != nil {
+		return 0, "", err
+	}
+	d.mu.Lock()
+	o := d.live(room).observed
+	d.mu.Unlock()
+	if o.session == session {
+		return o.seq, o.line, nil
+	}
+	// A first wait without a preceding tool observes the current end.
+	seq, err := d.store().Last(ctx, room)
+	return seq, "", err
+}
+
+func (d *Domain) PeerMessagesAfter(ctx context.Context, room string, seq int64) (roomstore.PeerMessages, error) {
 	me, err := d.self(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return d.store().PeerMessageAfter(ctx, room, me, seq)
+	return d.store().PeerMessagesAfter(ctx, room, me, seq)
 }
 
 // Read is who is in room, its cards, its open questions and its lines: those after a number, or the newest ones without
@@ -223,6 +255,12 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 		return Page{}, err
 	}
 	st := d.store()
+	// Votes are visible through open questions, not as page lines. Read
+	// them first so their cursor cannot skip a message arriving mid-read.
+	asked, err := st.Questions(ctx, room)
+	if err != nil {
+		return Page{}, err
+	}
 	newest, older, err := st.Page(ctx, room, 0, readLines)
 	if err != nil {
 		return Page{}, err
@@ -239,6 +277,9 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 		}
 	}
 	page := Page{Room: view}
+	if len(numbered) > 0 {
+		page.Cursor = numbered[len(numbered)-1].Seq
+	}
 	var lines []roomstore.Line
 	if after > 0 {
 		if numbered, err = st.PageAfter(ctx, room, after, readLines+1); err != nil {
@@ -246,6 +287,9 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 		}
 		lines = fit(append(numbered, unsent...))
 		page.More = len(lines) < len(numbered)
+		if page.More && len(lines) > 0 {
+			page.Cursor = lines[len(lines)-1].Seq
+		}
 	} else {
 		all := append(numbered, unsent...)
 		slices.Reverse(all)
@@ -259,14 +303,15 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 	}
 	cards = slices.DeleteFunc(cards, func(c roomstore.Line) bool { return taskBody(c).State == assistantwire.RoomCardGone })
 	page.Lines, page.Cards = linesOf(lines, r, me), linesOf(cards, r, me)
-	asked, err := st.Questions(ctx, room)
-	if err != nil {
-		return Page{}, err
-	}
 	people := peopleOf(r)
 	for _, q := range questions(asked, r.People) {
 		if q.closed == nil {
 			page.Questions = append(page.Questions, q.view(me, people))
+			if !page.More {
+				for _, answer := range q.answers {
+					page.Cursor = max(page.Cursor, answer.Seq)
+				}
+			}
 		}
 	}
 	return page, nil
@@ -290,27 +335,40 @@ func (d *Domain) Free(session string) {
 	if err != nil || !found {
 		return
 	}
-	changed := false
+	changed, resume := false, false
 	d.with(r.ID, func(l *live) {
-		l.busy = ""
-		l.retryAt = time.Time{}
+		if l.busy != "" && l.busy != session {
+			return
+		}
+		resume = true
+		if !l.telling && l.retryAt.IsZero() && l.gaveUp == 0 {
+			l.binding = delivery{}
+		}
+		l.busy, l.idle, l.retryAt, l.gaveUp = "", nil, time.Time{}, 0
 		changed, l.mine = l.mine != "", ""
 	})
 	if changed {
 		d.touched()
 	}
-	d.tell(r.ID)
+	if resume {
+		d.tell(r.ID)
+	}
 }
 
-// Idle consumes only the current session's wait. Unchanged inventories never touch the store.
-func (d *Domain) Idle(room, session string) {
+// Idle consumes a wait once per terminal observation. A changed outcome
+// can also resolve a delivery whose bounded transcript reads have stopped.
+func (d *Domain) Idle(room, session string, evidence Terminal) {
 	d.mu.Lock()
 	l := d.rooms[room]
-	if l == nil || l.busy != session {
+	if l != nil && !l.telling && l.retryAt.IsZero() && l.gaveUp == 0 && l.binding.session == session {
+		l.binding = delivery{}
+	}
+	if l == nil || l.busy != session || l.idle != nil && *l.idle == evidence {
 		d.mu.Unlock()
 		return
 	}
-	l.busy = ""
+	l.idle = &evidence
+	l.busy, l.retryAt, l.gaveUp = "", time.Time{}, 0
 	d.mu.Unlock()
 	d.tell(room)
 }
@@ -373,35 +431,38 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	var waiting bool
-	d.with(room, func(l *live) { waiting = l.busy != "" || d.now().Before(l.retryAt) || l.gaveUp > 0 && last <= l.gaveUp })
+	var busy string
+	d.with(room, func(l *live) {
+		if !l.retryAt.IsZero() || l.gaveUp != 0 {
+			waiting = d.now().Before(l.retryAt) || l.gaveUp != 0 && last <= l.gaveUp
+			if !waiting {
+				l.retryAt, l.gaveUp = time.Time{}, 0
+			}
+		} else {
+			busy = l.busy
+			waiting = busy != "" && last <= l.busyAt
+		}
+		l.busyAt = last
+	})
 	if waiting {
 		return
 	}
 	if r.Pending != "" {
-		call, _, err := st.Line(ctx, r.Pending)
-		if err == nil {
-			answers := cmp.Or(call.Call, r.Pending)
-			id := DeliveryID(r.ID, r.Pending, answers)
-			var posted bool
-			_, posted, err = st.Line(ctx, eventID(r.ID, me+":"+id))
-			if err == nil {
-				// A persisted call can still be running when the manager starts.
-				d.with(room, func(l *live) { l.busy = r.Session })
-				err = d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted)
-			}
-		}
-		if errors.Is(err, ErrBusy) {
-			return
-		}
-		if err == nil {
-			err = st.Published(ctx, room, r.Pending)
-		}
-		if err != nil {
-			d.deps.Logf("rooms: %s: finish: %v", room, err)
-			d.retry(room, last)
-			return
-		}
-		d.with(room, func(l *live) { l.busy, l.tries, l.retryAt = "", 0, time.Time{} })
+		err = d.finishReply(ctx, st, r, me, busy)
+	} else if busy != "" {
+		err = d.checkWait(ctx, busy)
+	}
+	if errors.Is(err, ErrBusy) {
+		return
+	}
+	if err != nil {
+		d.deps.Logf("rooms: %s: reconcile: %v", room, err)
+		d.retry(ctx, r, last)
+		return
+	}
+	if r.Pending != "" {
+		r.Pending = ""
+		d.with(room, func(l *live) { l.busy, l.idle, l.tries = "", nil, 0 })
 	}
 	talk, err := st.Talk(ctx, room, talkLines)
 	if err != nil {
@@ -441,16 +502,33 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		turn.OnceID = DeliveryID(room, turn.Call.ID, turn.Answers)
 	}
 	// Arm the wait before Tell. Idle or Free can consume it even before Tell returns.
-	d.with(room, func(l *live) { l.busy, l.modeChanged = r.Session, false })
+	d.with(room, func(l *live) { l.busy, l.busyAt, l.modeChanged = r.Session, last, false })
+	turn.Bind = func(session, id string) error {
+		// A runtime can allocate a different ID. Persist that conversation
+		// without advancing the input cursor before sending its first call.
+		if id != "" && session != r.Session {
+			if err := st.SetSession(ctx, room, session); err != nil {
+				return err
+			}
+		}
+		d.with(room, func(l *live) {
+			if session != r.Session && session != l.binding.session {
+				l.busy = session
+			}
+			l.binding = delivery{session, id}
+		})
+		return nil
+	}
 	session, err := d.deps.Tell(ctx, turn)
-	if errors.Is(err, ErrBusy) && r.Session != "" {
+	if errors.Is(err, ErrBusy) && (session != "" || r.Session != "") {
 		return
 	}
 	if err == nil && session == "" {
 		err = errors.New("no conversation")
 	}
 	if err != nil {
-		d.retry(room, last)
+		d.with(room, func(l *live) { l.binding = delivery{} })
+		d.retry(ctx, r, last)
 		d.deps.Logf("rooms: %s: tell: %v", room, err)
 		return
 	}
@@ -461,7 +539,13 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if d.deps.Finish != nil {
 		pending = turn.Call.ID
 	}
+	if err := st.Admit(ctx, room, session, until, returned, pending); err != nil {
+		d.deps.Logf("rooms: %s: admit: %v", room, err)
+		d.retry(ctx, r, last)
+		return
+	}
 	d.with(room, func(l *live) {
+		l.binding, l.idle = delivery{}, nil
 		l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{}
 		if pending == "" {
 			l.busy = ""
@@ -471,11 +555,6 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			l.busy, l.again = "", true
 		}
 	})
-	if err := st.Admit(ctx, room, session, until, returned, pending); err != nil {
-		d.deps.Logf("rooms: %s: admit: %v", room, err)
-		d.retry(room, last)
-		return
-	}
 	if session != r.Session {
 		var changed bool
 		d.with(room, func(l *live) { changed = l.modeChanged })
@@ -488,16 +567,66 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 }
 
+// A newer room line can be the first sign of a lost session. Check once
+// even if that session never sent another inventory or turn end.
+func (d *Domain) checkWait(ctx context.Context, session string) error {
+	if d.deps.CheckWait == nil {
+		return ErrBusy
+	}
+	return d.deps.CheckWait(ctx, session)
+}
+
+func (d *Domain) finishReply(ctx context.Context, st Store, r roomstore.Room, me, busy string) error {
+	call, _, err := st.Line(ctx, r.Pending)
+	if err != nil {
+		return err
+	}
+	answers := cmp.Or(call.Call, r.Pending)
+	id := DeliveryID(r.ID, r.Pending, answers)
+	_, posted, err := st.Line(ctx, eventID(r.ID, me+":"+id))
+	if err != nil {
+		return err
+	}
+	if busy != "" && !posted {
+		if err := d.checkWait(ctx, busy); err != nil {
+			return err
+		}
+	}
+	d.with(r.ID, func(l *live) {
+		if busy == "" {
+			l.busy = r.Session
+		}
+		if posted && l.idle == nil {
+			l.binding = delivery{r.Session, id}
+		}
+	})
+	if err := d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted); err != nil {
+		return err
+	}
+	return st.Published(ctx, r.ID, r.Pending)
+}
+
 // retry plans a failed turn's next try, or gives up until a line after last.
-func (d *Domain) retry(room string, last int64) {
+func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) {
+	room := r.ID
+	stopped := false
 	d.with(room, func(l *live) {
-		l.busy = ""
+		if r.Pending == "" {
+			l.busy = ""
+		}
 		if l.tries == len(retries) {
+			stopped = true
 			l.tries, l.gaveUp, l.retryAt = 0, max(last, 1), time.Time{}
 			return
 		}
 		l.retryAt = d.now().Add(retries[l.tries])
 		l.tries++
 	})
+	if stopped {
+		d.deps.Logf("rooms: %s: delivery unresolved after %d attempts; automatic retries stopped", room, len(retries)+1)
+		if r.Pending != "" && !r.Muted && d.deps.Unresolved != nil {
+			d.deps.Unresolved(ctx, r.Session)
+		}
+	}
 	d.poke()
 }

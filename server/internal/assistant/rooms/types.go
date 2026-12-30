@@ -63,7 +63,7 @@ type Store interface {
 	Line(ctx context.Context, id string) (roomstore.Line, bool, error)
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
-	PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error)
+	PeerMessagesAfter(ctx context.Context, room, side string, seq int64) (roomstore.PeerMessages, error)
 	// After is up to limit numbered lines after seq, oldest first.
 	After(ctx context.Context, room string, seq int64, limit int) ([]roomstore.Line, error)
 	// PageAfter is After without answers, which are no lines of a page.
@@ -75,6 +75,7 @@ type Store interface {
 	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)
 	// Talk returns pending dialogue, or the last n lines of context when n is positive.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
+	SetSession(ctx context.Context, room, session string) error
 	Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error
 	Published(ctx context.Context, room, id string) error
 	// Waiting are the lines of every room that are in their five seconds.
@@ -109,6 +110,8 @@ type Dependencies struct {
 	// Tell puts a turn into the room's conversation, making one when the turn has none, and answers its session.
 	// ErrBusy: asked again after Free.
 	Tell        func(context.Context, Turn) (session string, err error)
+	CheckWait   func(context.Context, string) error
+	Unresolved  func(context.Context, string)
 	Finish      func(ctx context.Context, session, room, pending, answers string, owner, posted bool) error
 	CheckResult func(todo string) string
 	// Judge is the look at the owner's line before it leaves; its context ends when the line leaves anyway.
@@ -146,6 +149,16 @@ type Link struct {
 
 // ErrBusy is Tell's answer while the room's conversation is busy.
 var ErrBusy = errors.New("rooms: the conversation is busy")
+
+// ErrIncomplete is an idle input still missing its terminal transcript.
+var ErrIncomplete = errors.New("rooms: incomplete transcript")
+
+// Terminal is the evidence that can change the outcome of an idle input.
+type Terminal struct {
+	Updated, Completed    time.Time
+	Status, Failure, Kind string
+	Interrupted, Missing  bool
+}
 
 // errNameless is a profile without the owner's or the assistant's name.
 var errNameless = errors.New("the owner or the assistant has no name")
@@ -221,6 +234,9 @@ type LineOf struct {
 
 // Turn is what the assistant is told in a room's conversation.
 type Turn struct {
+	// Bind moves the armed wait to a replacement before lookup, then reserves
+	// the delivery before the runtime can call a tool.
+	Bind      func(session, delivery string) error
 	Room      Room
 	Session   string // our conversation for this chat; "": make one
 	OnceID    string // the same turn keeps it, so that a retry is not typed twice
@@ -261,6 +277,7 @@ const (
 
 // Page is what room_read answers: who is there, the cards and the lines.
 type Page struct {
+	Cursor    int64 // highest numbered line covered by this read
 	Room      Room
 	Lines     []LineOf   // oldest first; our own that have not left last
 	Cards     []LineOf   // the newest line of every card that is not gone
@@ -279,7 +296,8 @@ type Say struct {
 
 // Said is what came of a Say.
 type Said struct {
-	Repeated bool // this public call already has a reply
+	Cursor   int64 // last observed sequence when posting, even before the host assigns a number
+	Repeated bool  // this public call already has a reply
 	Line     string
 	Seq      int64 // 0 until the host numbered it
 	Away     bool  // the other side cannot be reached now: it goes when they are back

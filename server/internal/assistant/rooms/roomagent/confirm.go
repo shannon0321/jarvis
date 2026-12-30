@@ -66,6 +66,9 @@ func (d *Domain) confirm(ctx context.Context, session string, args json.RawMessa
 		return "", fmt.Errorf("room_confirm: %w", err)
 	}
 	out := prompts.RoomConfirmed{Away: c.Away, Question: d.question(ctx, room, c.Question)}
+	if d.deps.Observe != nil {
+		d.deps.Observe(ctx, session, room.ID, c.Cursor, c.Line)
+	}
 	return prompts.RenderRoomConfirmed(out), nil
 }
 

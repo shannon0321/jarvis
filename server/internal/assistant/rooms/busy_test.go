@@ -2,12 +2,16 @@ package rooms_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -16,8 +20,8 @@ type roomInventory struct {
 	row proto.Session
 }
 
-func (c *roomInventory) Row(_ context.Context, session string) (proto.Session, bool) {
-	return c.row, session == c.row.SessionID
+func (c *roomInventory) Look(_ context.Context, session string) (roomagent.Seen, error) {
+	return roomagent.Seen{Row: &c.row}, nil
 }
 
 func TestRoomRuntimeErrorReleasesPendingCall(t *testing.T) {
@@ -212,12 +216,199 @@ func TestReplacementSessionEndsBeforeTellReturns(t *testing.T) {
 	}
 	bob.Start()
 	bob.Tell = func(turn rooms.Turn) (string, error) {
-		bob.Domain.Idle(room, replacement)
+		bob.Domain.Idle(room, replacement, rooms.Terminal{})
 		return replacement, nil
 	}
 	line := say(t, n, alice, bob, room, "@Kira hello")
 	r, found, err := bob.Store.Room(t.Context(), room)
 	if err != nil || !found || r.Session != replacement || r.Pending != "" || !slices.Equal(finished, []string{line}) {
 		t.Fatalf("session=%q pending=%q finished=%v found=%v err=%v", r.Session, r.Pending, finished, found, err)
+	}
+}
+
+func TestRoomIdleRecoveryStopsUntilEvidenceChanges(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	session := row(t, bob, room).Session.SessionID
+	inventory := &roomInventory{row: proto.Session{SessionID: session, Status: proto.StatusIdle, UpdatedAt: n.Clock.Now()}}
+	var pages, replies, notices int
+	var logs []string
+	agent := roomagent.New(roomagent.Dependencies{
+		Rooms: func() roomagent.Rooms { return bob.Domain }, Conversations: inventory,
+		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+			pages++
+			return []proto.Item{{Role: "user", Kind: proto.KindText, TS: inventory.row.UpdatedAt.Add(-time.Second), Source: roomagent.RoomSource("chat", bob.Told[0].OnceID)}}, false, nil
+		},
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) { replies++; return text, nil },
+	})
+	bob.Configure = func(d *rooms.Dependencies) {
+		d.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+		d.Unresolved = func(context.Context, string) { notices++ }
+		d.Finish = func(ctx context.Context, session, room, line, answers string, _, posted bool) error {
+			return agent.Finish(ctx, session, room, line, answers, posted)
+		}
+	}
+	bob.Start()
+	bob.Told = nil
+	first := say(t, n, alice, bob, room, "@Kira first")
+	second := say(t, n, alice, bob, room, "@Kira next")
+	list := func() { agent.Listed([]proto.Session{inventory.row}) }
+	for range 10 {
+		list()
+	}
+	if pages != 1 || replies != 0 {
+		t.Errorf("unchanged inventory: reads=%d replies=%d", pages, replies)
+	}
+	for _, pause := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute, time.Hour} {
+		n.Advance(pause)
+		list()
+	}
+	r, _, err := bob.Store.Room(t.Context(), room)
+	if err != nil || notices != 1 || pages != 5 || r.Pending != first || replies != 0 || !strings.Contains(strings.Join(logs, " "), "unresolved") {
+		t.Errorf("reads=%d pending=%q replies=%d notices=%d logs=%v err=%v", pages, r.Pending, replies, notices, logs, err)
+	}
+	inventory.row.TurnError = "terminal"
+	list()
+	r, _, err = bob.Store.Room(t.Context(), room)
+	if err != nil || r.Pending != second || replies != 1 || pages != 6 {
+		t.Errorf("changed evidence: reads=%d pending=%q replies=%d err=%v", pages, r.Pending, replies, err)
+	}
+}
+
+type lookupFailure struct {
+	rooms.Store
+	err error
+}
+
+func (s lookupFailure) Rooms(context.Context) ([]roomstore.Room, error) { return nil, s.err }
+
+func TestRoomLookupFailureKeepsThePendingReply(t *testing.T) {
+	_, _, bob, room := pair(t)
+	session := row(t, bob, room).Session.SessionID
+	sentinel := errors.New("room lookup failed")
+	inventory := &roomInventory{row: proto.Session{SessionID: session, Status: proto.StatusIdle}}
+	agent := roomagent.New(roomagent.Dependencies{
+		Rooms: func() roomagent.Rooms { return bob.Domain }, Conversations: inventory,
+		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+			return []proto.Item{{Role: "user", Kind: proto.KindText, Source: roomagent.RoomSource("chat", bob.Told[0].OnceID)},
+				{Role: "assistant", Kind: proto.KindText, Text: "Answer"}}, false, nil
+		},
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+	})
+	bob.Configure = func(d *rooms.Dependencies) {
+		d.Store = func() rooms.Store { return lookupFailure{bob.Store, sentinel} }
+	}
+	bob.Told = nil
+	bob.Start()
+	line := "line_000000000000000000000001"
+	bob.Told = []rooms.Turn{{OnceID: rooms.DeliveryID(room, line, line)}}
+	if err := agent.Finish(t.Context(), session, room, line, line, false); !errors.Is(err, sentinel) {
+		t.Fatalf("missing transient lookup failure: %v", err)
+	}
+}
+
+type failedAdmission struct{ rooms.Store }
+
+func (s failedAdmission) Admit(context.Context, string, string, int64, string, string) error {
+	return errors.New("admission failed")
+}
+
+type replacementConversation struct {
+	roomagent.Conversations
+	old, id  string
+	busy     bool
+	dispatch func(string, roomagent.Message)
+}
+
+func (c *replacementConversation) Look(_ context.Context, session string) (roomagent.Seen, error) {
+	if session == c.old {
+		return roomagent.Seen{Gone: true}, nil
+	}
+	c.id = session
+	if c.busy {
+		return roomagent.Seen{Row: &proto.Session{SessionID: session}, Busy: true}, nil
+	}
+	return roomagent.Seen{}, nil
+}
+func (c *replacementConversation) Start(_ context.Context, id, title string) (string, error) {
+	return "runtime-" + id, nil
+}
+func (c *replacementConversation) Send(_ context.Context, id string, m roomagent.Message) error {
+	c.dispatch(id, m)
+	return nil
+}
+
+type emptyTasks struct{ roomagent.Todos }
+
+func (emptyTasks) Waiting(context.Context, string) []roomagent.Waiting { return nil }
+
+func TestRoomReplacementOwnsWaitAndOpeningReply(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("busy=%t", busy), func(t *testing.T) {
+			n, alice, bob, room := pair(t)
+			c := &replacementConversation{old: row(t, bob, room).Session.SessionID, busy: busy}
+			agent := roomagent.New(roomagent.Dependencies{
+				Rooms: func() roomagent.Rooms { return bob.Domain }, Conversations: c, Todos: emptyTasks{},
+				Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+			})
+			bob.Configure = func(d *rooms.Dependencies) {
+				d.Tell = agent.Tell
+				if !busy {
+					d.Store = func() rooms.Store { return failedAdmission{bob.Store} }
+				}
+			}
+			bob.Start()
+			var dispatched, actual string
+			c.dispatch = func(id string, m roomagent.Message) {
+				dispatched, actual = m.OnceID, id
+				if got := row(t, bob, room).Session.SessionID; got != id || id == c.id {
+					t.Errorf("dispatched on %s, stored %s requested %s", id, got, c.id)
+				}
+				if _, err := agent.Tool(t.Context(), id, "room_send", []byte(`{"text":"early answer"}`)); err != nil {
+					t.Errorf("tool during first send: %v", err)
+				}
+				if _, err := agent.Tool(t.Context(), id, "room_send", []byte(fmt.Sprintf(`{"room_id":%q,"text":"duplicate"}`, room))); err == nil || !strings.Contains(err.Error(), "already") {
+					t.Errorf("second tool during first send: %v", err)
+				}
+			}
+			line := say(t, n, alice, bob, room, "@Kira question")
+			if busy {
+				if dispatched != "" {
+					t.Fatal("sent while busy")
+				}
+				c.busy = false
+				agent.Listed([]proto.Session{{SessionID: c.id, Status: proto.StatusIdle}})
+			}
+			want := rooms.DeliveryID(room, line, line)
+			if dispatched != want {
+				t.Fatalf("replacement did not resume delivery: %q", dispatched)
+			}
+			if !busy {
+				if _, err := agent.Tool(t.Context(), actual, "room_send", []byte(`{"text":"after failed admission"}`)); err == nil || !strings.Contains(err.Error(), "already") {
+					t.Errorf("tool after failed admission: %v", err)
+				}
+			}
+			sent, err := bob.Domain.Send(t.Context(), rooms.Say{Room: room, OnceID: want, Answers: line, Text: "automatic"})
+			if err != nil || !sent.Repeated {
+				t.Fatalf("opening tool lost its delivery: %+v %v", sent, err)
+			}
+		})
+	}
+}
+
+func TestRoomUnnumberedSendKeepsExistingHistoryOutOfWait(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	say(t, n, alice, bob, room, "earlier")
+	ctx := t.Context()
+	prior, err := bob.Store.Last(ctx, room)
+	if err != nil || prior == 0 {
+		t.Fatal(prior, err)
+	}
+	sent, err := bob.Domain.Send(ctx, rooms.Say{Room: room, Text: "Please check"})
+	if err != nil || sent.Seq != 0 || sent.Cursor != prior {
+		t.Fatalf("member send %+v prior=%d err=%v", sent, prior, err)
+	}
+	page, err := bob.Domain.Read(ctx, room, prior)
+	if err != nil || page.Cursor != prior {
+		t.Fatalf("empty read cursor=%d prior=%d err=%v", page.Cursor, prior, err)
 	}
 }

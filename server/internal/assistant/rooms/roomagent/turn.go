@@ -27,40 +27,76 @@ const quoteRunes = 280
 func (d *Domain) Tell(ctx context.Context, t rooms.Turn) (string, error) {
 	conversations := d.deps.Conversations
 	session := t.Session
+	var seen Seen
+	var err error
 	if session != "" {
-		switch seen := conversations.Look(ctx, session); {
-		case seen.Gone && !d.justOpened(session):
+		seen, err = conversations.Look(ctx, session)
+		if err != nil {
+			return "", err
+		}
+		if d.sessionGone(session, seen) {
 			session = ""
-		case seen.Busy:
-			return "", rooms.ErrBusy
 		}
 	}
 	opening := session == ""
+	if opening {
+		session = conversationID(t.Room.Me.Side, t.Room.ID, t.Session)
+		if t.Bind != nil {
+			if err := t.Bind(session, ""); err != nil {
+				return "", err
+			}
+		}
+		d.remember(session, t.Room.ID)
+		seen, err = conversations.Look(ctx, session)
+		if err != nil {
+			return "", err
+		}
+	}
+	if seen.Busy {
+		return session, rooms.ErrBusy
+	}
 	m, err := d.message(ctx, t, opening)
 	if err != nil {
 		return "", err
 	}
-	if !opening {
-		return session, conversations.Send(ctx, session, m)
-	}
-	id := conversationID(t.Room.Me.Side, t.Room.ID, t.Session)
-	d.remember(id, t.Room.ID) // before it starts: its first list of tools is a chat's
-	if seen := conversations.Look(ctx, id); seen.Known {
-		// A start whose answer was lost: the conversation is there, so the lines go into it.
-		if seen.Busy {
-			return "", rooms.ErrBusy
+	if opening && seen.Row == nil {
+		session, err = conversations.Start(ctx, session, m.Title)
+		if err != nil {
+			return "", err
 		}
-		if m.OnceID == "" {
-			return id, nil
-		}
-		return id, conversations.Send(ctx, id, m)
+		d.remember(session, t.Room.ID)
 	}
-	got, err := conversations.Start(ctx, id, m)
+	if m.OnceID == "" {
+		return session, nil
+	}
+	if t.Bind != nil {
+		if err := t.Bind(session, m.OnceID); err != nil {
+			return "", err
+		}
+	}
+	return session, conversations.Send(ctx, session, m)
+}
+
+// CheckWait distinguishes a lost conversation from an unobserved one.
+func (d *Domain) CheckWait(ctx context.Context, session string) error {
+	seen, err := d.deps.Conversations.Look(ctx, session)
 	if err != nil {
-		return "", err
+		return err
 	}
-	d.remember(got, t.Room.ID)
-	return got, nil
+	if d.sessionGone(session, seen) {
+		return nil
+	}
+	if seen.Row == nil {
+		return errUnavailable
+	}
+	if seen.Busy {
+		return rooms.ErrBusy
+	}
+	return nil
+}
+
+func (d *Domain) sessionGone(session string, seen Seen) bool {
+	return seen.Gone && !d.justOpened(session)
 }
 
 // conversationID is the id a chat's conversation starts under: the same for a retry of the same opening, another one

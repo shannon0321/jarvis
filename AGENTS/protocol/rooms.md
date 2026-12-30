@@ -164,10 +164,17 @@ TestRoomCallQuotesAnOlderMessageAsBoundedContext and TestRoomSendQuotesWithoutCh
 
 ## The assistant in a chat
 
-Opening a room reserves an empty conversation. The manager admits one public input at a time and records
-its identity with the input cursor. A direct reply and automatic final text share one delivery ID. The first
-published reply wins, including after restart. Its line ID
-includes the responding side and the input identity. A public answer is processed through the outgoing rules.
+**Rule.** Opening a room reserves an empty conversation. Before dispatch the manager binds the actual
+session and delivery ID. Admission records one input with its cursor. Direct replies and automatic final text
+share the same delivery ID. The first published reply wins, including after restart or loss of the session.
+Confirmed loss without a reply uses the ordinary failure notice. An uncertain reply stays pending.
+Changed terminal evidence resumes the wait. Incomplete history gets four spaced retries, then the manager
+logs the unresolved delivery and alerts the local owner unless muted.
+
+**Reject.** Reading a later private turn as the answer, treating a lookup error as publication or polling
+on identical idle lists. See TestRoomReplyFollowsInputAcrossPages and TestRoomIdleRecoveryStopsUntilEvidenceChanges.
+
+A public answer is processed through the outgoing rules.
 Only a call is a request. Other words are quoted background and task cards stay out of it. Private inputs and
 intermediate work have no public reply.
 

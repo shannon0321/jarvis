@@ -361,7 +361,7 @@ func TestRemovingAClosedChat(t *testing.T) {
 			t.Fatalf("%s: lines of a removed chat: %d %s", s.Name, status, code)
 		}
 		listed, err := s.Domain.List(context.Background())
-		if _, ok := s.Domain.OfSession("session-" + s.Name + "-" + room); ok || err != nil || slices.ContainsFunc(listed, func(r rooms.Room) bool { return r.ID == room }) {
+		if _, ok, lookupErr := s.Domain.OfSession(t.Context(), "session-"+s.Name+"-"+room); ok || lookupErr != nil || err != nil || slices.ContainsFunc(listed, func(r rooms.Room) bool { return r.ID == room }) {
 			t.Fatalf("%s: the assistant still sees a removed chat: %v", s.Name, err)
 		}
 	}

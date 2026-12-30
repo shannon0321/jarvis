@@ -13,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -49,19 +50,38 @@ func readWait(w supervision.Wait, now time.Time) (Parked, error) {
 	return Parked{Reason: clip(oneLine(cmp.Or(gate.Summary, w.Note, w.For)), 200), Until: at, WaitingOn: on, After: w.After, Gate: gate}, nil
 }
 
+// roomNews takes one peer snapshot per room, from its oldest active wait.
+// Matching tasks join the same Main digest, each retaining its own receipt.
+func (s *Service) roomNews(ctx context.Context, tasks []Todo, now time.Time) map[string]roomstore.PeerMessages {
+	from := map[string]int64{}
+	for _, t := range tasks {
+		r := t.Supervision.Parking()
+		if g := r.RoomWait(); g != nil && r.Until.After(now) {
+			if seq, ok := from[g.RoomID]; !ok || g.RoomSeq < seq {
+				from[g.RoomID] = g.RoomSeq
+			}
+		}
+	}
+	news := map[string]roomstore.PeerMessages{}
+	for room, seq := range from {
+		messages, err := s.rooms.PeerMessagesAfter(ctx, room, seq)
+		if err != nil {
+			s.logf("room %s: check waits: %v", room, err)
+			continue
+		}
+		news[room] = messages
+	}
+	return news
+}
+
 // wakePark checks durable inputs before the usual check_due pass, including after a restart.
-func (s *Service) wakePark(ctx context.Context, t Todo, now time.Time) Todo {
+func (s *Service) wakePark(ctx context.Context, t Todo, now time.Time, news map[string]roomstore.PeerMessages) Todo {
 	r := t.Supervision.Parking()
 	if r == nil || !r.Until.After(now) {
 		return t
 	}
 	if room := r.RoomWait(); room != nil {
-		spoke, err := s.rooms.PeerMessageAfter(ctx, room.RoomID, room.RoomSeq)
-		if err != nil {
-			s.logf("task %s: check room: %v", t.ID, err)
-			return t
-		}
-		if !spoke {
+		if !news[room.RoomID].After(room.RoomSeq, room.RoomLine) {
 			return t
 		}
 	} else if !supervision.PredecessorsClosed(r, func(id string) bool { p, ok := s.todoNow(id); return ok && p.DoneAt != nil }, now) {

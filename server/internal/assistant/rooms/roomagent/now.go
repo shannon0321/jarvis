@@ -23,28 +23,40 @@ func (d *Domain) TurnEnded(session string) {
 	}
 }
 
+var errUnavailable = errors.New("room session unavailable")
+
 // Finish publishes only the terminal answer of the admitted room input.
 // An idle inventory may precede the transcript on the wire.
 func (d *Domain) Finish(ctx context.Context, session, room, line, answers string, posted bool) error {
-	row, known := d.deps.Conversations.Row(ctx, session)
-	if !known {
-		return errors.New("room session unavailable")
+	if posted {
+		return nil
 	}
 	id := rooms.DeliveryID(room, line, answers)
+	seen, err := d.deps.Conversations.Look(ctx, session)
+	if err != nil {
+		return err
+	}
+	if d.sessionGone(session, seen) {
+		return d.publish(ctx, session, room, id, answers, "")
+	}
+	row := seen.Row
+	if row == nil {
+		return errUnavailable
+	}
 	reply, err := d.readReply(ctx, session, id)
 	if err != nil {
 		return err
 	}
-	if reply.latest && !d.idle(&row) {
+	if reply.latest && !d.idle(row) {
 		d.deps.Rebind(session, id)
 		return rooms.ErrBusy
 	}
-	if posted || reply.stopped {
+	if reply.stopped {
 		return nil
 	}
 	if reply.latest {
 		if reply.toolAt.After(row.UpdatedAt) {
-			return rooms.ErrBusy
+			return rooms.ErrIncomplete
 		}
 		// A terminal row can be the only outcome. It must postdate this input.
 		if !reply.inputAt.IsZero() && row.UpdatedAt.After(reply.inputAt) {
@@ -54,7 +66,7 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 			reply.failed = reply.failed || row.TurnError != ""
 		}
 		if reply.awaiting && !reply.failed {
-			return rooms.ErrBusy
+			return rooms.ErrIncomplete
 		}
 	}
 	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
@@ -75,14 +87,14 @@ func (d *Domain) readReply(ctx context.Context, session, id string) (reply, erro
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	before := 0
+	scan := replyScan{reply: reply{latest: true, awaiting: true}}
 	for {
 		items, more, err := d.deps.Page(ctx, session, before)
 		if err != nil {
 			return reply{}, err
 		}
-		if found, ok := finalText(items, id); ok {
-			found.latest = found.latest && before == 0
-			return found, nil
+		if scan.page(items, id) {
+			return scan.reply, nil
 		}
 		if !more || len(items) == 0 || items[0].Seq <= 0 || before > 0 && items[0].Seq >= before {
 			return reply{}, errors.New("room input not yet visible")
@@ -91,55 +103,69 @@ func (d *Domain) readReply(ctx context.Context, session, id string) (reply, erro
 	}
 }
 
-func finalText(items []proto.Item, id string) (reply, bool) {
-	var out reply
-	matched := false
-	for _, it := range items {
+// A page can split a turn anywhere. Scan backwards, keeping only the last
+// outcome and terminal evidence since the nearest real user input.
+type replyScan struct {
+	reply
+	outcome bool
+}
+
+func (s *replyScan) page(items []proto.Item, id string) bool {
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
 		if it.Role == "user" && it.Kind == proto.KindText && !it.Queued && !it.Wake {
-			if matched {
-				return out, true
-			}
 			source := prompts.ItemSource(it)
-			matched = source != nil && source.Kind == proto.SourceRoom && source.TurnID == id
-			if matched {
-				out.inputAt, out.awaiting = it.TS, it.TurnEndedAt == nil
+			if source != nil && source.Kind == proto.SourceRoom && source.TurnID == id {
+				s.inputAt = it.TS
+				if !s.outcome && it.TurnEndedAt != nil {
+					s.awaiting = false
+				}
+				return true
 			}
+			*s = replyScan{reply: reply{awaiting: true}}
 			continue
 		}
-		if !matched {
-			continue
+		if turnmodel.IsInterruptedNotice(it) {
+			s.stopped = true
 		}
-		switch {
-		case turnmodel.IsInterruptedNotice(it):
-			out.stopped = true
-		// API and quota notices can precede a retry. Only a runtime failure
-		// ends the turn on its own, regardless of the notice's display severity.
-		case it.Kind == proto.KindNotice && turnmodel.HasNoticeCode(it, proto.NoticeCodeRuntimeError) && !turnmodel.IsTranscriptUnlinked(it):
-			out.failed, out.awaiting, out.toolAt = true, false, time.Time{}
-		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
-			out.text, out.awaiting, out.toolAt = "", true, it.TS
-		case it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
-			out.text, out.failed = strings.TrimSpace(it.Text), it.IsError
-			out.awaiting, out.toolAt = out.text == "", time.Time{}
+		if s.outcome {
+			continue
 		}
 		if it.TurnEndedAt != nil || it.Kind == proto.KindTurnDuration {
-			out.awaiting, out.toolAt = false, time.Time{}
+			s.awaiting = false
+		}
+		switch {
+		case it.Kind == proto.KindNotice && turnmodel.HasNoticeCode(it, proto.NoticeCodeRuntimeError) && !turnmodel.IsTranscriptUnlinked(it):
+			s.outcome, s.failed, s.awaiting = true, true, false
+		case it.Role == "assistant" && it.Kind == proto.KindToolUse:
+			s.outcome = true
+			if s.awaiting {
+				s.toolAt = it.TS
+			}
+		case it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
+			s.outcome, s.text, s.failed = true, strings.TrimSpace(it.Text), it.IsError
+			s.awaiting = s.awaiting && s.text == ""
 		}
 	}
-	out.latest = true
-	return out, matched
+	return false
 }
 
 func (d *Domain) publish(ctx context.Context, session, room, id, line, text string) error {
 	chats := d.deps.Rooms()
-	view, ok := chats.OfSession(session)
-	if !ok || view.State != assistantwire.RoomStateOpen {
+	view, ok, err := chats.OfSession(ctx, session)
+	if err != nil {
+		return err
+	}
+	if !ok || view.ID != room {
+		return errors.New("room session binding unavailable")
+	}
+	if view.State != assistantwire.RoomStateOpen {
 		return nil
 	}
 	if strings.TrimSpace(text) == "" {
 		text = i18n.T(d.deps.Lang(ctx), "assistant-roomagent.failed", i18n.Args{"name": i18n.Verbatim(view.Me.Assistant)})
 	}
-	text, err := d.deps.Outgoing(ctx, session, room, text)
+	text, err = d.deps.Outgoing(ctx, session, room, text)
 	if err != nil {
 		// A policy refusal settles this delivery.
 		d.deps.Logf("rooms: %s: outgoing reply refused", room)
@@ -160,6 +186,21 @@ func (d *Domain) Changed() {
 	d.mu.Unlock()
 }
 
+// Unlisted ends the initial list grace period for a session previously
+// observed on this connection. Its disappearance is a reason to check.
+func (d *Domain) Unlisted(session string) {
+	room, ok := d.RoomOf(session)
+	if !ok {
+		return
+	}
+	d.mu.Lock()
+	if _, opened := d.opened[session]; opened {
+		d.opened[session] = openedChat{room: room}
+	}
+	d.mu.Unlock()
+	d.deps.Rooms().Idle(room, session, rooms.Terminal{Missing: true})
+}
+
 // Listed tells each chat what its conversation on a computer's list is at. A chat that waits for a conversation that is
 // at nothing now is freed here too: a turn the owner stopped ends with no TurnEnded. While nothing changes it reads no
 // database: lists come several times a second, and everything every page shows waits behind them.
@@ -173,7 +214,11 @@ func (d *Domain) Listed(list []proto.Session) {
 		}
 		d.say(c.SessionID, d.at(ctx, room, c.SessionID, c))
 		if d.idle(c) {
-			d.deps.Rooms().Idle(room, c.SessionID)
+			evidence := rooms.Terminal{Updated: c.UpdatedAt, Status: c.Status, Failure: c.TurnError, Kind: c.TurnErrorKind, Interrupted: c.TurnInterrupted}
+			if c.CompletedAt != nil {
+				evidence.Completed = *c.CompletedAt
+			}
+			d.deps.Rooms().Idle(room, c.SessionID, evidence)
 		}
 	}
 }
@@ -201,11 +246,9 @@ func (d *Domain) showAll(ctx context.Context) {
 		if r.Session == "" || r.State != assistantwire.RoomStateOpen {
 			continue
 		}
-		var row *proto.Session
-		if c, ok := d.deps.Conversations.Row(ctx, r.Session); ok {
-			row = &c
+		if seen, err := d.deps.Conversations.Look(ctx, r.Session); err == nil {
+			d.say(r.Session, d.at(ctx, r.ID, r.Session, seen.Row))
 		}
-		d.say(r.Session, d.at(ctx, r.ID, r.Session, row))
 	}
 }
 

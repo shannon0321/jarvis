@@ -526,7 +526,7 @@ func (h decisionsHost) RoomSession(ctx context.Context, room string) (decisions.
 		if r.ID != room || r.Session == "" {
 			continue
 		}
-		if seen := (roomConversations{h.s}).Look(ctx, r.Session); seen.Gone {
+		if seen, err := (roomConversations{h.s}).Look(ctx, r.Session); err == nil && seen.Gone {
 			break
 		}
 		return decisions.Session{Machine: h.s.conversationMachine(ctx, r.Session, ""), ID: r.Session, Conversation: true}, true

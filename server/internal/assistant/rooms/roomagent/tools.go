@@ -50,10 +50,15 @@ func decode(name string, args json.RawMessage, into any) error {
 func (d *Domain) chat(ctx context.Context, tool, session, given string) (rooms.Room, error) {
 	chats := d.deps.Rooms()
 	given = strings.TrimSpace(given)
-	own, mine := chats.OfSession(session)
+	own, mine, err := chats.OfSession(ctx, session)
+	if err != nil {
+		return rooms.Room{}, err
+	}
 	switch {
 	case given == "" && mine:
 		return own, nil
+	case given == "" && tool == assistantwire.RoomReadTool:
+		return rooms.Room{}, nil
 	case given == "":
 		return rooms.Room{}, fmt.Errorf("%s: name the chat with room_id; call room_read without room_id to list the chats", tool)
 	case mine && given == own.ID:
@@ -78,15 +83,15 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 		return "", err
 	}
 	chats := d.deps.Rooms()
-	if _, mine := chats.OfSession(session); !mine && strings.TrimSpace(in.RoomID) == "" {
-		return d.list(ctx)
-	}
 	if in.After < 0 {
 		return "", errors.New("room_read: after is a line number, 0 or more")
 	}
 	room, err := d.chat(ctx, assistantwire.RoomReadTool, session, in.RoomID)
 	if err != nil {
 		return "", err
+	}
+	if room.ID == "" {
+		return d.list(ctx)
 	}
 	page, err := chats.Read(ctx, room.ID, in.After)
 	if err != nil {
@@ -106,6 +111,9 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 		}
 		out.Lines = append(out.Lines, d.line(ctx, l))
 		out.Next = max(out.Next, l.Seq)
+	}
+	if d.deps.Observe != nil {
+		d.deps.Observe(ctx, session, room.ID, page.Cursor, "")
 	}
 	return prompts.RenderRoomRead(out), nil
 }
@@ -183,6 +191,9 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	}
 	if said.Repeated {
 		return "", errors.New("room_send: this call already has its reply")
+	}
+	if d.deps.Observe != nil {
+		d.deps.Observe(ctx, session, room.ID, said.Cursor, said.Line)
 	}
 	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away,
 		Group: room.Group(), Stopped: said.Stopped}

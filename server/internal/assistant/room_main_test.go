@@ -255,3 +255,87 @@ func TestRoomMainToolGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomWaitKeepsTheCursorMainActuallyRead(t *testing.T) {
+	ctx := t.Context()
+	r := newRoomFixture(t)
+	r.open()
+	r.theirs(false, "observed")
+	if out, failed := r.call("conv1", "room_read", map[string]any{"room_id": testRoom}); failed || !strings.Contains(out, "observed") {
+		t.Fatal(out)
+	}
+	seen, err := r.st.Last(ctx, testRoom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.theirs(false, "arrived between read and wait")
+	r.theirs(true, "same burst")
+	freezeDigestTimers(ctx, r.s)
+	var ids []string
+	for _, title := range []string{"First", "Second"} {
+		task, err := r.s.createTodo(ctx, title, "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, task.ID)
+		args := withTodo(task.ID, map[string]any{"wait": map[string]any{"in": "1h", "room_id": testRoom}})
+		if out, failed := r.call("conv1", "task_review", args); failed {
+			t.Fatal(out)
+		}
+		if gate := todoNow(r.s, task.ID).Supervision.Parking().RoomWait(); gate == nil || gate.RoomSeq != seen {
+			t.Errorf("wait skipped unobserved messages: gate=%+v seen=%d", gate, seen)
+		}
+	}
+	for range 2 {
+		r.s.superviseWatch(ctx, time.Now())
+		r.s.sendDigest(ctx)
+	}
+	notices := r.f.notices()
+	if len(notices) != 1 || !strings.Contains(notices[0], ids[0]) || !strings.Contains(notices[0], ids[1]) || strings.Contains(notices[0], "same burst") {
+		t.Fatalf("room burst should wake both tasks in a single private digest: %q", notices)
+	}
+}
+
+func TestRoomWaitMatchesOnlyTheAddressedRequest(t *testing.T) {
+	ctx := t.Context()
+	r := newRoomFixture(t)
+	r.open()
+	freezeDigestTimers(ctx, r.s)
+	var ids, lines []string
+	for _, title := range []string{"First question", "Second question"} {
+		if out, failed := r.call("conv1", "room_send", map[string]any{"room_id": testRoom, "text": title}); failed {
+			t.Fatal(out)
+		}
+		last, err := r.st.Last(ctx, testRoom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, failed := r.call("conv1", "room_read", map[string]any{"room_id": testRoom, "after": last}); failed {
+			t.Fatal(out)
+		}
+		task, err := r.s.createTodo(ctx, title, "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := withTodo(task.ID, map[string]any{"wait": map[string]any{"in": "1h", "room_id": testRoom}})
+		if out, failed := r.call("conv1", "task_review", args); failed {
+			t.Fatal(out)
+		}
+		g := todoNow(r.s, task.ID).Supervision.Parking().RoomWait()
+		if g == nil || g.RoomLine == "" {
+			t.Fatal("missing request identity")
+		}
+		ids = append(ids, task.ID)
+		lines = append(lines, g.RoomLine)
+	}
+	reply := r.line(bobSide, false, "answer to first")
+	reply.ReplyTo = lines[0]
+	if _, err := r.st.Receive(ctx, testRoom, []roomstore.Line{reply}); err != nil {
+		t.Fatal(err)
+	}
+	r.s.superviseWatch(ctx, time.Now())
+	r.s.sendDigest(ctx)
+	if notices := r.f.notices(); len(notices) != 1 || !strings.Contains(notices[0], ids[0]) || strings.Contains(notices[0], ids[1]) {
+		t.Fatalf("one addressed reply should only wake its caller: %q", notices)
+	}
+}

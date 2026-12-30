@@ -1,4 +1,5 @@
 {
+  "unresolved": "仍无法确认回复是否已发出，已停止自动检查。请打开会话查看。",
   "failed": "{name} 未能回复。",
   "conversation_title": "与 {name} 的共享聊天",
   "push_subtitle": "共享聊天",

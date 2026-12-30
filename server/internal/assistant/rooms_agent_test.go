@@ -397,7 +397,7 @@ func TestALostChatConversationIsOpenedAnew(t *testing.T) {
 	r.theirs(false, "@Friday the second question")
 	r.tick()
 	got := r.f.lastSend(t)
-	if got["new_session_id"] == nil || got["new_session_id"] == session || r.session() != got["new_session_id"] {
+	if got["session_id"] == nil || got["session_id"] == session || r.session() != got["session_id"] || got["once_id"] == nil {
 		t.Fatalf("no new conversation: %v", got)
 	}
 	if text := roomText(got); !strings.Contains(text, "Background only") || !strings.Contains(text, "> the first question") ||
@@ -1893,5 +1893,48 @@ func TestRoomExplicitReplyBeforeRestartRebind(t *testing.T) {
 	again.tick()
 	if got := again.said(testRoom); !slices.Equal(got, []string{"At noon."}) {
 		t.Fatalf("replies: %v", got)
+	}
+}
+
+func TestRoomDeadSessionReleasesNextMention(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	r.theirs(false, "@Friday first")
+	r.tick()
+	r.list(session, proto.StatusWorking)
+	r.theirs(false, "@Friday next")
+	r.tick()
+	if r.session() != session {
+		t.Fatal("changed session while busy")
+	}
+	r.f.forget(session)
+	r.f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, SourceKind: proto.SourceRuntime})
+	r.s.roomSessionsMissing(map[string]turnPrev{session: {Status: proto.StatusWorking}}, map[string]turnPrev{})
+	r.s.roomRuns.Wait()
+	got := r.f.lastSend(t)
+	if r.session() == session || !strings.Contains(roomText(got), "@Friday next") || len(r.said(testRoom)) != 1 {
+		t.Fatalf("dead session blocked next mention: same session=%v next=%v replies=%d", r.session() == session, strings.Contains(roomText(got), "@Friday next"), len(r.said(testRoom)))
+	}
+}
+
+type unavailableRoomDevices struct {
+	Hub
+	err error
+}
+
+func (h unavailableRoomDevices) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	if p.Method == DeviceDevicesList {
+		return nil, h.err
+	}
+	return h.Hub.DeviceCall(ctx, p)
+}
+
+func TestRoomDeviceLookupFailureDoesNotDispatch(t *testing.T) {
+	r := newRoomFixture(t)
+	failure := errors.New("unobserved device list")
+	r.s.hub = unavailableRoomDevices{r.s.hub, failure}
+	_, err := r.s.roomAgent.Tell(t.Context(), rooms.Turn{Room: rooms.Room{ID: testRoom}, Session: "unknown"})
+	if !errors.Is(err, failure) || r.f.sent() != 0 {
+		t.Fatalf("look=%v sends=%d", err, r.f.sent())
 	}
 }

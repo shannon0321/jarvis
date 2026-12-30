@@ -694,26 +694,38 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 // lines do not wait in the relay queue: the chat knows what its conversation has not read and tells it again when free.
 type roomConversations struct{ s *Service }
 
-func (c roomConversations) Row(ctx context.Context, session string) (proto.Session, bool) {
-	return c.s.session(ctx, c.s.conversationMachine(ctx, session, ""), session)
-}
-
-func (c roomConversations) Look(ctx context.Context, session string) roomagent.Seen {
-	machine := c.s.conversationMachine(ctx, session, "")
-	if row, ok := c.s.session(ctx, machine, session); ok && row.Assistant && !row.IsDeleted() && !c.s.conversationDeleted(ctx, session) {
-		return roomagent.Seen{Known: true, Busy: c.s.relayBusy(machine, row)}
+func (c roomConversations) Look(ctx context.Context, session string) (roomagent.Seen, error) {
+	s := c.s
+	if err := s.conversationIDAvailable(ctx, session); err != nil {
+		if keptErrCode(err) == "conversation_deleted" {
+			return roomagent.Seen{Gone: true}, nil
+		}
+		return roomagent.Seen{}, err
 	}
-	return roomagent.Seen{Gone: c.s.conversationDeletedOrGone(ctx, session)}
+	machine := s.conversationMachine(ctx, session, "")
+	row, ok, err := s.sessionNow(ctx, machine, session)
+	if err != nil {
+		return roomagent.Seen{}, err
+	}
+	if !ok {
+		// sessionNow rejects missing rows from a connection without a list.
+		device, found, err := s.deviceKnown(ctx, machine)
+		return roomagent.Seen{Gone: found && device.Online && device.Reachable}, err
+	}
+	if !supervision.IsAssistantSession(row) || row.IsDeleted() || row.TurnErrorKind == proto.TurnErrorUnrecoverable {
+		return roomagent.Seen{Gone: true}, nil
+	}
+	return roomagent.Seen{Row: &row, Busy: s.relayBusy(machine, row)}, nil
 }
 
-// Start opens a chat's conversation under id, in the assistant's directory with its instructions, named after the chat.
-func (c roomConversations) Start(ctx context.Context, id string, m roomagent.Message) (string, error) {
-	sess, err := c.s.startConversation(c.s.roomTurn(ctx, m), startParams{Text: m.Text, Source: &m.Source, Origin: OriginRoom,
-		NewSessionID: id})
+// Start opens an empty conversation. The first user input is sent only
+// after the runtime has returned its actual session ID.
+func (c roomConversations) Start(ctx context.Context, id, title string) (string, error) {
+	sess, err := c.s.startConversation(ctx, startParams{Origin: OriginRoom, NewSessionID: id})
 	if err != nil {
 		return "", err
 	}
-	c.s.titleSet(sess.MachineID, sess.SessionID, m.Title, titleByAssistant)
+	c.s.titleSet(sess.MachineID, sess.SessionID, title, titleByAssistant)
 	c.s.mcpChanges.notify() // its list of tools is a chat's
 	return sess.SessionID, nil
 }

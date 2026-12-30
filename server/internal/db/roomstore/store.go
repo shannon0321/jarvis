@@ -542,12 +542,43 @@ func (s Store) Last(ctx context.Context, room string) (int64, error) {
 	return seq, err
 }
 
-// PeerMessageAfter excludes our own lines, including ones numbered later by the host.
-func (s Store) PeerMessageAfter(ctx context.Context, room, side string, seq int64) (bool, error) {
-	var found bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines
-		WHERE room_id = $1 AND seq > $2 AND side_id <> $3 AND kind IN ('said','ask','answer'))`, room, seq, side).Scan(&found)
-	return found, err
+// PeerMessages holds the newest peer message per address. Unaddressed
+// messages are keyed by the empty string. No message text leaves the store.
+type PeerMessages map[string]int64
+
+func (m PeerMessages) After(seq int64, line string) bool {
+	if line != "" {
+		return max(m[line], m[""]) > seq
+	}
+	for _, last := range m {
+		if last > seq {
+			return true
+		}
+	}
+	return false
+}
+
+// PeerMessagesAfter reads one window for all private waits in this room.
+func (s Store) PeerMessagesAfter(ctx context.Context, room, side string, seq int64) (PeerMessages, error) {
+	rows, err := s.db.Query(ctx, `SELECT coalesce(
+		CASE kind WHEN 'said' THEN nullif(json_extract(body,'$.answers'),'')
+		          WHEN 'answer' THEN json_extract(body,'$.ask') END,reply_to) AS address,max(seq)
+		FROM room_lines WHERE room_id=$1 AND seq>$2 AND side_id<>$3 AND kind IN ('said','ask','answer')
+		GROUP BY address`, room, seq, side)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := PeerMessages{}
+	for rows.Next() {
+		var line string
+		var last int64
+		if err := rows.Scan(&line, &last); err != nil {
+			return nil, err
+		}
+		m[line] = last
+	}
+	return m, rows.Err()
 }
 
 // After is up to limit numbered lines after seq, the oldest first.

@@ -258,6 +258,10 @@ func TestAQuestionToEverybody(t *testing.T) {
 	if state := p.asked(p.eve, out.Line); state.Over || len(state.Answers) != 3 || len(state.Missing) != 1 {
 		t.Fatalf("before the last answer: %+v", state)
 	}
+	page, err := p.alice.Domain.Read(t.Context(), p.group, out.Seq)
+	if err != nil || len(page.Questions) != 1 || len(page.Questions[0].Answers) != 3 || page.Cursor != out.Seq+3 {
+		t.Fatalf("partial votes at cursor %d: %+v %v", page.Cursor, page.Questions, err)
+	}
 	p.answer(p.eve, rooms.Answering{Ask: out.Line, Yes: true, Person: true})
 	for _, s := range p.all() {
 		state := p.asked(s, out.Line)
