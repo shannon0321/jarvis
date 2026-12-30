@@ -82,6 +82,12 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map
 	mine, _ := person(r, me)
 	row := assistantwire.RoomRow{ID: r.ID, Name: r.Name, State: state(r), Me: me, Host: r.Host, Rev: r.Rev, Muted: r.Muted,
 		People: []assistantwire.RoomPerson{personOf(mine)}}
+	row.TasksReady = d.TasksReady(r, me)
+	tasks, err := d.taskBook(ctx, r, me, "")
+	if err != nil {
+		return row, next, err
+	}
+	row.ActiveTasks = tasks.activeCount()
 	for _, p := range r.People {
 		if p.Side != me {
 			row.People = append(row.People, personOf(p))
@@ -266,7 +272,7 @@ func (d *Domain) patch(ctx context.Context, room string, patch assistantwire.Roo
 // page what was agreed last.
 func (d *Domain) lines(ctx context.Context, room string, before int64, limit int) (assistantwire.RoomLines, error) {
 	out := assistantwire.RoomLines{Lines: []assistantwire.RoomLineView{}}
-	r, _, err := d.find(ctx, room)
+	r, me, err := d.find(ctx, room)
 	if err != nil {
 		return out, err
 	}
@@ -274,7 +280,15 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 		limit = pageLines
 	}
 	st := d.store()
-	lines, more, err := st.Page(ctx, room, max(before, 0), min(limit, pageAtMost))
+	book, exchanges, err := d.ownerBook(ctx, r, me)
+	if err != nil {
+		return out, err
+	}
+	anchors := make([]string, 0, len(book.tasks))
+	for id := range book.tasks {
+		anchors = append(anchors, id)
+	}
+	lines, more, err := st.Page(ctx, room, max(before, 0), min(limit, pageAtMost), anchors...)
 	if err != nil {
 		return out, err
 	}
@@ -289,6 +303,12 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 	qs := questions(asked, r.People)
 	for _, l := range lines {
 		v := ownerView(l)
+		if call, ok := exchanges[l.ID]; ok {
+			v.ExchangeRepeated, v.ExchangeStopped = call.Repeated, call.Stopped
+		}
+		if l.Kind == assistantwire.RoomKindRoomTask {
+			v.RoomTask = &book.tasks[l.ID].RoomTaskSummary
+		}
 		if l.Kind == assistantwire.RoomKindAsk {
 			v.Ask = find(qs, l.ID).state()
 		}
@@ -307,7 +327,10 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 // ownerView is a line as the owner's page reads it, with what never crosses: why it is held and its to-do.
 func ownerView(l roomstore.Line) assistantwire.RoomLineView {
 	v := assistantwire.RoomLineView{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At,
-		Body: l.Body, Held: l.Held, TodoID: l.Todo, ReplyTo: l.ReplyTo}
+		Body: l.Body, Held: l.Held, ReplyTo: l.ReplyTo}
+	if l.Kind == assistantwire.RoomKindTask {
+		v.TodoID = l.Todo
+	}
 	if l.Kind == assistantwire.RoomKindSaid {
 		v.HumanMentions = addressed(l, saidBody(l).Text).humans
 	}
@@ -341,4 +364,83 @@ func (d *Domain) photo(ctx context.Context, room, hash string) ([]byte, bool, er
 func activity(side, value string) assistantwire.RoomNow {
 	doing, line, _ := strings.Cut(value, ":")
 	return assistantwire.RoomNow{Side: side, Doing: doing, Answers: line}
+}
+
+func (d *Domain) ownerTasks(ctx context.Context, room string) (taskBook, error) {
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return taskBook{}, err
+	}
+	b, _, err := d.ownerBook(ctx, r, me)
+	return b, err
+}
+
+// ownerBook decorates the shared state only after reduction. Tool reads,
+// exchange payloads and the immutable history never contain owner metadata.
+func (d *Domain) ownerBook(ctx context.Context, r roomstore.Room, me string) (taskBook, map[string]roomstore.Line, error) {
+	b, err := d.taskBook(ctx, r, me, "")
+	if err != nil {
+		return taskBook{}, nil, err
+	}
+	st := d.store()
+	talk, err := st.Talk(ctx, r.ID, talkLines)
+	if err != nil {
+		return taskBook{}, nil, err
+	}
+	calls := map[string]roomstore.Line{}
+	for _, l := range b.exchanges(talk) {
+		if !localCall(l, me) {
+			continue
+		}
+		calls[l.ID] = l
+		if t := l.Task; t != nil {
+			t.ExchangeLineID, t.ExchangeRepeated, t.ExchangeStopped = l.ID, l.Repeated, l.Stopped
+		}
+	}
+	if len(b.tasks) == 0 {
+		return b, calls, nil
+	}
+	steps, err := st.LocalSteps(ctx, r.ID)
+	if err != nil {
+		return taskBook{}, nil, err
+	}
+	var last time.Time
+	have := b.through
+	d.with(r.ID, func(l *live) {
+		for _, p := range r.People {
+			if p.Side == me || p.Left != nil || r.Host != me && p.Side != r.Host {
+				continue
+			}
+			peer := l.peer(p.Side)
+			if last.IsZero() || peer.at.Before(last) {
+				last = peer.at
+			}
+			if r.Host == me {
+				have = min(have, peer.have)
+			}
+		}
+	})
+
+	for _, t := range b.tasks {
+		t.SyncStatus = "synced"
+		if b.gap || t.UpdatedSeq > have || last.IsZero() {
+			t.SyncStatus = "syncing"
+		}
+		if !last.IsZero() {
+			t.LastSyncedAt = last.UTC().Format(time.RFC3339Nano)
+		}
+		for i, s := range t.Steps {
+			if s.Side == me {
+				t.Steps[i].LocalTodoID = steps[s.StepID]
+			}
+		}
+		if p, ok := t.latest[me]; ok {
+			if p.seq == 0 {
+				t.SyncStatus = "syncing"
+			} else if !p.applied {
+				t.SyncStatus, t.DeliveryError = "failed", assistantwire.CodeRoomTaskConflict
+			}
+		}
+	}
+	return b, calls, nil
 }

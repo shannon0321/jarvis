@@ -34,23 +34,25 @@ var failures = map[string]struct {
 	status int
 	text   string
 }{
-	assistantwire.CodeRoomInvitation:  {http.StatusBadRequest, "assistant-rooms.invitation_unusable"},
-	assistantwire.CodeRoomAddress:     {http.StatusBadRequest, "assistant-rooms.address_unreachable"},
-	assistantwire.CodeRoomExpired:     {http.StatusGone, "assistant-rooms.expired"},
-	assistantwire.CodeRoomTaken:       {http.StatusConflict, "assistant-rooms.taken"},
-	assistantwire.CodeRoomUnreachable: {http.StatusBadGateway, "assistant-rooms.unreachable"},
-	assistantwire.CodeRoomConnected:   {http.StatusConflict, "assistant-rooms.connected"},
-	assistantwire.CodeRoomKey:         {http.StatusForbidden, "assistant-rooms.key"},
-	assistantwire.CodeRoomMode:        {http.StatusBadRequest, "assistant-rooms.bad_permission_mode"},
-	assistantwire.CodeRoomModePending: {http.StatusConflict, "assistant-rooms.permission_mode_pending"},
-	assistantwire.CodeRoomClosed:      {http.StatusConflict, "assistant-rooms.closed"},
-	assistantwire.CodeRoomUnknown:     {http.StatusNotFound, "assistant-rooms.unknown"},
-	assistantwire.CodeRoomLineSent:    {http.StatusConflict, "assistant-rooms.line_sent"},
-	assistantwire.CodeRoomLineSecret:  {http.StatusConflict, "assistant-rooms.line_secret"},
-	assistantwire.CodeRoomBusy:        {http.StatusTooManyRequests, "assistant-rooms.busy"},
-	assistantwire.CodeRoomNames:       {http.StatusConflict, "assistant-rooms.names"},
-	assistantwire.CodeRoomName:        {http.StatusBadRequest, "assistant-rooms.group_name"},
-	assistantwire.CodeRoomPeople:      {http.StatusConflict, "assistant-rooms.group_people"},
+	assistantwire.CodeRoomTaskConflict:     {http.StatusConflict, "http-status.conflict"},
+	assistantwire.CodeRoomTasksUnavailable: {http.StatusConflict, "http-status.unavailable"},
+	assistantwire.CodeRoomInvitation:       {http.StatusBadRequest, "assistant-rooms.invitation_unusable"},
+	assistantwire.CodeRoomAddress:          {http.StatusBadRequest, "assistant-rooms.address_unreachable"},
+	assistantwire.CodeRoomExpired:          {http.StatusGone, "assistant-rooms.expired"},
+	assistantwire.CodeRoomTaken:            {http.StatusConflict, "assistant-rooms.taken"},
+	assistantwire.CodeRoomUnreachable:      {http.StatusBadGateway, "assistant-rooms.unreachable"},
+	assistantwire.CodeRoomConnected:        {http.StatusConflict, "assistant-rooms.connected"},
+	assistantwire.CodeRoomKey:              {http.StatusForbidden, "assistant-rooms.key"},
+	assistantwire.CodeRoomMode:             {http.StatusBadRequest, "assistant-rooms.bad_permission_mode"},
+	assistantwire.CodeRoomModePending:      {http.StatusConflict, "assistant-rooms.permission_mode_pending"},
+	assistantwire.CodeRoomClosed:           {http.StatusConflict, "assistant-rooms.closed"},
+	assistantwire.CodeRoomUnknown:          {http.StatusNotFound, "assistant-rooms.unknown"},
+	assistantwire.CodeRoomLineSent:         {http.StatusConflict, "assistant-rooms.line_sent"},
+	assistantwire.CodeRoomLineSecret:       {http.StatusConflict, "assistant-rooms.line_secret"},
+	assistantwire.CodeRoomBusy:             {http.StatusTooManyRequests, "assistant-rooms.busy"},
+	assistantwire.CodeRoomNames:            {http.StatusConflict, "assistant-rooms.names"},
+	assistantwire.CodeRoomName:             {http.StatusBadRequest, "assistant-rooms.group_name"},
+	assistantwire.CodeRoomPeople:           {http.StatusConflict, "assistant-rooms.group_people"},
 }
 
 // Register adds the rooms' routes to handle; owner guards those that only the owner's devices may call.
@@ -64,6 +66,8 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), owner func(http
 		{assistantwire.RoomAgreeRoute, d.agreeRoute},
 		{assistantwire.RoomLeaveRoute, d.leaveRoute},
 		{assistantwire.RoomLinesRoute, d.linesRoute},
+		{assistantwire.RoomTasksRoute, d.tasksRoute},
+		{assistantwire.RoomTaskRoute, d.taskRoute},
 		{assistantwire.RoomSayRoute, d.sayRoute},
 		{assistantwire.RoomUploadRoute, d.uploadRoute},
 		{assistantwire.RoomAttachmentRoute, d.attachmentRoute},
@@ -118,7 +122,12 @@ func (d *Domain) fail(w http.ResponseWriter, err error) {
 	}
 	code := CodeOf(err)
 	if f, ok := failures[code]; ok {
-		apierr.WriteCode(w, f.status, code, i18n.Err(f.text))
+		body := apierr.CodeBody(w, f.status, code, i18n.Err(f.text))
+		var failure *Failure
+		if errors.As(err, &failure) && failure.Task != nil {
+			body["task"] = failure.Task
+		}
+		apierr.WriteBody(w, f.status, body)
 		return
 	}
 	if errors.Is(err, errBadRequest) || errors.Is(err, errText) {
@@ -230,6 +239,65 @@ func (d *Domain) linesRoute(w http.ResponseWriter, r *http.Request) {
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	out, err := d.lines(r.Context(), r.PathValue("id"), before, limit)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	apierr.WriteJSON(w, out)
+}
+
+func taskCursor(r *http.Request, key string) (int64, error) {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return 0, nil
+	}
+	seq, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seq < 0 {
+		return 0, badRequest(errors.New("invalid task cursor"))
+	}
+	return seq, nil
+}
+
+func (d *Domain) tasksRoute(w http.ResponseWriter, r *http.Request) {
+	before, err := taskCursor(r, "before")
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	asOf, err := taskCursor(r, "as_of_seq")
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	book, err := d.ownerTasks(r.Context(), r.PathValue("id"))
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	out, err := book.list(r.URL.Query().Get("filter"), before)
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	if asOf != 0 && out.AsOfSeq != asOf {
+		d.fail(w, taskConflict(nil))
+		return
+	}
+	apierr.WriteJSON(w, out)
+}
+
+func (d *Domain) taskRoute(w http.ResponseWriter, r *http.Request) {
+	after, err := taskCursor(r, "after")
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	book, err := d.ownerTasks(r.Context(), r.PathValue("id"))
+	if err != nil {
+		d.fail(w, err)
+		return
+	}
+	out, err := book.detail(r.PathValue("task"), after)
 	if err != nil {
 		d.fail(w, err)
 		return

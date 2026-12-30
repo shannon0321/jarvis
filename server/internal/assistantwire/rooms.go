@@ -334,7 +334,18 @@ type RoomTaskLink struct {
 	URL   string `json:"url"`
 }
 
+// MarshalJSON projects only public step fields, even when a caller supplies
+// an owner-enriched step. A federated action never carries a private binding.
+func (a RoomTaskAction) MarshalJSON() ([]byte, error) {
+	type action RoomTaskAction
+	if s := a.Step; s != nil {
+		a.Step = &RoomTaskStep{StepID: s.StepID, Version: s.Version, PublicTitle: s.PublicTitle, State: s.State}
+	}
+	return json.Marshal(action(a))
+}
+
 type RoomTaskStep struct {
+	LocalTodoID string `json:"local_todo_id,omitempty"`
 	StepID      string `json:"step_id"`
 	Version     int64  `json:"version"`
 	PublicTitle string `json:"public_title"`
@@ -349,6 +360,14 @@ type RoomTaskStepView struct {
 
 // RoomTaskSummary is the Manager's projection at the create anchor and in the room task list.
 type RoomTaskSummary struct {
+	// Local owner view only.
+	SyncStatus       string `json:"sync_status,omitempty"`
+	LastSyncedAt     string `json:"last_synced_at,omitempty"`
+	DeliveryError    string `json:"delivery_error,omitempty"`
+	ExchangeLineID   string `json:"exchange_line_id,omitempty"`
+	ExchangeRepeated bool   `json:"exchange_repeated,omitempty"`
+	ExchangeStopped  bool   `json:"exchange_stopped,omitempty"`
+
 	RoomTaskID  string             `json:"room_task_id"`
 	CreatorSide string             `json:"creator_side"`
 	Title       string             `json:"title"`
@@ -482,6 +501,9 @@ type RoomNow struct {
 
 // RoomLineView is a line as the owner's page reads it.
 type RoomLineView struct {
+	ExchangeRepeated bool `json:"exchange_repeated,omitempty"`
+	ExchangeStopped  bool `json:"exchange_stopped,omitempty"`
+
 	RoomTask      *RoomTaskSummary `json:"room_task,omitempty"`
 	ReplyTo       string           `json:"reply_to,omitempty"`
 	HumanMentions []string         `json:"human_mentions,omitempty"` // Side IDs of the people addressed at release.

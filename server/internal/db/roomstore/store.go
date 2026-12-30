@@ -159,12 +159,6 @@ func (s Store) SetGroups(ctx context.Context, room, side string, groups bool) (b
 		room, side, groups)
 }
 
-// Leave marks side as out of a group; false when it was.
-func (s Store) Leave(ctx context.Context, room, side string, at time.Time) (bool, error) {
-	return s.change(ctx, room, `UPDATE room_people SET left_at = $3 WHERE room_id = $1 AND side_id = $2 AND left_at IS NULL`,
-		room, side, at)
-}
-
 // Meet keeps a side of a group as its host told of it: a new row, or a new profile and that it left. An empty profile
 // ({}) or an older one changes none, and who left stays left. false: nothing is new.
 func (s Store) Meet(ctx context.Context, room string, p Person) (bool, error) {
@@ -264,14 +258,14 @@ func (s Store) SetMuted(ctx context.Context, room string, muted bool) (bool, err
 
 // ---- lines ----
 
-const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to`
+const lineColumns = `id, room_id, coalesce(seq, 0), kind, side_id, by_assistant, body, held, todo_id, at, collected, call_names, task_call, reply_to, exchange_stopped`
 
 // next is the number after the last one of room $2.
 const next = `(SELECT coalesce(max(seq), 0) + 1 FROM room_lines WHERE room_id = $2)`
 
 func scanLine(row db.CollectableRow) (Line, error) {
 	var l Line
-	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo)
+	err := row.Scan(&l.ID, &l.Room, &l.Seq, &l.Kind, &l.Side, &l.Assistant, &l.Body, &l.Held, &l.Todo, &l.At, &l.Collected, &l.Names, &l.Call, &l.ReplyTo, &l.Stopped)
 	return l, err
 }
 
@@ -314,10 +308,12 @@ func (s Store) Attachment(ctx context.Context, room, line string, index int) ([]
 // Pin the local address book at acceptance. No address or identity supplied
 // by another installation can decide who runs on this one.
 func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
-	if l.Kind != assistantwire.RoomKindSaid || l.Held != "" {
+	if l.Kind != assistantwire.RoomKindSaid && l.Kind != assistantwire.RoomKindRoomTask || l.Held != "" {
 		return nil
 	}
-	var body assistantwire.RoomSaidBody
+	var body struct {
+		Text string `json:"text"`
+	}
 	if err := json.Unmarshal(l.Body, &body); err != nil {
 		return err
 	}
@@ -335,6 +331,15 @@ func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
 // insert numbers a host's line, takes the host's number on a follower and leaves a pending line unnumbered.
 // Resolve quotes in this transaction so earlier lines in the same frame are already visible.
 func insert(ctx context.Context, tx *db.Tx, l Line, number bool) (bool, error) {
+	if l.Kind == assistantwire.RoomKindRoomTask {
+		var closed bool
+		if err := tx.QueryRow(ctx, `SELECT closed_at IS NOT NULL FROM rooms WHERE id=$1`, l.Room).Scan(&closed); err != nil {
+			return false, err
+		}
+		if closed {
+			return false, ErrRoomClosed
+		}
+	}
 	if l.ReplyTo != "" {
 		var visible bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM room_lines
@@ -450,7 +455,8 @@ func (s Store) Follow(ctx context.Context, room, side string, lines []Line) ([]L
 			l.Room, l.Held, l.Todo, l.Call = room, "", "", ""
 			if l.Side == side {
 				res, err := tx.Exec(ctx, `UPDATE room_lines SET seq = $1, held = '' WHERE id = $2 AND room_id = $3 AND side_id = $4
-					AND seq IS NULL AND held IN ('', $5) AND NOT EXISTS (SELECT 1 FROM room_lines WHERE room_id = $3 AND seq = $1)`,
+					AND seq IS NULL AND held IN ('', $5) AND (kind<>'room_task' OR
+                        EXISTS(SELECT 1 FROM rooms WHERE id=$3 AND closed_at IS NULL)) AND NOT EXISTS (SELECT 1 FROM room_lines WHERE room_id = $3 AND seq = $1)`,
 					l.Seq, l.ID, room, side, HeldTaken)
 				if err != nil {
 					return err
@@ -613,22 +619,28 @@ func (s Store) After(ctx context.Context, room string, seq int64, limit int) ([]
 
 // PageAfter is up to limit numbered lines after seq that a page shows, the oldest first: no answers.
 func (s Store) PageAfter(ctx context.Context, room string, seq int64, limit int) ([]Line, error) {
-	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq > $2 AND kind <> 'answer'
+	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq > $2 AND kind NOT IN ('answer','room_task')
 		ORDER BY seq LIMIT $3`, room, seq, limit)
 }
 
 // Unsent is side's lines that have no number and are not held, in the order they were written.
 func (s Store) Unsent(ctx context.Context, room, side string, limit int) ([]Line, error) {
 	return s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND side_id = $2
-		AND held = '' ORDER BY rowid LIMIT $3`, room, side, limit)
+		AND held = '' AND (kind <> 'room_task' OR json_extract(body,'$.op') <> 'step'
+          OR EXISTS(SELECT 1 FROM room_lines anchor WHERE anchor.id=json_extract(room_lines.body,'$.room_task_id')
+            AND anchor.room_id=$1 AND anchor.seq IS NOT NULL))
+        ORDER BY rowid LIMIT $3`, room, side, limit)
 }
 
 // Page is up to limit numbered lines before a number (0: the newest ones) and, when before is 0, the lines without a
 // number, at most limit of those; all the oldest first. more says there are older ones. Answers are no lines of a page:
 // their question has them.
-func (s Store) Page(ctx context.Context, room string, before int64, limit int) ([]Line, bool, error) {
+func (s Store) Page(ctx context.Context, room string, before int64, limit int, anchors ...string) ([]Line, bool, error) {
+	ids, _ := json.Marshal(anchors)
 	lines, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NOT NULL
-		AND ($2 = 0 OR seq < $2) AND kind <> 'answer' ORDER BY seq DESC LIMIT $3`, room, before, limit+1)
+		AND ($2 = 0 OR seq < $2) AND kind <> 'answer'
+        AND (kind <> 'room_task' OR id IN (SELECT value FROM json_each($4)))
+        ORDER BY seq DESC LIMIT $3`, room, before, limit+1, string(ids))
 	if err != nil {
 		return nil, false, err
 	}
@@ -639,7 +651,7 @@ func (s Store) Page(ctx context.Context, room string, before int64, limit int) (
 		return lines, more, nil
 	}
 	here, err := s.lines(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id = $1 AND seq IS NULL AND held <> $2
-		AND (by_assistant=0 OR held='') AND kind <> 'answer' ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
+		AND (by_assistant=0 OR held='') AND kind NOT IN ('answer','room_task') ORDER BY rowid DESC LIMIT $3`, room, HeldTaken, limit)
 	if err != nil {
 		return nil, false, err
 	}
@@ -650,13 +662,17 @@ func (s Store) Page(ctx context.Context, room string, before int64, limit int) (
 // Talk reads the dialogue from the last personal line before any undelivered
 // input or pending return. Only ordinary history, never a trigger, is bounded.
 func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
-	query := `SELECT ` + lineColumns + ` FROM room_lines WHERE room_id=$1 AND (kind IN ('said','ask','event','continue') OR task_call<>'') AND held='' `
+	query := `SELECT ` + lineColumns + ` FROM room_lines WHERE room_id=$1 AND (kind IN ('said','ask','event','continue') OR task_call<>''
+        OR kind='room_task' AND seq IS NOT NULL AND (json_extract(body,'$.answers') IS NOT NULL
+          OR json_extract(body,'$.to.kind')='assistant')) AND held='' `
 	if n > 0 {
 		lines, err := s.lines(ctx, query+`ORDER BY seq IS NULL DESC,seq DESC,rowid DESC LIMIT $2`, room, n)
 		slices.Reverse(lines)
 		return lines, err
 	}
-	return s.lines(ctx, query+`AND (seq IS NULL OR seq >= coalesce((
+	return s.lines(ctx, query+`AND (seq IS NULL OR kind='room_task'
+    OR kind='said' AND (call_names<>'[]' OR json_extract(body,'$.answers') IS NOT NULL)
+    OR seq >= coalesce((
     SELECT max(seq) FROM room_lines WHERE room_id=$1 AND kind='said' AND by_assistant=0
     AND seq <= (SELECT min(cursor) FROM (
       SELECT heard_seq AS cursor FROM rooms WHERE id=$1
@@ -718,25 +734,39 @@ func (s Store) Cards(ctx context.Context, room string) ([]Line, error) {
 // WriteCard writes l, a task line of our to-do l.Todo, when it says something the to-do's card does not: l.Body carries
 // the id a new card gets, a card there is keeps its own. A title that differs on a card that is gone is nothing new, and
 // a to-do without a card gets none that is gone. It answers the line written and whether it wrote one.
-func (s Store) WriteCard(ctx context.Context, l Line, number bool) (Line, bool, error) {
+func (s Store) WriteCard(ctx context.Context, l Line, number bool, check StepCheck) (Line, bool, error) {
 	var out Line
 	written := false
 	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
-		var card, title, state string
-		err := tx.QueryRow(ctx, `SELECT json_extract(body, '$.card'), json_extract(body, '$.title'), json_extract(body, '$.state')
-			FROM room_lines WHERE todo_id = $1 AND todo_id <> '' AND room_id = $2
-			ORDER BY seq IS NULL DESC, seq DESC, rowid DESC LIMIT 1`, l.Todo, l.Room).Scan(&card, &title, &state)
+		var next assistantwire.RoomTaskBody
+		if err := json.Unmarshal(l.Body, &next); err != nil {
+			return err
+		}
+		var task, room string
+		var step assistantwire.RoomTaskStep
+		err := tx.QueryRow(ctx, `SELECT room_id,room_task_id,step_id,version FROM room_task_steps WHERE todo_id=$1`, l.Todo).Scan(&room, &task, &step.StepID, &step.Version)
+		if err == nil {
+			if room != l.Room {
+				return ErrBinding
+			}
+			out, written, err = writeStep(ctx, tx, l, number, task, step, next, check)
+			return err
+		}
+		if !errors.Is(err, db.ErrNoRows) {
+			return err
+		}
+		var kind, card, title, state string
+		err = tx.QueryRow(ctx, `SELECT kind,coalesce(json_extract(body, '$.card'),''), coalesce(json_extract(body, '$.title'),''), coalesce(json_extract(body, '$.state'),'')
+			FROM room_lines WHERE kind IN ('task','room_task') AND todo_id = $1 AND todo_id <> '' AND room_id = $2
+			ORDER BY seq IS NULL DESC, seq DESC, rowid DESC LIMIT 1`, l.Todo, l.Room).Scan(&kind, &card, &title, &state)
 		had := err == nil
 		if err != nil && !errors.Is(err, db.ErrNoRows) {
 			return err
 		}
-		var next struct {
-			Card  string `json:"card"`
-			Title string `json:"title"`
-			State string `json:"state"`
-		}
-		if err := json.Unmarshal(l.Body, &next); err != nil {
-			return err
+		// Withdrawal ended the binding. A late worker snapshot cannot
+		// reappear as a standalone public card.
+		if kind == assistantwire.RoomKindRoomTask {
+			return nil
 		}
 		if had {
 			if next.State == state && (next.Title == title || state == cardGone) {

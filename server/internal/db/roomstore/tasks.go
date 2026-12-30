@@ -1,0 +1,153 @@
+package roomstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	w "github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db"
+)
+
+// TaskLog reads only inputs to the reducer. A numbered gap bounds through,
+// even if unrelated chat has already arrived beyond it.
+func (s Store) TaskLog(ctx context.Context, room, task string, through int64) ([]Line, error) {
+	query := `SELECT ` + lineColumns + ` FROM room_lines WHERE room_id=$1 AND (seq<=$2 OR seq IS NULL AND kind='room_task') AND
+        (kind='room_task' OR kind='said' AND json_extract(body,'$.room_task_id') IS NOT NULL
+         OR kind='event' AND json_extract(body,'$.what')='left')`
+	args := []any{room, through}
+	if task != "" {
+		query += ` AND (kind='event' OR json_extract(body,'$.room_task_id')=$3)`
+		args = append(args, task)
+	}
+	return s.lines(ctx, query+" ORDER BY seq IS NULL,seq,rowid", args...)
+}
+
+// Depart keeps the host's membership change and its order in the same transaction.
+func (s Store) Depart(ctx context.Context, side string, event Line) (bool, error) {
+	var changed bool
+	err := s.db.Transaction(ctx, func(tx *db.Tx) error {
+		res, err := tx.Exec(ctx, `UPDATE room_people SET left_at=$3 WHERE room_id=$1 AND side_id=$2 AND left_at IS NULL`, event.Room, side, event.At)
+		if err != nil || res.RowsAffected() == 0 {
+			return err
+		}
+		if changed, err = insert(ctx, tx, event, true); err != nil {
+			return err
+		}
+		if !changed {
+			return errors.New("room departure id is taken")
+		}
+		return grow(ctx, tx, event.Room)
+	})
+	return changed, err
+}
+
+// StopExchange stores a private receipt on the originating public line.
+func (s Store) StopExchange(ctx context.Context, room, root string, stop bool) error {
+	_, err := s.change(ctx, room, `UPDATE room_lines SET exchange_stopped=$3
+        WHERE room_id=$1 AND id=$2 AND seq IS NOT NULL AND exchange_stopped<>$3`, room, root, stop)
+	return err
+}
+
+type Binding struct{ Todo, Step string }
+
+// LocalSteps is the owner's private lookup. There is no peer lookup.
+func (s Store) LocalSteps(ctx context.Context, room string) (map[string]string, error) {
+	rows, err := s.db.Query(ctx, `SELECT step_id,todo_id FROM room_task_steps WHERE room_id=$1`, room)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var step, todo string
+		if err := rows.Scan(&step, &todo); err != nil {
+			return nil, err
+		}
+		out[step] = todo
+	}
+	return out, rows.Err()
+}
+
+var ErrRoomClosed = errors.New("room closed")
+
+var ErrBinding = errors.New("room task or binding changed")
+
+// BindSteps reserves all opaque step keys before the first card projection.
+// The revision fences the liveness check made by the planner.
+func (s Store) BindSteps(ctx context.Context, room, task string, rev int64, bindings []Binding) error {
+	return s.db.Transaction(ctx, func(tx *db.Tx) error {
+		for _, b := range bindings {
+			res, err := tx.Exec(ctx, `INSERT INTO room_task_steps(todo_id,room_id,room_task_id,step_id)
+                SELECT $1,r.id,l.id,$4 FROM rooms r JOIN room_lines l ON l.room_id=r.id
+                WHERE r.id=$2 AND l.id=$3 AND l.kind='room_task' AND r.closed_at IS NULL AND r.rev=$5
+                ON CONFLICT(todo_id) DO UPDATE SET todo_id=excluded.todo_id
+                WHERE room_id=excluded.room_id AND room_task_id=excluded.room_task_id`, b.Todo, room, task, b.Step, rev)
+			if err != nil {
+				return err
+			}
+			if res.RowsAffected() == 0 {
+				return ErrBinding
+			}
+		}
+		return nil
+	})
+}
+
+// StepCheck validates the public snapshot against the same task history the
+// writer sees. The caller owns the room rules and the outgoing text policy.
+type StepCheck func(w.RoomTaskAction, []Line) error
+
+func writeStep(ctx context.Context, tx *db.Tx, l Line, number bool, task string, step w.RoomTaskStep, card w.RoomTaskBody, check StepCheck) (Line, bool, error) {
+	if card.State == cardGone && step.Version == 0 {
+		_, err := tx.Exec(ctx, `DELETE FROM room_task_steps WHERE todo_id=$1`, l.Todo)
+		return Line{}, false, err
+	}
+	var title, state string
+	if step.Version > 0 {
+		err := tx.QueryRow(ctx, `SELECT json_extract(body,'$.step.public_title'),json_extract(body,'$.step.state')
+            FROM room_lines WHERE room_id=$1 AND kind='room_task' AND json_extract(body,'$.room_task_id')=$2
+            AND side_id=$3 AND json_extract(body,'$.step.step_id')=$4 AND json_extract(body,'$.step.version')=$5`,
+			l.Room, task, l.Side, step.StepID, step.Version).Scan(&title, &state)
+		if err != nil || card.Title == title && card.State == state {
+			return Line{}, false, err
+		}
+	}
+	step.Version++
+	step.PublicTitle, step.State = card.Title, card.State
+	if card.State == cardGone {
+		step.PublicTitle, step.State = title, w.RoomStepWithdrawn
+	}
+	action := w.RoomTaskAction{Op: w.RoomTaskStepOp, RoomTaskID: task, Step: &step}
+	rows, err := tx.Query(ctx, `SELECT `+lineColumns+` FROM room_lines WHERE room_id=$1 AND
+        (kind='room_task' AND json_extract(body,'$.room_task_id')=$2 OR kind='event' AND json_extract(body,'$.what')='left'
+         OR kind='said' AND json_extract(body,'$.room_task_id')=$2) ORDER BY seq IS NULL,seq,rowid`, l.Room, task)
+	if err != nil {
+		return Line{}, false, err
+	}
+	history, err := db.CollectRows(rows, scanLine)
+	if err != nil {
+		return Line{}, false, err
+	}
+	if err = check(action, history); err != nil {
+		return Line{}, false, err
+	}
+	l.Call, l.Kind = "", w.RoomKindRoomTask
+	l.Body, _ = json.Marshal(action)
+	added, err := insert(ctx, tx, l, number)
+	if err != nil || !added {
+		return Line{}, false, err
+	}
+	if card.State == cardGone {
+		_, err = tx.Exec(ctx, `DELETE FROM room_task_steps WHERE todo_id=$1`, l.Todo)
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE room_task_steps SET version=$2 WHERE todo_id=$1`, l.Todo, step.Version)
+	}
+	if err != nil {
+		return Line{}, false, err
+	}
+	if err = grow(ctx, tx, l.Room); err != nil {
+		return Line{}, false, err
+	}
+	return lineByID(ctx, tx, l.ID)
+}
