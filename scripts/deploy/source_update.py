@@ -278,6 +278,26 @@ class Live:
             pass
         return False
 
+    def resident_identity(self, machine, generation, deadline):
+        """Ask the connected Node. An attach socket can belong to a separate standby."""
+        if not machine.get("manager") or not machine.get("machine_uid") or not machine.get("node_version"):
+            return None
+        program = self.root / generation["roles"]["node"]["path"]
+        system, arch = generation["platform"].split("-")
+        identity = dict(manager_id=machine["manager"], machine_uid=machine["machine_uid"],
+                        executable=str(program), os=system, arch=arch)
+        path = "/api/v1/machines/" + urllib.parse.quote(machine["id"], safe="") + "/node-update/info"
+        try:
+            body, _ = release_report.request(self.config, path, True, remaining(deadline), identity)
+        except urllib.error.HTTPError as error:
+            if error.code in (404, 409):  # Older Hub, or no resident updater for this identity.
+                return None
+            raise
+        info = json.loads(body)
+        if (info.get("version") == machine["node_version"] and info.get("program") == program.name
+                and "node_update_stage" in info.get("capabilities", ())):
+            return dict(manager=machine["manager"], uid=machine["machine_uid"], version=info["version"])
+
     def verify_staged_node(self, generation, deadline):
         record = generation["roles"]["node"]
         program = self.root / record["path"]
@@ -296,7 +316,7 @@ class Live:
         web = roles["web"]
         local = pending.get("local_node")
         target = roles["node"]["version"] if local else None
-        resident = pending.get("resident_version") if generation.get("managed") else None
+        resident = pending.get("resident") if generation.get("managed") else None
 
         def serving():
             health, headers = self.read("/api/v1/health?source_probe=1", deadline)
@@ -318,13 +338,11 @@ class Live:
             if not set(pending["machines"]).issubset(inventory):
                 raise RuntimeError("waiting for fresh machine reports")
             if local and generation.get("managed") and inventory[local] != target:
-                if not resident or inventory[local] != resident or joined_version != resident:
+                if not resident or inventory[local] != resident["version"]:
                     raise RuntimeError("waiting for serving node generation")
-                pong = control(self.root / "node.sock", {"kind": "ping"}, deadline)
-                if (pong.get("machine_id") != local or pong.get("version") != resident
-                        or pong.get("program") != Path(roles["node"]["path"]).name):
+                if self.resident_identity(joined_node, generation, deadline) != resident:
                     raise RuntimeError("waiting for resident identity")
-                return resident
+                return resident["version"]
 
         def client():
             shell, _ = self.read("/", deadline)
@@ -346,9 +364,9 @@ class Live:
             if local:
                 node = next(m for m in online if m["id"] == local)
                 version = node.get("node_version")
-                if not version or version not in (target, resident) or node.get("node_incompatible"):
+                if node.get("node_incompatible") or version != target and (not resident or version != resident["version"]):
                     raise RuntimeError("waiting for local node")
-                return version
+                return node
 
         def core():
             body, _ = self.read("/api/v1/assistant", deadline)
@@ -374,7 +392,7 @@ class Live:
             checks = [pool.submit(schema), pool.submit(observe, client)]
             # A predecessor can still answer while the watcher drains.
             # Only the successor's join authorizes its inventory and API proof.
-            joined_version = pool.submit(observe, membership).result(timeout=remaining(deadline))
+            joined_node = pool.submit(observe, membership).result(timeout=remaining(deadline))
             report = pool.submit(observe, serving)
             checks.append(pool.submit(observe, core))
             for check in checks:
@@ -730,9 +748,9 @@ class Executor:
             if local:
                 pending["local_node"] = local[0]["id"]
                 # A prior release can still be staged. Pin the serving host, not the file it is watching.
-                if (self.root / "node-attach.sock").is_socket():
-                    pending["resident_version"] = local[0].get("node_version")
-        temporary = pending.get("local_node") and "resident_version" not in pending
+                if resident := self.live.resident_identity(local[0], target, deadline):
+                    pending["resident"] = resident
+        temporary = pending.get("local_node") and "resident" not in pending
         # A child goes with the slot. A service watches its executable. A
         # temporary node alone needs its owning Manager to reopen the transport.
         manager_replaced = "hub" in changes if child else "manager" in changes

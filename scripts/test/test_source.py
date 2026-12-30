@@ -1,5 +1,6 @@
 """The local source workflow, with real files and a stand-in for the toolchain and edge."""
 import contextlib
+import fcntl
 import io
 import json
 import plistlib
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -614,18 +616,17 @@ class ResidentSourceUpdate(unittest.TestCase):
         for role in ("hub", "manager", "node"):
             record = self.before["roles"][role]
             (self.root / record["path"]).hardlink_to(self.executor.stored(record))
-        self.resident = True
         self.serving = "old"
         self.inventory = "old"
-        self.pong = dict(ok=True, program="personad", machine_id="local", version="old")
+        self.info = dict(program="personad", version="old", capabilities=["node_update_stage"])
         self.check = dict(version="new", program="personad", os="linux", arch="amd64", resident_handover=True)
         patches = contextlib.ExitStack()
         self.addCleanup(patches.close)
-        patches.enter_context(patch.object(Path, "is_socket", side_effect=lambda: self.resident))
         patches.enter_context(patch.object(self.executor.live, "read", side_effect=self.read))
         patches.enter_context(patch.object(source.update, "check_target"))
         patches.enter_context(patch.object(source.update, "database_versions", return_value={"hub": 1}))
-        patches.enter_context(patch.object(source.update, "control", return_value=self.pong))
+        self.control = patches.enter_context(patch.object(source.update, "control"))
+        patches.enter_context(patch.object(source.release_report, "request", side_effect=self.relay))
         patches.enter_context(patch.object(subprocess, "check_output", side_effect=self.preflight))
         patches.enter_context(patch.object(source.update.time, "sleep", side_effect=TimeoutError("probe would wait")))
 
@@ -646,19 +647,30 @@ class ResidentSourceUpdate(unittest.TestCase):
         self.assertEqual(args, [self.root / "bin/personad", "node-update-check"])
         return json.dumps(self.check).encode()
 
+    def relay(self, config, path, token, timeout, payload):
+        self.assertEqual(path, "/api/v1/machines/local/node-update/info")
+        self.assertTrue(token)
+        self.assertEqual(payload, dict(manager_id="assistant", machine_uid="uid", os="linux", arch="amd64",
+                                       executable=str(self.root / "bin/personad")))
+        if self.info is None:
+            raise urllib.error.HTTPError(path, 409, "temporary node", {}, None)
+        return json.dumps(self.info).encode(), {}
+
     def read(self, path, deadline):
         pending = self.executor.state.get("pending", {})
         phase = pending.get("phase", "active")
         manager = (self.root / "bin/persona-manager").read_text()
         version = self.serving if phase == "verifying" else "old"
         inventory = self.inventory if phase == "verifying" else "old"
+        local = dict(id="local", kind="local", online=True, node_version=version, manager="assistant", machine_uid="uid")
+        commit = pending["candidate"]["commit"] if phase == "verifying" else "old"
         bodies = {
-            "/api/v1/machines": {"machines": [dict(id="local", kind="local", online=True, node_version=version)]},
-            "/api/v1/managers": {"managers": [dict(builtin=True, online=True, version=manager, since=manager,
+            "/api/v1/machines": {"machines": [local]},
+            "/api/v1/managers": {"managers": [dict(builtin=True, online=True, version=manager, since=manager + phase,
                                                     deploy="service")]},
             "/api/v1/health?source_probe=1": dict(ok=True, commit="old", version="old", hub_schema=1,
                                                  source_inventory={"local": inventory},
-                                                 source_update=dict(phase=phase, epoch=pending.get("epoch"), commit=manager)),
+                                                 source_update=dict(phase=phase, epoch=pending.get("epoch"), commit=commit)),
             "/": b"shell", "/api/v1/assistant": {},
         }
         return bodies[path], {}
@@ -690,9 +702,10 @@ class ResidentSourceUpdate(unittest.TestCase):
             self.executor.activate(self.after)
         self.assert_restored()
 
-    def test_stale_socket_cannot_attest_the_resident(self):
-        self.pong["machine_id"] = "other"
-        with self.assertRaisesRegex(TimeoutError, "probe would wait"):
+    def test_updated_manager_must_still_reach_a_staging_resident(self):
+        with patch.object(source.release_report, "request", side_effect=[
+                (json.dumps(self.info), {}), (json.dumps(dict(self.info, capabilities=[])), {})]), \
+                self.assertRaisesRegex(TimeoutError, "probe would wait"):
             self.executor.activate(self.after)
         self.assert_restored()
 
@@ -703,10 +716,15 @@ class ResidentSourceUpdate(unittest.TestCase):
         self.assertNotIn("pending_reload", output.getvalue())
         self.assertEqual(self.executor.state["active"], self.after)
 
-    def test_temporary_node_must_activate(self):
-        self.resident = False
-        with self.assertRaisesRegex(TimeoutError, "probe would wait"):
-            self.executor.activate(self.after)
+    def test_node_only_update_cannot_accept_stdio_while_a_standby_owns_the_listener(self):
+        self.after["roles"]["manager"] = self.before["roles"]["manager"]
+        self.info = None
+        self.control.return_value = dict(ok=True, program="personad", machine_id="local", version="old")
+        with (self.root / "node-attach.sock.run").open("wb") as standby, patch.object(Path, "is_socket", return_value=True):
+            fcntl.flock(standby, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(TimeoutError, "probe would wait"):
+                self.executor.activate(self.after)
+        self.assertEqual(self.control.call_args_list[0].args[1], {"op": "rejoin"})
         self.assert_restored()
 
 
