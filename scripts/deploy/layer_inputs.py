@@ -147,13 +147,23 @@ def compute_role_keys(repo_dir, rev, platform):
     return role_keys(repo, tree_id(repo, rev), (platform,))[platform].copy()
 
 
+def input_report(repo_dir, rev, base=None, platforms=PLATFORMS):
+    """Pin each requested revision once for both the role map and the endpoint comparison."""
+    repo = Path(repo_dir).resolve()
+    after = role_keys(repo, tree_id(repo, rev), platforms)
+    report = {"targets": after}
+    if base is not None:
+        before = after if base == rev else role_keys(repo, tree_id(repo, base), platforms)
+        report["changed_layers"] = sorted({
+            layer for target in platforms for role, layer in LAYERS.items()
+            if before[target][role] != after[target][role]
+        })
+    return report
+
+
 def changed_layers(repo_dir, base, rev, platform=None):
     """Compare both endpoints, including files no longer selected or present at rev."""
-    repo = Path(repo_dir).resolve()
-    platforms = (platform,) if platform else PLATFORMS
-    before, after = (role_keys(repo, tree_id(repo, ref), platforms) for ref in (base, rev))
-    return sorted({layer for target in platforms for role, layer in LAYERS.items()
-                   if before[target][role] != after[target][role]})
+    return input_report(repo_dir, rev, base, (platform,) if platform else PLATFORMS)["changed_layers"]
 
 
 if __name__ == "__main__":
@@ -163,7 +173,8 @@ if __name__ == "__main__":
     parser.add_argument("--platform", required=True, choices=PLATFORMS)
     parser.add_argument("--base")
     args = parser.parse_args()
-    keys = compute_role_keys(args.repo, args.rev, args.platform)
+    report = input_report(args.repo, args.rev, args.base, (args.platform,))
+    keys = report["targets"][args.platform]
     if args.base:
-        keys = {"keys": keys, "changed_layers": changed_layers(args.repo, args.base, args.rev, args.platform)}
+        keys = {"keys": keys, "changed_layers": report["changed_layers"]}
     print(json.dumps(keys, sort_keys=True))

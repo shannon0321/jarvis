@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import layer_inputs as inputs
 
@@ -73,6 +74,16 @@ class LayerInputs(unittest.TestCase):
         self.assertEqual(self.keys(last)["web"], self.keys(last, "darwin-arm64")["web"])
         self.git("restore", "--source=" + first, "--", "server", "web")
         self.assertEqual(inputs.changed_layers(self.repo, first, self.commit("undo"), "linux-amd64"), [])
+
+    def test_input_report_pins_the_moving_target_once(self):
+        base = self.git("rev-parse", "HEAD")
+        self.write("web/src/app.ts", "export const value = 1")
+        self.commit("web")
+        with mock.patch.object(inputs, "tree_id", wraps=inputs.tree_id) as resolve:
+            report = inputs.input_report(self.repo, "HEAD", base, ("linux-amd64",))
+            self.assertEqual([call.args[1] for call in resolve.call_args_list], ["HEAD", base])
+        self.assertEqual(report["changed_layers"], ["web"])
+        self.assertEqual(report["targets"]["linux-amd64"], self.keys())
 
     def test_modes_sdk_and_wasm_are_local_to_their_roles(self):
         before = self.keys()

@@ -25,6 +25,11 @@ case "${1:-}" in
     --fast) mode=fast; shift ;;
 esac
 case "$mode" in fast|full) ;; *) echo "release-gate: expected fast or full" >&2; exit 2 ;; esac
+expected=
+if [ "${1:-}" = --expect ] && [ "$mode" = full ]; then
+    expected=$2 expected_tree=$3
+    shift 3
+fi
 if [ "${1:-}" = --measure ] && [ "$mode" = fast ]; then measure=yes; shift; fi
 [ "$#" -le 1 ] || exit 2
 case "${1:-}" in -*) exit 2 ;; esac
@@ -51,9 +56,8 @@ trunk=$(git rev-parse --verify "$trunk_ref^{commit}") || exit 2
 base=$(git rev-parse --verify "${requested:-$trunk}^{commit}") || exit 2
 pinned=$base
 if [ "$mode" = fast ]; then
-    previous=$(git rev-parse "$base^{tree}") || exit 2
-    if prior=$(git rev-parse --verify --quiet "refs/release-gate-fast/$previous"); then base=$prior; fi
-    if git show-ref --verify --quiet "refs/release-gate-failed/$previous"; then
+    if prior=$(git rev-parse --verify --quiet "refs/release-gate-fast/$base"); then base=$prior; fi
+    if ! sh scripts/test/gate_record.sh check-failures "$commit"; then
         echo "release-gate: previous full gate failed, synchronous full required"
         [ "$measure" = no ] || exit 3
         mode=full
@@ -64,6 +68,9 @@ if ! git merge-base --is-ancestor "$base" "$trunk"; then
     unrecorded="the base $base is not on the trunk, so a part of the change went unmeasured"
 elif ! tree=$(sh scripts/test/gate_record.sh tree); then
     unrecorded="the checkout had uncommitted changes"
+fi
+if [ -n "$expected" ]; then
+    [ "$commit" = "$expected" ] && [ "${tree:-}" = "$expected_tree" ] || exit 1
 fi
 [ -z "$unrecorded" ] || echo "release-gate: a pass will not be recorded: $unrecorded" >&2
 echo "release-gate: tree=${tree:-unrecorded} base=${base:-$trunk}"
@@ -82,7 +89,7 @@ go_suite() (
       reason="the release's diff could not be read"
   module=$(cd server && go list -m) && listed=$(cd server && go list ./...) && [ -n "$listed" ] || exit 1
   packages=$(printf '%s\n' "$listed" | sed "s#^$module#.#")
-  if [ -n "${tree:-}" ] && git show-ref --verify --quiet "refs/release-gate-fast/$tree"; then
+  if [ -n "$expected" ]; then
     reason="complete verification after fast pass"
   fi
   if [ -n "$reason" ]; then
@@ -150,7 +157,10 @@ full_suite() {
 # A measured gate exercises the same lanes but cannot authorize publication or start a full run.
 fast_web() (
     selection=$(python3 scripts/test/changed_scope.py web-graph --base "$base") || exit 1
-    [ -n "$selection" ] && [ "$selection" != --all ] || exit 1
+    if [ -z "$selection" ] || [ "$selection" = --all ]; then
+        touch "$plan/unbounded"
+        exit $?
+    fi
     echo "release-gate: selected $(printf '%s\n' "$selection" | wc -l) web files"
     set --
     while IFS= read -r file; do set -- "$@" "$file"; done <<EOF
@@ -169,7 +179,13 @@ fast_scripts() (
 )
 
 fast_types() (cd web && ./node_modules/.bin/tsc -b)
-fast_bundle() (cd web && npm run build:release)
+fast_bundle() (
+    # build:release writes both web/dist and a cache in Git's common directory.
+    # A clone shares the object database only. Neither path belongs to a publisher.
+    git clone --quiet --shared --no-checkout . "$plan/source" &&
+        git -C "$plan/source" checkout --quiet --detach "$commit" &&
+        cd "$plan/source/web" && npm run build:release
+)
 
 fast_suite() {
     targets=$(cat "$plan/go") || exit 2
@@ -215,11 +231,18 @@ if [ "$mode" = fast ]; then
 fi
 if [ "$mode" = fast ]; then
     fast_suite
-else
-    full_suite
+    if [ -f "$plan/unbounded" ] && [ -z "$failed" ]; then
+        echo "release-gate: synchronous full required: unresolved web selection"
+        [ "$measure" = no ] || exit 3
+        mode=full
+    fi
 fi
+if [ "$mode" = full ]; then full_suite; fi
 
 if [ -n "$failed" ]; then
+  if [ "$mode" = full ] && [ -z "$expected$unrecorded" ]; then
+    sh scripts/test/gate_record.sh fail "$commit" || exit 2
+  fi
   echo "release-gate: failed:${failed#;}" >&2
   exit 1
 fi
@@ -231,12 +254,12 @@ if [ -z "$unrecorded" ] && { [ "$(sh scripts/test/gate_record.sh tree)" != "$tre
 fi
 if [ -n "$unrecorded" ]; then
   echo "release-gate: passed, but not recorded: $unrecorded"
-  [ "$mode" = full ] || exit 1
+  [ "$mode" = full ] && [ -z "$expected" ] || exit 1
 elif [ "$measure" = yes ]; then
   echo "release-gate: fast measurement passed, no record"
 elif [ "$mode" = fast ]; then
   sh scripts/test/gate_record.sh queue "$commit" "$base" || exit 1
-elif sh scripts/test/gate_record.sh write "$tree"; then
+elif sh scripts/test/gate_record.sh write "$tree" "$commit"; then
   echo "release-gate: passed, and recorded for the code of $(git rev-parse --short HEAD)"
 else
   echo "release-gate: passed, but the record could not be written" >&2

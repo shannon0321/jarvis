@@ -120,11 +120,14 @@ unless it fails. Full races concurrent packages and all packages on a production
 change. The background full gate after fast acceptance races every package.
 
 **Records.** `scripts/test/gate_record.sh` binds the full pass to `refs/release-gate/<tree>`. A fast pass
-starts a detached worktree at the exact commit. Its provisional `refs/release-gate-fast/<tree>` pins the
-tested base and is usable only while the worker holds its log lock. The worker writes the full result and
-clears the provisional ref. Inspect `release-gate-jobs/<tree>.log` in the common Git directory after a
-failure. A failed full gate records `refs/release-gate-failed/<tree>` and blocks publication. Fix the failure
-and run the full gate before proceeding. A measurement, dirty tree or moved input cannot authorize a push.
+starts a detached worktree at the exact commit. Its provisional `refs/release-gate-fast/<commit>` pins the
+tested base and is usable only for that commit while the worker holds its log lock. The worker checks the
+expected commit and tree again before recording a verdict. Inspect `release-gate-jobs/<commit>.log` in
+the common Git directory. A failed full gate invalidates the prior pass and records `refs/release-gate-failed/<tree>`.
+Use `sh scripts/test/gate_record.sh check-failures <commit>` before switching to a candidate. It vetoes
+unresolved failures in its history without requiring local evidence on consumers. A later full pass on a
+correction clears the failure only on the corrected lineage. Reject a measurement, dirty tree or moved input
+as authority to push.
 
 | Subject | Rule |
 | --- | --- |

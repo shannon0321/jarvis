@@ -3,7 +3,8 @@
 # Every worktree of a clone shares its refs, and no branch push takes this one along. It stands for the code and not for a
 # commit: the same files under another message keep it, and any other content needs a gate of its own.
 # Usage: sh scripts/test/gate_record.sh tree            print the checkout's tree; fails when it has uncommitted changes
-#        sh scripts/test/gate_record.sh write <tree>    release-gate.sh does this once that tree passed
+#        sh scripts/test/gate_record.sh write <tree> <commit>   record a full pass on the expected clean checkout
+#        sh scripts/test/gate_record.sh check-failures <commit>  reject unresolved full failures, no local pass required
 #        sh scripts/test/gate_record.sh check <commit>  fails, and says what to run, when that code has no passing run
 #        sh scripts/test/gate_record.sh switch <version of a program> <version that serves>
 #                                                       check for the commit a hub's program was built from, except that
@@ -11,6 +12,16 @@
 #        sh scripts/test/gate_record.sh sign <commit> fast|full <receipt.json>
 #        sh scripts/test/gate_record.sh verify <commit> fast|full <installed SSH allowed signers>
 set -eu
+record_failure() {
+    # Failure supersedes the old pass, even if it came from a different commit of the same tree.
+    tree=$(git rev-parse --verify "$1^{tree}")
+    git update-ref --stdin <<EOF
+delete refs/release-gate/$tree
+delete refs/release-gate-repaired/$tree
+update refs/release-gate-failed/$tree $1
+EOF
+}
+
 case "${1:-}" in
 tree)
     changes=$(git status --porcelain --untracked-files=normal) # on its own, so that a git that fails ends it here
@@ -27,6 +38,7 @@ queue)
     # from launch through completion. An interrupted worker cannot leave a usable pass.
     commit=$2 base=$3
     tree=$(git rev-parse "$commit^{tree}")
+    sh "$0" check-failures "$commit"
     common=$(git rev-parse --path-format=absolute --git-common-dir)
     jobs=$common/release-gate-jobs
     mkdir -p "$jobs"
@@ -35,30 +47,30 @@ import fcntl, os, subprocess, sys, tempfile
 from pathlib import Path
 
 commit, tree, base, jobs = sys.argv[1:]
-log = Path(jobs, tree + ".log")
+log = Path(jobs, commit + ".log")
 with log.open("a") as output:
     fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
     checkout = tempfile.mkdtemp(prefix="full-", dir=jobs)
     subprocess.run(["git", "worktree", "add", "--quiet", "--detach", checkout, commit], check=True)
     env = os.environ.copy()
     env.pop("PERSONA_TEST_GATE_HELD", None)
-    subprocess.Popen(["sh", "scripts/test/gate_record.sh", "complete", tree, base], cwd=checkout, env=env,
+    subprocess.run(["git", "update-ref", "refs/release-gate-fast/" + commit, base], check=True)
+    subprocess.Popen(["sh", "scripts/test/gate_record.sh", "complete", commit, tree, base], cwd=checkout, env=env,
                      start_new_session=True, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
-    subprocess.run(["git", "update-ref", "refs/release-gate-fast/" + tree, base], check=True)
     print(f"release-gate: fast passed for {tree}, full log: {log}")
 PY
     ;;
 complete)
-    tree=$2 base=$3
+    commit=$2 tree=$3 base=$4
     common=$(git rev-parse --path-format=absolute --git-common-dir)
     work=$PWD
     complete() {
         status=$?
-        if ! git show-ref --verify --quiet "refs/release-gate/$tree"; then
-            git update-ref "refs/release-gate-failed/$tree" HEAD
+        if [ "$status" != 0 ]; then
+            record_failure "$commit"
             echo "release-gate: full verification failed for $tree (exit $status)" >&2
         fi
-        git update-ref -d "refs/release-gate-fast/$tree" "$base"
+        git update-ref -d "refs/release-gate-fast/$commit" "$base"
         cd "$common"
         git worktree remove "$work"
     }
@@ -67,21 +79,57 @@ complete)
     printf '*\n' > .venv/.gitignore
     . .venv/bin/activate
     (cd web && npm ci --prefer-offline --no-audit --no-fund)
-    sh scripts/test/release-gate.sh --mode full "$base"
+    [ "$(git rev-parse HEAD)" = "$commit" ] && [ "$(sh "$0" tree)" = "$tree" ] || exit 1
+    sh scripts/test/release-gate.sh --mode full --expect "$commit" "$tree" "$base"
     ;;
-write)
-    git update-ref "refs/release-gate/$2" "$2"
-    git update-ref -d "refs/release-gate-failed/$2"
+fail)
+    record_failure "$2"
+    ;;
+check-failures|write)
+    # A correction clears an ancestor failure only on the lineage that contains the correction.
+    if [ "$1" = write ]; then
+        commit=$3
+        tree=$(git rev-parse --verify "$commit^{tree}")
+        [ "$tree" = "$2" ] && [ "$(sh "$0" tree)" = "$tree" ] || exit 1
+    else
+        commit=$(git rev-parse --verify --end-of-options "$2^{commit}")
+        tree=$(git rev-parse "$commit^{tree}")
+    fi
+    failures=$(git for-each-ref --format='%(refname:strip=2)' refs/release-gate-failed)
+    repairs=
+    if [ -n "$failures" ]; then
+        history=$(git log --format='%T' "$commit")
+        for failed in $failures; do
+            printf '%s\n' "$history" | grep -Fxq "$failed" || continue
+            if [ "$failed" != "$tree" ]; then
+                if fix=$(git rev-parse --quiet --verify "refs/release-gate-repaired/$failed") &&
+                   git merge-base --is-ancestor "$fix" "$commit"; then continue; fi
+                repairs="$repairs $failed"
+            fi
+            if [ "$1" = check-failures ]; then
+                echo "release gate: unresolved full failure for tree $failed" >&2
+                exit 1
+            fi
+        done
+    fi
+    if [ "$1" = write ]; then
+        {
+            echo "verify HEAD $commit"
+            echo "update refs/release-gate/$tree $tree"
+            echo "delete refs/release-gate-failed/$tree"
+            for failed in $repairs; do echo "update refs/release-gate-repaired/$failed $commit"; done
+        } | git update-ref --stdin
+    fi
     ;;
 check)
-    tree=$(git rev-parse --verify "$2^{tree}")
+    commit=$(git rev-parse --verify --end-of-options "$2^{commit}")
+    tree=$(git rev-parse "$commit^{tree}")
+    sh "$0" check-failures "$commit"
     if git show-ref --verify --quiet "refs/release-gate/$tree"; then exit 0; fi
-    if base=$(git rev-parse --quiet --verify "refs/release-gate-fast/$tree") &&
-       ! git show-ref --verify --quiet "refs/release-gate-failed/$tree" &&
-       git merge-base --is-ancestor "$base" "$2" &&
-       { [ -z "${3:-}" ] || { git merge-base --is-ancestor "$base" "$3" &&
-                               git merge-base --is-ancestor "$3" "$2"; }; }; then
-        log=$(git rev-parse --git-common-dir)/release-gate-jobs/$tree.log
+    if base=$(git rev-parse --quiet --verify "refs/release-gate-fast/$commit") &&
+       git merge-base --is-ancestor "$base" "${3:-$commit}" &&
+       git merge-base --is-ancestor "${3:-$commit}" "$commit"; then
+        log=$(git rev-parse --git-common-dir)/release-gate-jobs/$commit.log
         if python3 -I - "$log" <<'PYTHON'
 import fcntl, sys
 with open(sys.argv[1]) as log:
@@ -101,11 +149,11 @@ PYTHON
     ;;
 sign|verify)
     # Optional publisher attestations. Consumers and ordinary gate checks require no signing setup.
-    python3 -I - "$@" <<'PY'
+    python3 -I - "$0" "$@" <<'PY'
 import datetime, json, re, subprocess, sys
 from pathlib import Path
 
-action, rev, level, argument = sys.argv[1:]
+script, action, rev, level, argument = sys.argv[1:]
 
 
 def git(*args):
@@ -133,7 +181,7 @@ if action == "verify" and level == "fast" and subprocess.run(
 name = f"gate/v1/{commit}/{level}"
 if action == "sign":
     require(commit == git("rev-parse", "HEAD") and not git("status", "--porcelain", "--untracked-files=normal"))
-    raw = Path(argument).read_text()
+    raw = Path(argument).read_text(encoding="utf-8")
 else:
     oid = git("rev-parse", "--verify", "refs/tags/" + name)
     require(git("cat-file", "-t", oid) == "tag")
@@ -144,35 +192,51 @@ else:
     raw, marker, signature = body.partition("-----BEGIN SSH SIGNATURE-----")
     require(marker and raw.endswith("\n") and signature.endswith("-----END SSH SIGNATURE-----"))
 
-data = json.loads(raw, object_pairs_hook=unique)
+data = json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: sys.exit("invalid JSON number"))
+require(isinstance(data, dict) and set(data) == {
+    "format", "project", "version", "tree", "base", "policy_blob", "changed_layers", "targets", "gate_receipt"
+})
 require(type(data["format"]) is int and data["format"] == 1)
 require(data["project"] == Path("github.com/shannon0321/jarvis").name)
 require((data["version"], data["tree"], data["policy_blob"]) == (commit, tree, policy))
 base = data["base"]
-require(re.fullmatch("[a-f0-9]{40}", base))
+require(isinstance(base, str) and re.fullmatch("[a-f0-9]{40}", base))
 git("merge-base", "--is-ancestor", base, commit)
 layers = data["changed_layers"]
-require(layers == sorted(set(layers)) and set(layers) <= {"web", "server", "node"})
+require(isinstance(layers, list) and all(isinstance(layer, str) for layer in layers) and
+        layers == sorted(set(layers)) and set(layers) <= {"web", "server", "node"})
 targets = data["targets"]
-require(set(targets) == {"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"})
+require(isinstance(targets, dict) and set(targets) == {"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"})
 gate = data["gate_receipt"]
+require(isinstance(gate, dict) and set(gate) == {"level", "result", "scope_sha256", "toolchain_sha256", "finished_at"})
 require(gate["level"] == level and (gate["result"] == "pass" or level == "full" and gate["result"] == "fail"))
-datetime.datetime.strptime(gate["finished_at"], "%Y-%m-%dT%H:%M:%SZ")
+stamp = gate["finished_at"]
+require(isinstance(stamp, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp))
+datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
 keys = [gate["scope_sha256"], gate["toolchain_sha256"]]
 for roles in targets.values():
-    require(set(roles) == {"web", "hub", "manager", "node", "link"})
+    require(isinstance(roles, dict) and set(roles) == {"web", "hub", "manager", "node", "link"})
     keys.extend(roles.values())
-require(all(re.fullmatch("[0-9a-f]{64}", key) for key in keys))
+require(all(isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key) for key in keys))
+require(len({roles["web"] for roles in targets.values()}) == 1)
 if action == "sign":
-    ref = "release-gate" if level == "full" else "release-gate-fast"
     if gate["result"] == "fail":
-        ref = "release-gate-failed"
-    git("show-ref", "--verify", "refs/" + ref + "/" + tree)
+        require(git("rev-parse", "refs/release-gate-failed/" + tree) == commit)
+    else:
+        subprocess.run(["sh", script, "check", commit], check=True)
+        if level == "fast":
+            require(git("rev-parse", "refs/release-gate-fast/" + commit) == base)
+        else:
+            require(git("rev-parse", "refs/release-gate/" + tree) == tree)
+    sys.path.insert(0, str(Path(script).resolve().parents[1] / "deploy"))
+    from layer_inputs import input_report
+    require(input_report(".", commit, base) == {"targets": targets, "changed_layers": layers})
     subprocess.run(["git", "-c", "gpg.format=ssh", "tag", "-s", "--cleanup=verbatim", "-F", "-", name, commit],
                    text=True, input=json.dumps(data, separators=(",", ":")) + "\n", check=True)
 else:
-    print(raw, end="")
     require(gate["result"] == "pass")
+    subprocess.run(["sh", script, "check-failures", commit], check=True)
+    print(raw, end="")
 PY
     ;;
 switch)

@@ -29,11 +29,15 @@ handover=$(printf '%s' "$web" | python3 scripts/test/changed_scope.py web-handov
 if [ -n "$handover" ]; then
   echo "tier1: web tests NOT run here: $handover. Run tier1.sh on the build machine, or set TIER1_WEB_LIMIT=0." >&2
 elif [ "$web" = "--all" ]; then
-  echo "tier1: shared web configuration changed: the whole vitest suite"
+  echo "tier1: unbounded web scope: the whole vitest suite"
   python3 -I scripts/test/web_shards.py
 elif [ -n "$web" ]; then
   echo "tier1: vitest:" $(printf '%s\n' "$web" | grep -c .) "test file(s) close to the change"
-  python3 -I scripts/test/web_shards.py $web
+  set --
+  while IFS= read -r file; do set -- "$@" "$file"; done <<EOF
+$web
+EOF
+  python3 -I scripts/test/web_shards.py "$@"
 fi
 
 packages=$(scope go)

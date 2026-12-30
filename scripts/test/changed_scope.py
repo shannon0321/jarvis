@@ -152,6 +152,10 @@ def affected_packages(packages, server, files):
     return mapped, {owners[p] for p in seeds | suites}, set(owners.values())
 
 
+# Source-scanning tests have no Go import edge to the packages they inspect.
+GO_SOURCE_GUARDS = {"./internal/lazyre", "./internal/tzguard", "./internal/i18n"}
+
+
 def go_packages(files, base):
     changed = {name for name in files if name.startswith("server/")}
     if not changed:
@@ -167,13 +171,18 @@ def go_packages(files, base):
     with layers.go_snapshot(ROOT, fork) as before, ThreadPoolExecutor(max_workers=min(4, slots)) as pool:
         jobs = [(server, flags) for server in (before, ROOT / "server") for flags in ([], ["-race"])]
         graphs = list(pool.map(graph, jobs))
-    missing = changed - set.union(*(mapped for mapped, _, _ in graphs))
-    if missing:
-        raise ValueError("unmapped Go input " + min(missing))
-    current = graphs[3][2]
+    before, now = graphs[:2], graphs[2:]
+    for path in sorted(changed):
+        deleted = not (ROOT / path).is_file()
+        contexts = before if deleted else now
+        if (deleted and path.endswith("_test.go")) or any(path not in mapped for mapped, _, _ in contexts):
+            raise ValueError("unmapped Go input " + path)
+    current = now[1][2]
     affected = set.union(*(selected for _, selected, _ in graphs)) & current
-    if not affected or graphs[2][2] != current:
+    if not affected or now[0][2] != current:
         raise ValueError("unresolved Go test scope")
+    if any(name.endswith(".go") for name in changed):
+        affected.update(GO_SOURCE_GUARDS & current)
     return sorted(affected)
 
 
@@ -277,6 +286,10 @@ def names_file(text, path):
     return re.search(r"""["'`/]%s["'`?]""" % re.escape(posixpath.basename(path)), text) is not None
 
 
+def shared_fixture(name):
+    return name.startswith(("spec/", "schema/")) or (name.startswith("server/") and "/testdata/" in name)
+
+
 def web_tests(files, web):
     """The web test files to run for the changed files (root relative), sorted, or ["--all"]."""
     web = Path(web)
@@ -284,7 +297,7 @@ def web_tests(files, web):
         return ["--all"]
     changed = [name[len("web/"):] for name in files
                if name.startswith("web/") and not name[len("web/"):].startswith(("node_modules/", "dist/", "e2e/"))]
-    shared = [name for name in files if name.startswith(("spec/", "schema/"))]
+    shared = [name for name in files if shared_fixture(name)]
     if not changed and not shared:
         return []
     sources = web_sources(web)
@@ -317,26 +330,43 @@ def web_tests(files, web):
     for name in shared:
         path = PurePosixPath(name)
         directory = "/".join(path.parts[:3]) if path.parts[:2] == ("spec", "fixtures") and len(path.parts) > 3 else name
+        if name.startswith("server/"):
+            directory = str(path.parent) + "/"  # Includes readers that construct the file name at runtime.
         selected.update(test for test in tests if directory in read(test) or names_file(read(test), name))
     selected.update(path for path in WEB_SENTINELS if path in tests)
     return sorted(selected)
 
 
+def unbounded_web(name, web):
+    relative = name.removeprefix("web/")
+    path = web / relative
+    if not relative.startswith("src/") or not relative.endswith(WEB_MODULES) or not path.is_file():
+        return True
+    return bool(CODE_EXTENSION.search(relative) and re.search(
+        r"""\bimport\s*\(\s*[^\s"']""", path.read_text()))
+
+
 def web_graph(files, web, base):
+    modules = [name for name in files if name.startswith("web/")]
+    if any(unbounded_web(name, web) or SHARED.search(name) for name in modules):
+        return ["--all"]
     guards = web_tests(files, web)
-    if guards == ["--all"] or not any(p.startswith("web/") for p in files):
+    if not modules or guards == ["--all"]:
         return guards
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory, "tests.json")
-        subprocess.run(["node_modules/.bin/vitest", "list", "--changed=" + base, "--filesOnly",
-                        "--json=" + str(report)], cwd=web, check=True, stdout=sys.stderr)
-        selected = set(guards)
-        for item in json.loads(report.read_text()):
-            path = (web / item["file"]).resolve(strict=True).relative_to(web.resolve())
-            selected.add(path.as_posix())
-    if not selected:
-        raise ValueError("no affected web tests")
-    return sorted(selected)
+        try:
+            subprocess.run(["node_modules/.bin/vitest", "list", "--changed=" + base, "--filesOnly",
+                            "--json=" + str(report)], cwd=web, check=True, stdout=sys.stderr)
+            found = json.loads(report.read_text())
+            paths = {(web / item["file"]).resolve(strict=True).relative_to(web.resolve()).as_posix()
+                     for item in found}
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+            print("changed_scope: unresolved Vitest graph:", error, file=sys.stderr)
+            return ["--all"]
+    if not paths or any(not TEST_FILE.search(path) for path in paths):
+        return ["--all"]
+    return sorted(paths.union(guards))
 
 
 def handover(selection, small, limit):
@@ -368,13 +398,14 @@ def script_tests(files, scripts):
 SHARED = re.compile(r"""(?x)
     ^(schema|spec|sdk|integrations|AGENTS|scripts/(test|hooks|ci|gen|deploy)|web/(scripts|vendor|src/test-support))/
     | ^server/(cmd/(persona-hub|persona-manager|password-wasm)|internal/(
-        [^/]*(wire|proto)|protocol|rpc|db|dbpath|hub[^/]*|manager|nodecmd|nodeupdate|update|residentlock|
+        rpc|db|dbpath|hub[^/]*|manager|nodecmd|residentlock|
         archguard|depguard|testhome|buildtags|passwordpake|devices/rollout|node/(runnergen|residentrelay|reload)
     ))/
-    | ^web/src/lib/(types|compatibility|[^/]*-wire)\.ts$
+    | ^web/src/lib/(types|compatibility)\.ts$
+    | wire|schema|proto|sql|lifecycle|update
     | (?:^|/)(go\.(mod|sum|work)|build-tags\.txt|package(-lock)?\.json|\.nvmrc|tsconfig[^/]*\.json)$
-    | (?:^|/|_)(lifecycle|handover|handoff|drain|resident|reload|reexec|restart|migrat\w*|upgrade|watchdog|generation)(?:[._/]|$)
-""")
+    | (?:^|[/_.-])(handover|handoff|drain|resident|reload|reexec|restart|migrat\w*|upgrade|watchdog|generation)(?:[._/-]|$)
+""", re.IGNORECASE)
 
 
 def full_reason(files, root):
@@ -382,11 +413,10 @@ def full_reason(files, root):
         if SHARED.search(name) or name == "AGENTS.md" or name.removeprefix("web/") in WEB_SHARED:
             return "shared or lifecycle input " + name
         if name.startswith("web/"):
-            if not (root / name).is_file():
-                return "deleted web module " + name
-            if name.endswith((".ts", ".tsx", ".js", ".mjs")) and re.search(
-                    r"""\bimport\s*\(\s*[^\s"']""", (root / name).read_text()):
-                return "dynamic import in " + name
+            if unbounded_web(name, root / "web"):
+                return "unresolved web input " + name
+        elif name.endswith("_test.go") and not (root / name).is_file():
+            return "deleted Go test " + name
         elif name.startswith("scripts/"):
             if not script_tests([name], root / "scripts") or name in ("scripts/source.py", "scripts/privacy_check.py"):
                 return "unbounded script " + name
@@ -397,10 +427,15 @@ def full_reason(files, root):
 
 def fast_plan(files, base, plan):
     # A skipped high-risk commit still needs full verification, even if a later edit reverted it.
-    history = git("log", "--format=", "--name-only", "--no-renames", "-z", base + "..HEAD").split("\0")
-    reason = full_reason(sorted(set(files) | set(filter(None, history))), ROOT) or release_race(base)
+    log = ("log", "--full-history", "--diff-merges=first-parent", "--format=", "--no-renames")
+    changes = git(*log, "--name-status", "-z", base + "..HEAD").split("\0")
+    history = changes[1::2]
+    for status, path in zip(changes[::2], history):
+        if status == "D" and path.endswith("_test.go"):
+            return "deleted Go test " + path
+    reason = full_reason(sorted(set(files).union(history)), ROOT) or release_race(base)
     if not reason and any(p.endswith(".go") for p in history):
-        patches = git("log", "-p", "-U0", "--format=", "--no-renames", base + "..HEAD", "--", "server/*.go")
+        patches = git(*log, "-p", "-U0", base + "..HEAD", "--", "server/*.go")
         reason = concurrency_change(go_diff_lines(patches))
     if reason:
         return reason
@@ -413,7 +448,7 @@ def fast_plan(files, base, plan):
         (plan / "platforms").touch()
     (plan / "go").write_text(" ".join(packages))
     (plan / "scripts").write_text("".join(row + "\n" for row in script_tests(files, ROOT / "scripts")))
-    if any(name.startswith("web/") for name in files):
+    if any(name.startswith("web/") or shared_fixture(name) for name in files):
         (plan / "web").touch()
     if any(layers.web_input(name) for name in files):
         (plan / "bundle").touch()
@@ -438,7 +473,11 @@ def main(argv=None):
         reason = fast_plan(files, base, args.plan)
         lines = [reason] if reason else []
     elif args.kind.startswith("go"):
-        race, plain = go_split(go_packages(files, base), ROOT / "server")
+        try:
+            race, plain = go_split(go_packages(files, base), ROOT / "server")
+        except (ValueError, subprocess.CalledProcessError) as error:
+            print(f"changed_scope: {error}, full verification required", file=sys.stderr)
+            return 3
         lines = {"go": ["race " + " ".join(race), "plain " + " ".join(plain)],
                  "go-race": race, "go-plain": plain}[args.kind]
     elif args.kind == "web-graph":

@@ -56,7 +56,7 @@ words='[Gg]olden|GOLDEN|WireSamples|ROUTE_SCOPES|spec(/|", ")fixtures|BytesBudge
 picked=$(cd server && find ./internal ./cmd -type f -name '*_test.go' -exec awk -v words="$words" -v whole=" $whole " '
         FNR == 1 || /^func / { test = "" }
         /^func Test/ { test = $2; sub(/[^A-Za-z0-9_].*/, "", test) }
-        test && $0 ~ words {
+        test && ($0 ~ words || test ~ /^(TestEveryTableIsNamedByCode|TestOneBuild)$/) {
             package = FILENAME; sub(/\/[^\/]*$/, "", package)
             if (!index(whole, " " package " ")) print package, test
             test = ""
