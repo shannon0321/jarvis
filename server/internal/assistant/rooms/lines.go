@@ -353,6 +353,15 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	line := saidLine(id, r.ID, me, assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers, Outcome: in.Outcome, RoomTaskID: in.RoomTaskID})
 	line.ReplyTo, line.Todo, line.Chain = in.ReplyTo, in.Track, root
 	line.At, line.Assistant = d.now(), true
+	// Main can handle a queued peer mention while the room is busy. Keep
+	// the receipt local so the quote cannot change either exchange's answers.
+	if in.ReplyTo != "" && d.deps.IsMain != nil && d.deps.IsMain(ctx, in.Session) {
+		target, _, err := d.store().Line(ctx, in.ReplyTo)
+		if err != nil {
+			return Said{}, err
+		}
+		line.CollectReplyTo = target.Room == r.ID && target.Side != me && target.Kind == assistantwire.RoomKindSaid && localCall(target, me)
+	}
 	return d.utter(ctx, r, me, line)
 }
 

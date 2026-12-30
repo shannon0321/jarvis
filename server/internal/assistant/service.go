@@ -602,6 +602,7 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			t, _ := s.todoNow(id)
 			return clip(oneLine(t.DoneReason), 1000)
 		},
+		IsMain:    s.isMain,
 		CheckWait: func(ctx context.Context, session string) error { return s.roomAgent.CheckWait(ctx, session) },
 		Unresolved: func(ctx context.Context, session string) {
 			s.push(ctx, assistantwire.Notification{Title: i18n.T(s.lang(ctx), "assistant-roomagent.push_subtitle"),

@@ -52,11 +52,13 @@ type Line struct {
 	EvidenceSeq int64
 	Repeated    bool
 
+	CollectReplyTo bool // Write only. Collect the quoted call with this publication.
+
 	Files     []assistantwire.RoomFile // Insert only. Reads load bytes separately from the page.
 	ReplyTo   string                   // A previous public message in this room.
 	Call      string                   // The public request behind this side’s completed check.
 	Names     json.RawMessage          // Local names at release, only for lines containing an address.
-	Collected bool                     // This side admitted a peer's call or the replies to its own call.
+	Collected bool                     // This side handled a call or the replies to its own call.
 	Limited   bool                     // A local request written under the limited-call policy.
 	ID        string
 	Room      string

@@ -1959,6 +1959,58 @@ func TestRoomSilentReturnDrainsMentionsAfterReload(t *testing.T) {
 	}
 }
 
+func TestMainRoomReplySettlesOnlyItsMentionAcrossRestart(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	mention := func(text string) string {
+		return r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Friday " + text})
+	}
+	busy := mention("in progress")
+	r.tick()
+	r.list(session, proto.StatusWorking)
+	answered := mention("review the draft")
+	concurrent := mention("check the date")
+	if out, failed := r.call("conv1", "room_send", map[string]any{
+		"room_id": testRoom, "reply_to": answered, "text": "@Kira draft approved, please confirm",
+	}); failed {
+		t.Fatal(out)
+	}
+	main := r.linesOfKind(aliceSide, assistantwire.RoomKindSaid)[0]
+	var body assistantwire.RoomSaidBody
+	if err := json.Unmarshal(main.Body, &body); err != nil || main.ReplyTo != answered || body.Answers != "" {
+		t.Fatalf("Main quote=%q answers=%q err=%v", main.ReplyTo, body.Answers, err)
+	}
+	r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "Confirmed", Answers: main.ID})
+	// The room assistant can quote another request while answering its own turn.
+	if out, failed := r.call(session, "room_send", map[string]any{"reply_to": concurrent, "text": "That is next."}); failed {
+		t.Fatal(out)
+	}
+	later := mention("check the venue")
+	if room, _, err := r.st.Room(t.Context(), testRoom); err != nil || room.Pending != busy || room.Heard != 1 {
+		t.Fatalf("pending=%q heard=%d err=%v", room.Pending, room.Heard, err)
+	}
+
+	// The pending turn finishes silently. Main's own request still gets its return.
+	again := newRoomFixtureOn(t, r.db)
+	again.f.known[session] = true
+	again.list(session, proto.StatusIdle)
+	again.f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Source: roomagent.RoomSource("Bob", rooms.DeliveryID(testRoom, busy, ""))},
+		proto.Item{Role: "assistant", Kind: proto.KindText, Text: prompts.RoomSilent})
+	again.tick()
+	want := []string{concurrent, main.ID, later}
+	var got []string
+	for i := 0; i <= len(want) && again.f.sent() > i; i++ {
+		id := again.f.lastSend(t)["once_id"].(string)
+		got = append(got, rooms.AnsweredLine(id))
+		again.end(session)
+	}
+	again.tick()
+	room, _, err := again.st.Room(t.Context(), testRoom)
+	if err != nil || room.Pending != "" || again.f.sent() != len(want) || !slices.Equal(got, want) {
+		t.Fatalf("deliveries=%v want=%v answered=%s pending=%q err=%v", got, want, answered, room.Pending, err)
+	}
+}
+
 func TestRoomPendingReplySurvivesRestart(t *testing.T) {
 	r := newRoomFixture(t)
 	session := r.open()

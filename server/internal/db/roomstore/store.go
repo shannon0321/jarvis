@@ -414,6 +414,9 @@ func (s Store) Write(ctx context.Context, l Line, number bool) (Line, bool, erro
 			}
 		}
 		out, _, err = lineByID(ctx, tx, l.ID)
+		if err == nil && added && l.CollectReplyTo {
+			return collect(ctx, tx, l.Room, out.ReplyTo)
+		}
 		return err
 	})
 	return out, added, err
@@ -724,14 +727,20 @@ func (s Store) Talk(ctx context.Context, room string, n int) ([]Line, error) {
   ),0)) ORDER BY seq IS NULL,seq,rowid`, room, sideKey)
 }
 
+func collect(ctx context.Context, tx *db.Tx, room, id string) error {
+	if id == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, id)
+	return err
+}
+
 // Admit stores the conversation, input cursor, call receipt and pending
 // response together so a crash cannot acknowledge an untracked request.
 func (s Store) Admit(ctx context.Context, room, session string, heard int64, collected, pending string) error {
 	return s.db.Transaction(ctx, func(tx *db.Tx) error {
-		if collected != "" {
-			if _, err := tx.Exec(ctx, `UPDATE room_lines SET collected=1 WHERE room_id=$1 AND id=$2`, room, collected); err != nil {
-				return err
-			}
+		if err := collect(ctx, tx, room, collected); err != nil {
+			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE rooms SET heard_seq=max(heard_seq,$2),session_id=$3,pending_call=$4 WHERE id=$1`, room, heard, session, pending)
 		return err

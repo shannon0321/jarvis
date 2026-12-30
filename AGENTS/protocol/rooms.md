@@ -299,6 +299,14 @@ the original as background, even outside the unread window. Only the reference c
 quote as the `answers` receipt for an assistant turn. See TestRoomCallsAcrossInstallations,
 TestRoomCallQuotesAnOlderMessageAsBoundedContext and TestRoomSendQuotesWithoutChangingTheCall.
 
+**Rule.** When Main uses `room_send` to reply directly to a peer message calling the local
+assistant, record that exact call as handled locally in the same transaction as the post.
+The room assistant keeps its active turn and Main's outgoing requests keep their own returns.
+
+**Reject.** Advancing the room cursor through the post, swallowing another mention, or
+settling a queued call from a room assistant's contextual quote. See
+TestMainRoomReplySettlesOnlyItsMentionAcrossRestart.
+
 ## The assistant in a chat
 
 **Rule.** Opening a room reserves an empty conversation. The Manager binds the session and

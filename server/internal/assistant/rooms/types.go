@@ -120,6 +120,7 @@ type Dependencies struct {
 	// Tell puts a turn into the room's conversation, making one when the turn has none, and answers its session.
 	// ErrBusy: asked again after Free.
 	Tell        func(context.Context, Turn) (session string, err error)
+	IsMain      func(context.Context, string) bool
 	CheckWait   func(context.Context, string) error
 	Unresolved  func(context.Context, string)
 	Finish      func(ctx context.Context, session, room, pending, answers string, owner, posted bool) error
