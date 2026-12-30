@@ -46,7 +46,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       refused+=("$remote_ref")
       continue
     fi
-    if [ "$remote_ref" = refs/heads/main ] && ! sh "$root/scripts/test/gate_record.sh" check "$local_sha" </dev/null; then
+    if [ "$remote_ref" = refs/heads/main ] && ! sh "$root/scripts/test/gate_record.sh" check "$local_sha" "$remote_sha" </dev/null; then
       refused+=("$remote_ref")
       continue
     fi

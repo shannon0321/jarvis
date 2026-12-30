@@ -8,6 +8,8 @@
 #        sh scripts/test/gate_record.sh switch <version of a program> <version that serves>
 #                                                       check for the commit a hub's program was built from, except that
 #                                                       going back needs no record: what serves contains that commit
+#        sh scripts/test/gate_record.sh sign <commit> fast|full <receipt.json>
+#        sh scripts/test/gate_record.sh verify <commit> fast|full <installed SSH allowed signers>
 set -eu
 case "${1:-}" in
 tree)
@@ -20,16 +22,158 @@ tree)
     fi
     git rev-parse --verify 'HEAD^{tree}'
     ;;
+queue)
+    # Prepare a detached tree before accepting fast evidence. The child owns the log lock
+    # from launch through completion. An interrupted worker cannot leave a usable pass.
+    commit=$2 base=$3
+    tree=$(git rev-parse "$commit^{tree}")
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    jobs=$common/release-gate-jobs
+    mkdir -p "$jobs"
+    python3 -I - "$commit" "$tree" "$base" "$jobs" <<'PY'
+import fcntl, os, subprocess, sys, tempfile
+from pathlib import Path
+
+commit, tree, base, jobs = sys.argv[1:]
+log = Path(jobs, tree + ".log")
+with log.open("a") as output:
+    fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    checkout = tempfile.mkdtemp(prefix="full-", dir=jobs)
+    subprocess.run(["git", "worktree", "add", "--quiet", "--detach", checkout, commit], check=True)
+    env = os.environ.copy()
+    env.pop("PERSONA_TEST_GATE_HELD", None)
+    subprocess.Popen(["sh", "scripts/test/gate_record.sh", "complete", tree, base], cwd=checkout, env=env,
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
+    subprocess.run(["git", "update-ref", "refs/release-gate-fast/" + tree, base], check=True)
+    print(f"release-gate: fast passed for {tree}, full log: {log}")
+PY
+    ;;
+complete)
+    tree=$2 base=$3
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    work=$PWD
+    complete() {
+        status=$?
+        if ! git show-ref --verify --quiet "refs/release-gate/$tree"; then
+            git update-ref "refs/release-gate-failed/$tree" HEAD
+            echo "release-gate: full verification failed for $tree (exit $status)" >&2
+        fi
+        git update-ref -d "refs/release-gate-fast/$tree" "$base"
+        cd "$common"
+        git worktree remove "$work"
+    }
+    trap complete EXIT
+    python3 -m venv --without-pip .venv
+    printf '*\n' > .venv/.gitignore
+    . .venv/bin/activate
+    (cd web && npm ci --prefer-offline --no-audit --no-fund)
+    sh scripts/test/release-gate.sh --mode full "$base"
+    ;;
 write)
     git update-ref "refs/release-gate/$2" "$2"
+    git update-ref -d "refs/release-gate-failed/$2"
     ;;
 check)
     tree=$(git rev-parse --verify "$2^{tree}")
+    if git show-ref --verify --quiet "refs/release-gate/$tree"; then exit 0; fi
+    if base=$(git rev-parse --quiet --verify "refs/release-gate-fast/$tree") &&
+       ! git show-ref --verify --quiet "refs/release-gate-failed/$tree" &&
+       git merge-base --is-ancestor "$base" "$2" &&
+       { [ -z "${3:-}" ] || { git merge-base --is-ancestor "$base" "$3" &&
+                               git merge-base --is-ancestor "$3" "$2"; }; }; then
+        log=$(git rev-parse --git-common-dir)/release-gate-jobs/$tree.log
+        if python3 -I - "$log" <<'PYTHON'
+import fcntl, sys
+with open(sys.argv[1]) as log:
+    try:
+        fcntl.flock(log, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+sys.exit("release gate: full worker stopped without a verdict")
+PYTHON
+        then exit 0; fi
+    fi
     if ! git show-ref --verify --quiet "refs/release-gate/$tree"; then
         echo "release gate: no passing run for the code of $(git rev-parse --short "$2"). On a clean checkout of it run:" >&2
         echo "    sh scripts/test/release-gate.sh" >&2
         exit 1
     fi
+    ;;
+sign|verify)
+    # Optional publisher attestations. Consumers and ordinary gate checks require no signing setup.
+    python3 -I - "$@" <<'PY'
+import datetime, json, re, subprocess, sys
+from pathlib import Path
+
+action, rev, level, argument = sys.argv[1:]
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def unique(items):
+    if len(dict(items)) != len(items):
+        sys.exit("duplicate receipt key")
+    return dict(items)
+
+
+def require(condition):
+    if not condition:
+        sys.exit("invalid signed gate receipt")
+
+
+require(level in ("fast", "full"))
+commit = git("rev-parse", "--verify", "--end-of-options", rev + "^{commit}")
+tree = git("rev-parse", commit + "^{tree}")
+policy = git("rev-parse", commit + ":scripts/deploy/source-policy.json")
+if action == "verify" and level == "fast" and subprocess.run(
+        ["git", "show-ref", "--verify", "--quiet", f"refs/tags/gate/v1/{commit}/full"]).returncode == 0:
+    level = "full"
+name = f"gate/v1/{commit}/{level}"
+if action == "sign":
+    require(commit == git("rev-parse", "HEAD") and not git("status", "--porcelain", "--untracked-files=normal"))
+    raw = Path(argument).read_text()
+else:
+    oid = git("rev-parse", "--verify", "refs/tags/" + name)
+    require(git("cat-file", "-t", oid) == "tag")
+    subprocess.run(["git", "-c", "gpg.ssh.allowedSignersFile=" + str(Path(argument).resolve()),
+                    "verify-tag", oid], check=True)
+    header, body = git("cat-file", "tag", oid).split("\n\n", 1)
+    require(header.splitlines()[:3] == ["object " + commit, "type commit", "tag " + name])
+    raw, marker, signature = body.partition("-----BEGIN SSH SIGNATURE-----")
+    require(marker and raw.endswith("\n") and signature.endswith("-----END SSH SIGNATURE-----"))
+
+data = json.loads(raw, object_pairs_hook=unique)
+require(type(data["format"]) is int and data["format"] == 1)
+require(data["project"] == Path("github.com/shannon0321/jarvis").name)
+require((data["version"], data["tree"], data["policy_blob"]) == (commit, tree, policy))
+base = data["base"]
+require(re.fullmatch("[a-f0-9]{40}", base))
+git("merge-base", "--is-ancestor", base, commit)
+layers = data["changed_layers"]
+require(layers == sorted(set(layers)) and set(layers) <= {"web", "server", "node"})
+targets = data["targets"]
+require(set(targets) == {"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"})
+gate = data["gate_receipt"]
+require(gate["level"] == level and (gate["result"] == "pass" or level == "full" and gate["result"] == "fail"))
+datetime.datetime.strptime(gate["finished_at"], "%Y-%m-%dT%H:%M:%SZ")
+keys = [gate["scope_sha256"], gate["toolchain_sha256"]]
+for roles in targets.values():
+    require(set(roles) == {"web", "hub", "manager", "node", "link"})
+    keys.extend(roles.values())
+require(all(re.fullmatch("[0-9a-f]{64}", key) for key in keys))
+if action == "sign":
+    ref = "release-gate" if level == "full" else "release-gate-fast"
+    if gate["result"] == "fail":
+        ref = "release-gate-failed"
+    git("show-ref", "--verify", "refs/" + ref + "/" + tree)
+    subprocess.run(["git", "-c", "gpg.format=ssh", "tag", "-s", "--cleanup=verbatim", "-F", "-", name, commit],
+                   text=True, input=json.dumps(data, separators=(",", ":")) + "\n", check=True)
+else:
+    print(raw, end="")
+    require(gate["result"] == "pass")
+PY
     ;;
 switch)
     # A build's version is what git describe says of its commit, then the build time (deploy.sh).

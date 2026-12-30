@@ -3,6 +3,8 @@ neither pushed to the public main (hooks/pre-push) nor deployed (deploy.sh).
 
 The scripts run as they are, in a small repository of its own, with stand-ins for python3 and go in place of the suites.
 """
+import fcntl
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,11 +19,13 @@ PUBLIC_ROOT = "4aafe82d92435bf2756f73f43196d13c24a00fb7"  # the only root commit
 # Every suite is "python3 <script>": this one passes, unless FAIL names the script, and runs MEANWHILE while the web suite
 # would.
 PYTHON = """#!/bin/sh
-if [ "$1" = scripts/test/gate_lock.py ]; then exec "$PYTHON" "$@"; fi
+if [ "$1 $2" = "-m venv" ]; then mkdir -p .venv/bin; touch .venv/bin/activate; exit 0; fi
+if [ "$1" = scripts/test/gate_lock.py ] || [ "$1 $2" = "-I -" ]; then exec "$PYTHON" "$@"; fi
 [ -z "$TRACE" ] || echo "$GO_TEST_P $*" >>"$TRACE"
 case "$*" in
   *machine_limits.py*go-p*) echo 16; exit 0 ;;
   *overlap-workers*) echo "$WORKERS"; exit 0 ;;
+  *fast-plan*) for plan; do :; done; touch "$plan/go" "$plan/scripts"; echo "$RISK"; exit 0 ;;
   *release-race*) echo "$REASON"; exit 0 ;;
   *race_packages.py*) echo ./busy; exit 0 ;;
 esac
@@ -214,6 +218,116 @@ class GateRecordTests(Repository):
                 self.assertIn("passed, but not recorded: the base", self.gate(base).stdout)
                 self.assertEqual(self.records(), [])
         self.assertIn("passed, and recorded", self.gate("main").stdout)
+
+
+class PublisherTests(Repository):
+    def setUp(self):
+        super().setUp()
+        for folder in ("ci", "diag", "mock"):
+            (self.repo / "scripts" / folder / "test_sample.py").touch()
+        (self.repo / "web").mkdir()
+        (self.repo / "web/package.json").write_text("{}")
+        shutil.copy2(TESTS.parent / "deploy/source-policy.json", self.repo / "scripts/deploy")
+        self.commit("publisher")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.commit_id = self.git("rev-parse", "HEAD")
+        self.base = self.git("rev-parse", "HEAD~1")
+        self.record = "scripts/test/gate_record.sh"
+
+    def test_measurement_cannot_authorize_a_push_and_high_risk_runs_full(self):
+        measured = self.gate("--mode", "fast", "--measure", self.base)
+        self.assertEqual(measured.returncode, 0, measured.stderr)
+        self.assertEqual(self.check().returncode, 1)
+        trace = self.root / "full"
+        full = self.gate("--fast", self.base, RISK="shared protocol", TRACE=str(trace))
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertIn("synchronous full required", full.stdout)
+        self.assertIn("web_shards.py", trace.read_text())
+        self.assertIn("-race ./busy ./pure", trace.read_text())
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_fast_lease_ends_with_the_full_verdict_on_the_pinned_checkout(self):
+        npm = self.root / "bin/npm"
+        npm.write_text("""#!/bin/sh
+exec "$PYTHON" -c 'import fcntl, os
+with open(os.environ["HOLD"]) as f:
+    fcntl.flock(f, fcntl.LOCK_SH)'
+""")
+        npm.chmod(0o755)
+        trace = self.root / "calls"
+        for failure in ("web_shards.py", ""):
+            with self.subTest(failure=failure):
+                with (self.root / "hold").open("w") as hold:
+                    fcntl.flock(hold, fcntl.LOCK_EX)
+                    done = self.gate("--mode", "fast", self.base, FAIL=failure, HOLD=hold.name, TRACE=str(trace))
+                    self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                    self.assertEqual(self.check().returncode, 0)
+                    self.assertFalse(self.records())
+                    self.assertEqual(self.run_command("sh", self.record, "check", "HEAD", "0" * 40).returncode, 1)
+                    self.git("checkout", "-q", "--detach", self.base)
+                with (self.repo / ".git/release-gate-jobs" / (self.tree + ".log")).open() as log:
+                    fcntl.flock(log, fcntl.LOCK_SH)
+                    output = log.read()
+                self.assertEqual(self.check().returncode, 1)
+                self.git("checkout", "-q", "main")
+                self.assertEqual(self.check().returncode, int(bool(failure)), output)
+                self.assertIn("-race ./busy ./pure", trace.read_text())
+                self.assertEqual(self.git("worktree", "list").count("\n"), 0, output)
+                if failure:
+                    self.assertIn("full verification failed", output)
+                    (self.repo / "server/code.txt").write_text("new revision")
+                    self.commit("next")
+                    self.tree = self.git("rev-parse", "HEAD^{tree}")
+
+    def test_stale_worker_is_not_a_pass(self):
+        self.git("update-ref", "refs/release-gate-fast/" + self.tree, self.base)
+        jobs = self.repo / ".git/release-gate-jobs"
+        jobs.mkdir()
+        (jobs / (self.tree + ".log")).touch()
+        self.assertIn("worker stopped", self.check().stderr)
+
+    def test_opt_in_ssh_receipts_bind_the_commit_tree_policy_and_level(self):
+        key = self.root / "test-key"
+        created = self.run_command("ssh-keygen", "-q", "-N", "", "-t", "ed25519", "-f", str(key))
+        self.assertEqual(created.returncode, 0, created.stderr)
+        trust = self.root / "allowed"
+        trust.write_text("publisher " + key.with_suffix(".pub").read_text())
+        self.git("config", "user.signingkey", str(key))
+        message = self.root / "message.json"
+        roles = {k: "a" * 64 for k in ("web", "hub", "manager", "node", "link")}
+        payload = dict(format=1, project=Path(PUBLIC).stem, version=self.commit_id, tree=self.tree, base=self.base,
+                       policy_blob=self.git("rev-parse", "HEAD:scripts/deploy/source-policy.json"), changed_layers=[],
+                       targets={p: roles for p in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64")},
+                       gate_receipt=dict(level="fast", result="pass", scope_sha256="b" * 64, toolchain_sha256="c" * 64,
+                                         finished_at="2026-01-02T03:04:05Z"))
+
+        def sign(level):
+            message.write_text(json.dumps(payload))
+            return self.run_command("sh", self.record, "sign", "HEAD", level, str(message))
+
+        def verify(level):
+            return self.run_command("sh", self.record, "verify", "HEAD", level, str(trust))
+
+        self.git("update-ref", "refs/release-gate-fast/" + self.tree, self.base)
+        payload["tree"] = "1" * 40
+        self.assertNotEqual(sign("fast").returncode, 0)
+        payload["tree"] = self.tree
+        signed = sign("fast")
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertEqual(json.loads(verify("fast").stdout), payload)
+        self.assertNotEqual(sign("fast").returncode, 0)
+        self.assertNotEqual(verify("full").returncode, 0)
+        full = "gate/v1/" + self.commit_id + "/full"
+        self.git("tag", "-a", full, "-m", json.dumps(payload))
+        self.assertNotEqual(verify("fast").returncode, 0)
+        self.git("tag", "-d", full)
+        self.git("update-ref", "refs/tags/" + full, "refs/tags/" + full[:-4] + "fast")
+        self.assertNotEqual(verify("full").returncode, 0)
+        self.git("tag", "-d", full)
+        self.git("update-ref", "refs/release-gate-failed/" + self.tree, self.commit_id)
+        payload["gate_receipt"].update(level="full", result="fail")
+        self.assertEqual(sign("full").returncode, 0)
+        self.assertNotEqual(verify("fast").returncode, 0)
 
 
 class PushTests(Repository):

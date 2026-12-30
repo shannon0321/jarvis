@@ -168,8 +168,9 @@ Details → [AGENTS/07-frontend-development.md](AGENTS/07-frontend-development.m
   Coding workers run only the narrowest tests for changed files or functions, one red-to-green pass and one
   targeted rerun only if review leads to a code fix. Use Chromium only for visual UI changes. Independent
   reviewers are read-only and run zero tests. One authorized Merge-Test-Deploy agent takes the integrated
-  commit straight to one authoritative `sh scripts/test/release-gate.sh` pass, then pushes and deploys through
-  `scripts/deploy/deploy.sh`. Only an edited merge conflict warrants a quick build before the gate.
+  commit straight to `sh scripts/test/release-gate.sh --mode fast`. It runs affected suites for bounded changes
+  and starts full verification of that exact commit before allowing publication. High-risk or unresolved changes
+  require a synchronous full pass. Only an edited merge conflict warrants a quick build before the gate.
 - **Reject.** Overlapping reruns, worker full-repository suites or release gates, repeated `check-fast.sh`
   loops, reviewer test runs, and any pre-gate `check-fast.sh`, focused Vitest, Chromium or Go `-race` reruns
   by Merge-Test-Deploy.
@@ -191,9 +192,9 @@ Details → [AGENTS/09-testing.md](AGENTS/09-testing.md)
 configuration unless the owner asked for exactly that.** Work on `task/<slug>` cut from local `refs/heads/main`. Commit in
 Conventional Commits in English without attribution trailers. The repository configured as `origin` is the
 shared remote. Local single-binary installs use `python3 scripts/source.py install` and `upgrade` (10).
-Maintainers publish a release with one command on a commit that passed the release gate, `scripts/deploy/deploy.sh`: it makes
-the commit `main` on `origin` and here and puts it live. Never release by hand or with a script of your own. Clean up the
-task worktree afterwards.
+Maintainers publish only through `scripts/deploy/deploy.sh` after the gate admits the exact tree under rule 10.
+It updates `main` on `origin` and here and puts the release live. Reject publication on failed or abandoned
+verification. Consumer updates require no publisher keys or tags. Clean up the task worktree afterwards.
 
 Details → [AGENTS/12-version-and-policies.md](AGENTS/12-version-and-policies.md) and
 [AGENTS/10-deployment.md](AGENTS/10-deployment.md)

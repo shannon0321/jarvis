@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tier 1 (60 to 90 s on the 64-core build machine): check-fast.sh, then the tests of what the branch and the working
-# tree change (scripts/test/changed_scope.py): the unittests beside changed scripts, the web tests close to the changed
-# web files (the whole suite when a file every test reads changed), and `go test` of the changed Go packages, with -race
+# tree change (scripts/test/changed_scope.py): the unittests beside changed scripts, the web tests importing or explicitly covering changed
+# web files (the whole suite when a file every test reads changed), and `go test` of the affected Go packages, with -race
 # only on the concurrent ones (scripts/test/race_packages.py) outside go_partitions.LARGE.
 # Usage: sh scripts/test/tier1.sh [base]; the base defaults to origin/main, else the local main, as in check-fast.sh.
 # On a shared host, acquire a Go test slot before running focused tests with GOMAXPROCS=4 and go test -p 4.
@@ -24,8 +24,8 @@ if [ -n "$tests" ]; then
   done
 fi
 
-web=$(scope web)
-handover=$(scope web-handover)
+web=$(scope web-graph)
+handover=$(printf '%s' "$web" | python3 scripts/test/changed_scope.py web-handover --selection ${base:+--base "$base"})
 if [ -n "$handover" ]; then
   echo "tier1: web tests NOT run here: $handover. Run tier1.sh on the build machine, or set TIER1_WEB_LIMIT=0." >&2
 elif [ "$web" = "--all" ]; then
@@ -36,8 +36,9 @@ elif [ -n "$web" ]; then
   python3 -I scripts/test/web_shards.py $web
 fi
 
-race=$(scope go-race)
-plain=$(scope go-plain)
+packages=$(scope go)
+race=$(printf '%s\n' "$packages" | sed -n 's/^race //p')
+plain=$(printf '%s\n' "$packages" | sed -n 's/^plain //p')
 gotest() {
   (cd server && python3 -I ../scripts/test/server_test_env.py -- \
     python3 -I ../scripts/test/go_test_partitioned.py go test -count=1 -timeout 10m "$@")

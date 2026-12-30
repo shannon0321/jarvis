@@ -54,7 +54,7 @@ share. Count checks already performed by the hook or gate once.
 runs only when (1) shared wire/protocol contracts, core shared infrastructure/interfaces, or repo-wide refactors affect
 callers across the codebase (or non-trivial merge conflict resolution spans packages), (2) the Go/Node toolchain or core
 shared dependencies (`go.mod`, core `package-lock.json` packages) are upgraded, or (3) the owner explicitly requests a
-full regression run. **A release always runs everything**, through the release gate below, whatever its branches passed.
+full regression run. Every release gets full verification, synchronously or behind its fast pass as described below.
 
 **Keep `-race` targeted:** pair `-race` with `-run '<TargetedRegex>'` on specific changed packages. Never run `-race`
 across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`), multiple large subtrees, or
@@ -65,7 +65,7 @@ across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voi
 | Tier | From the root | Budget | Runs |
 | --- | --- | --- | --- |
 | 0 | `sh scripts/test/tier0.sh [base]` | about 30 s with warm build caches | The gates `check-fast.sh` runs first, against the base (`origin/main`, else `main`; what a merge in progress brings in from it is not your change, except to the privacy scan): the static checks, `go build` and `go vet` of the server module, `internal/archguard`, the contract tests (below), and `tsc -b` of the web app (needs `web/node_modules` when `web/`, `spec/` or `schema/` changed); no other tests |
-| 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the web tests close to the change (below), `go test` of changed Go packages; `-race` only on concurrent ones outside `go_partitions.LARGE` |
+| 1 | `sh scripts/test/tier1.sh [base]` | 60–90 s on the 64-core build machine | `check-fast.sh`, then what `changed_scope.py` finds in the diff and the working tree: the unittests beside changed scripts, the union of Vitest and explicit web selections, `go test` of affected packages; `-race` only on concurrent ones outside `go_partitions.LARGE` |
 
 In a downstream fork whose `origin/main` predates a sync, use the fetched tip that was merged as the base for
 local checks, for example `sh scripts/test/check-fast.sh upstream/main` or
@@ -98,24 +98,33 @@ their test binaries: allow it two minutes more. A targeted `go test` of them wit
 
 ### The release gate and machine sizes
 
-**A release** passes `sh scripts/test/release-gate.sh [last release]` on the build machine: Tier 0, every Go package
-through `go_test_partitioned.py`, the whole `vitest` suite in shards and every script unittest; each suite runs even
-after another fails. Tier 0 owns the wire-schema unittest. The script lane runs it again only if Tier 0 failed.
-Keep the release-tagged contract checks and the default-tag Go tests distinct. `-race` runs on the concurrent packages every time, and on every package when the release changes
-production concurrency. This includes a changed production Go line with a `go` statement, a channel operation, `sync`, `atomic`, `errgroup`, a lock call or
-`t.Parallel()`, or a change of `go.mod` or `go.sum` (`changed_scope.py release-race` prints why).
+**Rule.** Run `sh scripts/test/release-gate.sh --mode fast [base]` once on the clean publisher commit.
+Use the last accepted ancestor as base. Fast includes any unverified interval from a pending predecessor.
+It keeps static policy, privacy, architecture, release-tag contracts and affected build, vet, type and bundle
+checks. The goal for bounded changes is under 60 seconds. Report queue and execution separately.
+`--mode fast --measure` records nothing and exits 3 if the change needs full verification.
 
-Classify test concurrency in the package whose binary runs it. Reject escalating a channel operation in
-`*_test.go` to every package or ignoring that file in `race_packages.py`. The release scope and package tests
-exercise both sides of this boundary.
+Tier 1 and the publisher use the Go production import graph in reverse at both endpoints, with default and
+race build settings. Test-only edges stop at the importing suite. The publisher races every affected package,
+including large ones. Combine the explicit web tests with Vitest's changed-file graph and run their union
+once through `web_shards.py`. Run the selected scripts through `isolated.py`.
 
-**A pass is recorded** under the tree of the code it tested: the ref `refs/release-gate/<tree>`, which every worktree of
-the clone shares (`scripts/test/gate_record.sh`). Commit before you run the gate, and leave the checkout alone while it
-runs: a run that starts with uncommitted changes, or ends on other code than it started with, records nothing, but an
-edit that is put back before the end goes unnoticed. A record stays in its clone; `git fetch <that clone>
-'refs/release-gate/*:refs/release-gate/*'` takes it to another one. Without a record the `pre-push` hook refuses `main` on
-the public origin, `deploy.sh` refuses to deploy, and `hub-systemd.sh`, run by hand, refuses to switch a hub to the
-build. Each names the command to run.
+**Reject** fast publication for shared protocol, database or migration, Hub core, lifecycle, gate or hook,
+toolchain or dependency changes, unresolved scope or any `changed_scope.py release-race` escalation.
+The gate switches these to synchronous full verification. A production concurrency change includes a Go
+statement, channel operation, synchronization or lock call. Test concurrency stays in its own binary.
+
+**Full** is the default when the mode is omitted. It runs Tier 0, the server module, all web shards and all
+script suites. Keep release-tag contracts distinct from default-tag tests. Tier 0 owns the Python wire suite
+unless it fails. Full races concurrent packages and all packages on a production concurrency or dependency
+change. The background full gate after fast acceptance races every package.
+
+**Records.** `scripts/test/gate_record.sh` binds the full pass to `refs/release-gate/<tree>`. A fast pass
+starts a detached worktree at the exact commit. Its provisional `refs/release-gate-fast/<tree>` pins the
+tested base and is usable only while the worker holds its log lock. The worker writes the full result and
+clears the provisional ref. Inspect `release-gate-jobs/<tree>.log` in the common Git directory after a
+failure. A failed full gate records `refs/release-gate-failed/<tree>` and blocks publication. Fix the failure
+and run the full gate before proceeding. A measurement, dirty tree or moved input cannot authorize a push.
 
 | Subject | Rule |
 | --- | --- |
@@ -273,7 +282,7 @@ with the switch the failure names and its diff reviewed.
   `vitest` files, and `npm run build`. Skip web checks when `web/` and shared wire/spec files are untouched.
 - **Script or schema changes**: the affected `scripts/*/test_*.py` modules (and `scripts/gen/extension_schema.py --check`
   when `schema/` changed).
-- **A release**: `sh scripts/test/release-gate.sh` on the commit that goes out (above); `AGENTS/10-deployment.md` has
+- **A release** runs `sh scripts/test/release-gate.sh --mode fast` on the commit that goes out. `AGENTS/10-deployment.md` has
   the rest.
 - **Broad or full regression**: only when shared core protocols/interfaces, toolchain/core dependencies, or cross-package
   conflict resolution justify it, or when the owner explicitly asks for it.
