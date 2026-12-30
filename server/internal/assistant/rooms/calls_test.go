@@ -103,6 +103,39 @@ func TestHumanAddressesStayDistinctFromFollowingWordsAndOtherCalls(t *testing.T)
 	}
 }
 
+func TestLegacyRecoveryNeedsAnOpenPauseAtACompletion(t *testing.T) {
+	t.Parallel()
+	names, _ := json.Marshal([]assistantwire.RoomPerson{{Side: us, Assistant: "Blue"}})
+	stop := roomstore.Line{ID: "stop", Seq: 1, Kind: assistantwire.RoomKindEvent, Body: json.RawMessage(`{"what":"stopped"}`)}
+	call := saidLine("call", "room", them, assistantwire.RoomSaidBody{Text: "@Blue check"})
+	call.Seq, call.Assistant, call.Names = 2, true, names
+	later := call
+	later.ID, later.Seq = "later", 3
+	person := roomstore.Line{Seq: 3, Kind: assistantwire.RoomKindSaid}
+	resume := roomstore.Line{Seq: 3, Kind: assistantwire.RoomKindContinue, Body: json.RawMessage(`{"pause":"stop"}`)}
+	result := roomstore.Line{Seq: 4, Kind: assistantwire.RoomKindTask, Side: us, Call: "task-call"}
+	reply := saidLine("reply", "room", us, assistantwire.RoomSaidBody{Text: "Done", Answers: call.ID})
+	reply.Seq, reply.Assistant = 3, true
+	for _, tc := range []struct {
+		name  string
+		log   []roomstore.Line
+		heard int64
+		want  string
+	}{
+		{"later admission", []roomstore.Line{stop, call, later}, later.Seq, ""},
+		{"person resumed", []roomstore.Line{stop, call, person, result}, result.Seq, ""},
+		{"continue accepted", []roomstore.Line{stop, call, resume, result}, result.Seq, ""},
+		{"check overtook call", []roomstore.Line{stop, call, result}, result.Seq, call.ID},
+		{"already answered", []roomstore.Line{stop, call, reply, result}, result.Seq, ""},
+		{"reply before admission", []roomstore.Line{call, reply}, 0, ""},
+	} {
+		turn, heard := nextTurn(tc.log, nil, roomstore.Room{Heard: tc.heard}, us)
+		if turn.Call.ID != tc.want || heard != tc.heard {
+			t.Errorf("%s: got call %q at cursor %d, want %q at %d", tc.name, turn.Call.ID, heard, tc.want, tc.heard)
+		}
+	}
+}
+
 func TestRoomCallsAndReturns(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(100, 0)

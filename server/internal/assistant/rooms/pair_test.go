@@ -454,6 +454,51 @@ func TestLegacyRoomPauseLinesAreOnlyHistory(t *testing.T) {
 	}
 }
 
+func TestRestartKeepsSupersededCallsBehindTheCursor(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	host, peer := row(t, alice, room).Me, row(t, bob, room).Me
+	write := func(side string, assistant bool, kind string, body any) roomstore.Line {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		line, _, err := alice.Store.Write(t.Context(), roomstore.Line{ID: roomstest.ID("line_"), Room: room,
+			Side: side, Assistant: assistant, Kind: kind, Body: raw, At: n.Clock.Now()}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return line
+	}
+	call := func() roomstore.Line {
+		return write(peer, true, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Friday check"})
+	}
+	write(host, false, assistantwire.RoomKindEvent, assistantwire.RoomEventBody{What: assistantwire.RoomStopped})
+	const stale = 17
+	for range stale {
+		call()
+	}
+	// An independent send pins the history for a possible return, without an answers ID.
+	write(host, true, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Kira handled"})
+	write(host, false, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "Next topic"})
+	if err := alice.Store.SetHeard(t.Context(), room, call().Seq); err != nil {
+		t.Fatal(err)
+	}
+	fresh := call()
+
+	alice.Told = nil
+	alice.Start()
+	for range stale + 1 {
+		alice.Domain.Tick(t.Context())
+	}
+	alice.Start()
+	alice.Domain.Tick(t.Context())
+	var got []int64
+	for _, turn := range alice.Told {
+		got = append(got, turn.Call.Seq)
+	}
+	if !slices.Equal(got, []int64{fresh.Seq}) {
+		t.Fatalf("delivered %v, want only the missed call [%d]", got, fresh.Seq)
+	}
+}
+
 func TestUpgradeDeliversAnOvertakenCallOnce(t *testing.T) {
 	n, alice, bob, room := pair(t)
 	host := row(t, alice, room).Me
