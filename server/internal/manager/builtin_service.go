@@ -16,12 +16,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/shannon0321/jarvis/server/internal/acceptloop"
 	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/dirwatch"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
@@ -596,9 +595,9 @@ func newBinaryWatch(out io.Writer) *binaryWatch {
 func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool {
 	// The transaction's atomic rename of this exact program is its wakeup.
 	// The periodic check also reconciles a missed filesystem event.
-	var events <-chan fsnotify.Event
+	var events <-chan dirwatch.Event
 	var faults <-chan error
-	if watcher, err := fsnotify.NewWatcher(); err == nil {
+	if watcher, err := dirwatch.New(); err == nil {
 		defer watcher.Close()
 		if watcher.Add(filepath.Dir(w.path)) == nil {
 			events, faults = watcher.Events, watcher.Errors
@@ -607,7 +606,7 @@ func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool
 	return w.monitor(ctx, idle, events, faults)
 }
 
-func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, events <-chan fsnotify.Event, faults <-chan error) bool {
+func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, events <-chan dirwatch.Event, faults <-chan error) bool {
 	t := time.NewTicker(binaryCheck)
 	defer t.Stop()
 	for {
@@ -619,7 +618,7 @@ func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, e
 				events = nil
 				continue
 			}
-			if event.Name != w.path || !event.Has(fsnotify.Create) {
+			if event.Name != w.path || !event.Has(dirwatch.Create) {
 				continue
 			}
 		case _, ok := <-faults:

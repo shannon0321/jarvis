@@ -53,8 +53,8 @@ NPM = """#!/bin/sh
 eval "${MEANWHILE:-:}"
 mkdir -p dist/assets dist/.vite
 name=$(git rev-parse --short=8 HEAD)
-echo "page of $(git rev-parse HEAD)" > dist/index.html
-echo "$name" > "dist/assets/main-$name.js"
+echo '<script type="module" src="./assets/main-'"$name"'.js"></script>' > dist/index.html
+git rev-parse HEAD > "dist/assets/main-$name.js"
 echo '{"index.html": {"isEntry": true, "file": "assets/main-'"$name"'.js"}}' > dist/.vite/manifest.json
 """
 
@@ -139,7 +139,11 @@ class DeployReleaseTests(unittest.TestCase):
         (self.state / "bin/nodes/persona-node-linux-amd64").write_text("old package\n")
         (self.state / "bin/nodes/persona-node-linux-amd64.version").write_text("v-old\n")
         (self.state / "serving").write_text(self.old + "\n")
-        (self.state / "web/index.html").write_text("page of the old build\n")
+        # A pre-manifest predecessor still has a loadable hashed entry on rollback.
+        entry = f"assets/main-{self.old[:8]}.js"
+        (self.state / "web/assets").mkdir()
+        (self.state / "web" / entry).write_text(self.old + "\n")
+        (self.state / "web/index.html").write_text(f'<script type="module" src="./{entry}"></script>\n')
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
         server.state = self.state
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -173,7 +177,9 @@ class DeployReleaseTests(unittest.TestCase):
         """The commit that serves, the one each installed program and the page are of, and the node packages' version."""
         programs = {name: self.old if self.old in (self.state / "bin" / name).read_text() else self.new
                     for name in ("persona-hub", "persona-manager")}
-        page = self.new if self.new in (self.state / "web/index.html").read_text() else self.old
+        web = self.state / "web"
+        entry = re.search(r'src="\./(assets/[^"]+)"', (web / "index.html").read_text()).group(1)
+        page = (web / entry).read_text().strip()
         package = (self.state / "bin/nodes/persona-node-linux-amd64.version").read_text().strip()
         return {(self.state / "serving").read_text().strip(), *programs.values(), page,
                 self.old if package == "v-old" else self.new}

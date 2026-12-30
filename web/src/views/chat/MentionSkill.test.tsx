@@ -21,7 +21,11 @@ const skills = [
   { id: "b", name: "review", description: "Check wording", source: "user" },
 ];
 const api = vi.fn(async (_path: string, _init?: unknown): Promise<unknown> => ({ catalog_version: 1, complete: true, skills }));
-vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: (path: string, init?: unknown) => api(path, init) }));
+vi.mock("../../lib/api", async (orig) => ({
+  ...(await orig<typeof import("../../lib/api")>()),
+  // Focusing the composer also starts a lazy saved-prompts read, independent of the skill catalog.
+  api: (path: string, init?: unknown) => path === "/assistant/saved-prompts" ? Promise.resolve({ prompts: [] }) : api(path, init),
+}));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: Root;
@@ -66,6 +70,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); 
 it("searches name/description locally, disambiguates equal names, selects with keys and retains explicit identity on send", async () => {
   render();
   await type("@");
+  await act(() => vi.dynamicImportSettled());
   expect(options()).toHaveLength(3); // two skills and the existing Add files action
   expect(options()[1].textContent).not.toContain("project · .");
   key("ArrowDown");

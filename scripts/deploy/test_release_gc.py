@@ -222,6 +222,11 @@ class ReleaseRetentionTest(unittest.TestCase):
             path.write_text(text)
             return path
 
+        def installed(release):
+            program = self.bin / "persona-node"
+            os.link(release / "persona-hub", program)
+            return program
+
         def finished_cutover(commit, rehearsal):
             plan = self.root / "sqlite-cutover" / commit
             write(plan / "sqlite-authoritative", "")
@@ -231,6 +236,7 @@ class ReleaseRetentionTest(unittest.TestCase):
 
         service = '[Service]\nExecStart="{}/persona-hub" run\n'.format
         references = {
+            "an installed hard link": installed,
             "a link to a program": lambda release: link(self.bin / "tool", release / "persona-hub"),
             "a link far below the state root": lambda release: link(self.home / "a/b/c", release),
             "a link by way of another": lambda release: link(
@@ -301,8 +307,10 @@ class ReleaseRetentionTest(unittest.TestCase):
                                           f"7f01-7f02 r-xp 00000000 {device} {info.st_ino}    {path} (deleted)\n")
 
         def renamed(process, release):
-            os.link(release / "persona-hub", self.bin / "old")
-            (process / "exe").symlink_to(self.bin / "old")
+            # Keep the process as the only owner. Installed bin/ entries pin a release independently.
+            alias = self.base / "old"
+            os.link(release / "persona-hub", alias)
+            (process / "exe").symlink_to(alias)
 
         uses = {
             "its program": lambda process, release: (process / "exe").symlink_to(release / "persona-hub"),

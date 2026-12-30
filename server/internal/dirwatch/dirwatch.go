@@ -18,6 +18,7 @@ import (
 type Event = fsnotify.Event
 
 const (
+	Create = fsnotify.Create
 	Remove = fsnotify.Remove
 	Rename = fsnotify.Rename
 )
