@@ -636,14 +636,11 @@ func TestChatCompletionsErrors(t *testing.T) {
 
 func TestChatCompletionsRateLimitAndReadError(t *testing.T) {
 	t.Run("rate limit", func(t *testing.T) {
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusTooManyRequests)
-			fmt.Fprint(w, `{"error":{"message":"quota exhausted"}}`)
-		}))
-		defer s.Close()
-		_, err := New(Config{API: "chat", BaseURL: s.URL, APIKey: "example-key", Model: "model"}).Chat(context.Background(), Request{MaxTokens: 20})
-		if !IsPaused(err) {
-			t.Fatalf("expected paused quota error, got %v", err)
+		u := newUpstream(t, answer(http.StatusTooManyRequests, `{"error":{"message":"quota exhausted"}}`))
+		_, err := New(Config{API: "chat", BaseURL: u.srv.URL, APIKey: "example-key", Model: "model"}).Chat(context.Background(), Request{MaxTokens: 20})
+		requireDirectPause(t, err, ReasonQuota)
+		if u.sent.Load() != 1 {
+			t.Fatalf("sent %d requests, want 1", u.sent.Load())
 		}
 	})
 	t.Run("read error", func(t *testing.T) {

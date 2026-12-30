@@ -83,7 +83,12 @@ func newUpstream(t *testing.T, reply func(w http.ResponseWriter)) *upstream {
 		time.Sleep(hold)
 		reply(w)
 	}))
-	t.Cleanup(u.srv.Close)
+	t.Cleanup(func() {
+		// Clients share gates by address and key. Release this fixture's
+		// pauses before another test can reuse its port.
+		ResetGatesForBase("", u.srv.URL)
+		u.srv.Close()
+	})
 	return u
 }
 
@@ -118,6 +123,30 @@ func call(c *Client) error {
 		return errors.New("no answer")
 	}
 	return err
+}
+
+func TestUpstreamReleasesOnlyItsOwnPauses(t *testing.T) {
+	fakeClock(t)
+	live := newUpstream(t, answer(429, quotaBody)).client("example-key")
+	requireDirectPause(t, call(live), ReasonQuota)
+	var cfg Config
+	t.Run("short-lived upstream", func(t *testing.T) {
+		u := newUpstream(t, answer(429, quotaBody))
+		client := u.client("example-key")
+		requireDirectPause(t, call(client), ReasonQuota)
+		cfg = client.Config()
+		cfg.API = "chat"
+		if Held(cfg) == nil || u.sent.Load() != 1 {
+			t.Fatal("expected one request and a shared quota pause")
+		}
+	})
+	// Reuse the exact gate identity without relying on port allocation.
+	if pause := Held(cfg); pause != nil {
+		t.Fatalf("a new client inherited the previous fixture's pause: %+v", pause)
+	}
+	if pause := Held(live.Config()); pause == nil || pause.Reason != ReasonQuota {
+		t.Fatalf("the other upstream lost its pause: %+v", pause)
+	}
 }
 
 func TestQuotaPausesTheConnection(t *testing.T) {
@@ -635,11 +664,10 @@ func TestTransient(t *testing.T) {
 	const chatEvent = `{"choices":[{"index":0,"delta":{"content":"hel"}}]}`
 	const responsesEvent = `{"type":"response.output_text.delta","delta":"hel"}`
 	status := func(code int) error {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := newUpstream(t, func(w http.ResponseWriter) {
 			http.Error(w, `{"error":{"message":"no"}}`, code)
-		}))
-		defer srv.Close()
-		_, err := New(Config{BaseURL: srv.URL, APIKey: "k", Model: "m"}).Complete(context.Background(), "", "hi", 10)
+		})
+		_, err := u.client("k").Complete(context.Background(), "", "hi", 10)
 		return err
 	}
 	slow := func() error {
