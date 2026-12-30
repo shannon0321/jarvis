@@ -1,13 +1,49 @@
-/* What only the owner of this screen sees in a chat others read too: the one dashed frame of the page. */
-:root { --private-edge: color-mix(in oklab, var(--ink-3) 72%, transparent); }
-.room-private { background: var(--canvas); border: 1px dashed var(--private-edge); }
-/* An assistant writes in the face Main answers in (styles.css [data-answer]); Chinese has no serif face in the stack. */
+/* What only the owner of this screen sees in a chat others read too: a calm flat well with one dashed edge. */
+:root { --private-edge: color-mix(in oklab, var(--ink-3) 44%, transparent); }
+.room-private { background: var(--inset); border: 1px dashed var(--private-edge); }
+/* Code blocks inside a private well step back onto --page so they stay distinct from the well's --inset ground. */
+.room-private .prose-j :is(pre, .code-block) { background: var(--page); }
+.room-private .prose-j .code-block > pre { background: none; }
+/* Keep work trace headers inside a private well quieter than the whisper prose beside them. */
+.room-private [data-trace] { --chat-secondary: var(--text-meta); }
+
+/* Public & private prose in shared rooms: respect chat reading tokens rather than letting unlayered .prose-sm pin 13px. */
+.room-prose .prose-j { font-size: var(--chat-secondary); line-height: 1.58; }
+
+/* Desktop public assistant replies match Main's editorial serif in non-Chinese UI; private whispers & mobile stay crisp sans. */
 .room-written .prose-j { font-family: var(--font-serif); line-height: 1.6; letter-spacing: -.003em; }
 .room-written .prose-j:lang(zh) { font-family: var(--font-sans); letter-spacing: normal; }
+.room-private-prose .prose-j { font-family: var(--font-sans); font-size: var(--text-meta); line-height: 1.55; letter-spacing: normal; }
+
+/* Mobile RoomChat (<= 767px, matching --breakpoint-sm / PHONE): align gutter with PageHead px-3 (12px), tighten markdown rhythm, keep sans legible. */
+@media (max-width: 767px) {
+  [data-shared-chat] { --chat-gutter: calc(3 * var(--spacing)); }
+  .room-prose .prose-j { line-height: 1.55; }
+  .room-private-prose .prose-j { font-size: var(--text-card-title); line-height: 1.55; }
+  .room-written .prose-j { font-family: var(--font-sans); letter-spacing: normal; }
+  :is(.room-prose, .room-private-prose) .prose-j p { margin: .45em 0; }
+  :is(.room-prose, .room-private-prose) .prose-j :is(h1, h2, h3, h4) { margin: .85em 0 .3em; line-height: 1.3; }
+  :is(.room-prose, .room-private-prose) .prose-j h1 { font-size: 1.15em; }
+  :is(.room-prose, .room-private-prose) .prose-j h2 { font-size: 1.08em; }
+  :is(.room-prose, .room-private-prose) .prose-j h3 { font-size: 1.02em; }
+  :is(.room-prose, .room-private-prose) .prose-j :is(ul, ol) { margin: .35em 0; padding-left: 1.2em; }
+  :is(.room-prose, .room-private-prose) .prose-j li { margin: .15em 0; }
+  :is(.room-prose, .room-private-prose) .prose-j > pre,
+  :is(.room-prose, .room-private-prose) .prose-j .code-block { margin: .5em 0; }
+  :is(.room-prose, .room-private-prose) .prose-j pre { padding: 8px 10px; font-size: 12px; line-height: 1.5; }
+  :is(.room-prose, .room-private-prose) .prose-j table { margin: .55em 0; font-size: 12.5px; }
+  :is(.room-prose, .room-private-prose) .prose-j :is(th, td) { padding: 5px 8px; }
+  :is(.room-prose, .room-private-prose) .prose-j blockquote { margin: .5em 0; padding: .15em 0 .15em .75em; }
+  :is(.room-prose, .room-private-prose) .prose-j hr { margin: .75em 0; }
+  [data-shared-composer] [data-composer-box] { padding: 6px 10px; border-radius: 14px; }
+  [data-shared-composer][data-side="all"] [data-composer-box] { border-top-left-radius: 0; }
+  [data-shared-composer] [data-composer-bar] { margin-top: 4px; margin-inline: -4px; }
+}
+
 /* The box of a shared chat and its tab are one sheet: paper with a firm edge for everybody, a dashed pocket for the owner's
    assistant alone. The tab lies one pixel over the box's edge and takes that edge away there. */
 [data-shared-composer] { --sheet: var(--float); --edge: var(--line-strong); --edge-style: solid; }
-[data-shared-composer][data-side="own"] { --sheet: var(--canvas); --edge: var(--private-edge); --edge-style: dashed; }
+[data-shared-composer][data-side="own"] { --sheet: var(--inset); --edge: var(--private-edge); --edge-style: dashed; }
 [data-shared-composer] [data-composer-box], [data-shared-composer] [data-composer-box]:focus-within { background: var(--sheet); border: 1px var(--edge-style) var(--edge); }
 [data-shared-composer][data-side="all"] [data-composer-box] { border-top-left-radius: 0; }
 .room-tabs { height: 33px; margin-bottom: -1px; }
@@ -15,5 +51,11 @@
 .room-tab-sheet { position: absolute; top: 0; left: 0; height: 33px; border: 1px var(--edge-style) var(--edge); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--sheet);
   transition: transform var(--dur-state) var(--ease-out-strong), width var(--dur-state) var(--ease-out-strong); }
 .room-tab-sheet[data-ready="false"] { transition: none; }
-@media (pointer: coarse) { .room-tabs { height: 45px; } .room-tab { height: 44px; } .room-tab-sheet { height: 45px; } }
+/* On touch screens, keep the tab visually trim (36px) while extending its hit area 8px upward (44px total, never overlapping the textarea below). */
+@media (pointer: coarse) {
+  .room-tabs { height: 37px; }
+  .room-tab { height: 36px; position: relative; }
+  .room-tab::before { content: ""; position: absolute; top: -8px; bottom: 0; left: 0; right: 0; }
+  .room-tab-sheet { height: 37px; border-radius: 10px 10px 0 0; }
+}
 @media (prefers-reduced-motion: reduce) { .room-tab-sheet { transition: none; } }

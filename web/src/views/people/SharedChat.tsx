@@ -26,7 +26,7 @@ export function SharedChat({ id }: { id: string }) {
   const unopened = room?.state === "invited" || room?.state === "comparing";
   return (
     <div data-shared-chat={id} data-room-state={room?.state} className="chat-layout flex h-full min-h-0 flex-col bg-page" style={column.style} id={column.id}>
-      <PageHead className="gap-1.5">
+      <PageHead className="gap-1.5 border-line/70">
         <h1 className={cx(TITLE, "flex flex-1 items-center")}>
           {room && (them || isGroup(room)) ? (
             <button type="button" onClick={() => openChatBeside(id, "tasks")} title={t("rooms.open_tasks")} className="touch-hit -ml-2 flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 py-1 transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover">
@@ -39,7 +39,7 @@ export function SharedChat({ id }: { id: string }) {
       </PageHead>
       {unopened && room ? <Unopened room={room} /> : <RoomTranscript id={id} />}
       {room && !unopened && (
-        <div data-chat-dock className="chat-column flex flex-col gap-1.5 pb-3 sm:pb-4">
+        <div data-chat-dock className="chat-column flex flex-col gap-1.5 pb-2 max-sm:[:root:not([data-kb])_&]:pb-[max(8px,env(safe-area-inset-bottom))] sm:pb-4 [@media(max-height:500px)]:pb-1.5">
           {room.state === "closed" ? <Ended room={room} /> : <SharedComposer room={id} />}
         </div>
       )}
@@ -53,7 +53,7 @@ function Audience({ room }: { room: RoomRow }) {
   return (
     <button type="button" data-audience={count} onClick={() => openChatBeside(room.id, "tasks")}
       title={t("rooms.read_by", { names: formatList(others.map((one) => t("rooms.pair_and", { person: one.name, assistant: one.assistant }))) })}
-      className="touch-hit flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 text-label font-medium text-ink-2 shadow-hairline transition-colors duration-(--dur-touch) focus-ring hover:bg-hover hover:text-ink">
+      className="touch-hit flex h-7 shrink-0 items-center gap-1 rounded-full bg-surface px-2 text-label font-medium text-ink-2 shadow-hairline transition-colors duration-(--dur-touch) focus-ring hover:bg-hover hover:text-ink sm:gap-1.5 sm:px-2.5">
       <Icon name="eye" size={13} />
       <span className="max-sm:sr-only">{isGroup(room) ? t("rooms.shared_group", { count: people }) : t("rooms.shared_with", { person: others[0]?.name ?? "" })}</span>
       <span aria-hidden className="tabular-nums sm:hidden">{count}</span>

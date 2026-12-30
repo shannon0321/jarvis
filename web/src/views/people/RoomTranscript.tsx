@@ -15,6 +15,7 @@ import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { Button, cx, Spinner } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
+import { ScrollFade } from "../../ui/ScrollFade";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
 import { eventWords, Fold, Note, Now, PrivateBox, Said, type PrivateHandles } from "./ChatRows";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
@@ -120,8 +121,8 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const person = personOf(room, row.line.side);
         return <Note key={row.key}>{t("rooms.newer", { name: (row.line.assistant ? person?.assistant : person?.name) ?? "" })}</Note>;
       }
-      case "fold": return <Fold key={row.key} row={row} room={room} own={handles} />;
-      case "private": return <PrivateBox key={row.key} room={room} row={row} own={handles} batchFooter={row === latestQuestions} />;
+      case "fold": return <Fold key={row.key} row={row} room={room} own={handles} narrow={narrow} />;
+      case "private": return <PrivateBox key={row.key} room={room} row={row} own={handles} narrow={narrow} batchFooter={row === latestQuestions} />;
     }
   };
 
@@ -134,14 +135,17 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
       )}
       {talk.top && <Strip room={room} top={talk.top} narrow={narrow} />}
       <ChatContext.Provider value={context}>
-        <div ref={scroller} onScroll={onScroll} data-room-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
-          <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3.5" : "chat-column", "relative flex min-h-full flex-col justify-end gap-4 pt-5 pb-4")}>
-            {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
-            {rows.map(draw)}
-            {room.now?.filter((one) => (one.side === room.me || !one.answers) && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
-            {/* over the content: taking room of its own would push what is read down */}
-            {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
+        <div className="relative min-h-0 flex-1">
+          <div ref={scroller} onScroll={onScroll} data-room-scroll className="h-full overflow-y-auto overscroll-contain scroll-pt-ring scroll-pb-fade-end [overflow-anchor:none]">
+            <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "relative flex min-h-full flex-col justify-end gap-3 pt-3.5 pb-fade-end sm:gap-4 sm:pt-5")}>
+              {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
+              {rows.map(draw)}
+              {room.now?.filter((one) => (one.side === room.me || !one.answers) && !shownInTimeline(one)).map((one) => <Now key={one.side} room={room} side={one.side} doing={one.doing} />)}
+              {/* over the content: taking room of its own would push what is read down */}
+              {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
+            </div>
           </div>
+          <ScrollFade surface={narrow ? "canvas" : "page"} />
         </div>
       </ChatContext.Provider>
       {talk.error && <ErrorNotice compact role="alert" className="mx-3 mb-2 shrink-0" message={talk.error}

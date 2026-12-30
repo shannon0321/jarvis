@@ -35,7 +35,7 @@ export interface PrivateHandles {
 
 /** Says that nobody but the owner of this screen sees what follows. */
 const OnlyYou = ({ at }: { at?: string }) => (
-  <span className="flex items-center gap-2">
+  <span className="flex items-center gap-2 border-b border-line/60 pb-1.5">
     <span className="inline-flex min-w-0 items-center gap-1 text-label font-medium text-ink-3"><Icon name="lock" size={12} className="shrink-0" />{t("rooms.only_you")}</span>
     {at && <time dateTime={at} className="ml-auto text-label text-ink-3 tabular-nums">{clock(at)}</time>}
   </span>
@@ -73,15 +73,20 @@ function Reply({ text, untrusted }: { text: string; untrusted: boolean }) {
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     const body = ref.current!;
-    const measure = () => setLong(body.scrollHeight > parseFloat(getComputedStyle(body).lineHeight) * 3 + 1);
+    const prose = body.querySelector<HTMLElement>(".prose-j") ?? body;
+    const measure = () => {
+      const lh = parseFloat(getComputedStyle(prose).lineHeight) || 23;
+      setLong(body.scrollHeight > lh * 6 + 2);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
   }, [text]);
+  const clipped = long && !open;
   return <>
-    <div data-reply ref={ref} className={open ? "" : "max-h-[3lh] overflow-hidden"}><Markdown text={text} small untrusted={untrusted} /></div>
-    {long && <button type="button" className="touch-hit h-7 text-label font-medium text-ink-2 hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{t(open ? "rooms.reply_less" : "rooms.reply_more")}</button>}
+    <div data-reply ref={ref} onFocus={() => clipped && setOpen(true)} className={clipped ? "max-h-[6lh] overflow-clip" : ""} style={clipped ? { maskImage: "linear-gradient(to bottom, black 76%, transparent)" } : undefined}><Markdown text={text} lineBreaks untrusted={untrusted} /></div>
+    {long && <button type="button" className="touch-hit mt-0.5 h-7 rounded-chip text-label font-medium text-ink-2 hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{t(open ? "rooms.reply_less" : "rooms.reply_more")}</button>}
   </>;
 }
 
@@ -111,24 +116,26 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
   else if (line.sending) under = <Under data-sending=""><span>{t("rooms.sending")}</span>{!line.sending.busy && <Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press>}</Under>;
   else if (waits) under = <Under data-waits=""><span className="flex items-center gap-1"><Icon name="clock" size={11} className="text-status-waiting" />{t("rooms.waits_for", { person: waitsFor! })}</span><Press data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Press></Under>;
   else if (line.body.decided === true) under = <Under><span className="flex min-w-0 items-start gap-1"><Icon name="check" size={11} className="mt-[3px] shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{mine ? t("rooms.decided_me") : t("rooms.decided_them", { person: person.name })}</span></span></Under>;
+  const stacked = Boolean(narrow);
+  const full = assistant || Boolean(card);
   return (
-    <div data-line={line.id} data-said={assistant ? "assistant" : "person"} data-side={mine ? "ours" : "theirs"} className={cx("flex min-w-0 items-start gap-2.5", mine && "flex-row-reverse", joins && "-mt-2.5")}>
-      <span className="w-8 shrink-0">{!joins && (assistant ? <RoomFace room={room} person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>
-      <div className={cx("flex min-w-0 flex-col gap-1", narrow ? "max-w-[86%]" : "max-w-[78%]", mine ? "items-end" : "items-start")}>
+    <div data-line={line.id} data-said={assistant ? "assistant" : "person"} data-side={mine ? "ours" : "theirs"} className={cx("flex min-w-0 flex-col gap-1", !stacked && "sm:flex-row sm:items-start sm:gap-2.5", mine ? cx("items-end", !stacked && "sm:flex-row-reverse") : "items-start", joins && (stacked ? "-mt-1.5" : "-mt-1.5 sm:-mt-2.5"))}>
+      {!stacked && <span className="hidden w-8 shrink-0 sm:block">{!joins && (assistant ? <RoomFace room={room} person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>}
+      <div className={cx("flex min-w-0 flex-col gap-1", full ? (stacked ? "w-full" : "w-full sm:w-auto sm:max-w-[78%]") : cx(mine ? "max-w-[90%]" : "max-w-[92%]", !stacked && "sm:max-w-[78%]"), mine ? "items-end" : "items-start")}>
         {!joins ? (
-          <span className={cx("flex max-w-full min-w-0 items-baseline gap-2 px-0.5 text-label", mine && "flex-row-reverse")}>
-            {/* whose it is takes a line of its own rather than be cut */}
-            <span className={cx("flex min-w-0 flex-wrap items-baseline gap-x-1.5", mine && "justify-end")}>
-              <span className="max-w-full truncate font-semibold text-ink">{assistant ? person.assistant : person.name}</span>
-              <span className="max-w-full truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
+          <span className={cx("flex max-w-full min-w-0 items-center justify-between gap-2 px-0.5 text-label", full && (stacked ? "w-full" : "w-full sm:w-auto"), !stacked && "sm:justify-start", mine && "flex-row-reverse")}>
+            <span className={cx("flex min-w-0 items-center gap-1.5", mine && "flex-row-reverse")}>
+              <span className={cx("flex shrink-0", !stacked && "sm:hidden")}>{assistant ? <RoomFace room={room} person={person} size={16} /> : <RoomAvatar room={room} person={person} size={18} />}</span>
+              <span className="min-w-0 shrink truncate font-semibold text-ink">{assistant ? person.assistant : person.name}</span>
+              <span className="min-w-0 shrink-[999] truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
             </span>
             <time dateTime={line.at} className="shrink-0 text-ink-3 tabular-nums">{clock(line.at)}</time>
           </span>
         ) : <span className="sr-only">{assistant ? person.assistant : person.name}</span>}
-        {card ? <RoomCard title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={corner} /> : (
-          <div data-held={held || undefined} className={cx("max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.6] text-ink [overflow-wrap:anywhere]", corner, assistant && "room-written", held ? "room-private px-[13px] py-[7px]" : cx("px-3.5 py-2", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
+        {card ? <RoomCard title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={cx(corner, stacked ? "w-full" : "w-full sm:w-auto")} /> : (
+          <div data-held={held || undefined} className={cx("room-prose max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.55] text-ink [overflow-wrap:anywhere] sm:leading-[1.6]", corner, assistant && cx("room-written", stacked ? "w-full" : "w-full sm:w-auto"), held ? "room-private px-[11px] py-[7px] sm:px-[13px]" : cx("px-3 py-2 sm:px-3.5", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
             {quote && <blockquote className="mb-1 max-w-full truncate border-l-2 border-line pl-2 text-label text-ink-3">{t("rooms.reply_to", { name: quote.name })} · {quote.text}</blockquote>}
-            {assistant ? <Reply text={saidText(line)} untrusted={!mine} /> : <Markdown text={saidText(line)} small untrusted={!mine} />}
+            {assistant ? <Reply text={saidText(line)} untrusted={!mine} /> : <Markdown text={saidText(line)} lineBreaks untrusted={!mine} />}
           </div>
         )}
         {under}
@@ -138,31 +145,42 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
 }, (a, b) => a.room === b.room && sameValue(a.quote,b.quote) && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
   && a.card?.state === b.card?.state && a.card?.title === b.card?.title && sameValue(a.person, b.person));
 
-const PrivateLine = ({ room, me, words, own, at }: { room: string; me: RoomPerson; words: Words; own?: PrivateHandles; at?: string }) => (
-  <div data-private-words={words.by} className="flex min-w-0 items-start gap-2 text-meta leading-relaxed text-ink">
-    {words.by === "owner" ? <span className="mt-[3px] flex shrink-0"><RoomAvatar room={room} person={me} size={16} /></span>
-      : words.by === "assistant" ? <span className="mt-[3px] flex shrink-0"><RoomFace room={room} person={me} size={16} /></span>
-      : <Icon name="info" size={13} className="mt-1 ml-px shrink-0 text-ink-3" />}
-    <div className={cx("min-w-0 flex-1 [overflow-wrap:anywhere]", words.by === "assistant" && "room-written", words.by === "note" && "text-ink-3")}>
-      {words.text && <Markdown text={words.text} small mid={own?.mid} />}
-      {own && words.images?.length ? (
-        <span className="mt-1 flex flex-wrap gap-1.5">
-          {words.images.map((item) => <img key={item.id} alt="" src={item.image?.data ? `data:${item.image.mime};base64,${item.image.data}` : imageURL(own.mid, own.sid, item.id)} className="size-16 rounded-chip object-cover" />)}
-        </span>
-      ) : null}
+const PrivateLine = ({ room, me, words, own, at, narrow }: { room: string; me: RoomPerson; words: Words; own?: PrivateHandles; at?: string; narrow?: boolean }) => {
+  const label = words.by === "owner" ? (me.name || t("rooms.you")) : words.by === "assistant" ? me.assistant : "";
+  return (
+    <div
+      data-private-words={words.by}
+      className={cx("grid min-w-0 items-center gap-x-1.5 gap-y-1 text-ink", at ? "grid-cols-[auto_minmax(0,1fr)_auto]" : "grid-cols-[auto_minmax(0,1fr)]", !narrow && "sm:items-start sm:gap-x-2")}
+    >
+      {words.by === "owner" ? <span className={cx("flex shrink-0", !narrow && "sm:mt-[3px]")}><RoomAvatar room={room} person={me} size={16} /></span>
+        : words.by === "assistant" ? <span className={cx("flex shrink-0", !narrow && "sm:mt-[3px]")}><RoomFace room={room} person={me} size={16} /></span>
+        : <Icon name="info" size={13} className={cx("ml-px shrink-0 text-ink-3", !narrow && "sm:mt-1")} />}
+      {label && <span className={cx("min-w-0 truncate text-label font-medium text-ink-2", !narrow && "sm:hidden")}>{label}</span>}
+      {at && <time dateTime={at} className="col-start-3 row-start-1 shrink-0 text-label text-ink-3 tabular-nums">{clock(at)}</time>}
+      <div className={cx(
+        "room-private-prose min-w-0 [overflow-wrap:anywhere]",
+        label ? cx("col-span-full", !narrow && "sm:col-span-1 sm:col-start-2 sm:row-start-1") : "col-start-2 row-start-1",
+        words.by === "note" && "text-ink-3",
+      )}>
+        {words.text && <Markdown text={words.text} lineBreaks mid={own?.mid} />}
+        {own && words.images?.length ? (
+          <span className="mt-1.5 flex flex-wrap gap-1.5">
+            {words.images.map((item) => <img key={item.id} alt="" src={item.image?.data ? `data:${item.image.mime};base64,${item.image.data}` : imageURL(own.mid, own.sid, item.id)} className="size-16 rounded-chip object-cover" />)}
+          </span>
+        ) : null}
+      </div>
     </div>
-    {at && <time dateTime={at} className="shrink-0 text-label text-ink-3 tabular-nums">{clock(at)}</time>}
-  </div>
-);
+  );
+};
 
 /** The owner and their assistant, in the middle of a shared chat and out of it. */
-export function PrivateBox({ room, row, own, batchFooter = false }: { room: RoomRow; row: Extract<Row, { kind: "private" }>; own?: PrivateHandles; batchFooter?: boolean }) {
+export function PrivateBox({ room, row, own, narrow, batchFooter = false }: { room: RoomRow; row: Extract<Row, { kind: "private" }>; own?: PrivateHandles; narrow?: boolean; batchFooter?: boolean }) {
   const me = room.people[0], opening = row.blocks[0].ts;
   const questions = row.blocks.filter((block) => block.kind === "question");
   const needs = new Set(questions.map((block) => block.need));
   let shownTime = opening && clock(opening);
   return (
-    <div data-private className="room-private flex min-w-0 flex-col gap-2 rounded-[14px] px-3.5 pt-2 pb-2.5">
+    <div data-private className={cx("room-private flex min-w-0 flex-col gap-2.5 rounded-card px-2.5 pt-2 pb-2.5", !narrow && "sm:rounded-[14px] sm:px-3.5 sm:pt-2.5 sm:pb-3")}>
       <OnlyYou at={opening} />
       {row.blocks.map((block) => {
         const { id, ts } = block;
@@ -173,17 +191,17 @@ export function PrivateBox({ room, row, own, batchFooter = false }: { room: Room
             const at = time === shownTime ? undefined : ts;
             if (time) shownTime = time;
             return block.kind === "kept"
-              ? <Kept key={id} room={room.id} me={me} line={block.line} name={roomName(room)} own={own} at={at} />
-              : <PrivateLine key={id} room={room.id} me={me} words={block.words} own={own} at={at} />;
+              ? <Kept key={id} room={room.id} me={me} line={block.line} name={roomName(room)} own={own} at={at} narrow={narrow} />
+              : <PrivateLine key={id} room={room.id} me={me} words={block.words} own={own} at={at} narrow={narrow} />;
           }
           case "work": return own && (
-            <div key={id} data-trace className="ml-6 min-w-0 text-tool-ink [&>[data-work-group]>button:first-child]:touch-hit">
+            <div key={id} data-trace className={cx("min-w-0 text-tool-ink [&>[data-work-group]>button:first-child]:touch-hit", !narrow && "sm:ml-6")}>
               <WorkGroup g={block.group} p={{ mid: own.mid, sid: own.sid, scope: `room:${room.id}:`, expandFold: own.expandFold }} />
             </div>
           );
           case "question": return block === questions[0] && <RoomQuestions key="questions" room={room.id} needs={needs} batchFooter={batchFooter} />;
           case "answered": return <AnsweredCard key={id} card={block.card} />;
-          case "unsent": return own && <Unsent key={id} room={room.id} me={me} entry={block.entry} own={own} />;
+          case "unsent": return own && <Unsent key={id} room={room.id} me={me} entry={block.entry} own={own} narrow={narrow} />;
         }
       })}
     </div>
@@ -191,7 +209,7 @@ export function PrivateBox({ room, row, own, batchFooter = false }: { room: Room
 }
 
 /** A line of ours the assistant kept, or one with a secret: why, and the owner's choice. */
-function Kept({ room, line, me, name, own, at }: { room: string; line: TalkLine; me: RoomPerson; name: string; own?: PrivateHandles; at?: string }) {
+function Kept({ room, line, me, name, own, at, narrow }: { room: string; line: TalkLine; me: RoomPerson; name: string; own?: PrivateHandles; at?: string; narrow?: boolean }) {
   const why = line.held === "for_assistant" ? t("rooms.kept_for_assistant") : line.held === "private" ? t("rooms.kept_private") : t("rooms.kept_secret");
   const words = saidText(line);
   const forAssistant = () => takeBack(room, line.id).then((taken) => {
@@ -202,9 +220,9 @@ function Kept({ room, line, me, name, own, at }: { room: string; line: TalkLine;
   }, (e) => toast(errorText(e), "error"));
   return (
     <div data-line={line.id} data-kept={line.held} className="flex min-w-0 flex-col gap-2">
-      <PrivateLine room={room} me={me} words={{ by: "owner", text: words }} own={own} at={at} />
-      <PrivateLine room={room} me={me} words={{ by: "assistant", text: why }} own={own} />
-      <span className="flex flex-wrap items-center gap-1.5 pl-6">
+      <PrivateLine room={room} me={me} words={{ by: "owner", text: words }} own={own} at={at} narrow={narrow} />
+      <PrivateLine room={room} me={me} words={{ by: "assistant", text: why }} own={own} narrow={narrow} />
+      <span className={cx("flex flex-wrap items-center gap-1.5", !narrow && "sm:pl-6")}>
         {line.held === "for_assistant" ? <Button size="sm" onClick={() => void forAssistant()}>{t("rooms.yes_for_you")}</Button>
           : <Button size="sm" data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Button>}
         {line.held !== "secret" && <Button size="sm" tone="quiet" onClick={() => sendAnyway(room, line.id).catch((e) => toast(errorText(e), "error"))}>
@@ -216,10 +234,10 @@ function Kept({ room, line, me, name, own, at }: { room: string; line: TalkLine;
 }
 
 /** A private message that did not go: why, to try again or to drop it. */
-function Unsent({ room, me, entry, own }: { room: string; me: RoomPerson; entry: OutboxEntry; own: PrivateHandles }) {
+function Unsent({ room, me, entry, own, narrow }: { room: string; me: RoomPerson; entry: OutboxEntry; own: PrivateHandles; narrow?: boolean }) {
   return (
     <div data-failed className="flex min-w-0 flex-col gap-2">
-      <PrivateLine room={room} me={me} words={{ by: "owner", text: entry.text }} own={own} />
+      <PrivateLine room={room} me={me} words={{ by: "owner", text: entry.text }} own={own} narrow={narrow} />
       <Under>
         <span className="text-red">{entryFailure(entry)}</span>
         <Press onClick={() => void retryOutbox(own.mid, own.sid, entry.id)}>{t("rooms.try_again")}</Press>
@@ -230,35 +248,46 @@ function Unsent({ room, me, entry, own }: { room: string; me: RoomPerson; entry:
 }
 
 /** What the assistants sorted out among themselves, in one line that opens. */
-export function Fold({ row, room, own }: { row: Extract<Row, { kind: "fold" }>; room: RoomRow; own?: PrivateHandles }) {
+export function Fold({ row, room, own, narrow }: { row: Extract<Row, { kind: "fold" }>; room: RoomRow; own?: PrivateHandles; narrow?: boolean }) {
   const [open, setOpen] = useState(false);
   const people = row.sides.flatMap((side) => personOf(room, side) ?? []);
   const title = people.length > 2 ? t("rooms.talked_group", { count: people.length })
     : people.length > 1 ? t("rooms.talked", { first: people[0].assistant, second: people[1].assistant }) : t("rooms.went_on", { name: people[0]?.assistant ?? "" });
   return (
     <div data-fold className="min-w-0">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[length:var(--chat-secondary)] text-tool-ink focus-ring-inset">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="group touch-hit -mx-1.5 flex w-[calc(100%+12px)] min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-meta text-tool-ink focus-ring-inset sm:text-[length:var(--chat-secondary)]">
         <span aria-hidden className="flex shrink-0 -space-x-1">{people.slice(0, 5).map((person) => <RoomFace room={room.id} key={person.side} person={person} size={16} />)}</span>
         <span className="min-w-0 truncate transition-colors group-hover:text-ink">{title}</span>
         <span className="shrink-0 text-label tabular-nums">{row.count}</span>
         <Chevron open={open} from="down" size={12} />
       </button>
       <Collapse open={open} lazy>
-        <ul className="mt-1.5 ml-2 flex flex-col gap-1.5 border-l border-line pl-4">
+        <ul className={cx("mt-1.5 ml-1.5 flex flex-col gap-2 border-l border-line pl-2.5", !narrow && "sm:ml-2 sm:gap-1.5 sm:pl-4")}>
           {row.rows.map((inside, i) => {
-            if (inside.kind === "private") return <li key={inside.key}><PrivateBox row={inside} room={room} own={own} /></li>;
+            if (inside.kind === "private") return <li key={inside.key}><PrivateBox row={inside} room={room} own={own} narrow={narrow} /></li>;
             if (inside.kind !== "said") return null;
             const person = personOf(room, inside.line.side), before = row.rows[i - 1];
             // a card right after its assistant's words goes under them, without saying again whose it is
             const under = Boolean(inside.card) && before?.kind === "said" && before.line.side === inside.line.side;
-            return person ? (
-              <li key={inside.key} className={cx("flex min-w-0 gap-2 text-meta leading-relaxed text-ink-2", under && "-mt-0.5")}>
-                <span className="mt-0.5 flex w-4 shrink-0">{!under && <RoomFace room={room.id} person={person} size={16} />}</span>
-                <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{!under && <b className="font-medium text-ink">{person.assistant}</b>}{inside.card
-                  ? <div className={cx(!under && "mt-0.5")}><RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} /></div>
-                  : <Markdown text={saidText(inside.line)} small untrusted={!inside.mine} />}</div>
+            if (!person) return null;
+            if (under && inside.card) {
+              return (
+                <li key={inside.key} className={cx("-mt-0.5 min-w-0", !narrow && "sm:pl-6")}>
+                  <RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} />
+                </li>
+              );
+            }
+            return (
+              <li key={inside.key} className={cx("grid min-w-0 grid-cols-[16px_minmax(0,1fr)] items-center gap-x-1.5 gap-y-0.5 text-ink-2", !narrow && "sm:items-start sm:gap-x-2")}>
+                <span className={cx("flex w-4 shrink-0", !narrow && "sm:mt-0.5")}><RoomFace room={room.id} person={person} size={16} /></span>
+                <b className="min-w-0 truncate text-label font-medium text-ink sm:text-meta">{person.assistant}</b>
+                <div className={cx("room-private-prose col-span-full min-w-0 [overflow-wrap:anywhere]", !narrow && "sm:col-span-1 sm:col-start-2")}>
+                  {inside.card
+                    ? <div className="mt-0.5"><RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} /></div>
+                    : <Markdown text={saidText(inside.line)} lineBreaks untrusted={!inside.mine} />}
+                </div>
               </li>
-            ) : null;
+            );
           })}
         </ul>
       </Collapse>
