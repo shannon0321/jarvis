@@ -1400,6 +1400,43 @@ func TestA2ADetachedStartFailureReachesTheCaller(t *testing.T) {
 	_ = h
 }
 
+func TestA2AHeldQueueWaitsForEchoAfterLongInteraction(t *testing.T) {
+	t.Parallel()
+	s, h, st, _, from, to := a2aFixture(t)
+	ctx := t.Context()
+	replies := 0
+	s.peerReplied = func(context.Context, Ref, Ref) { replies++ }
+	h.sendOutcome = func(_ context.Context, _ json.RawMessage, out any) error {
+		return fakeResult(out, map[string]bool{"held_for_interaction": true, "queued": true})
+	}
+	out := a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Ready to review."})
+	id := strings.TrimPrefix(out.InputID, proto.A2ADeliveryPrefix)
+	op, _, err := st.HoldOperation(ctx, managerstore.HeldOperation{Kind: managerstore.HeldKindMessage,
+		OpID: out.InputID, MachineID: to.Machine, SessionID: to.Session, Call: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.now = h.clock.now.Add(a2aConfirmFor + time.Hour)
+	claim, ok, err := st.ClaimHeldOperation(ctx, op.Seq, h.clock.now)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v, %v", ok, err)
+	}
+	if ok, err := st.DiscardHeldTry(ctx, op.Seq, claim.Attempts); err != nil || !ok {
+		t.Fatalf("queue receipt: %v, %v", ok, err)
+	}
+	for range 2 {
+		if state := deliveryState(t, s, st, id); state != a2aUncertain || replies != 0 || len(h.sends()) != 1 {
+			t.Fatalf("before echo: state=%s replies=%d sends=%d", state, replies, len(h.sends()))
+		}
+	}
+	h.echoes[out.InputID] = true
+	for range 2 {
+		if state := deliveryState(t, s, st, id); state != a2aDelivered || replies != 1 || len(h.sends()) != 1 {
+			t.Fatalf("after echo: state=%s replies=%d sends=%d", state, replies, len(h.sends()))
+		}
+	}
+}
+
 func TestA2ASettlesFromDurableOutboxWithoutResending(t *testing.T) {
 	t.Parallel()
 	for _, state := range []string{managerstore.HeldDelivered, managerstore.HeldFailed, managerstore.HeldCancelled, managerstore.HeldUnconfirmed} {

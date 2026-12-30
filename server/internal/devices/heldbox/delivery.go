@@ -2,10 +2,14 @@ package heldbox
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+// Queued transfers the input to the node. A2A still needs a transcript echo.
+const Queued Outcome = SignedOut + 1
 
 // heldSend advances a session queue in order while its node is ready. It checks for a possible delivery
 // before advancing past it.
@@ -118,6 +122,9 @@ func (h *Book) heldSend(ctx context.Context, machine, session string) {
 			rev = m.SessionsRevision()
 		}
 		outcome, reason := h.deliver(attemptCtx, claim.Call, lang, checkUnseen)
+		if outcome == Queued && !strings.HasPrefix(id, proto.A2ADeliveryPrefix) {
+			outcome = Delivered
+		}
 		settled := h.heldSettle(ctx, machine, session, seq, outcome, reason, checkUnseen)
 		release()
 		if !settled {
@@ -219,6 +226,19 @@ func (h *Book) heldUnconfirmed(ctx context.Context, machine, session string, seq
 	}
 }
 
+type heldReceipt struct {
+	attempts int
+	outcome  Outcome
+}
+
+func (r heldReceipt) save(ctx context.Context, st Store, seq int64) (bool, error) {
+	if r.outcome == Queued {
+		// Retire the exact try with an unconfirmed receipt. Only A2A follows the echo.
+		return st.DiscardHeldTry(ctx, seq, r.attempts)
+	}
+	return st.DeleteHeldTry(ctx, seq, r.attempts)
+}
+
 // heldSettle keeps what delivery seq did; false: the session's delivery stops here (nothing written: its computer
 // went; or it may have arrived, and the later ones wait behind it).
 func (h *Book) heldSettle(ctx context.Context, machine, session string, seq int64, outcome Outcome, reason string, checkUnseen bool) bool {
@@ -232,24 +252,24 @@ func (h *Book) heldSettle(ctx context.Context, machine, session string, seq int6
 		attempts = r.Attempts
 	}
 	h.mu.Unlock()
-	if outcome == Delivered {
-		ok, err := st.DeleteHeldTry(sctx, seq, attempts)
-		switch {
-		case err != nil: // still being sent in the store: heldRepair deletes it (a restart shows it unclear)
-			h.mu.Lock()
-			h.dropLocked(machine, seq)
-			h.gone[seq] = attempts
-			h.mu.Unlock()
-			h.logf("[%s] %s: a held message was sent but stays in the store: %v", machine, session, err)
-		case !ok: // the store has it otherwise: followed, not dropped here while it keeps a row
-			h.logf("[%s] %s: a held message was sent; the store has it otherwise", machine, session)
+	if outcome == Delivered || outcome == Queued {
+		receipt := heldReceipt{attempts: attempts, outcome: outcome}
+		ok, err := receipt.save(sctx, st, seq)
+		if err == nil && !ok { // The store no longer has this attempt.
 			h.heldSync(ctx, machine, seq)
-		default:
-			h.mu.Lock()
-			h.dropLocked(machine, seq)
-			h.mu.Unlock()
+			return true
 		}
-		h.logf("[%s] %s: a held message was sent", machine, session)
+		h.mu.Lock()
+		h.dropLocked(machine, seq)
+		if err != nil {
+			h.gone[seq] = receipt
+		}
+		h.mu.Unlock()
+		if err != nil {
+			h.logf("[%s] %s: held message receipt not saved: %v", machine, session, err)
+		} else {
+			h.logf("[%s] %s: a held message was handed to the node", machine, session)
+		}
 		return true
 	}
 	state, failure := stateFailed, ""

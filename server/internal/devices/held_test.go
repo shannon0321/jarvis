@@ -535,15 +535,15 @@ func (n *heldNode) sent() []string {
 	return out
 }
 
-// heldDevices is devices that hold messages (an in-memory store, the held loop running), tick its loop's period;
+// heldDevices is devices that hold messages (the held loop running), tick its loop's period;
 // published counts the rows' republications per machine.
-func heldDevices(t *testing.T, st *heldMem, tick time.Duration) (*Devices, *published) {
+func heldDevices(t *testing.T, st Store, tick time.Duration) (*Devices, *published) {
 	t.Helper()
 	return heldDevicesAt(t, st, tick, nil)
 }
 
 // heldDevicesAt is heldDevices on clock now (nil: the time), set before its loop first looks.
-func heldDevicesAt(t *testing.T, st *heldMem, tick time.Duration, now func() time.Time) (*Devices, *published) {
+func heldDevicesAt(t *testing.T, st Store, tick time.Duration, now func() time.Time) (*Devices, *published) {
 	t.Helper()
 	d := newTestDevices(t)
 	d.opts.Store = st

@@ -235,11 +235,16 @@ func (s *Domain) a2aDeliveryAnswered(ctx context.Context, st Store, m *message, 
 		return s.saveReceipt(ctx, st, m, input)
 	}
 	if err == nil && receipt.Queued {
-		// The target owns the input now. Wait for its echo without sending it again.
-		m.State = a2aUncertain
-		return s.save(ctx, st, m, 2*time.Second)
+		return s.awaitQueuedEcho(ctx, st, m)
 	}
 	return s.a2aAnswered(ctx, st, m, resumed, err)
+}
+
+// Start the confirmation window when the node takes the input. An interaction hold can outlast it.
+func (s *Domain) awaitQueuedEcho(ctx context.Context, st Store, m *message) error {
+	m.State, m.Held, m.Why = a2aUncertain, false, ""
+	m.Attempted = s.clock.Now().UTC()
+	return s.save(ctx, st, m, 2*time.Second)
 }
 
 // a2aResume resumes ended session sess with m as its first input.
@@ -386,6 +391,9 @@ func (s *Domain) a2aObserveDelivery(ctx context.Context, st Store, m *message) e
 	case managerstore.HeldCancelled:
 		return s.fail(ctx, st, m, "the owner removed it from the outbox; send it again if still needed")
 	case managerstore.HeldFailed:
+		if status.Failure == managerstore.HeldUnconfirmed && m.State != a2aUncertain {
+			return s.awaitQueuedEcho(ctx, st, m)
+		}
 		if m.PeerTarget {
 			return s.observePeerReceipt(ctx, st, m)
 		}

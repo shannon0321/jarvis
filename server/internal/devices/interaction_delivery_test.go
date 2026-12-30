@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -107,14 +108,21 @@ func TestInteractionWaitNeverReplaysUnknown(t *testing.T) {
 }
 
 func TestAgentInputWaitsForOwnerQuestionAndDrainsInOrder(t *testing.T) {
-	store := newHeldMem()
+	store, err := managerstore.Open(t.Context(), dbtest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
 	d, _ := heldDevices(t, store, time.Hour)
 	var pending atomic.Bool
 	pending.Store(true)
 	d.opts.InteractionPending = func(machine, session string) bool {
 		return machine == "mac" && session == "s1" && pending.Load()
 	}
-	node := &heldNode{}
+	const queued, confirmed = proto.A2ADeliveryPrefix + "queued", proto.A2ADeliveryPrefix + "confirmed"
+	node := &heldNode{answer: func(p map[string]any) (any, error) {
+		return map[string]any{"ok": true, "queued": p["client_msg_id"] == queued}, nil
+	}}
 	up := make(chan struct{})
 	machine := laterMachine(t, d, "mac", "Example Mac", node, up)
 	close(up)
@@ -123,7 +131,8 @@ func TestAgentInputWaitsForOwnerQuestionAndDrainsInOrder(t *testing.T) {
 		return listed
 	})
 	ctx := context.Background()
-	for _, id := range []string{"agent-send-first", "a2a-second", "supervisor-third"} {
+	want := []string{"agent-send-first", queued, confirmed, "supervisor-third"}
+	for _, id := range want {
 		params, err := json.Marshal(map[string]string{"session_id": "s1", "client_msg_id": id, "text": "Example input"})
 		if err != nil {
 			t.Fatal(err)
@@ -138,7 +147,6 @@ func TestAgentInputWaitsForOwnerQuestionAndDrainsInOrder(t *testing.T) {
 			t.Fatalf("input %s did not receive a durable queue receipt: %s, %v", id, out, err)
 		}
 	}
-	want := []string{"agent-send-first", "a2a-second", "supervisor-third"}
 	if got := heldIDs(d.HeldMessages("mac", i18n.En)["s1"]); !slices.Equal(got, want) {
 		t.Fatalf("held = %v, want %v", got, want)
 	}
@@ -154,8 +162,15 @@ func TestAgentInputWaitsForOwnerQuestionAndDrainsInOrder(t *testing.T) {
 	pending.Store(false)
 	d.heldWake("mac")
 	heldIdle(t, d)
-	if got := node.sent(); !slices.Equal(got, want) || len(store.all()) != 0 {
-		t.Fatalf("after the answer: sent=%v, held=%v", got, heldIDs(d.HeldMessages("mac", i18n.En)["s1"]))
+	rows, err := store.HeldOperations(ctx, managerstore.HeldKindMessage)
+	if got := node.sent(); err != nil || !slices.Equal(got, want) || len(rows) != 0 {
+		t.Fatalf("after the answer: sent=%v, held=%d, err=%v", got, len(rows), err)
+	}
+	if receipt, err := store.HeldDeliveryStatus(ctx, queued); err != nil || receipt.State != managerstore.HeldFailed || receipt.Failure != managerstore.HeldUnconfirmed {
+		t.Fatalf("queued: receipt=%+v err=%v", receipt, err)
+	}
+	if receipt, err := store.HeldDeliveryStatus(ctx, confirmed); err != nil || receipt.State != managerstore.HeldDelivered {
+		t.Fatalf("confirmed: receipt=%+v err=%v", receipt, err)
 	}
 }
 
