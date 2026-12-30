@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -717,16 +718,28 @@ func (s *Service) stallFaultCurrent(ctx context.Context, t Todo, g superviseSign
 	agents := s.taskAgentsIn(ctx, t, lists)
 	now := time.Now()
 	for machine, on := range lists {
+		if errors.Is(on.err, ErrNoDevice) {
+			continue // the machine is gone, so its empty inventory is conclusive
+		}
 		if on.unlisted || on.err != nil {
 			return false, true
 		}
 		if s.devs != nil {
-			// A reconnect can retain the last connection's rows until the first new inventory.
+			// During warm start and reconnect a computer can still show its previous inventory.
+			shown, _ := s.devs.Shown(machine)
 			connected := s.devs.ConnectedAt(machine)
-			if !connected.Equal(s.fleetPreviousConn(machine)) || connectedJustNow(connected, now) && now.Sub(g.At) < orphanReconnectWait {
+			if now.Before(shown.Until) || !connected.Equal(s.fleetPreviousConn(machine)) ||
+				connectedJustNow(connected, now) && now.Sub(g.At) < orphanReconnectWait {
 				return false, true
 			}
 		}
+	}
+	if g.Session != "" {
+		// A peer already assigned at the time of this loss worked alongside the worker.
+		// Only a later assignment can have taken over from it.
+		agents = slices.DeleteFunc(agents, func(c proto.Session) bool {
+			return (c.MachineID != g.Machine || c.SessionID != g.Session) && t.HeldBy(c.MachineID, c.SessionID, g.At)
+		})
 	}
 	gone := supersededAgents(t, agents)
 	finished := finishedExits(t, agents)

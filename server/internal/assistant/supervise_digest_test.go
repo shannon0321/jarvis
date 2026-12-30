@@ -108,6 +108,54 @@ func TestQueuedDigestDropsRecoveredWorkerFaultsBeforeDelivery(t *testing.T) {
 	}
 }
 
+func TestDigestKeepsNamedLossAlongsideParallelMember(t *testing.T) {
+	s, f, todo, lead := settledRequest(t)
+	joinMemberBySupervisor(t, s, f, lead, todo)
+	memberStates(s, f, nil)
+	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusOffline})
+	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerFault, FaultKind: supervision.StallWorkerOffline,
+		Machine: "box", Session: "s1", At: time.Now(), Key: "lost"}
+	if _, ok, retry := s.digestEntryChecked(t.Context(), g, ""); !ok || retry {
+		t.Fatal("a parallel member hid the first worker's loss")
+	}
+}
+
+func TestDigestTreatsRemovedMachineAsKnownAbsent(t *testing.T) {
+	s, fd, todo, _ := unlistedTask(t, "conv1")
+	w := todo.Agents[0]
+	fd.mu.Lock()
+	delete(fd.machines, w.MachineID)
+	fd.order = []string{"server"}
+	fd.mu.Unlock()
+	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerFault, FaultKind: supervision.StallWorkerOffline,
+		Machine: w.MachineID, Session: w.SessionID, At: time.Now(), Key: "lost"}
+	if _, ok, retry := s.digestEntryChecked(t.Context(), g, ""); !ok || retry {
+		t.Fatal("a definitively absent machine held back the digest")
+	}
+}
+
+func TestDigestHoldsWarmInventoryUntilTheWorkerReports(t *testing.T) {
+	s, fd, todo, list := unlistedTask(t, "conv1")
+	w := todo.Agents[0]
+	now := time.Now()
+	list(workerRow(w, proto.StatusOffline, now))
+	fd.mu.Lock()
+	fd.machines[w.MachineID].shownUntil = now.Add(time.Minute)
+	fd.mu.Unlock()
+	g := superviseSignal{Todo: todo.ID, Kind: sigWorkerFault, FaultKind: supervision.StallWorkerOffline,
+		Machine: w.MachineID, Session: w.SessionID, At: now, Key: "lost"}
+	if _, ok, retry := s.digestEntryChecked(t.Context(), g, ""); ok || !retry {
+		t.Fatal("a cached pre-restart row decided the loss")
+	}
+	list(workerRow(w, proto.StatusWorking, now))
+	fd.mu.Lock()
+	fd.machines[w.MachineID].shownUntil = time.Time{}
+	fd.mu.Unlock()
+	if _, ok, retry := s.digestEntryChecked(t.Context(), g, ""); ok || retry {
+		t.Fatal("the fresh working row did not clear the loss")
+	}
+}
+
 func TestDigestDropsNamedLossAfterTakeover(t *testing.T) {
 	s, f, todo, w := zeroStallTask(t)
 	now := time.Now()
