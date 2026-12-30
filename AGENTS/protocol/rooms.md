@@ -86,7 +86,11 @@ reading the host as away.
   secret for good. A line taken back that may have arrived comes back if the host numbered it.
 - Assistant messages and task cards leave directly. A password, key or private path is refused before storage.
 - The host writes `connected` once. Historical `stopped` events and `continue` lines from storage or older
-  peers remain in the numbered log. Neither changes delivery. A stale Continue action writes nothing.
+  peers remain in the numbered log. A stale Continue action writes nothing.
+- An older manager may have advanced the input cursor past a queued call while processing a completion.
+  Between a historical stop and its matching continuation or a person's next message, the per-line
+  receipt proves which peer calls were admitted. Deliver a missed call once, even without a continuation.
+  See TestUpgradeDeliversAnOvertakenCallOnce.
 
 ## Groups
 

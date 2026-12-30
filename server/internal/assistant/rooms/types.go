@@ -75,7 +75,7 @@ type Store interface {
 	Page(ctx context.Context, room string, before int64, limit int) (lines []roomstore.Line, more bool, err error)
 	// Talk returns pending dialogue, or the last n lines of context when n is positive.
 	Talk(ctx context.Context, room string, n int) ([]roomstore.Line, error)
-	Admit(ctx context.Context, room, session string, heard int64, returned, pending string) error
+	Admit(ctx context.Context, room, session string, heard int64, collected, pending string) error
 	Published(ctx context.Context, room, id string) error
 	// Waiting are the lines of every room that are in their five seconds.
 	Waiting(ctx context.Context) ([]roomstore.Line, error)

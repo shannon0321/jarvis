@@ -401,6 +401,49 @@ func TestLegacyRoomPauseLinesAreOnlyHistory(t *testing.T) {
 	}
 }
 
+func TestUpgradeDeliversAnOvertakenCallOnce(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	host := row(t, alice, room).Me
+	member := row(t, bob, room)
+	var history []roomstore.Line
+	add := func(kind string, body any) roomstore.Line {
+		raw, _ := json.Marshal(body)
+		l := roomstore.Line{ID: roomstest.ID("line_"), Seq: int64(len(history) + 2), Side: host, At: n.Clock.Now(),
+			Kind: kind, Assistant: kind == assistantwire.RoomKindSaid, Body: raw}
+		history = append(history, l)
+		return l
+	}
+	call := func() roomstore.Line {
+		return add(assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Kira check"})
+	}
+	for range 3 {
+		call()
+	}
+	stop := add(assistantwire.RoomKindEvent, assistantwire.RoomEventBody{What: assistantwire.RoomStopped})
+	missed := call()
+	closed := add(assistantwire.RoomKindEvent, assistantwire.RoomEventBody{What: assistantwire.RoomAskClosed, Ask: roomstest.ID("line_")})
+	add(assistantwire.RoomKindContinue, assistantwire.RoomContinue{Pause: stop.ID})
+	if _, err := bob.Store.Follow(t.Context(), room, member.Me, history); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.Store.SetHeard(t.Context(), room, closed.Seq); err != nil {
+		t.Fatal(err)
+	}
+
+	bob.Told = nil
+	for range 2 {
+		bob.Start()
+		bob.Domain.Tick(t.Context())
+	}
+	if len(bob.Told) != 1 || bob.Told[0].Call.ID != missed.ID || bob.Told[0].Session != member.Session.SessionID {
+		t.Fatalf("wanted just the missed call, got %+v", bob.Told)
+	}
+	stored, _, err := bob.Store.Room(t.Context(), room)
+	if err != nil || stored.Heard != closed.Seq {
+		t.Fatalf("cursor after recovery = %d, want %d: %v", stored.Heard, closed.Seq, err)
+	}
+}
+
 // An earlier line cannot change who called.
 func TestATrimmedTurnKeepsTheCaller(t *testing.T) {
 	n, alice, bob, room := pair(t)

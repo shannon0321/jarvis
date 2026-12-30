@@ -42,6 +42,7 @@ func classify(t []roomstore.Line) conversation {
 // numbered log, including ones arriving while another turn is busy.
 func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (Turn, int64) {
 	c := classify(t)
+	var legacyStop string
 	for i, l := range t {
 		if l.Seq == 0 {
 			continue
@@ -53,7 +54,25 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 			}
 		}
 		if l.Seq <= r.Heard {
-			continue
+			// Older managers could admit a completion past a queued peer call.
+			// Within that gap only the call's own receipt proves admission.
+			switch {
+			case l.Kind == assistantwire.RoomKindEvent && eventBody(l).What == assistantwire.RoomStopped:
+				legacyStop = l.ID
+			case personsLine(l):
+				legacyStop = ""
+			case l.Kind == assistantwire.RoomKindContinue:
+				var action assistantwire.RoomContinue
+				if json.Unmarshal(l.Body, &action) == nil && action.Pause == legacyStop {
+					legacyStop = ""
+				}
+			}
+			if legacyStop == "" || l.Seq == r.Heard || l.Collected || l.Side == me || len(calls) == 0 {
+				continue
+			}
+			if slices.ContainsFunc(c.answers[l.ID], func(reply roomstore.Line) bool { return reply.Side == me }) {
+				continue
+			}
 		}
 		if l.Call != "" && l.Side == me {
 			return Turn{Call: linesOf([]roomstore.Line{l}, r, me)[0], Result: l.Todo, Answers: l.Call}, l.Seq
@@ -75,7 +94,7 @@ func nextTurn(t []roomstore.Line, qs []*question, r roomstore.Room, me string) (
 		if l.Side == me && !l.Assistant {
 			turn.Owner = &OwnerLine{ID: l.ID, Text: turn.Call.Text}
 		}
-		return turn, l.Seq
+		return turn, max(r.Heard, l.Seq)
 	}
 	return Turn{}, r.Heard
 }
