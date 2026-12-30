@@ -61,6 +61,7 @@ type Store interface {
 	// TakeBack removes a line that has no number; keep leaves a mark of one that may have arrived (roomstore.HeldTaken).
 	TakeBack(ctx context.Context, id string, keep bool) (bool, error)
 	Line(ctx context.Context, id string) (roomstore.Line, bool, error)
+	Attachment(ctx context.Context, room, line string, index int) ([]byte, error)
 	// Last is the number of the room's last numbered line, 0 for none.
 	Last(ctx context.Context, room string) (int64, error)
 	PeerMessagesAfter(ctx context.Context, room, side string, seq int64) (roomstore.PeerMessages, error)
@@ -213,8 +214,21 @@ type Room struct {
 // Group reports that the room is a group.
 func (r Room) Group() bool { return r.Name != "" }
 
+// FileRef identifies an immutable, released line. It survives a change of execution computer.
+type FileRef struct {
+	Room string `json:"room"`
+	Line string `json:"line"`
+}
+
+// Attachment is read on demand for the computer that takes the turn.
+type Attachment struct {
+	assistantwire.RoomAttachment
+	Data []byte
+}
+
 // LineOf is one line with who wrote it, as the assistant reads it.
 type LineOf struct {
+	Files     *FileRef
 	ReplyTo   string
 	ID        string
 	Seq       int64 // 0: it has no number yet

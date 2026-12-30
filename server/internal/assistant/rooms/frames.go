@@ -24,7 +24,9 @@ type outbound struct {
 func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, asked []assistantwire.RoomFrame) (outbound, error) {
 	mine, _ := person(link, me)
 	other, _ := partner(link, me)
-	out := outbound{half: half{mine: me, agreed: mine.Agreed != nil}}
+	var profile assistantwire.RoomProfile
+	_ = json.Unmarshal(other.Profile, &profile)
+	out := outbound{half: half{mine: me, files: profile.Attachments, agreed: mine.Agreed != nil}}
 	out.half.me = d.profileNews(ctx, link, me, other.Side)
 	out.news = out.half.me != nil
 	spoken := map[string]assistantwire.RoomFrame{}

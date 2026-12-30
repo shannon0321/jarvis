@@ -211,6 +211,17 @@ class Rooms:
         if room["state"] == "open":
             row["calls"] = True
             row["default_permission_mode"] = "default"
+            for person in row["people"]:
+                if person.get("left") or not person.get("name"):
+                    continue
+                name = person["name"]
+                mark = "@ " if any(
+                    not other.get("left") and other.get("assistant") and (
+                        name.lower().startswith(other["assistant"].lower()) or other["assistant"].lower().startswith(name.lower())
+                    )
+                    for other in row["people"]
+                ) else "@"
+                person["human_mention"] = mark + name
             for q in rooms_groups.questions(room["lines"], [ME] + room["others"]):
                 if q["closed"] or ME not in q["asked"] or ME in q["answers"]:
                     continue
@@ -397,6 +408,7 @@ class Rooms:
     def say(self, h, req):
         body = req.json()
         line_id, text = str(body.get("id") or ""), str(body.get("text") or "").strip()
+        reply_to = str(body.get("reply_to") or "").strip()
         with self.lock:
             room = self._find(h, req, open_only=True)
             if room is None:
@@ -407,6 +419,8 @@ class Rooms:
             if kept is None:
                 held = "secret" if "password" in text.lower() or "sk-" in text else "five_seconds"
                 kept = {"id": line_id, "kind": "said", "side": ME, "at": iso(now()), "body": {"text": text}, "held": held}
+                if reply_to and any(l["id"] == reply_to and "seq" in l and l["kind"] in ("said", "ask") for l in room["lines"]):
+                    kept["reply_to"] = reply_to
                 if held == "five_seconds":
                     kept["leaves_at"] = iso(now() + timedelta(seconds=5))
                 room["lines"].append(kept)
@@ -520,10 +534,10 @@ class Rooms:
 
     # ---- the other side, driven by a test ----
 
-    def _write(self, room, side, kind, body, assistant=False):
+    def _write(self, room, side, kind, body, assistant=False, **extra):
         room["lines"].append({"id": new_id("line"), "seq": max((l.get("seq", 0) for l in room["lines"]), default=0) + 1,
                               "kind": kind, "side": side, "at": iso(now()), "body": body,
-                              **({"assistant": True} if assistant else {})})
+                              **({"assistant": True} if assistant else {}), **extra})
         room["rev"] += 1
 
     def _later(self, seconds, change):
@@ -562,7 +576,9 @@ class Rooms:
                 room["rev"] += 1
             elif what == "say":
                 side = self.groups.sides.get(q.get("side", "them"), BOB) if self.groups else BOB
-                self._write(room, side, "said", {"text": q.get("text", "One more thing.")}, assistant=q.get("by") == "assistant")
+                reply_to = q.get("reply_to", "")
+                extra = {"reply_to": reply_to} if reply_to else {}
+                self._write(room, side, "said", {"text": q.get("text", "One more thing.")}, assistant=q.get("by") == "assistant", **extra)
             elif what == "now":
                 side = ME if q.get("side") == "me" else self.groups.sides.get(q.get("side"), BOB) if self.groups else BOB
                 room["now"][side] = q.get("doing", "")

@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -718,6 +719,58 @@ func (c roomConversations) Look(ctx context.Context, session string) (roomagent.
 	return roomagent.Seen{Row: &row, Busy: s.relayBusy(machine, row)}, nil
 }
 
+// The manager supplies this reference outside node parameters. A caller cannot nominate a room line.
+type roomFilesKey struct{}
+
+func roomFiles(ctx context.Context, method string) *rooms.FileRef {
+	if method != DeviceAssistantSend {
+		return nil
+	}
+	ref, _ := ctx.Value(roomFilesKey{}).(*rooms.FileRef)
+	return ref
+}
+
+// attachRoomFiles runs after receipt lookup on the actual execution machine.
+// Only the physical message contains file paths and image bytes.
+func (s *Service) attachRoomFiles(ctx context.Context, machine string, p map[string]any, ref *rooms.FileRef) error {
+	if ref == nil {
+		return nil
+	}
+	attachments, err := s.rooms.Files(ctx, *ref)
+	if err != nil {
+		return err
+	}
+	var images []proto.Image
+	var files handedAttachments
+	for _, f := range attachments {
+		if strings.HasPrefix(f.Mime, "image/") {
+			data, mime := f.Data, f.Mime
+			if len(data) > proto.ImageBytesLimit {
+				fit, err := s.remoteImages.Fit(ctx, data, proto.ImageBytesLimit)
+				if err != nil {
+					return err
+				}
+				data, mime = fit.Data, fit.Type
+			}
+			images = append(images, proto.Image{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)})
+			continue
+		}
+		path, err := s.uploadBytesInto(ctx, machine, f.Name, f.Data, proto.UploadDestAttachment)
+		if err != nil {
+			return err
+		}
+		files.Files = append(files.Files, path)
+	}
+	if len(files.Files) > 0 {
+		text, _ := p["text"].(string)
+		p["text"] = withAttachments(text, files)
+	}
+	if len(images) > 0 {
+		p["images"] = images
+	}
+	return nil
+}
+
 // Start opens an empty conversation. The first user input is sent only
 // after the runtime has returned its actual session ID.
 func (c roomConversations) Start(ctx context.Context, id, title string) (string, error) {
@@ -824,6 +877,9 @@ func (s *Service) chatConversation(ctx context.Context, id string) bool {
 func (s *Service) roomTurn(ctx context.Context, m roomagent.Message) context.Context {
 	if m.OnceID == "" {
 		return ctx
+	}
+	if m.Files != nil {
+		ctx = context.WithValue(ctx, roomFilesKey{}, m.Files)
 	}
 	in := turnctx.Input{ID: m.OnceID, Origin: turnctx.System, Kind: proto.SourceRoom, Title: m.Source.Title}
 	if m.Owner != nil {

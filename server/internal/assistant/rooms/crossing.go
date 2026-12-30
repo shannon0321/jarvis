@@ -65,7 +65,7 @@ func cleanText(s string) string {
 
 // theirProfile bounds what a side says of itself: only what a profile has, in its shape, gets in.
 func theirProfile(p assistantwire.RoomProfile) assistantwire.RoomProfile {
-	out := assistantwire.RoomProfile{Calls: p.Calls, Name: clean(p.Name, nameRunes), Assistant: clean(p.Assistant, nameRunes),
+	out := assistantwire.RoomProfile{Attachments: p.Attachments, Calls: p.Calls, Name: clean(p.Name, nameRunes), Assistant: clean(p.Assistant, nameRunes),
 		Team: clean(p.Team, nameRunes), At: max(p.At, 0)}
 	if slices.Contains(hues, p.Hue) {
 		out.Hue = p.Hue
@@ -116,7 +116,10 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 	if !validID(l.ID, linePrefix) || !wordPattern.MatchString(l.Kind) || l.Seq < 0 || len(l.Body) > bodyBytes {
 		return roomstore.Line{}, false
 	}
-	body, ok := theirBody(l.Kind, l.Body)
+	if len(l.Attachments) != 0 && (l.Kind != assistantwire.RoomKindSaid || l.Assistant) {
+		return roomstore.Line{}, false
+	}
+	body, ok := theirBody(l.Kind, l.Body, l.Attachments)
 	if !ok {
 		return roomstore.Line{}, false
 	}
@@ -132,7 +135,7 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 			body, _ = json.Marshal(ask)
 		}
 	}
-	line := roomstore.Line{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}
+	line := roomstore.Line{Files: l.Attachments, ID: l.ID, Seq: l.Seq, Kind: l.Kind, Assistant: l.Assistant, Body: body, At: at.UTC()}
 	if l.Kind == assistantwire.RoomKindSaid && validID(l.ReplyTo, linePrefix) {
 		line.ReplyTo = l.ReplyTo
 	}
@@ -140,7 +143,7 @@ func theirLine(l assistantwire.RoomLine, now time.Time) (roomstore.Line, bool) {
 }
 
 // theirBody keeps a known kind's fields only, within their limits, and a kind of a newer version as it is.
-func theirBody(kind string, raw json.RawMessage) (json.RawMessage, bool) {
+func theirBody(kind string, raw json.RawMessage, files []assistantwire.RoomFile) (json.RawMessage, bool) {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(raw, &object) != nil || object == nil {
 		return nil, false
@@ -161,7 +164,9 @@ func theirBody(kind string, raw json.RawMessage) (json.RawMessage, bool) {
 		if b.Answers != "" && !validID(b.Answers, linePrefix) {
 			return nil, false
 		}
-		if b.Text = cleanText(b.Text); b.Text == "" || utf8.RuneCountInString(b.Text) > assistantwire.RoomTextMax {
+		var err error
+		b.Attachments, err = describe(files)
+		if b.Text = cleanText(b.Text); err != nil || b.Text == "" && len(files) == 0 || utf8.RuneCountInString(b.Text) > assistantwire.RoomTextMax {
 			return nil, false
 		}
 		body = b
@@ -217,12 +222,21 @@ func bounded(text string, limit int) (string, bool) {
 }
 
 // publicLine is what of a stored line crosses: its public fields. A text of ours the guard refuses keeps it here.
-func publicLine(l roomstore.Line, ours bool, guard func(string) string) (assistantwire.RoomLine, bool) {
+func publicLine(l roomstore.Line, ours, files bool, guard func(string) string) (assistantwire.RoomLine, bool) {
 	var body any
 	var text string
+	var attachments []assistantwire.RoomFile
 	switch l.Kind {
 	case assistantwire.RoomKindSaid:
 		b := saidBody(l)
+		if files {
+			for _, f := range b.Attachments {
+				attachments = append(attachments, assistantwire.RoomFile{Name: f.Name})
+			}
+		} else if len(b.Attachments) > 0 && b.Text == "" {
+			b.Text = "\U0001f4ce"
+		}
+		b.Attachments = nil
 		body, text = b, b.Text
 	case assistantwire.RoomKindTask:
 		b := taskBody(l)
@@ -242,11 +256,12 @@ func publicLine(l roomstore.Line, ours bool, guard func(string) string) (assista
 		return assistantwire.RoomLine{}, false
 	}
 	raw, err := json.Marshal(body)
-	return assistantwire.RoomLine{ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil
+	return assistantwire.RoomLine{Attachments: attachments, ID: l.ID, Seq: l.Seq, ReplyTo: l.ReplyTo, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At, Body: raw}, err == nil
 }
 
 // half is one side's half of an exchange before it leaves.
 type half struct {
+	files  bool   // the peer advertised support in its profile
 	mine   string // our side
 	key    string
 	hello  *assistantwire.RoomHello
@@ -280,18 +295,33 @@ func compose(h half, guard func(string) string) assistantwire.RoomSync {
 		Closed: h.closed, Wait: h.wait}
 	if h.me != nil {
 		p := ownProfile(*h.me, guard)
+		p.Attachments = true
 		out.Me = &p
 	}
+	// Our profile requests a fresh one from the host, including after a failed call.
+	// Let it answer before sending a file that an older host cannot take.
+	refresh := h.key != "" && h.me != nil
+	attached := false
 	lines, size := 0, 0
 	for _, f := range h.frames {
 		frame := assistantwire.RoomFrame{ID: f.room, Have: f.have, Now: theirNow(f.now), Left: f.left}
 		for _, l := range f.lines {
-			line, ok := publicLine(l, l.Side == h.mine, guard)
+			line, ok := publicLine(l, l.Side == h.mine, h.files || refresh, guard)
 			if !ok {
 				continue
 			}
 			if lines == assistantwire.RoomCallLines || lines > 0 && size+len(line.Body) > assistantwire.RoomCallBytes {
 				break
+			}
+			if len(line.Attachments) != 0 {
+				if refresh {
+					out.Wait = 0
+					break
+				}
+				if attached {
+					break // leave this line and its successors for the next call
+				}
+				attached = true
 			}
 			lines, size = lines+1, size+len(line.Body)
 			frame.Lines = append(frame.Lines, line)

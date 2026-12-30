@@ -117,8 +117,7 @@ func TestRoomCallsAndReturns(t *testing.T) {
 	room := roomstore.Room{People: people}
 	add := func(side, text, answer string, bot bool) string {
 		n := len(log) + 1
-		l := saidLine(fmt.Sprintf("line_%024x", n), "room", side, text, false)
-		l.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: text, Answers: answer})
+		l := saidLine(fmt.Sprintf("line_%024x", n), "room", side, assistantwire.RoomSaidBody{Text: text, Answers: answer})
 		l.Names, _ = json.Marshal(names)
 		l.Seq, l.At, l.Assistant = int64(n), now, bot
 		log = append(log, l)

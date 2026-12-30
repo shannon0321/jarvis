@@ -16,6 +16,10 @@ describe("a page of lines", () => {
     const sample = samples.find((one) => one.name === "room_lines_page")!.input as { lines: unknown[]; more: boolean };
     const page = talkOf.decodeRoomLines({ ...sample, lines: [...sample.lines, { id: "x" }] })!;
     expect([page.more, page.lines.length, page.lines[3].kind, page.lines[4].held]).toEqual([true, 5, "poll_v2", "five_seconds"]);
+    expect([page.lines[1].human_mentions, page.lines[4].reply_to]).toEqual([["side_0000000000000000000000a1"], "line_000000000000000000000002"]);
+    expect(page.lines[4].body.attachments).toEqual([{ name: "notes.txt", mime: "text/plain; charset=utf-8", size: 2 }]);
+    const malformed = { ...page.lines[4], body: { text: "hello", attachments: [null] } };
+    expect(talkOf.decodeRoomLines({ lines: [malformed], more: false })?.lines[0].body).toMatchObject({ text: "hello", attachments: undefined });
     expect(talkOf.decodeRoomLines({ lines: [] })).toBeUndefined();
   });
 

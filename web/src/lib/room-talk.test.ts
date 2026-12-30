@@ -222,6 +222,29 @@ describe("a chat's lines", () => {
     expect([talk.error, texts().length]).toEqual([undefined, 60]);
   });
 
+  it("readOlder awaits an in-flight older fetch and reports false on failure", async () => {
+    const older = deferred();
+    answer = (call) => call.url.includes("before=11") ? older.promise : page(11, 60);
+    await show(ROOM);
+    let first!: Promise<boolean>, second!: Promise<boolean>;
+    await act(async () => {
+      first = talkOf.readOlder(ROOM.id);
+      second = talkOf.readOlder(ROOM.id);
+    });
+    expect(calls.filter((c) => c.url.includes("before=11"))).toHaveLength(1);
+    older.resolve(page(1, 10));
+    await settle();
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    // Exhausted (more === false) resolves false without issuing another request.
+    expect(await talkOf.readOlder(ROOM.id)).toBe(false);
+    // Transient failure resolves false cleanly.
+    answer = (call) => call.url.includes("before=51") ? refused("offline", 503) : page(51, 100);
+    await show({ ...ROOM, rev: ROOM.rev + 1 });
+    let failed!: boolean;
+    await act(async () => { failed = await talkOf.readOlder(ROOM.id); });
+    expect(failed).toBe(false);
+  });
+
   it("retries just the failed revision on authenticated hello, even inside the online grace period", async () => {
     let notify: (connected: boolean) => void;
     vi.spyOn(socket, "onAppSocket").mockImplementation((listener) => { notify = listener; return () => {}; });

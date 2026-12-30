@@ -312,7 +312,10 @@ func (d *Domain) answer(ctx context.Context, room, me string, asked []assistantw
 			case <-stopping: // the manager restarts: answer what there is
 			}
 		}
-		reply := compose(out.half, d.deps.Guard)
+		reply, err := d.pack(ctx, out.half)
+		if err != nil {
+			return none, err
+		}
 		other, _ := partner(r, me)
 		d.delivered(room, other.Side, out.half, reply)
 		return reply, nil
@@ -375,6 +378,20 @@ func profileJSON(p assistantwire.RoomProfile) json.RawMessage {
 // apply keeps what a colleague's half says over the link room r, bounded: of the link itself and of the groups it
 // carries. fromHost: the link host's, whose lines of that room have numbers.
 func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in assistantwire.RoomSync, fromHost bool) error {
+	// Budget the whole half before applying any of its frames. Each line's
+	// decoded bytes and file count are checked by describe on receipt.
+	attached := false
+	for _, frame := range in.Rooms {
+		for _, line := range frame.Lines {
+			if len(line.Attachments) == 0 {
+				continue
+			}
+			if attached {
+				return errFilesTooLarge
+			}
+			attached = true
+		}
+	}
 	room, rev := r.ID, r.Rev
 	st := d.store()
 	me, err := d.self(ctx)
@@ -569,7 +586,7 @@ func (d *Domain) notify(ctx context.Context, r roomstore.Room, l roomstore.Line)
 			return
 		}
 	}
-	line, ok := publicLine(l, false, d.deps.Guard)
+	line, ok := publicLine(l, false, false, d.deps.Guard)
 	if ok {
 		d.spawn(func() { d.deps.Notify(d.background(), room, line) })
 	}

@@ -15,6 +15,7 @@ import injections from "../../../../spec/fixtures/injected/cases.json";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { clearEchoes } from "../../lib/decision-echo";
 import { resetCachedDecisions } from "../../lib/decisions";
+import { storedValue } from "../../lib/compatibility";
 import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
@@ -118,7 +119,7 @@ beforeEach(() => {
       await act(async () => { refusal = leaving(); await Promise.resolve(); });
       if (refusal) return refusal;
     }
-    if (path === `/rooms/${ID}/lines`) return Response.json(said(undefined, ME, String(body!.text), { id: String(body!.id), held: "five_seconds", leaves_at: "2030-01-01T12:00:05Z" }));
+    if (path === `/rooms/${ID}/lines`) return Response.json(said(undefined, ME, String(body!.text), { id: String(body!.id), ...(typeof body?.reply_to === "string" && { reply_to: body.reply_to }), held: "five_seconds", leaves_at: "2030-01-01T12:00:05Z" }));
     return Response.json({});
   }));
   host = document.body.appendChild(document.createElement("div"));
@@ -146,6 +147,185 @@ async function show(rows = room, features: string[] = []) {
   await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
   await settle(200);
 }
+
+describe("room attachments", () => {
+  const picker = () => host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const chips = () => host.querySelectorAll("[data-shared-composer] [data-unsaved] button");
+  const note = new File(["hi"], "notes.txt", { type: "text/plain" });
+  const picture = new File(["png"], "screen.png", { type: "image/png" });
+  let upload: Upload;
+  class Upload {
+    upload = { onprogress: (_event: Partial<ProgressEvent>) => {} };
+    onload = () => {};
+    status = 200;
+    responseText = "";
+    open(method: string, url: string) { expect([method, url]).toEqual(["POST", "/api/v1/rooms/" + ID + "/attachments"]); }
+    headers = new Headers();
+    setRequestHeader(key: string, value: string) { this.headers.set(key, value); }
+    getResponseHeader() { return null; }
+    send(data: string) {
+      calls.push({ method: "POST", path: "/attachments", body: JSON.parse(data) });
+      upload = this;
+    }
+  }
+  beforeEach(() => {
+    vi.stubGlobal("XMLHttpRequest", Upload);
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() { this.callback([{ isIntersecting: true }]); }
+      disconnect() {}
+    });
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:pic", revokeObjectURL: vi.fn() }));
+    for (const [file, text] of [[picture, "png"], [note, "hi"]] as const) {
+      Object.defineProperty(file, "arrayBuffer", { configurable: true, value: async () => new TextEncoder().encode(text).buffer });
+    }
+  });
+
+  it("keeps the public box text-only without the capability", async () => {
+    await show(open());
+    expect(host.querySelector("[data-composer-plus]")).toBeNull();
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { files: [picture] } });
+    await act(async () => { box().dispatchEvent(paste); });
+    expect(paste.defaultPrevented).toBe(false);
+    expect(chips()).toHaveLength(0);
+  });
+
+  it("rejects an oversized batch and accepts a subsequent composer drop once", async () => {
+    await show(open({ attachments: true }));
+    const drop = (files: File[]) => act(async () => {
+      box().dispatchEvent(Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { types: ["Files"], files } }));
+    });
+    await drop(Array(21).fill(note));
+    expect(chips()).toHaveLength(0);
+    await drop([note]);
+    expect(chips()).toHaveLength(1);
+    await press(chips()[0]);
+  });
+
+  it("picks several files locally, removes one, isolates the private draft and uploads a file alone with progress and retry", async () => {
+    await show(open({ attachments: true, session: undefined }));
+    const input = picker();
+    expect(input.multiple).toBe(true);
+    const click = vi.spyOn(input, "click").mockImplementation(() => {});
+    const add = host.querySelector("[data-composer-plus]");
+    expect(add?.getAttribute("aria-label")).toBe(t("chat-composerpanel.add_files"));
+    await press(add);
+    expect(click).toHaveBeenCalledOnce();
+    Object.defineProperty(input, "files", { value: [picture, note] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(chips()).toHaveLength(2);
+    expect(host.querySelector('[data-shared-composer] img[alt="screen.png"]')).toBeTruthy();
+    await press(chips()[0]);
+    await press(host.querySelector('[data-tab="own"]'));
+    expect(chips()).toHaveLength(0);
+    await press(host.querySelector('[data-tab="all"]'));
+    expect(chips()).toHaveLength(1);
+    expect(sent("POST", "/attachments")).toHaveLength(0);
+    await send();
+    const body = sent("POST", "/attachments")[0].body!;
+    expect(upload.headers.get("X-Persona-Manager")).toBe("assistant");
+    expect(body).toEqual({ id: expect.stringMatching(/^line_/), text: "", attachments: [{ name: "notes.txt", data: "aGk=" }] });
+    expect(chips()).toHaveLength(0);
+    expect(sent("POST", "/rooms/" + ID + "/lines")).toHaveLength(0);
+    await act(async () => upload.upload.onprogress({ lengthComputable: true, loaded: 8, total: 16 }));
+    expect(host.querySelector("[data-sending]")?.textContent).toContain("50%");
+    await act(async () => {
+      upload.status = 413;
+      upload.responseText = JSON.stringify({ error: "File too large" });
+      upload.onload();
+    });
+    expect(host.querySelector("[data-failed]")?.textContent).toContain("File too large");
+    await press(button(t("rooms.try_again")));
+    expect(sent("POST", "/attachments")[1].body).toEqual(body);
+    await act(async () => {
+      upload.responseText = JSON.stringify(said(undefined, ME, "", { id: String(body.id), held: "five_seconds", leaves_at: "2030-01-01T12:00:30Z",
+        body: { attachments: [{ name: note.name, mime: note.type, size: note.size }] } }));
+      upload.onload();
+    });
+    expect(host.querySelector("[data-sending]")).toBeNull();
+    expect(host.querySelector("[data-line]")?.textContent).toContain(note.name);
+    await press(host.querySelector("[data-take-back]"));
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0].getAttribute("aria-label")).toContain(note.name);
+  });
+
+  it("recovers the original file after a lost withdrawal receipt and a history refresh", async () => {
+    await show(open({ attachments: true }));
+    const input = picker();
+    Object.defineProperty(input, "files", { value: [note] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    await send();
+    const id = String(sent("POST", "/attachments")[0].body!.id);
+    await act(async () => {
+      upload.responseText = JSON.stringify(said(undefined, ME, "", { id, held: "five_seconds", leaves_at: "2030-01-01T12:00:30Z",
+        body: { attachments: [{ name: note.name, mime: note.type, size: note.size }] } }));
+      upload.onload();
+    });
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
+    await press(host.querySelector("[data-take-back]"));
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: { ...room, rev: 2 } }] });
+    await settle();
+    expect(host.querySelector("[data-line]")?.textContent).toContain(t("lib-outbox.delivery_unknown"));
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ code: "room_unknown" }, { status: 404 }));
+    await press(host.querySelector("[data-take-back]"));
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0].getAttribute("aria-label")).toContain(note.name);
+    expect(sent("POST", "/attachments")).toHaveLength(1);
+  });
+
+  it("pastes an image and drops a file on the room while replying with human and assistant mentions", async () => {
+    lines = [said(1, BOB, "Check this")];
+    await show(open({ attachments: true, people: people.map((p) => ({ ...p, human_mention: "@" + p.name })) }), ["room_calls_v1"]);
+    await press(host.querySelector("[data-room-reply-trigger]"));
+    await type("@Bob @Kira please check");
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { items: [{ kind: "file", getAsFile: () => picture }] } });
+    const drop = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { types: ["Files"], files: [note] } });
+    await act(async () => {
+      box().dispatchEvent(paste);
+      host.querySelector("[data-room-scroll]")!.dispatchEvent(drop);
+    });
+    expect([paste.defaultPrevented, drop.defaultPrevented]).toEqual([true, true]);
+    expect(host.querySelector("[data-room-reply-bar]")).toBeTruthy();
+    expect(chips()).toHaveLength(2);
+    await act(async () => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    const body = sent("POST", "/attachments")[0].body!;
+    expect(body).toMatchObject({ text: "@Bob @Kira please check", reply_to: "line_1",
+      attachments: [{ name: picture.name, data: "cG5n" }, { name: note.name, data: "aGk=" }] });
+    expect(host.querySelector("[data-room-reply-bar]")).toBeNull();
+    expect(storedValue("persona.roomSending")).toBeNull();
+    await act(async () => {
+      upload.responseText = JSON.stringify(said(undefined, ME, String(body.text), { id: String(body.id), reply_to: "line_1" }));
+      upload.onload();
+    });
+  });
+
+  it("renders authenticated images, downloads files by original index and quotes a file-only line", async () => {
+    lines = [said(1, BOB, "", { body: { attachments: [
+      { name: note.name, mime: note.type, size: note.size },
+      { name: picture.name, mime: picture.type, size: picture.size },
+    ] } })];
+    await show(open({ attachments: true }));
+    expect(host.querySelector('[data-line] img[alt="screen.png"]')?.getAttribute("src")).toBe("blob:pic");
+    const path = "/rooms/" + ID + "/lines/line_1/attachments/";
+    expect(sent("GET", path + "1")).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(path + "1?inline=1"), expect.anything());
+    let downloaded: string | undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloaded = this.download;
+    });
+    const card = [...host.querySelectorAll("[data-line] button")].find((b) => b.textContent.includes(note.name));
+    expect(card?.textContent).toContain("2 B");
+    await press(card);
+    expect(sent("GET", path + "0")).toHaveLength(1);
+    expect(downloaded).toBe(note.name);
+    click.mockRestore();
+    await press(host.querySelector("[data-room-reply-trigger]"));
+    expect(host.querySelector("[data-room-reply-bar]")?.textContent).toContain(note.name);
+  });
+});
 
 describe("room permissions", () => {
   const feature = ["room_permission_mode_v1"];
@@ -420,6 +600,172 @@ describe("the message box", () => {
     await type("@");
     await press(document.querySelector('[data-room-address="side_b"]'));
     expect(box().value).toBe("@Kira ");
+  });
+
+  it("offers real human members alongside assistants in a two-person room, dismisses cleanly without empty-state flicker, and supports multiple mentions", async () => {
+    const withMentions = [
+      { side: ME, name: "Alice", assistant: "Friday", hue: "orange", human_mention: "@Alice" },
+      { side: BOB, name: "林小满", assistant: "Kira", hue: "teal", team: "Billing", human_mention: "@林小满" },
+    ];
+    await show(open({ people: withMentions }), ["room_calls_v1"]);
+    const picker = () => host.querySelector('[data-composer-panel="at"]');
+    await act(async () => box().focus());
+    await type("@");
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-room-address]")];
+    expect(rows.map((r) => [r.dataset.roomAddress, r.dataset.addressKind])).toEqual([
+      [ME, "assistant"],
+      [BOB, "assistant"],
+      ["person-" + BOB, "person"],
+      ["person-" + ME, "person"],
+    ]);
+    expect(rows[2].textContent).toContain("林小满");
+    expect(rows[2].textContent).toContain("Billing");
+    expect(rows[3].textContent).toContain(t("rooms.you"));
+
+    // Substring CJK search matches real human first and selecting dismisses popup cleanly.
+    await type("@小满");
+    expect([...document.querySelectorAll<HTMLElement>("[data-room-address]")][0]?.dataset.roomAddress).toBe("person-" + BOB);
+    await press(document.querySelector('[data-room-address="person-' + BOB + '"]'));
+    expect(box().value).toBe("@林小满 ");
+    expect(picker()).toBeNull();
+
+    // Continuing to type never flashes an empty "No matching items" popup.
+    await type("@林小满 麻烦看一下，顺便叫 @");
+    expect(picker()?.querySelectorAll("[data-room-address]")).toHaveLength(4);
+    await type("@林小满 麻烦看一下，顺便叫 @Ki");
+    await press(document.querySelector('[data-room-address="' + BOB + '"]'));
+    expect(box().value).toBe("@林小满 麻烦看一下，顺便叫 @Kira ");
+    expect(picker()).toBeNull();
+    await type(box().value + "一起确认");
+    expect(picker()).toBeNull();
+    expect([...host.querySelectorAll("[data-composer-mirror] .composer-mention")].map((el) => el.textContent)).toEqual(["@林小满", "@Kira"]);
+
+    // Manual @Human typing (with spaces OR spaceless CJK/punctuation) never sticks open an empty popup.
+    await type("@Alice check this please");
+    expect(picker()).toBeNull();
+    await type("@林小满，请看一下这个问题");
+    expect(picker()).toBeNull();
+    await type("@Alice,");
+    expect(picker()).toBeNull();
+    // Backspacing back to a valid prefix immediately reopens the picker.
+    await type("@Alice");
+    expect(picker()?.querySelector('[data-room-address="person-' + ME + '"]')).not.toBeNull();
+  });
+
+  it("highlights human and assistant @-mentions in rendered room messages without touching code", async () => {
+    const withMentions = [
+      { side: ME, name: "Alice", assistant: "Friday", hue: "orange", human_mention: "@Alice" },
+      { side: BOB, name: "林小满", assistant: "Kira", hue: "teal", human_mention: "@林小满" },
+    ];
+    lines = [
+      said(1, BOB, "@Alice and @Friday check `@Alice` please", { human_mentions: [ME] }),
+      said(2, ME, "@林小满 noted, asking @Kira now", { human_mentions: [BOB] }),
+    ];
+    await show(open({ people: withMentions }), ["room_calls_v1"]);
+    const firstMentions = [...host.querySelectorAll<HTMLElement>('[data-line="line_1"] .room-mention')];
+    expect(firstMentions.map((el) => [el.textContent, el.dataset.roomMention, el.dataset.mentionMe])).toEqual([
+      ["@Alice", "person", "true"],
+      ["@Friday", "assistant", undefined],
+    ]);
+    expect(host.querySelector('[data-line="line_1"] code')?.textContent).toBe("@Alice");
+    const secondMentions = [...host.querySelectorAll<HTMLElement>('[data-line="line_2"] .room-mention')];
+    expect(secondMentions.map((el) => [el.textContent, el.dataset.roomMention, el.dataset.mentionMe])).toEqual([
+      ["@林小满", "person", undefined],
+      ["@Kira", "assistant", undefined],
+    ]);
+  });
+
+  it("attaches, cancels (X and Escape), submits reply_to, renders quoted-reply header, and smoothly scrolls/highlights original message", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const withMentions = [
+      { side: ME, name: "Alice", assistant: "Friday", hue: "orange", human_mention: "@Alice" },
+      { side: BOB, name: "Bob", assistant: "Kira", hue: "teal", human_mention: "@Bob" },
+    ];
+    lines = [
+      said(1, BOB, "Can we **ship** at 22:00 tonight?"),
+      said(2, ME, "Checking now.", { id: "line_held", seq: undefined, held: "five_seconds", leaves_at: "2030-01-01T12:00:05Z" }),
+    ];
+    await show(open({ people: withMentions }), ["room_calls_v1"]);
+
+    // Held/unnumbered messages have no Reply trigger; numbered public messages do.
+    expect(host.querySelector('[data-room-reply-trigger="line_held"]')).toBeNull();
+    const trigger = host.querySelector<HTMLButtonElement>('[data-room-reply-trigger="line_1"]')!;
+    expect(trigger).toBeTruthy();
+
+    // Even when starting on the private tab, clicking Reply switches back to Room, shows strip, and focuses composer.
+    await press(host.querySelector('[data-tab="own"]'));
+    expect(side()).toBe("own");
+    await press(trigger);
+    expect(side()).toBe("all");
+    const bar = () => host.querySelector<HTMLElement>('[data-room-reply-bar="line_1"]');
+    expect(bar()?.textContent).toContain("Bob");
+    expect(bar()?.textContent).toContain("Can we ship at 22:00 tonight?");
+    expect(document.activeElement).toBe(box());
+
+    // Escape closes an open @-mention popup first, then a second Escape cancels the reply strip.
+    await type("@");
+    expect(host.querySelector('[data-composer-panel="at"]')).not.toBeNull();
+    await act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await settle();
+    expect(host.querySelector('[data-composer-panel="at"]')).toBeNull();
+    expect(bar()).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await settle();
+    expect(bar()).toBeNull();
+
+    // Re-attach, cancel via X button, then re-attach and submit.
+    await press(trigger);
+    expect(bar()).not.toBeNull();
+    await press(host.querySelector("[data-room-reply-cancel]"));
+    expect(bar()).toBeNull();
+
+    await press(trigger);
+    await type("Yes, 22:00 works.");
+    await send();
+    expect(bar()).toBeNull();
+    const [post] = sent("POST", `/rooms/${ID}/lines`);
+    expect(post.body).toMatchObject({ text: "Yes, 22:00 works.", reply_to: "line_1" });
+
+    // Rendered quoted-reply header appears on the sent reply and clicking it scrolls + briefly highlights original.
+    const quoteBtn = host.querySelector<HTMLButtonElement>('[data-reply-quote="line_1"] button')!;
+    expect(quoteBtn.textContent).toContain("Bob");
+    expect(quoteBtn.textContent).toContain("Can we ship at 22:00 tonight?");
+    await press(quoteBtn);
+    expect(scrolled).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    const targetBubble = host.querySelector<HTMLElement>('[data-line="line_1"] .room-prose')!;
+    expect(targetBubble.hasAttribute("data-search-hit")).toBe(true);
+    await settle(3000);
+    expect(targetBubble.hasAttribute("data-search-hit")).toBe(false);
+  });
+
+  it("re-expands a folded quoted message even after collapsing it again, and stops cleanly on an older-page fetch failure", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const at = (m: number) => `2030-01-01T11:0${m}:00Z`;
+    lines = [
+      said(1, BOB, "First assistant note", { assistant: true, at: at(1) }),
+      said(2, ME, "Second assistant note", { assistant: true, at: at(2) }),
+      said(3, BOB, "Third assistant note", { assistant: true, at: at(3) }),
+      said(4, ME, "Fourth assistant note", { assistant: true, at: at(4) }),
+      said(5, ME, "Referring back to the first note", { at: at(5), reply_to: "line_1" }),
+    ];
+    await show(open(), ["room_calls_v1"]);
+    const foldToggle = () => host.querySelector<HTMLButtonElement>("[data-fold] > button")!;
+    expect(foldToggle().getAttribute("aria-expanded")).toBe("false");
+
+    // First jump expands the fold and highlights line_1.
+    await press(host.querySelector('[data-reply-quote="line_1"] button'));
+    expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector('[data-line="line_1"]')?.hasAttribute("data-search-hit")).toBe(true);
+
+    // Collapsing the fold and clicking the same quote again re-expands and highlights line_1.
+    await press(foldToggle());
+    expect(foldToggle().getAttribute("aria-expanded")).toBe("false");
+    await press(host.querySelector('[data-reply-quote="line_1"] button'));
+    expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector('[data-line="line_1"]')?.hasAttribute("data-search-hit")).toBe(true);
+    expect(scrolled).toHaveBeenCalledTimes(2);
   });
 
   it("waits for the assistant's conversation on its tab, and is gone from a chat that ended", async () => {

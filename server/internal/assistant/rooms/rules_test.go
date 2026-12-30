@@ -366,6 +366,7 @@ func TestTheLargestHalfFitsTheRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const syncBody = 1 << 20 // the original budget, without file bytes
 	if len(raw) > syncBody {
 		t.Fatalf("a half of %d bytes; the route takes %d", len(raw), syncBody)
 	}

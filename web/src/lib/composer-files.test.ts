@@ -16,7 +16,7 @@ vi.mock("./toast", () => ({ toast: vi.fn() }));
 
 const {
   addFiles, fileXML, filesBusy, getComposerFiles, MAX_FILES, readyFiles, removeFile, restoreFiles, retryFile,
-  splitFileTags, takeReadyFiles, TOGETHER, withFiles,
+  splitFileTags, takeLocalFiles, takeReadyFiles, TOGETHER, withFiles,
 } = await import("./composer-files");
 
 const file = (name: string, size = 7) => new File([new Uint8Array(size)], name);
@@ -48,6 +48,14 @@ describe("composer files", () => {
     expect(read.files).toEqual(files.map((f) => ({ ...f, duration: undefined })));
     expect(splitFileTags(message)).toEqual({ text: typed, files: read.files });
     expect(withFiles(typed, [])).toBe(typed);
+  });
+
+  it("keeps deferred files local, with the original bytes in order until taken", () => {
+    const files = [file("notes.txt"), file("notes.txt", 12)];
+    addFiles(key, "m", files, true);
+    expect(uploads).toHaveLength(0);
+    expect(takeLocalFiles(key).map((f) => f.size)).toEqual([7, 12]);
+    expect(takeLocalFiles(key)).toHaveLength(0);
   });
 
   it("uploads three at a time, the rest waiting, and hands the ready ones to the message", async () => {

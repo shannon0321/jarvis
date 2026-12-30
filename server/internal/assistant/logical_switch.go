@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
@@ -38,6 +39,7 @@ type logicalSwitchRequest struct {
 	PermissionMode string `json:"permission_mode,omitempty"`
 }
 type logicalInput struct {
+	RoomFiles *rooms.FileRef       `json:"room_files,omitempty"`
 	Method    string               `json:"method"`
 	Params    map[string]any       `json:"params"`
 	Transport *devicewire.NodeCall `json:"transport,omitempty"`
@@ -695,8 +697,12 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 				return err
 			}
 		}
+		physical := cloneLogicalParams(queued.Params, a)
+		if err := s.attachRoomFiles(ctx, a.MachineID, physical, queued.RoomFiles); err != nil {
+			return err
+		}
 		dispatched = true
-		_, sendErr = s.logicalPhysical(ctx, a.MachineID, queued.Method, cloneLogicalParams(queued.Params, a))
+		_, sendErr = s.logicalPhysical(ctx, a.MachineID, queued.Method, physical)
 		return nil
 	})
 	if err != nil {

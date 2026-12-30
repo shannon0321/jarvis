@@ -1,4 +1,5 @@
 import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { removeFile } from "../../lib/composer-files";
 import { dragHasEntry } from "../../lib/entry-drag";
 import { transferFiles, releaseAttachments } from "../../lib/attachments";
 import { useComposition } from "../../lib/ime";
@@ -92,7 +93,7 @@ export const Composer = memo(function Composer({
   onFocusChange,
   blocked,
   voice,
-  textOnly,
+  shared,
   note,
 }: {
   draftKey: string;
@@ -149,9 +150,8 @@ export const Composer = memo(function Composer({
   /** Voice chat: with an empty box and an idle agent it takes the send button's place, round;
    *  otherwise it is a plain icon before send / stop. "explain": its click says why a call cannot start here. */
   voice?: VoiceOffer;
-  /** Words only (a shared chat's box for everybody): no "+", no files or pictures pasted or dropped in, and nothing the app
-   *  adds to "the composer" lands here. */
-  textOnly?: boolean;
+  /** A public draft accepts only explicit picks, never private context or machine paths. */
+  shared?: { pick?: (files: File[]) => void; pickLabel: string };
   /** A line of the caller's inside the box, over what is typed. */
   note?: React.ReactNode;
 }) {
@@ -174,6 +174,11 @@ export const Composer = memo(function Composer({
     scope, agent, machineId, deferred: deferredAttachments, disabled: Boolean(disabled || editor),
   });
   const { images: atts, files, uploading, filesReady } = attachments;
+  const canPick = !shared || Boolean(shared.pick);
+  const addFiles = (files: FileList | File[], pasted = false) => {
+    if (!shared) return void attachments.addFiles(files, pasted);
+    if (!disabled && scope.canWrite()) shared.pick?.(Array.from(files));
+  };
   const { text: draft, contexts, readText, changeText, setText, setSerialized, clear } = useComposerDraft({
     scope, editor, carryDraft, hasImages: attachments.hasImages, openImages: attachments.open,
   });
@@ -202,7 +207,7 @@ export const Composer = memo(function Composer({
   useLayoutEffect(() => { externalNow.current = external; });
   const registered = useRef<ComposerHandle>(null);
   useLayoutEffect(() => {
-    if (editingPrompt || textOnly) return;
+    if (editingPrompt || shared) return;
     const handle: ComposerHandle = {
       key: draftKey,
       send: (text) => externalNow.current.send(text),
@@ -213,7 +218,7 @@ export const Composer = memo(function Composer({
     registered.current = handle;
     const leave = registerComposer(handle);
     return () => { registered.current = null; leave(); };
-  }, [draftKey, editingPrompt, textOnly]);
+  }, [draftKey, editingPrompt, shared]);
 
   // An untouched edit occupies the current history position until the owner types or recalls another entry.
   const editStart = useRef<string | null>(null);
@@ -246,7 +251,7 @@ export const Composer = memo(function Composer({
 
   const { submit, spent } = useComposerSubmit({
     scope, disabled: Boolean(disabled || editingPrompt || loadingDraft), blocked: Boolean(blocked),
-    editingLast, suggestion, working, deferred: Boolean(deferredAttachments), machineId, steerWhileBusy,
+    editingLast, suggestion, working, deferred: Boolean(deferredAttachments), steerWhileBusy,
     readText, clearText: clear, pickerCommand: menus.pickerCommand, hasImages: attachments.hasImages,
     reading: attachments.reading, takeImages: attachments.takeImages, restoreImages: attachments.restoreImages, input, box, onSend, record: history.record,
   });
@@ -302,7 +307,7 @@ export const Composer = memo(function Composer({
       className="relative"
       inert={loadingDraft || undefined}
       onDragOver={(e) => {
-        if (!editor && !textOnly && (e.dataTransfer.types.includes("Files") || dragHasEntry(e.dataTransfer))) {
+        if (!editor && canPick && (e.dataTransfer.types.includes("Files") || dragHasEntry(e.dataTransfer))) {
           e.preventDefault();
           setDragging(true);
         }
@@ -314,14 +319,13 @@ export const Composer = memo(function Composer({
         setDragging(false);
         if (!e.dataTransfer.files.length && !dragHasEntry(e.dataTransfer)) return; // dragged words: the browser types them
         e.preventDefault();
-        if (textOnly) return;
-        if (menus.dropEntry(e)) return;
-        void attachments.addFiles(e.dataTransfer.files);
+        if (!shared && menus.dropEntry(e)) return;
+        addFiles(e.dataTransfer.files);
       }}
     >
       <ComposerMenus {...menus.panels} />
       {history.searching && (
-        <Suspense fallback={null}><HistorySearch draftKey={draftKey} textOnly={textOnly} onPick={history.pick} onClose={history.closeSearch} /></Suspense>
+        <Suspense fallback={null}><HistorySearch draftKey={draftKey} textOnly={Boolean(shared)} onPick={history.pick} onClose={history.closeSearch} /></Suspense>
       )}
       {pill && (
         <Suspense fallback={null}>
@@ -377,7 +381,9 @@ export const Composer = memo(function Composer({
           )}
           {files.length > 0 && (
             <div className="px-0.5 pt-0.5">
-              <FileTiles draftKey={draftKey} files={files} />
+              {shared
+                ? <AttachmentTray scroll attachments={files} onRemove={(id) => removeFile(draftKey, id)} />
+                : <FileTiles draftKey={draftKey} files={files} />}
             </div>
           )}
           {menus.loop && (
@@ -400,11 +406,13 @@ export const Composer = memo(function Composer({
               hidden
               onChange={(e) => {
                 const { files } = e.currentTarget;
-                if (files) void attachments.addFiles(files);
+                if (files) addFiles(files);
                 e.currentTarget.value = "";
               }}
             />
-            {!textOnly && <ComposerPlus open={menus.plusOpen} disabled={Boolean(disabled || (editor && !mention))} uploading={uploading} onClick={menus.togglePlus} />}
+            {canPick && <ComposerPlus open={shared ? undefined : menus.plusOpen} pickLabel={shared?.pickLabel}
+              disabled={Boolean(disabled || (editor && !mention))} uploading={uploading}
+              onClick={shared ? () => fileInput.current?.click() : menus.togglePlus} />}
             <div data-composer-fields className="relative flex min-w-0 flex-1 flex-col justify-center py-[3px]">
               <div className="relative min-w-0">
                 <DraftMentions input={input} text={draft} ranges={mentions} metrics={field.fieldMetrics} imeComposing={ime.composing} />
@@ -427,10 +435,10 @@ export const Composer = memo(function Composer({
                   onSelect={menus.trackCaret}
                   onClick={menus.trackCaret}
                   onPaste={(e) => {
-                    const files = textOnly ? [] : transferFiles(e.clipboardData);
+                    const files = canPick ? transferFiles(e.clipboardData) : [];
                     if (!files.length) return;
                     e.preventDefault();
-                    void attachments.addFiles(files, true);
+                    addFiles(files, true);
                   }}
                   onKeyDown={keys.onKeyDown}
                   placeholder={pill && hasFinePointer() ? t("chat-composer.suggestion", { suggestion: pill }) : placeholder}

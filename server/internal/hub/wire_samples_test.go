@@ -1838,9 +1838,9 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
 			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
 			PermissionMode: proto.ModeBypass, DefaultPermissionMode: proto.ModeDefault,
-			Calls: true, Prompts: []assistantwire.RoomPrompt{{Line: "line_000000000000000000000007", Text: "Go ahead?", At: at}}, Paused: "line_000000000000000000000008",
+			Attachments: true, Calls: true, Prompts: []assistantwire.RoomPrompt{{Line: "line_000000000000000000000007", Text: "Go ahead?", At: at}}, Paused: "line_000000000000000000000008",
 			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking, Answers: "line_000000000000000000000006"}}, AwaySince: &at, Muted: true, Groups: true}),
-		map[string]any{"/host": bob, "/people/0/human_mention": "@Alice", "/people/1/human_mention": "@Bob", "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
+		map[string]any{"/host": bob, "/attachments": true, "/people/0/human_mention": "@Alice", "/people/1/human_mention": "@Bob", "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
 	people[0].HumanMention, people[1].HumanMention = "", ""
 	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, Host: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),
@@ -1851,10 +1851,10 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 			{ID: "line_000000000000000000000002", Seq: 2, Kind: assistantwire.RoomKindSaid, Side: bob, Assistant: true, At: at, Body: httpJSON(assistantwire.RoomSaidBody{Text: "@Alice Yes, at 22:00.", Decided: true, Answers: "line_000000000000000000000000"}), HumanMentions: []string{alice}},
 			{ID: "line_000000000000000000000003", Seq: 3, Kind: assistantwire.RoomKindTask, Side: alice, Assistant: true, At: at, Body: task, TodoID: "todo_example"},
 			{ID: "line_000000000000000000000004", Seq: 4, Kind: "poll_v2", Side: bob, At: at, Body: json.RawMessage(`{"question":"Lunch?"}`)},
-			{ID: "line_000000000000000000000005", Kind: assistantwire.RoomKindSaid, Side: alice, At: at, Body: said("Fine by me.", false), ReplyTo: "line_000000000000000000000002",
+			{ID: "line_000000000000000000000005", Kind: assistantwire.RoomKindSaid, Side: alice, At: at, Body: httpJSON(assistantwire.RoomSaidBody{Text: "Fine by me.", Attachments: []assistantwire.RoomAttachment{{Name: "notes.txt", Mime: "text/plain; charset=utf-8", Size: 2}}}), ReplyTo: "line_000000000000000000000002",
 				Held: assistantwire.RoomHeldFiveSeconds, LeavesAt: &leaves},
 		}}),
-		map[string]any{"/more": true, "/lines/1/human_mentions/0": alice, "/lines/4/reply_to": "line_000000000000000000000002", "/lines/3/kind": "poll_v2", "/lines/4/held": "five_seconds"}, types, shape)
+		map[string]any{"/more": true, "/lines/1/human_mentions/0": alice, "/lines/4/body/attachments/0/name": "notes.txt", "/lines/4/reply_to": "line_000000000000000000000002", "/lines/3/kind": "poll_v2", "/lines/4/held": "five_seconds"}, types, shape)
 	addresses := []string{"https://hub.example.com:8443", "https://[2001:db8::7]:8443"}
 	pin := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))
 	add("rooms", "room_create", "The page's request for an invitation: the room, the credential it minted, and where its hub says it is reached.", "room_create",
@@ -1866,19 +1866,19 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 	add("rooms", "room_invitation_text", "The text to send in any messenger; the invitation in it is read out of the whole message.", "room_invitation",
 		httpJSON(assistantwire.RoomInvitationText{Invitation: "Paste this whole message into your Persona to connect our assistants:\npersona-connect:eyJ2IjoxfQ"}),
 		map[string]any{}, types, shape)
-	profile := assistantwire.RoomProfile{Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses", At: 1784650000000}
+	profile := assistantwire.RoomProfile{Attachments: true, Name: "Bob", Assistant: "Kira", Hue: "orange", Look: "persona-glasses", At: 1784650000000}
 	add("rooms", "room_sync_handshake", "The second call of a handshake shows the caller's nonce, side and profile.", "room_sync",
 		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Hello: &assistantwire.RoomHello{Nonce: strings.Repeat("2a", 32), Side: bob}, Me: &profile}),
-		map[string]any{"/v": 1, "/hello/side": bob}, types, shape)
+		map[string]any{"/v": 1, "/hello/side": bob, "/me/attachments": true}, types, shape)
 	add("rooms", "room_sync_request", "A member's waiting call: its key, what it has, its own lines without a number, what its assistant is at.", "room_sync",
 		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: strings.Repeat("9c", 32), Agreed: true, Wait: assistantwire.RoomWaitMax,
 			Rooms: []assistantwire.RoomFrame{{ID: room, Have: 2, Now: assistantwire.RoomThinking, Lines: []assistantwire.RoomLine{
-				{ID: "line_000000000000000000000006", Kind: assistantwire.RoomKindSaid, Side: bob, At: at, ReplyTo: "line_000000000000000000000002", Body: said("See you then.", false)}}}}}),
-		map[string]any{"/wait": 25, "/rooms/0/have": 2, "/rooms/0/now": "thinking"}, types, shape)
+				{ID: "line_000000000000000000000006", Kind: assistantwire.RoomKindSaid, Side: bob, At: at, ReplyTo: "line_000000000000000000000002", Attachments: []assistantwire.RoomFile{{Name: "notes.txt", Data: []byte("hi")}}, Body: said("See you then.", false)}}}}}),
+		map[string]any{"/wait": 25, "/rooms/0/lines/0/attachments/0/data": "aGk=", "/rooms/0/have": 2, "/rooms/0/now": "thinking"}, types, shape)
 	add("rooms", "room_sync_answer", "The host's answer: the numbered lines the member lacks, among them its own, now numbered.", "room_sync",
 		httpJSON(assistantwire.RoomSync{V: assistantwire.RoomVersion, Agreed: true, Rooms: []assistantwire.RoomFrame{{ID: room, Have: 6,
 			Lines: []assistantwire.RoomLine{{ID: "line_000000000000000000000006", Seq: 6, Kind: assistantwire.RoomKindSaid, Side: bob, At: at,
-				ReplyTo: "line_000000000000000000000002", Body: said("See you then.", false)}}}}}),
+				ReplyTo: "line_000000000000000000000002", Attachments: []assistantwire.RoomFile{{Name: "notes.txt", Data: []byte("hi")}}, Body: said("See you then.", false)}}}}}),
 		map[string]any{"/rooms/0/lines/0/seq": 6, "/rooms/0/lines/0/reply_to": "line_000000000000000000000002"}, types, shape)
 	add("rooms", "room_sync_newer", "A newer side's half: a field and a kind of line this version does not know are read past.", "room_sync",
 		json.RawMessage(`{"v":1,"reactions":[],"rooms":[{"id":"`+room+`","have":0,"lines":[{"id":"line_000000000000000000000007","seq":7,`+

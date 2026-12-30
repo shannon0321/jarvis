@@ -21,9 +21,6 @@ import (
 const (
 	smallBody = 8 << 10
 	lineBody  = 64 << 10
-	// As much as the caller takes of an answer (assistant/roomlink). The largest half a side composes is about 700 kB:
-	// its lines, its groups' facts and pictures, its own picture and what everybody in its groups is at.
-	syncBody = 1 << 20
 )
 
 var errBadRequest = errors.New("bad request")
@@ -66,6 +63,8 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), owner func(http
 		{assistantwire.RoomLeaveRoute, d.leaveRoute},
 		{assistantwire.RoomLinesRoute, d.linesRoute},
 		{assistantwire.RoomSayRoute, d.sayRoute},
+		{assistantwire.RoomUploadRoute, d.uploadRoute},
+		{assistantwire.RoomAttachmentRoute, d.attachmentRoute},
 		{assistantwire.RoomLineRoute, d.lineRoute},
 		{assistantwire.RoomPatchRoute, d.patchRoute},
 		{assistantwire.RoomPhotoRoute, d.photoRoute},
@@ -93,6 +92,10 @@ func (d *Domain) read(w http.ResponseWriter, r *http.Request, limit int64, into 
 
 // fail answers with err's code, in the request's language.
 func (d *Domain) fail(w http.ResponseWriter, err error) {
+	if errors.Is(err, errFilesTooLarge) {
+		apierr.WriteCode(w, http.StatusRequestEntityTooLarge, "payload_too_large", err)
+		return
+	}
 	code := CodeOf(err)
 	if f, ok := failures[code]; ok {
 		apierr.WriteCode(w, f.status, code, i18n.Err(f.text))
@@ -219,6 +222,10 @@ func (d *Domain) sayRoute(w http.ResponseWriter, r *http.Request) {
 	if !d.read(w, r, lineBody, &in) {
 		return
 	}
+	d.postLine(w, r, in)
+}
+
+func (d *Domain) postLine(w http.ResponseWriter, r *http.Request, in assistantwire.RoomSay) {
 	l, err := d.say(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		d.fail(w, err)
@@ -266,7 +273,7 @@ func (d *Domain) syncRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in assistantwire.RoomSync
-	if !d.read(w, r, syncBody, &in) {
+	if !d.read(w, r, assistantwire.RoomSyncBytes, &in) {
 		return
 	}
 	out, err := d.Sync(r.Context(), room, in)

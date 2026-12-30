@@ -16,9 +16,10 @@ The wire types are in `server/internal/assistantwire/rooms.go`.
 
 ## What crosses
 
-Only a side's profile (both names, the person's team, both photos, hue, face), lines, one word about what its assistant is
-at, "agreed", "closed" or "left", that the side knows groups, and of a group its name and the sides in it. Everything
-leaves through one function (`compose`), built from public fields, with every text of ours past the A2A red line.
+A link carries each side's profile (both names, team, photos, hue, face and capabilities), public lines
+and their attachments, assistant activity, agreement and closure. Group frames include membership,
+departures and the group name. `compose` selects public fields after the A2A red line.
+`pack` reads bytes only for the selected line.
 To-do ids, private titles, computers, sessions, held lines and what was read never cross. A side speaks only for
 itself:
 
@@ -40,11 +41,50 @@ itself:
 | `POST /api/v1/rooms/groups` | starts a group of this side with people of open chats of two whose version knows groups; the page's id makes a repeat the same group |
 | `GET /api/v1/rooms/{id}/lines` | the newest lines, or those before a number |
 | `POST /api/v1/rooms/{id}/lines` | the owner's line with `id`, `text` and optional `reply_to` |
+| `POST /api/v1/rooms/{id}/attachments` | posts an owner line and its files atomically |
+| `GET /api/v1/rooms/{id}/lines/{line}/attachments/{index}` | downloads one file by zero-based index. Add `?inline=1` for an image preview |
 | `POST /api/v1/rooms/{id}/lines/{line}` | takes back a line that has not left, or lets it go |
 | `PATCH /api/v1/rooms/{id}` | what was read, muted |
 | `GET /api/v1/rooms/{id}/photos/{hash}` | a person's or assistant's photo by its content hash |
 
 Rooms are rows of kind `room`. Without both names (`room_names`) nobody makes or takes an invitation.
+
+## Attachments
+
+**Rule.** Offer uploads on an open room row with `attachments: true`. Send JSON to the upload
+route using the same line ID across retries. It returns the usual owner line and observes the
+same five-second hold, secret check and withdrawal. The example sends a two-byte file.
+
+```json
+{"id":"line_000000000000000000000005","text":"","attachments":[{"name":"notes.txt","data":"aGk="}]}
+```
+
+The caption may be empty. Optional `reply_to` works as on a text post. Use standard base64 without
+a data URL prefix. Send 1 to 20 nonempty files, at most 8 MiB decoded in total. Each name is a
+single filename of at most 255 UTF-8 bytes. The manager derives types from the bytes. JPEG, PNG, GIF
+and WebP must decode and fit within 4096 pixels on each side. Only these images can open inline.
+The response and history carry `body.attachments` in input order, for example
+`[{"name":"notes.txt","mime":"text/plain; charset=utf-8","size":2}]`. Fetch bytes with the local
+owner credential and manager selection used for the page. The room must still be open and this
+installation an active member.
+
+The manager stores bytes with the line in the same SQLite transaction. A peer advertises
+`me.attachments: true` in its link profile. A version 1 exchange with that peer carries the same
+`attachments` array of names and bytes on each attached `said` line, outside `body`. The receiver
+validates the files again. The group host relays them over each member's own link. Each half carries
+at most one attached line, with the next one and its successors in that room left for the next call.
+Older peers get the caption or a paperclip for a file-only message. Their acknowledgement numbers
+the original line without replacing its files. An older group host can relay only text.
+
+An addressed assistant receives the calling line's images as chat images and its other files via
+the node's chat upload destination. A queued turn stores a room and line reference. Only physical
+dispatch on the active computer resolves it to images and local paths, after receipt lookup.
+The writer still determines the turn's authority.
+
+**Reject.** Public file URLs, using a sync credential to download a file, trusting supplied MIME
+types or paths, or sending bytes from held, quoted or background messages. See
+`TestRoomAttachmentsThroughAuthenticatedHubs`, `TestRoomAttachmentsAcrossGroup` and
+`TestRoomAttachmentsReachTheCalledAssistant`.
 
 ## The colleague's call
 
@@ -73,7 +113,8 @@ only after both owners agreed.
 **Exchange.** The member keeps one call that waits (up to 25 s) and one that brings its own lines at once, at
 most one of each kind a second, and backs off 1 s to 60 s after failures. The host answers a waiting call when
 there is news, within 10 s while somebody is at work, and only the newest waiting call of a room waits. A call
-carries at most 100 lines or 256 KB each way, in a body of at most 1 MB with its groups. `now` expires after 15 s; a
+carries at most 100 lines or 256 KiB each way. The regular exchange fits in 1 MiB with its groups,
+plus the base64 allowance for up to 8 MiB of file bytes. `now` expires after 15 s; a
 host counts a member away after 60 s without a call, a member counts the host away while its calls fail.
 
 **Budgets.** The member's calls: 100 at once, then 10 a second. Calls without the link's key: 10 at once, then

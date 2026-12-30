@@ -129,15 +129,56 @@ export function editInlineMentions(refs: ContextRef[], before: string, after: st
   });
 }
 
+export interface AddressMatchable {
+  name: string;
+  detail: string;
+  group: string;
+  insert: string;
+}
+
+/** Filter and rank room addresses by name prefix, name/insert substring, then detail, keeping groups contiguous. */
+export function matchAddresses<T extends AddressMatchable>(rows: readonly T[], query: string): T[] {
+  const raw = query.toLowerCase();
+  const term = raw.trimStart();
+  if (!term) return [...rows];
+  const score = (row: T): number => {
+    const name = row.name.toLowerCase();
+    const insert = row.insert.slice(1).trimEnd().toLowerCase();
+    if (raw !== term && insert.startsWith(raw)) return 0;
+    if (name.startsWith(term)) return 1;
+    if (insert.startsWith(term)) return 2;
+    if (name.includes(term) || insert.includes(raw) || insert.includes(term)) return 3;
+    if (row.detail.toLowerCase().includes(term)) return 4;
+    return -1;
+  };
+  const groups = new Map<string, { best: number; order: number; items: { row: T; rank: number; order: number }[] }>();
+  rows.forEach((row, order) => {
+    const rank = score(row);
+    if (rank < 0) return;
+    let bucket = groups.get(row.group);
+    if (!bucket) groups.set(row.group, bucket = { best: rank, order, items: [] });
+    if (rank < bucket.best) bucket.best = rank;
+    bucket.items.push({ row, rank, order });
+  });
+  return [...groups.values()]
+    .sort((a, b) => a.best - b.best || a.order - b.order)
+    .flatMap((bucket) => bucket.items.sort((a, b) => a.rank - b.rank || a.order - b.order).map((entry) => entry.row));
+}
+
 /** Paint visible addresses in a plain-text draft. They have no link or attached context. */
 export function addressRanges(text: string, rows: readonly { insert: string }[]) {
   const labels = rows.map(({ insert }) => insert.trimEnd()).sort((a, b) => b.length - a.length);
   const ranges: ReturnType<typeof linkedMentionRanges> = [];
+  let end = 0;
   for (const match of text.matchAll(/(^|[^\p{L}\p{N}_])([@\uFF20])/gu)) {
     const start = match.index + match[1].length;
+    if (start < end) continue;
     const label = labels.find((s) => text.slice(start + 1, start + s.length).toLowerCase() === s.slice(1).toLowerCase()
       && !/^[\p{L}\p{N}_]/u.test(text.slice(start + s.length)));
-    if (label) ranges.push({ start, end: start + label.length, url: "", task: false });
+    if (label) {
+      end = start + label.length;
+      ranges.push({ start, end, url: "", task: false });
+    }
   }
   return ranges;
 }

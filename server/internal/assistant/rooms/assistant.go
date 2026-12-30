@@ -96,7 +96,11 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 		}
 		switch l.Kind {
 		case assistantwire.RoomKindSaid:
-			v.Text = saidBody(l).Text
+			body := saidBody(l)
+			v.Text = body.Text
+			if len(body.Attachments) > 0 {
+				v.Files = &FileRef{Room: l.Room, Line: l.ID}
+			}
 		case assistantwire.RoomKindTask:
 			b := taskBody(l)
 			v.Card, v.Title, v.State = b.Card, b.Title, b.State

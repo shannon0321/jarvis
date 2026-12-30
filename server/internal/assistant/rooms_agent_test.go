@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnctx"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -1974,5 +1976,108 @@ func TestRoomDeviceLookupFailureDoesNotDispatch(t *testing.T) {
 	_, err := r.s.roomAgent.Tell(t.Context(), rooms.Turn{Room: rooms.Room{ID: testRoom}, Session: "unknown"})
 	if !errors.Is(err, failure) || r.f.sent() != 0 {
 		t.Fatalf("look=%v sends=%d", err, r.f.sent())
+	}
+}
+
+const roomPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+func TestRoomAttachmentsReachTheCalledAssistant(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		r := newRoomFixture(t)
+		if open {
+			r.open()
+		}
+		r.link()
+		files := newFakeFiles(r.f, nil)
+		raw := fmt.Sprintf(`{"v":1,"key":"k","rooms":[{"id":%q,"lines":[{"kind":"said","id":%q,"body":{"text":"@Friday review"},"attachments":[{"name":"dot.png","data":%q},{"name":"notes.txt","data":"aGk="}]}]}]}`, testRoom, r.lineID(), roomPNG)
+		req := httptest.NewRequest("POST", "/api/v1/a2a/rooms/"+testRoom+"/sync", strings.NewReader(raw))
+		req.Header.Set(assistantwire.ScopesHeader, extwire.A2ARoomPrefix+testRoom)
+		res := httptest.NewRecorder()
+		r.s.ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("sync: %d %s", res.Code, res.Body)
+		}
+		r.s.roomRuns.Wait()
+		got := r.f.lastSend(t)
+		imgs, _ := json.Marshal(got["images"])
+		if r.cause(r.session()).Trust != hookwire.TrustExternalUntrusted || !bytes.Contains(imgs, []byte(roomPNG)) ||
+			!strings.Contains(roomText(got), "ab12-notes.txt") || string(files.wrote["notes.txt"]) != "hi" ||
+			len(files.uploads) != 1 || files.uploads[0]["dest"] != proto.UploadDestAttachment {
+			t.Errorf("existing=%v: images=%s files=%v text=%s", open, imgs, files.uploads, roomText(got))
+		}
+	}
+}
+
+func TestRoomAttachmentsFollowPhysicalDispatchAfterSwitch(t *testing.T) {
+	r := newRoomFixture(t)
+	s, f, d, ctx := r.s, r.f, r.db, t.Context()
+	const root = "side-chat"
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(r.st.SetSession(ctx, testRoom, root))
+	f.setSessions("target", proto.Session{SessionID: "target-chat", Assistant: true, Agent: "codex"})
+	check(d.AdoptConversation(ctx, "server", root, "one", "claude", "h1"))
+	check(d.BeginConversationSwitch(ctx, "server", root, managerstore.ConversationSwitch{OperationID: "operation", ExpectedEpoch: 1, SourceSegment: "one", Request: json.RawMessage(`{"machine_id":"target","launcher":"codex"}`)}))
+	check(d.PutConversationHandoff(ctx, "server", root, "operation", json.RawMessage(`{"summary":"fake source summary","recent":[{"role":"user","text":"same conversation"}]}`)))
+	check(d.PrepareConversationSegment(ctx, "server", root, "operation", conversationlog.Segment{ID: "two", MachineID: "target", SessionID: "target-chat", Engine: "codex", SourceHistory: "h2", Launcher: "codex"}, 6))
+
+	// One picture alone exceeds the durable input limit when encoded.
+	picture, err := base64.StdEncoding.DecodeString(roomPNG)
+	check(err)
+	picture = append(picture, make([]byte, 1<<20)...)
+	files := newFakeFiles(f, nil)
+	sends := 0
+	f.answerNode("assistant.segment.restore", func(string, json.RawMessage) (any, error) { return map[string]bool{"ok": true}, nil })
+	f.answerNode(DeviceAssistantSend, func(machine string, raw json.RawMessage) (any, error) {
+		var p struct {
+			Session string `json:"session_id"`
+			Text    string
+			Images  []proto.Image
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if machine != "target" || p.Session != "target-chat" || !strings.Contains(p.Text, "ab12-notes.txt") || len(p.Images) != 1 || p.Images[0].Data != base64.StdEncoding.EncodeToString(picture) {
+			return nil, fmt.Errorf("wrong file or image on %s/%s", machine, p.Session)
+		}
+		sends++
+		return map[string]string{"session_id": p.Session}, nil
+	})
+	post := func() func() {
+		t.Helper()
+		l := r.line(bobSide, false, "@Friday review")
+		l.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: "@Friday review", Attachments: []assistantwire.RoomAttachment{
+			{Name: "dot.png", Mime: "image/png", Size: len(picture)}, {Name: "notes.txt", Mime: "text/plain", Size: 2}}})
+		l.Files = []assistantwire.RoomFile{{Name: "dot.png", Data: picture}, {Name: "notes.txt", Data: []byte("hi")}}
+		_, err := r.st.Receive(ctx, testRoom, []roomstore.Line{l})
+		check(err)
+		id := rooms.DeliveryID(testRoom, l.ID, "")
+		raw, _ := json.Marshal(map[string]string{"session_id": root, "text": "review", "once_id": id})
+		turn := s.roomTurn(ctx, roomagent.Message{OnceID: id, Files: &rooms.FileRef{Room: testRoom, Line: l.ID}})
+		return func() {
+			t.Helper()
+			if _, handled, err := s.logicalCall(turn, "server", DeviceAssistantSend, raw); err != nil || !handled {
+				t.Fatalf("logical delivery: handled=%v err=%v", handled, err)
+			}
+		}
+	}
+	first := post()
+	first()
+	if len(files.uploads) != 0 || sends != 0 {
+		t.Fatal("materialized on the old computer")
+	}
+	active := activatePair(t, d)
+	check(s.drainLogicalInput(ctx, d, active))
+	first() // Replaying an accepted receipt must not create a second path or change its identity.
+	if sends != 1 || len(files.uploads) != 1 {
+		t.Fatalf("queued delivery and replay: %d sends, %v", sends, files.uploads)
+	}
+	post()() // A direct call after the switch uses the same physical destination.
+	if sends != 2 || len(files.uploads) != 2 || files.uploads[0]["machine"] != "target" || files.uploads[1]["machine"] != "target" {
+		t.Fatalf("physical delivery: %d sends, %v", sends, files.uploads)
 	}
 }

@@ -38,7 +38,7 @@ func (d *Domain) find(ctx context.Context, room string) (roomstore.Room, string,
 // openRoom is a room lines can be written into.
 func (d *Domain) openRoom(ctx context.Context, room string) (roomstore.Room, string, error) {
 	r, me, err := d.find(ctx, room)
-	if err == nil && state(r) != assistantwire.RoomStateOpen {
+	if mine, ok := person(r, me); err == nil && (!ok || mine.Left != nil || state(r) != assistantwire.RoomStateOpen) {
 		err = Fail(assistantwire.CodeRoomClosed, errors.New("the chat is not open"))
 	}
 	return r, me, err
@@ -51,8 +51,8 @@ func words(text string) (string, error) {
 	return text, nil
 }
 
-func saidLine(id, room, side, text string, decided bool) roomstore.Line {
-	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: decided})
+func saidLine(id, room, side string, said assistantwire.RoomSaidBody) roomstore.Line {
+	body, _ := json.Marshal(said)
 	return roomstore.Line{ID: id, Room: room, Kind: assistantwire.RoomKindSaid, Side: side, Body: body}
 }
 
@@ -63,18 +63,24 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 	if err != nil {
 		return roomstore.Line{}, err
 	}
-	text, err := words(in.Text)
-	if err == nil && !validID(in.ID, linePrefix) {
-		err = errors.New("the id must be line_ and 24 hex digits")
+	if !validID(in.ID, linePrefix) {
+		return roomstore.Line{}, badRequest(errors.New("the id must be line_ and 24 hex digits"))
 	}
+	text, ok := bounded(in.Text, assistantwire.RoomTextMax)
+	if !ok || text == "" && len(in.Attachments) == 0 {
+		return roomstore.Line{}, errText
+	}
+	files, err := describe(in.Attachments)
 	if err != nil {
-		return roomstore.Line{}, badRequest(err)
+		return roomstore.Line{}, err
 	}
 	st := d.store()
-	line := saidLine(in.ID, r.ID, me, text, false)
-	line.ReplyTo = in.ReplyTo
+	line := saidLine(in.ID, r.ID, me, assistantwire.RoomSaidBody{Text: text, Attachments: files})
+	line.ReplyTo, line.Files = in.ReplyTo, in.Attachments
 	line.At, line.Held = d.now(), assistantwire.RoomHeldFiveSeconds
-	if d.deps.Guard(text) != "" {
+	if d.deps.Guard(text) != "" || slices.ContainsFunc(in.Attachments, func(f assistantwire.RoomFile) bool {
+		return d.deps.Guard(f.Name) != "" || d.deps.Guard(string(f.Data)) != ""
+	}) {
 		line.Held = assistantwire.RoomHeldSecret
 	}
 	kept, added, err := st.Write(ctx, line, false)
@@ -97,7 +103,7 @@ func (d *Domain) say(ctx context.Context, room string, in assistantwire.RoomSay)
 
 // look lets Judge read a line in its five seconds, once.
 func (d *Domain) look(l roomstore.Line) {
-	if strings.IndexFunc(saidBody(l).Text, callMark) >= 0 {
+	if text := saidBody(l).Text; text == "" || strings.IndexFunc(text, callMark) >= 0 {
 		return
 	}
 	seen := false
@@ -300,8 +306,8 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 			return Said{}, err
 		}
 	}
-	body, _ := json.Marshal(assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
-	line := roomstore.Line{ID: id, Room: r.ID, ReplyTo: in.ReplyTo, Kind: assistantwire.RoomKindSaid, Side: me, Body: body}
+	line := saidLine(id, r.ID, me, assistantwire.RoomSaidBody{Text: text, Decided: in.Decided, Answers: in.Answers})
+	line.ReplyTo = in.ReplyTo
 	line.At, line.Assistant = d.now(), true
 	return d.utter(ctx, r, me, line)
 }

@@ -300,6 +300,17 @@ func (s Store) Line(ctx context.Context, id string) (Line, bool, error) {
 	return l, err == nil, err
 }
 
+// Attachment reads one file in its room. No bytes are read for history, counts or notifications.
+func (s Store) Attachment(ctx context.Context, room, line string, index int) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRow(ctx, `SELECT f.data FROM room_line_attachments f JOIN room_lines l ON l.id=f.line_id
+ WHERE l.room_id=$1 AND f.line_id=$2 AND f.position=$3 AND l.held<>$4`, room, line, index, HeldTaken).Scan(&data)
+	if errors.Is(err, db.ErrNoRows) {
+		return nil, nil
+	}
+	return data, err
+}
+
 // Pin the local address book at acceptance. No address or identity supplied
 // by another installation can decide who runs on this one.
 func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
@@ -341,6 +352,11 @@ func insert(ctx context.Context, tx *db.Tx, l Line, number bool) (bool, error) {
 		l.ID, l.Room, number, l.Seq, l.Kind, l.Side, l.Assistant, l.Body, l.Held, l.Todo, l.At, l.Call, l.ReplyTo)
 	if err != nil || res.RowsAffected() == 0 {
 		return false, err
+	}
+	for i, file := range l.Files {
+		if _, err := tx.Exec(ctx, `INSERT INTO room_line_attachments (line_id,position,data) VALUES ($1,$2,$3)`, l.ID, i, file.Data); err != nil {
+			return false, err
+		}
 	}
 	return true, recordNames(ctx, tx, l)
 }

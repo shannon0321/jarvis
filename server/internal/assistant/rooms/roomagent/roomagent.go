@@ -43,6 +43,7 @@ type Seen struct {
 
 // Message is what goes into a chat's conversation.
 type Message struct {
+	Files  *rooms.FileRef
 	Text   string
 	Title  string // a new conversation's name
 	OnceID string // the same message keeps it, so that a retry is not typed twice

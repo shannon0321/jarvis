@@ -208,7 +208,10 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 		h.wait = wait
 	}
 	h.key = link.Key
-	sent := compose(h, d.deps.Guard)
+	sent, err := d.pack(ctx, h)
+	if err != nil {
+		return false, err
+	}
 	out, err := d.call(ctx, link.to(room), sent)
 	if err != nil {
 		if slices.Contains(ends, CodeOf(err)) {
