@@ -137,6 +137,26 @@ func (b *superviseBook) kindKeys(todo string, kinds ...string) []string {
 	return keys
 }
 
+// retireReviewedPending applies only receipts committed by this review. A queue slot may
+// already hold a later occurrence, even when its kind and member are unchanged.
+func (s *Service) retireReviewedPending(todo string, control supervision.Control, receipts []supervision.DeliveryReceipt) {
+	if len(receipts) == 0 {
+		return
+	}
+	reviewed := func(_ string, g superviseSignal) bool {
+		if g.Todo != todo {
+			return false
+		}
+		receipt, ok := control.ProcessedEvents[supervision.EventIdentity(g.SignalValue())]
+		return ok && slices.Contains(receipts, receipt) && (g.Delivery == nil || g.Delivery.ID == "" || g.Delivery.ID == receipt.DeliveryID)
+	}
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.Pending, reviewed)
+	s.forgetPendingWhere(reviewed)
+}
+
 // takePending takes to-do todo's signals of kinds out of those that have yet to be told.
 func (s *Service) takePending(todo string, kinds ...string) (taken []superviseSignal) {
 	b := &s.supervise
@@ -557,20 +577,19 @@ func (s *Service) replaceSupervisePending(old, next superviseSignal) {
 // forgetSupervisePending removes signals answered or silenced elsewhere, whether or not they were restored in memory.
 // A working/review sweep calls this even when the outbox has no matching entry; do not turn those no-ops into writes.
 func (s *Service) forgetSupervisePending(keys ...string) {
+	s.forgetPendingWhere(func(key string, _ superviseSignal) bool { return slices.Contains(keys, key) })
+}
+
+func (s *Service) forgetPendingWhere(drop func(string, superviseSignal) bool) {
 	r := &s.relays
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
 		return
 	}
-	removed := false
-	for _, key := range keys {
-		if _, ok := r.st.SupervisePending[key]; ok {
-			delete(r.st.SupervisePending, key)
-			removed = true
-		}
-	}
-	if !removed {
+	before := len(r.st.SupervisePending)
+	maps.DeleteFunc(r.st.SupervisePending, drop)
+	if len(r.st.SupervisePending) == before {
 		return
 	}
 	if len(r.st.SupervisePending) == 0 {

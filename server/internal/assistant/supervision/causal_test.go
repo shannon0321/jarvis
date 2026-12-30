@@ -162,3 +162,20 @@ func TestOnlyWhatALaterReviewActedOnIsSuperseded(t *testing.T) {
 		t.Error("superseded with no review")
 	}
 }
+
+func TestReworkCannotSupersedeAnotherMembersOccurrence(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(100, 0)
+	r := &TaskReview{At: at, Verdict: "rework", WorkerTurn: "first", Handoff: &TaskHandoff{Machine: "host", Session: "a"}}
+	covered := Coverage{At: at, Verdict: "rework", Turn: "first", Session: "a"}
+	for _, g := range []Signal{
+		{Kind: "worker_stopped", Session: "b", WorkerTurn: "first"},
+		{Kind: "worker_fault", Session: "b", FaultKind: "turn_error"},
+		{Kind: "worker_stopped", Session: "a", WorkerTurn: "second"},
+	} {
+		g.At = at.Add(-time.Second)
+		if Superseded(g, r, false) || StaleStop("rework", nil, covered, g) {
+			t.Errorf("discarded uncovered occurrence: %+v", g)
+		}
+	}
+}

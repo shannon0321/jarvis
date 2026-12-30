@@ -1469,6 +1469,8 @@ func (s *Service) prepareTaskSession(ctx context.Context, t *PlanTask, machine s
 	}
 	id := idPrefix + newStartSessionID()
 	binding := supervision.PrepareBinding(id, root.ID, machine, t.Role, params, time.Now().UTC())
+	// The prepared session has its own launch ID. Its first input still belongs to the rework.
+	binding.Intent.ID = cmp.Or(t.seatLaunch.LaunchID, binding.Intent.ID)
 	binding.Automatic, binding.LegacyCatalog = t.supervising, legacyCatalog
 	if root.Supervision != nil {
 		binding.Epoch = root.Supervision.Revision

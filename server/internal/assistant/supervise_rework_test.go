@@ -62,17 +62,79 @@ func TestTaskReviewKeepsTenReworksAndNamesOnlyConsecutiveCriteria(t *testing.T) 
 	}
 }
 
-func TestTaskReviewRecordsTheRoundBeforeWorkerDelivery(t *testing.T) {
-	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+func TestTaskReviewRetriesOneDurableReworkWithoutSpendingAnotherRound(t *testing.T) {
+	db := todoTestDB(t)
+	s, f, task := newSupervisedServiceOn(t, db)
 	holdDigests(s)
 	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
 	failSends(f, errors.New("synthetic delivery failure"))
-	reply, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Test evidence is missing"))
-	if err == nil || !strings.Contains(err.Error(), "recorded rework round 1") || !strings.Contains(err.Error(), "synthetic delivery failure") {
-		t.Fatalf("delivery failure: %q, %v", reply, err)
+	args := reworkOneGap(task.ID, "Test evidence is missing")
+	reply, err := reviewErr(s, task.ID, args)
+	if err == nil || !strings.Contains(err.Error(), "synthetic delivery failure") || strings.Contains(err.Error(), "agent_send") {
+		t.Errorf("delivery failure: %q, %v", reply, err)
 	}
-	if v := storedReworkLedger(t, s, task.ID); v.Round != 1 || v.LastReview().Note != "Test evidence is missing" {
-		t.Fatalf("delivery failure lost the review: %+v", v)
+	v := storedReworkLedger(t, s, task.ID)
+	if v.Round != 0 || len(v.Reviews) != 1 || v.LastReview().Note != "Test evidence is missing" || v.LastReview().Round != 1 {
+		t.Errorf("failed send spent round %d or lost intent: %+v", v.Round, v.LastReview())
+	}
+	failSends(f, nil)
+	if reply, err = reviewErr(s, task.ID, args); err != nil || !strings.Contains(reply, "Rework round 1 ") {
+		t.Errorf("retry: %q, %v", reply, err)
+	}
+	confirmed := storedReworkLedger(t, s, task.ID)
+	if confirmed.Round != 1 || len(confirmed.Reviews) != 1 || !confirmed.LastReview().At.Equal(v.LastReview().At) {
+		t.Errorf("retry changed verdict: round %d, %d reviews", confirmed.Round, len(confirmed.Reviews))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []string
+	for _, c := range f.calls {
+		if c.Method == DeviceSessionSend {
+			var p struct {
+				ID string `json:"client_msg_id"`
+			}
+			if err := json.Unmarshal(c.Params, &p); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, p.ID)
+		}
+	}
+	if len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
+		t.Errorf("delivery identities: %q", ids)
+	}
+}
+
+func TestReworkReconcilesLostReplyAfterRestart(t *testing.T) {
+	db := todoTestDB(t)
+	s, f, task := newSupervisedServiceOn(t, db)
+	holdDigests(s)
+	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+	failSends(f, nodeUnconfirmed)
+	if _, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Add the assertion")); err == nil {
+		t.Fatal("lost reply was treated as delivered")
+	}
+	v := storedReworkLedger(t, s, task.ID)
+	if v.Round != 0 || v.LastReview().Handoff == nil || v.LastReview().Handoff.ID == "" {
+		t.Fatalf("missing pending intent: round %d, %+v", v.Round, v.LastReview())
+	}
+	h := v.LastReview().Handoff
+	f.answerNode(proto.MethodSessionEchoStatus, func(machine string, raw json.RawMessage) (any, error) {
+		var p proto.SessionEchoParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if machine != "box" || p.SessionID != task.Agents[0].SessionID || p.ClientMsgID != h.ID {
+			return nil, fmt.Errorf("wrong receipt probe: %+v", p)
+		}
+		return proto.SessionEchoStatus{State: proto.EchoSeen}, nil
+	})
+	restarted := newServiceOn(t, f, db)
+	if err := restarted.ensureTodosLoaded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := storedReworkLedger(t, restarted, task.ID)
+	if got.Round != 1 || len(got.Reviews) != 1 || sessionSends(f) != 1 {
+		t.Fatalf("confirmed receipt: round %d, %d reviews, %d sends", got.Round, len(got.Reviews), sessionSends(f))
 	}
 }
 
@@ -577,5 +639,116 @@ func TestAcceptedReworkKeepsTaskClosedUntilArchiveRestore(t *testing.T) {
 	defer release()
 	if err := restore(t.Context()); err == nil {
 		t.Fatal("an unseen-input retry bypassed a pending restore")
+	}
+}
+
+func TestReworkRetrySettlesLiveReceiptBeforeAnotherMember(t *testing.T) {
+	for _, state := range []proto.SessionEchoState{proto.EchoSeen, proto.EchoKnownUnseen} {
+		t.Run(string(state), func(t *testing.T) {
+			s, f, task := memberRequest(t)
+			holdDigests(s)
+			m := joinMember(t, s, f, task, map[string]any{"title": "Other part"})
+			requestTestIdle(t, s)
+			memberStates(s, f, map[string]string{firstAgent: proto.StateIdle, m.SessionID: proto.StateIdle})
+			rework := func(member string) error {
+				args := reworkOneGap(task.ID, "Verify the missing assertion")
+				args["rework"].(map[string]any)["member"] = member
+				_, err := reviewErr(s, task.ID, args)
+				return err
+			}
+			failSends(f, nodeUnconfirmed)
+			if err := rework(firstAgent); err == nil {
+				t.Fatal("lost reply was confirmed")
+			}
+			v := todoNow(s, task.ID).Supervision
+			h := v.LastReview().Handoff
+			if err := rework(m.SessionID); err == nil {
+				t.Fatal("another member displaced a pending delivery")
+			}
+			if latest := todoNow(s, task.ID).Supervision; latest.Round != 0 || len(latest.Reviews) != 1 || latest.LastReview().Handoff.ID != h.ID {
+				t.Fatalf("overwritten rework: %+v", latest.LastReview())
+			}
+			f.answerNode(proto.MethodSessionEchoStatus, func(_ string, _ json.RawMessage) (any, error) { return proto.SessionEchoStatus{State: state}, nil })
+			unseen := 0
+			f.answerNode(proto.MethodSessionSendUnseen, func(_ string, raw json.RawMessage) (any, error) {
+				var p proto.SessionEchoParams
+				if err := json.Unmarshal(raw, &p); err != nil {
+					return nil, err
+				}
+				if p.SessionID != firstAgent || p.ClientMsgID != h.ID {
+					return nil, fmt.Errorf("wrong retry: %+v", p)
+				}
+				unseen++
+				return struct{}{}, nil
+			})
+			before := sessionSends(f)
+			if err := rework(firstAgent); err != nil {
+				t.Fatal(err)
+			}
+			if state == proto.EchoSeen && (sessionSends(f) != before || unseen != 0) || state == proto.EchoKnownUnseen && unseen != 1 {
+				t.Fatalf("ordinary attempts %d, send-unseen %d", sessionSends(f)-before, unseen)
+			}
+			failSends(f, nil)
+			if err := rework(m.SessionID); err != nil {
+				t.Fatal(err)
+			}
+			if got := todoNow(s, task.ID).Supervision; got.Round != 2 || len(got.Reviews) != 2 || got.Reviews[0].Handoff.ID != h.ID || got.LastReview().Handoff.Session != m.SessionID {
+				t.Fatalf("member rounds: %+v", got.Reviews)
+			}
+		})
+	}
+}
+
+func TestReworkRetryFollowsMainHandover(t *testing.T) {
+	s, f, task := newSupervisedServiceOn(t, todoTestDB(t))
+	holdDigests(s)
+	f.setSessions("box", workerRow(task.Agents[0], proto.StatusIdle, time.Now()))
+	args := reworkOneGap(task.ID, "Check the result")
+	failSends(f, nodeRefused)
+	if _, err := reviewErr(s, task.ID, args); err == nil {
+		t.Fatal("worker refused the input")
+	}
+	intent := storedReworkLedger(t, s, task.ID).LastReview().Handoff.ID
+	setSettings(t, s, func(cfg *Settings) { cfg.Main = "conv2" })
+	f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv2", Assistant: true, Status: proto.StatusIdle})
+	if !s.handOverTask(t.Context(), todoNow(s, task.ID), "conv1", "conv2", func(v *Supervision) bool { return v.Supervisor == "conv1" }) {
+		t.Fatal("handover failed")
+	}
+	failSends(f, nil)
+	if _, err := runJSON(t, s, "conv2", "task_review", args); err != nil {
+		t.Fatal(err)
+	}
+	v := storedReworkLedger(t, s, task.ID)
+	if len(v.Reviews) != 1 || v.Round != 1 || v.LastReview().Reviewer != "conv1" || v.LastReview().Handoff.ID != intent || len(f.sentToAgents()) != 1 {
+		t.Fatalf("lost original delivery: %+v", v.Reviews)
+	}
+}
+
+type reworkCleanupFailure struct{ *writeFailStore }
+
+func (reworkCleanupFailure) EndTaskSeatLaunch(context.Context, managerstore.TaskSeatLaunch) error {
+	return errors.New("cleanup interrupted")
+}
+
+func TestReworkReceiptOutlivesBookkeepingFailure(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacement=%v", replace), func(t *testing.T) {
+			st := reworkCleanupFailure{&writeFailStore{Store: todoTestDB(t)}}
+			s, f, task := newSupervisedServiceOn(t, st)
+			holdDigests(s)
+			requestTestIdle(t, s)
+			row := workerRow(task.Agents[0], proto.StatusIdle, time.Now())
+			if replace {
+				row.Status, row.Launcher, row.Agent = proto.StatusOffline, "codex", "codex"
+				row.Capabilities = &proto.SessionCapabilities{StopCause: proto.StopUser}
+			}
+			f.setSessions("box", row)
+			st.failRouted.Store(true)
+			reply, err := reviewErr(s, task.ID, reworkOneGap(task.ID, "Verify the report"))
+			v := storedReworkLedger(t, s, task.ID)
+			if err != nil || !strings.Contains(reply, "Rework round 1") || v.Round != 1 || len(v.Reviews) != 1 {
+				t.Fatalf("confirmed delivery reported as retryable: %q %v, ledger %+v", reply, err, v.Reviews)
+			}
+		})
 	}
 }

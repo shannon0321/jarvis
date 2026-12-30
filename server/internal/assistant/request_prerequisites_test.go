@@ -448,3 +448,116 @@ func TestCompletedParentAfterSubtaskReplacementReleasesFollowup(t *testing.T) {
 		t.Fatalf("closed parent still blocks the ordinary follow-up: %v", s.unmetPrerequisites(ctx, PlanTask{TodoID: got.ID}))
 	}
 }
+
+// Stop the dispatcher after the durable claim, before it can ask the node.
+type interruptedClaimStore struct{ *managerstore.Store }
+
+func (st interruptedClaimStore) CompareTaskQueue(ctx context.Context, plan string, index int, todo string, before, after json.RawMessage, at time.Time) (bool, error) {
+	_, err := st.Store.CompareTaskQueue(ctx, plan, index, todo, before, after, at)
+	return false, err
+}
+
+func TestRequestPrerequisitesRecoverOnlyUnadmittedUnnamedClaims(t *testing.T) {
+	for _, reuse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reuse=%v", reuse), func(t *testing.T) {
+			db := todoTestDB(t)
+			env := newTodoEnv(t, interruptedClaimStore{db})
+			s, ctx := env.s, t.Context()
+			root := requestTestSetup(t, env)
+			first := requestTestPiece(t, s, root, "API")
+			var plan *TaskPlan
+			if reuse {
+				plan = requestTestPlan(t, s, requestTestPiece(t, s, root, "Integration", first.ID))
+			} else {
+				task := inspectTestTask("")
+				task.Machine, task.Title, task.PartOf, task.After = "server", "Integration", root.ID, []string{first.ID}
+				if _, err := s.planTasksIn(ctx, "conv1", task); err != nil {
+					t.Fatal(err)
+				}
+				plan = dispatchedFeedPlan(t, s, "conv1")
+			}
+			requestTestIdle(t, s)
+			// Closing the prerequisite dispatches the start. Stop at that first claim.
+			acceptTodo(t, s, first.ID)
+			requestTestIdle(t, s)
+			current, err := s.loadPlan(ctx, plan.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pt := current.Tasks[0]
+			if pt.Queue == nil || !pt.Queue.Claimed {
+				t.Fatalf("missing durable claim: %s %+v", current.State, pt.Queue)
+			}
+			restarted := newServiceOn(t, env.f, db)
+			if err := restarted.ensureTodosLoaded(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if restarted.requestStartQueued(ctx, todoNow(restarted, pt.TodoID)) {
+				t.Error("orphaned claim still suppresses the stall watch")
+			}
+			stop := restarted.tasks.launches.Track(pt.TodoID)
+			restarted.sweepAdmissionQueue(ctx)
+			requestTestIdle(t, restarted)
+			stop()
+			if len(taskStartMachines(env.f)) != 0 {
+				t.Fatal("active attempt launched again")
+			}
+			env.f.mu.Lock()
+			env.f.onStart = func(*fakeHub, map[string]any) {
+				if !restarted.taskStartOnWay(pt.TodoID) {
+					t.Error("inventory could settle this launch while the node was starting")
+				}
+			}
+			env.f.mu.Unlock()
+			for range 2 {
+				restarted.sweepAdmissionQueue(ctx)
+				requestTestIdle(t, restarted)
+			}
+			got := todoNow(restarted, pt.TodoID)
+			if starts := taskStartMachines(env.f); len(starts) != 1 || len(got.Agents) != 1 || restarted.requestStartQueue(ctx, got) != nil {
+				t.Fatalf("recovery: %d starts, %d linked agents, queue=%+v", len(starts), len(got.Agents), restarted.requestStartQueue(ctx, got))
+			}
+		})
+	}
+}
+
+func TestDynamicPrerequisiteClaimsReserveTheSeat(t *testing.T) {
+	db := todoTestDB(t)
+	env := newTodoEnv(t, db)
+	ctx, s := t.Context(), env.s
+	root := requestTestSetup(t, env)
+	first := requestTestPiece(t, s, root, "API")
+	child := requestTestPiece(t, s, root, "Integration", first.ID)
+	pt := inspectTestTask("")
+	pt.Machine, pt.TodoID = "server", child.ID
+	now := time.Now().UTC()
+	// The live graph acquired After while this original plan was queued for capacity.
+	pt.Queue = &TaskQueue{Key: "assistant-tasks.admission_load", Attempt: 1, QueuedAt: now, NextAt: now}
+	p := &TaskPlan{ID: "plan_capacity", Conversation: "conv1", State: planStarted, Tasks: []PlanTask{pt}, CreatedAt: now, UpdatedAt: now}
+	if err := s.savePlan(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	s.sweepAdmissionQueue(ctx)
+	requestTestIdle(t, s)
+	requestTestBlockers(t, s, p.ID, 0, first.ID)
+	env.f.mu.Lock()
+	env.f.failStart = rpc.ErrClosed
+	env.f.onStart = func(*fakeHub, map[string]any) {
+		if !s.taskStartOnWay(child.ID) {
+			t.Error("no start lock before dispatch")
+		}
+	}
+	env.f.mu.Unlock()
+	acceptTodo(t, s, first.ID)
+	requestTestIdle(t, s)
+	launch, err := db.TaskSeatLaunch(ctx, child.ID)
+	if err != nil || launch.Agent.SessionID == "" || launch.PlanID != p.ID {
+		t.Fatalf("unreserved launch %+v, %v", launch, err)
+	}
+	restarted := newServiceOn(t, env.f, db)
+	restarted.sweepAdmissionQueue(ctx)
+	requestTestIdle(t, restarted)
+	if got := len(taskStartMachines(env.f)); got != 1 {
+		t.Fatalf("uncertain launch started %d times", got)
+	}
+}

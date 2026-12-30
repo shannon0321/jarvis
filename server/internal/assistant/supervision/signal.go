@@ -169,12 +169,16 @@ func clipMiddle(s string, n int) string {
 }
 
 // AckPending removes exact delivered keys from pending or prunes them from PendingPredecessors.
-func AckPending[S any](pending map[string]S, list []S, idOf func(S) string, keyOf func(S) string, preds func(S) []string, setPreds func(S, []string) S) {
+func AckPending[S QueuedSignal[S]](pending map[string]S, list []S, idOf func(S) string, keyOf func(S) string, preds func(S) []string, setPreds func(S, []string) S) {
 	for _, g := range list {
 		id, gk := idOf(g), keyOf(g)
 		if cur, ok := pending[id]; ok {
 			if keyOf(cur) == gk {
-				delete(pending, id)
+				// A delivered event carries its ID. Explicit withdrawals (such as a
+				// confirmed start) name just the slot and the exact occurrence key.
+				if event := g.SignalValue().EventID; event == "" || event == EventIdentity(cur.SignalValue()) {
+					delete(pending, id)
+				}
 				continue
 			}
 			curPreds := preds(cur)

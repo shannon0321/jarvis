@@ -124,3 +124,15 @@ func TestHeldDeliveryOutlastsTheReviewWakes(t *testing.T) {
 		t.Fatalf("held after the wakes: %+v", v)
 	}
 }
+
+func TestParkedParentDefersEvenTheFirstWake(t *testing.T) {
+	t.Parallel()
+	p := openParent
+	p.Parked = true
+	pieces := []Piece{piece("a", nil)}
+	for _, m := range []*Marker{nil, {Key: "children:older"}, {Key: "children:a", At: epoch, Count: 1}} {
+		if v := Evaluate(epoch.Add(ReraiseAfter), p, pieces, m); v.Wake {
+			t.Errorf("parked with marker %+v: %+v", m, v)
+		}
+	}
+}

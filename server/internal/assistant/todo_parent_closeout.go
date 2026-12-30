@@ -43,12 +43,13 @@ func closeoutParentOf(t Todo) parentcloseout.Parent {
 	p := parentcloseout.Parent{
 		Open:    t.InPlay() && !t.AwaitingMain() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID),
 		Updated: t.UpdatedAt,
+		Parked:  t.Holds.Outside,
 	}
 	if t.ReopenedAt != nil {
 		p.Reopened = *t.ReopenedAt
 	}
 	if v := t.Supervision; v != nil {
-		p.Parked = v.State == reviewParked
+		p.Parked = p.Parked || v.State == reviewParked
 		if v.UpdatedAt.After(p.Updated) {
 			p.Updated = v.UpdatedAt
 		}
@@ -172,16 +173,18 @@ func (s *Service) sweepParentCloseout(ctx context.Context) map[string]bool {
 			parentIDs[t.PartOf] = true
 		}
 	}
-	var parents []Todo
+	var parents []*Todo
 	for id := range parentIDs {
 		if p := todoRead.Item(id); p != nil && p.DoneAt == nil {
-			parents = append(parents, copyTodoLocked(p))
+			parent := copyTodoLocked(p)
+			parents = append(parents, &parent)
 		}
 	}
 	todoRead.Close()
 	closing := make(map[string]bool, len(parents))
+	s.fillHolds(parents...)
 	for _, p := range parents {
-		closing[p.ID] = s.maybeEmitParentCloseout(ctx, p)
+		closing[p.ID] = s.maybeEmitParentCloseout(ctx, *p)
 	}
 	return closing
 }
