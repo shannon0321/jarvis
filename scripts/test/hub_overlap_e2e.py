@@ -297,7 +297,7 @@ def source_rollback(base, old, new, mode):
                 raise ValueError("injected smoke rejection")
             measurements.update(reverse_smoke=now - start, rollback=now - began - measurements["forward"])
 
-    live = RejectCandidate(cfg, dict(update.release_report.databases(state, cfg)))
+    live = RejectCandidate(state, cfg, dict(update.release_report.databases(state, cfg)))
     executor = update.Executor(state, live)
     active = generation(old, 1)
     candidate = generation(new, 2)
@@ -347,7 +347,7 @@ def source_rollback(base, old, new, mode):
             shutil.copy2(new / "persona-node", node_dir / "persona-node")
             role = update.describe(node_dir, "node", "persona-node", "2" * 64, candidate["commit"])
             only_node = dict(candidate, roles=dict(active["roles"], node=role))
-            executor.live = update.Live(cfg, live.databases)
+            executor.live = update.Live(state, cfg, live.databases)
             slot = update.edge(state, {"t": "status"}, time.monotonic() + 1)["pid"]
             began = time.monotonic()
             executor.activate(only_node)

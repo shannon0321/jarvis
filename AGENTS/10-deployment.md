@@ -80,6 +80,12 @@ no Git publication, release-gate record or developer test dependency. Never use 
 
 ## The command
 
+**Rule.** A local source switch may report `pending_reload` while the same resident finishes host work.
+The fresh Manager roster, live Hub inventory and local ping must identify the serving predecessor.
+Verify the installed digest and the replacement's `node-update-check` identity and handover support
+(`scripts/deploy/source_update.py`, `Live.smoke`). The Node owns activation.
+**Reject** an unverified replacement, an unrelated serving version, or a temporary stdio Node still on the old build.
+
 Maintainers publish the project and update the configured machines through this command only.
 
 ```bash
