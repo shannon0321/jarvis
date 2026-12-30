@@ -515,7 +515,9 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	var waiting bool
 	var busy string
+	var accepted *admission
 	d.with(room, func(l *live) {
+		accepted = l.accepted
 		if !l.retryAt.IsZero() || l.gaveUp != 0 {
 			waiting = d.now().Before(l.retryAt) || l.gaveUp != 0 && last <= l.gaveUp
 			if !waiting {
@@ -528,6 +530,12 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		l.busyAt = last
 	})
 	if waiting {
+		return
+	}
+	// A numbered tool answer can already hide this call from nextTurn.
+	// Retry its receipt before considering any more inputs.
+	if accepted != nil {
+		d.admit(ctx, st, r, last, *accepted)
 		return
 	}
 	if r.Pending != "" {
@@ -650,11 +658,17 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: tell: %v", room, err)
 		return
 	}
+	d.admit(ctx, st, r, last, admission{session: session, call: turn.Call.ID, until: until, opened: session != r.Session})
+}
+
+func (d *Domain) admit(ctx context.Context, st Store, r roomstore.Room, last int64, a admission) {
+	room := r.ID
 	pending := ""
 	if d.deps.Finish != nil {
-		pending = turn.Call.ID
+		pending = a.call
 	}
-	if err := st.Admit(ctx, room, session, until, turn.Call.ID, pending); err != nil {
+	if err := st.Admit(ctx, room, a.session, a.until, a.call, pending); err != nil {
+		d.with(room, func(l *live) { l.accepted = &a })
 		d.deps.Logf("rooms: %s: admit: %v", room, err)
 		d.retry(ctx, r, last)
 		return
@@ -664,17 +678,18 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{}
 		if pending == "" {
 			l.busy = ""
-		} else if session != r.Session {
-			// The new session could already have ended before Tell returned its ID.
-			// Reconcile once after Admit. Finish will wait if it is still running.
+		} else if a.opened || l.accepted != nil {
+			// The turn could have ended during opening or before the retry.
+			// Finish will wait if it is still running.
 			l.busy, l.again = "", true
 		}
+		l.accepted = nil
 	})
-	if session != r.Session {
+	if a.opened {
 		var changed bool
 		d.with(room, func(l *live) { changed = l.modeChanged })
 		if changed {
-			if err := d.deps.ApplyPermissionMode(ctx, session); err != nil {
+			if err := d.deps.ApplyPermissionMode(ctx, a.session); err != nil {
 				d.deps.Logf("rooms: %s: %v", room, err)
 			}
 		}
@@ -839,8 +854,10 @@ func (d *Domain) collectReplies(ctx context.Context, c conversation, r roomstore
 func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) {
 	room := r.ID
 	stopped := false
+	unresolved := r.Pending != ""
 	d.with(room, func(l *live) {
-		if r.Pending == "" {
+		unresolved = unresolved || l.accepted != nil && l.accepted.call != ""
+		if !unresolved {
 			l.busy = ""
 		}
 		if l.tries == len(retries) {
@@ -853,7 +870,7 @@ func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) {
 	})
 	if stopped {
 		d.deps.Logf("rooms: %s: delivery unresolved after %d attempts; automatic retries stopped", room, len(retries)+1)
-		if r.Pending != "" && !r.Muted && d.deps.Unresolved != nil {
+		if unresolved && !r.Muted && d.deps.Unresolved != nil {
 			d.deps.Unresolved(ctx, r.Session)
 		}
 	}

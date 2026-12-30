@@ -20,11 +20,16 @@ import (
 
 type roomInventory struct {
 	roomagent.Conversations
-	row proto.Session
+	row  proto.Session
+	send func(roomagent.Message) error
 }
 
 func (c *roomInventory) Look(_ context.Context, session string) (roomagent.Seen, error) {
 	return roomagent.Seen{Row: &c.row}, nil
+}
+
+func (c *roomInventory) Send(_ context.Context, _ string, m roomagent.Message) error {
+	return c.send(m)
 }
 
 func TestRoomRuntimeErrorReleasesPendingCall(t *testing.T) {
@@ -411,6 +416,94 @@ func TestRoomReplacementOwnsWaitAndOpeningReply(t *testing.T) {
 			}
 			if retry, err := bob.Domain.Send(ctx, final); err != nil || !retry.Repeated || retry.Line != published.Line {
 				t.Fatalf("duplicate final: %+v %v", retry, err)
+			}
+		})
+	}
+}
+
+func TestRoomFinishAfterEarlyPublication(t *testing.T) {
+	for _, scenario := range []string{"tool before failed admission", "plan join during dispatch"} {
+		t.Run(scenario, func(t *testing.T) {
+			n, host, peer, room := pair(t)
+			ctx := t.Context()
+			session := row(t, host, room).Session.SessionID
+			c := &roomInventory{row: proto.Session{SessionID: session, Status: proto.StatusIdle}}
+			var items []proto.Item
+			agent := roomagent.New(roomagent.Dependencies{
+				Rooms: func() roomagent.Rooms { return host.Domain }, Conversations: c, Todos: emptyTasks{},
+				Page:     func(context.Context, string, int) ([]proto.Item, bool, error) { return items, false, nil },
+				Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+			})
+			join := scenario == "plan join during dispatch"
+			fail := !join
+			host.Configure = func(d *rooms.Dependencies) {
+				d.Store = func() rooms.Store {
+					if fail {
+						return failedAdmission{host.Store}
+					}
+					return host.Store
+				}
+				d.Tell = agent.Tell
+				d.Finish = func(ctx context.Context, session, room, line, answers string, _, posted bool) error {
+					return agent.Finish(ctx, session, room, line, answers, posted)
+				}
+			}
+			host.Start()
+			n.Sync()
+			var call string
+			dispatches := 0
+			c.send = func(m roomagent.Message) error {
+				dispatches++
+				if m.OnceID != rooms.DeliveryID(room, call, "") {
+					t.Fatalf("unexpected input %q", m.OnceID)
+				}
+				items = []proto.Item{{Role: "user", Kind: proto.KindText, Source: &m.Source},
+					{Role: "assistant", Kind: proto.KindText, Text: "All clear."}}
+				if join {
+					return host.Domain.JoinPlan(ctx, room, call, session, m.OnceID, "Checking")
+				}
+				_, err := agent.Tool(mcpwait.WithCall(ctx, "post"), session, "room_send", []byte(`{"text":"Checking"}`))
+				return err
+			}
+			if join {
+				call = openShared(t, peer, room, "@Friday check").Line
+			} else {
+				sent, err := peer.Domain.Send(ctx, rooms.Say{Room: room, Text: "@Friday check", Outcome: "message"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				call = sent.Line
+			}
+			n.Sync()
+			first, err := host.Store.After(ctx, room, 2, 2)
+			if err != nil || len(first) != 1 || first[0].Seq != 3 {
+				t.Fatalf("missing early publication: %+v %v", first, err)
+			}
+			if join {
+				host.Domain.Free(session)
+			} else {
+				fail = false
+				n.Advance(10 * time.Second)
+			}
+			n.Sync()
+			for _, store := range []roomstore.Store{host.Store, peer.Store} {
+				lines, err := store.After(ctx, room, 2, 3)
+				if err != nil || dispatches != 1 || len(lines) != 2 || lines[0].ID != first[0].ID || lines[0].ID == lines[1].ID {
+					t.Fatalf("dispatches=%d publications=%+v err=%v", dispatches, lines, err)
+				}
+				var early, final assistantwire.RoomSaidBody
+				if err := json.Unmarshal(lines[0].Body, &early); err != nil || early.Text != "Checking" || early.Answers != call {
+					t.Fatalf("early publication: %s", lines[0].Body)
+				}
+				if join {
+					var action assistantwire.RoomTaskAction
+					if json.Unmarshal(lines[0].Body, &action) != nil || action.Op != "join" || action.RoomTaskID != call {
+						t.Fatalf("join: %s", lines[0].Body)
+					}
+				}
+				if lines[1].Kind != "said" || json.Unmarshal(lines[1].Body, &final) != nil || final.Text != "All clear." || final.Answers != call {
+					t.Fatalf("terminal publication: %s", lines[1].Body)
+				}
 			}
 		})
 	}

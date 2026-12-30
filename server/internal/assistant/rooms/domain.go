@@ -50,6 +50,7 @@ type live struct {
 	busyAt   int64            // newest room line considered while waiting
 	idle     *Terminal
 	binding  delivery
+	accepted *admission // Tell succeeded, but its receipt is not yet durable.
 	observed struct {
 		session, line string
 		seq           int64
@@ -77,6 +78,12 @@ type live struct {
 
 // delivery binds tools before admission and through an explicit reply until the turn ends.
 type delivery struct{ session, id string }
+
+type admission struct {
+	session, call string
+	until         int64
+	opened        bool
+}
 
 // peer is another side of a room while the manager runs: what its assistant is at, what it was last told, and for a
 // group's host what it has.

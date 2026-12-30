@@ -306,12 +306,15 @@ Keep one stable `DeliveryID` for the admitted input. Derive distinct publication
 the responding side, that delivery and the output occurrence (the tool invocation ID or the final
 message). A retry reuses its occurrence's line ID, including after restart. Correlate replies with
 `answers` independently of publication identity. Apply the ordinary outgoing privacy rules to each
-publication. Only a call is a request. Other words are quoted background, and task cards stay
+publication. A plan join keeps its own occurrence ID. If the store fails after dispatch, retry
+the accepted input's admission before scanning the log for more work. Only a call is a request.
+Other words are quoted background, and task cards stay
 out of it. Private inputs and intermediate work stay private.
 
 **Reject** treating a tool post as proof the final message was sent, dropping or rewriting the final
 text to enforce etiquette, or merging two outputs because their words match. A replay of one tool
 post followed by one final message must leave exactly those two lines in order.
+See TestRoomFinishAfterEarlyPublication.
 
 **Rule.** Confirmed loss without a reply uses the ordinary failure notice. An uncertain reply stays pending.
 Changed terminal evidence resumes the wait. Incomplete history gets four spaced retries, then the manager

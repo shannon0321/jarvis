@@ -258,9 +258,9 @@ func (d *Domain) lineDo(ctx context.Context, room, id, do string) error {
 
 // Send is the assistant's line to everybody.
 func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
-	// Take the reservation before reading the database. Admission releases
-	// it only after the persisted call can be read.
-	if in.Session != "" {
+	// Only an unbound send inherits the reserved delivery. A plan join
+	// already owns its identity and must leave the final reply available.
+	if in.OnceID == "" && in.Session != "" {
 		d.mu.Lock()
 		if l := d.rooms[in.Room]; l != nil {
 			if b := l.binding; b.session == in.Session && b.id != "" {
