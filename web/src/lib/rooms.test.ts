@@ -25,6 +25,8 @@ describe("a room row", () => {
     // a field a newer version adds passes; a state it adds is kept
     expect(decodeRoomRow({ ...OPEN, state: "paused", later: 1 })?.state).toBe("paused");
     expect(decodeRoomRow(OPEN)).toMatchObject({ default_permission_mode: "default", permission_mode: "bypassPermissions" });
+    expect(decodeRoomRow(OPEN)?.people.map((p) => p.human_mention)).toEqual(["@Alice", "@Bob"]);
+    expect(decodeRoomRow({ ...OPEN, people: [{ ...OPEN.people[0], human_mention: 42 }, OPEN.people[1]] })).toBeUndefined();
     expect(decodeRoomRow({ ...OPEN, permission_mode: false })).toBeUndefined();
     // without its own side, or a person without a name, it is no room
     expect(decodeRoomRow({ ...OPEN, people: OPEN.people.slice(1) })).toBeUndefined();

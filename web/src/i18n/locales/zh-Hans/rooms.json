@@ -130,8 +130,17 @@
   "write_calls": "发到房间… @ 可以叫助手",
   "write_room": "发到房间…",
   "assistants": "助手",
+  "member": "成员",
+  "mention_list": "成员与助手",
   "continue_calls": "让他们继续",
   "reply_more": "展开",
   "reply_less": "收起",
-  "reply_to": "回复 {name}"
+  "reply_action": "回复",
+  "replying_to": "回复 {name}",
+  "replying_to_snippet": "回复 {name}：{snippet}",
+  "cancel_reply": "取消回复",
+  "jump_to_quoted": "跳转到 {name} 的消息",
+  "quoted_earlier": "较早的消息",
+  "jump_to_earlier": "跳转到较早的消息",
+  "quoted_unavailable": "原消息暂不在此页。"
 }

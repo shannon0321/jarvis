@@ -9,7 +9,7 @@ import { uuid } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
 import { hasFinePointer } from "../../lib/viewport";
 import { addContext, newContext, type ContextRef } from "../../lib/links";
-import { inlineMention, inlineMentionRanges, taskMentionURL } from "../../lib/inline-mentions";
+import { inlineMention, inlineMentionRanges, matchAddresses, taskMentionURL } from "../../lib/inline-mentions";
 import { mentionAt, replaceToken, sessionQuote, workspaceContext, type MentionToken } from "../../lib/mentions";
 import { machineWithHub } from "../../lib/mesh";
 import { roomMention } from "../../lib/room-mention";
@@ -116,7 +116,12 @@ export function useComposerMenus({
 
   // @: the token just before the caret (lib/mentions.ts)
   const atToken = !disabled && mention && focused && !dismissed && query === null && caret <= draft.length ? mentionAt(mention.addresses ? draft.replace(/＠/gu, "@") : draft, caret) : null;
-  const token = atToken && !(mention?.addresses && /\s$/u.test(atToken.query)) && (!composing || menusShown.current.at) && atToken.start !== dismissedMention.current &&
+  // Once a room address has trailing whitespace or matches no roster entry (e.g. CJK/punctuation right after a name), dismiss cleanly.
+  const closedAddress = Boolean(mention?.addresses && atToken && (
+    /\s$/u.test(atToken.query) ||
+    matchAddresses(mention.addresses, atToken.query).length === 0
+  ));
+  const token = atToken && !closedAddress && (!composing || menusShown.current.at) && atToken.start !== dismissedMention.current &&
     !inlineMentionRanges(contexts, draft).some(({ start, end }) => start <= atToken.start && atToken.start < end) ? atToken : null;
   const mOpen = Boolean(token);
   menusShown.current = { slash: slashOpen, at: mOpen };

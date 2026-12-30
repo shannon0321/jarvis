@@ -30,7 +30,7 @@ const newId = (prefix: "room" | "line") => `${prefix}_${uuid().replaceAll("-", "
 
 const isLine = shape<Omit<RoomLine, "ask">>(
   { id, kind: id, side: id, at: string, body: record },
-  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string },
+  { seq: sequence, assistant: boolean, held: string, leaves_at: string, todo_id: string, reply_to: id, human_mentions: list(id) },
 );
 
 const isAskState = shape<RoomAskState>({
@@ -113,7 +113,7 @@ interface Talk extends Page {
   /** The room revision requested, cleared on failure. */
   rev?: number;
   loading?: { again: boolean; taken: Set<string> };
-  older?: { before: number };
+  older?: { before: number; promise: Promise<boolean> };
   error?: string;
   olderError?: string;
 }
@@ -195,33 +195,45 @@ async function readOpenQuestions(room: string, newest: Page, current: () => bool
   }
 }
 
-/** Reads the page of lines before the ones held. */
-export async function readOlder(room: string): Promise<void> {
+/** Reads the page of lines before the ones held. Resolves true only when older lines were added. */
+export async function readOlder(room: string): Promise<boolean> {
   const held = talks.get(room);
-  if (!held?.more || held.older) return;
+  if (!held?.more) return false;
+  if (held.older) return held.older.promise;
   const before = firstSeq(held.lines);
-  if (before === undefined) return;
-  const older = { before };
+  if (before === undefined) return false;
+  let resolveDone!: (loaded: boolean) => void;
+  const promise = new Promise<boolean>((resolve) => { resolveDone = resolve; });
+  const older = { before, promise };
   change(room, { older });
   try {
     const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?before=${older.before}&limit=${PAGE}`)));
     if (!page) throw unreadable();
     const now = talks.get(room);
-    if (now?.older !== older) return;
+    if (now?.older !== older) {
+      resolveDone(false);
+      return false;
+    }
     const known = new Set(now.lines.map((line) => line.id));
-    change(room, { lines: [...page.lines.filter((line) => !known.has(line.id)), ...now.lines], more: page.more, older: undefined, olderError: undefined });
+    const added = page.lines.filter((line) => !known.has(line.id));
+    change(room, { lines: [...added, ...now.lines], more: page.more, older: undefined, olderError: undefined });
     arrived(page.lines);
+    const loaded = added.length > 0;
+    resolveDone(loaded);
+    return loaded;
   } catch (e) {
     if (talks.get(room)?.older === older) change(room, { older: undefined, olderError: errorText(e) });
+    resolveDone(false);
+    return false;
   }
 }
 
 // ---- our own lines on their way ----
 
-interface Sending { id: string; room: string; text: string; at: string; epoch?: string; failed?: string; uncertain?: boolean }
+interface Sending { id: string; room: string; text: string; reply_to?: string; at: string; epoch?: string; failed?: string; uncertain?: boolean }
 interface Pending extends Sending { retry?: ReturnType<typeof setTimeout>; withdrawing?: boolean }
 const SENDING_KEY = "persona.roomSending";
-const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { epoch: string, failed: string, uncertain: boolean });
+const isSending = shape<Sending>({ id, room: id, text: string, at: string }, { reply_to: id, epoch: string, failed: string, uncertain: boolean });
 function restored(): Sending[] {
   try {
     const kept: unknown = JSON.parse((typeof localStorage === "undefined" ? null : storedValue(SENDING_KEY)) ?? "[]");
@@ -281,11 +293,11 @@ function place(room: string, line: RoomLine): void {
 const gap = (e: unknown) => isTransient(e) || e instanceof ApiError && (e.code === "assistant_offline" || e.status === 429);
 
 async function post(line: Pending, attempt = 0): Promise<void> {
-  const { room, id, text } = line;
+  const { room, id, text, reply_to } = line;
   const owner = credentialOwner();
   const current = () => owner === credentialOwner() && sending.includes(line);
   try {
-    const answer = readLine(await api<unknown>(roomPath(room, "/lines"), { method: "POST", json: { id, text } }));
+    const answer = readLine(await api<unknown>(roomPath(room, "/lines"), { method: "POST", json: { id, text, ...(reply_to && { reply_to }) } }));
     if (answer?.id !== id) throw unreadable();
     if (!current()) return; // already reconciled by the room, withdrawn or signed out
     // A numbered receipt proves delivery, never coverage of the intervening history.
@@ -312,8 +324,8 @@ function refreshHistory(room: string): void {
 }
 
 /** The owner's own words to everybody: on screen at once, on the server under this id however often it takes. */
-export function say(room: string, text: string): void {
-  const line = { id: newId("line"), room, text, at: new Date().toISOString(), epoch: credentialEpoch() };
+export function say(room: string, text: string, replyTo?: string): void {
+  const line: Pending = { id: newId("line"), room, text, ...(replyTo && { reply_to: replyTo }), at: new Date().toISOString(), epoch: credentialEpoch() };
   setSending([...sending, line]);
   void post(line);
 }
@@ -339,6 +351,7 @@ export async function takeBack(room: string, id: string): Promise<boolean> {
   const taking: Pending = {
     room, id, epoch: credentialEpoch(), withdrawing: true,
     text: "text" in line ? line.text : saidText(line), at: line.at,
+    ...(line.reply_to && { reply_to: line.reply_to }),
   };
   if (pending) replace(pending, taking);
   else setSending([...sending, taking]);
@@ -476,6 +489,7 @@ export function useRoomTalk(room: RoomRow | undefined) {
     const held = new Set(talk.lines.map((line) => line.id));
     const ours = waiting.filter((line) => line.room === key && !held.has(line.id)).map((line): TalkLine => ({
       id: line.id, kind: "said", side: me, at: line.at, body: { text: line.text },
+      ...(line.reply_to && { reply_to: line.reply_to }),
       sending: { busy: !line.retry && !line.failed && !line.uncertain, failed: line.failed, uncertain: line.uncertain },
     }));
     return ours.length ? [...talk.lines, ...ours] : talk.lines;

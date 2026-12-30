@@ -26,6 +26,7 @@ import { ReplyLink } from "./ReplyLink";
 import { trimURL } from "../lib/path-refs";
 import { rehypePathLinks, textPaths, writtenText } from "./PathLinks";
 import { rehypeEntityReferences } from "../lib/entity-references";
+import { rehypeRoomMentions, roomMentionCacheKey, type RoomMentionTarget } from "../lib/room-mentions";
 import { EntityReferenceNode } from "./EntityReference";
 import { usePathLinks } from "../lib/path-presence";
 import { StreamingBlock } from "./stream/Chunk";
@@ -605,7 +606,7 @@ function componentsFor(mid: string, cwd: string | undefined): Components {
 // Markdown, without the fade's spans.
 // `lineBreaks`: a reply, read line by line as it was written (#2088, `reply-breaks.ts`): a single line break is one,
 // and steps numbered on from 5 right under a line of text are a list.
-export const Markdown = memo(function Markdown({ text: raw, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, entityRefs, untrusted }: { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; entityRefs?: boolean; untrusted?: boolean }) {
+export const Markdown = memo(function Markdown({ text: raw, small, compact, mid, cwd, streaming, fade, lineBreaks, askImages, entityRefs, untrusted, roomMentions }: { text: string; small?: boolean; compact?: boolean; mid?: string; cwd?: string; streaming?: boolean; fade?: boolean; lineBreaks?: boolean; askImages?: boolean; entityRefs?: boolean; untrusted?: boolean; roomMentions?: readonly RoomMentionTarget[] }) {
   const components = useMemo<Components>(() => (untrusted ? untrustedComponents : mid ? componentsFor(mid, cwd) : markdownComponents), [mid, cwd, untrusted]);
   const text = useThrottledText(raw, Boolean(streaming));
   const motion = useReplyMotion();
@@ -635,6 +636,7 @@ export const Markdown = memo(function Markdown({ text: raw, small, compact, mid,
   const messages = md.includes("?at=");
   const local = Boolean(mid);
   const refsOn = Boolean(entityRefs);
+  const mentionsKey = useMemo(() => roomMentionCacheKey(roomMentions), [roomMentions]);
   // The growing end may be half a reference. Only its own chunk is told so: a finished one is not parsed again for it.
   const streamingOpenTail = Boolean(refsOn && streaming && /[A-Za-z0-9_/-]$/.test(text));
   const picturesContext = useMemo(() => ({ text, ask: Boolean(askImages), mid, cwd }), [text, askImages, mid, cwd]);
@@ -645,11 +647,12 @@ export const Markdown = memo(function Markdown({ text: raw, small, compact, mid,
       ...(highlight ? [highlight] : []),
       ...(key ? [rehypePathLinks(linkable)] : []),
       ...(refsOn ? [rehypeEntityReferences({ streamingOpenTail: open })] : []),
+      ...(roomMentions?.length ? [rehypeRoomMentions(roomMentions)] : []),
       ...(messages ? [rehypeLoneLinks] : []),
       rehypeLinkedCode,
     ]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, highlight, katex, images, messages, local, refsOn],
+    [key, highlight, katex, images, messages, local, refsOn, mentionsKey],
   );
   // A stream that settles keeps its chunks, their parse and their elements (a selection in them too): only the last one,
   // whose open end was closed for the moment, is parsed again. Text whose blocks refer to each other (reference and
@@ -670,8 +673,8 @@ export const Markdown = memo(function Markdown({ text: raw, small, compact, mid,
     () =>
       chunks || !markdownCache.on
         ? null
-        : cachedMarkdown(markdownKey(md, `${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${key}|${refsOn ? "refs" : ""}|${untrusted ? "untrusted" : ""}`, mid, cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
-    [chunks, md, katex, highlight, key, refsOn, mid, cwd, untrusted, remarkPlugins, rehypePlugins, components, urlTransform],
+        : cachedMarkdown(markdownKey(md, `${katex ? "katex" : ""}|${highlight ? "highlight" : ""}|${key}|${refsOn ? "refs" : ""}|${untrusted ? "untrusted" : ""}${mentionsKey ? `|m:${mentionsKey}` : ""}`, mid, cwd), { children: md, remarkPlugins, rehypePlugins, components, urlTransform }),
+    [chunks, md, katex, highlight, key, refsOn, mentionsKey, mid, cwd, untrusted, remarkPlugins, rehypePlugins, components, urlTransform],
   );
   return (
     <HighlightWanted.Provider value={fenced && inBlock}>
