@@ -2,7 +2,7 @@ import { linkedMentionRanges, taskMentionURL } from "./inline-mentions";
 import { CONTEXT_RE, FILE_RE } from "./compatibility";
 import { isHiddenSystemContext, tagAttrs } from "./hidden-context";
 import { injectedOf, withoutA2AHead } from "./injected";
-import { chatReplyFrame, isRolloverBriefSource, messageOrigin, relayContext, scheduledRunSource, sourceOf, userSourceSentinel } from "./message-source";
+import { chatReplyFrame, displayContext, isRolloverBriefSource, messageOrigin, scheduledRunSource, sourceOf } from "./message-source";
 import { withoutModelOnlyBlocks } from "./transcript-prose";
 import type { AttachedFile, Context, Segment, UserMessage } from "./timeline-types";
 import type { Item, MessageSource } from "./types";
@@ -40,17 +40,16 @@ export function parseUserText(raw: string, source?: MessageSource): { text: stri
   const contexts: Context[] = [];
   const files: AttachedFile[] = [];
   const photos: string[] = [];
-  let text = withoutModelOnlyBlocks(withoutA2AHead(raw)).replace(CONTEXT_RE, (_, attrs: string, body: string) => {
+  const reply = source && chatReplyFrame(raw);
+  let text = withoutModelOnlyBlocks(withoutA2AHead(reply?.context ?? raw)).replace(CONTEXT_RE, (_, _product, attrs: string, body: string) => {
     if (!attrs.trim()) return "";
     const { kind, title, url, ...rest } = tagAttrs(attrs);
     if (isHiddenSystemContext({ kind, title, checkpoint: rest.checkpoint })) return "";
     const context = { kind: kind ?? "context", title, url, text: withoutModelOnlyBlocks(body).trim(), ...(Object.keys(rest).length ? { attrs: rest } : {}) };
-    const visible = source ? relayContext(context) : context;
+    const visible = displayContext(context, source);
     if (visible) contexts.push(visible);
     return "";
   });
-  // Chat replies can arrive without a message-source block. An owner's quotation keeps its words.
-  if (chatReplyFrame(text, contexts) && !userSourceSentinel(raw)) text = "";
   // A clipped control block has no closing tag yet. Full text goes through this same decoder.
   if (source) text = text.replace(/<persona-context kind="(?:room-notice|owner-request|room-audience)"[\s\S]*$/, "");
   text = text.replace(FILE_RE, (_, attrs: string) => {

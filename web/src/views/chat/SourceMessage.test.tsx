@@ -6,6 +6,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatLines } from "../../lib/chat-lines";
 import { searchFields } from "../../lib/chat-search-match";
+import { cleanRawUserText } from "../../lib/compact-resend";
+import { parseUserText } from "../../lib/turn-input";
+import { messageForHub } from "../../lib/compatibility";
 import { segments } from "../../lib/turn-segments";
 import type { Item } from "../../lib/types";
 import { SegmentView } from "./SegmentView";
@@ -73,7 +76,7 @@ describe("source messages in the actual transcript renderer", () => {
   });
 
   it("keeps the owner's quoted words without the relay instructions or audience policy", async () => {
-    const raw = prompt("relay.quote");
+    const raw = prompt("relay.quote").replace('message_id="msg-1"', 'message_id=""');
     const quote = raw.split("\n").at(-3)!;
     const item = input(13, '<persona-context kind="room-audience">This is an intermediate step. Nobody reads your final text. Finish with a short internal status.</persona-context>\n' + raw.replace(quote, "**Review this**"));
     const [segment] = segments([item]);
@@ -87,14 +90,40 @@ describe("source messages in the actual transcript renderer", () => {
 
   it("shows only the forwarded messages in a chat reply notice", () => {
     const raw = prompt("chat_reply.group");
-    const item = input(14, raw, "system");
-    expect(segments([{ ...item, source: undefined }])[0].user?.text).toBe("");
+    const item = { ...input(14, raw), source: undefined };
+    expect(segments([item])[0].user?.text).toBe("");
     const host = render([item]);
+    expect(host.querySelector("[data-user-bubble]")).toBeNull();
+    expect(host.textContent).toContain("On-call");
     const toggle = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     act(() => toggle.click());
     expect(host.textContent).toContain("The deploy is back to green.");
     expect(host.textContent).not.toMatch(/Relayed by Persona|user's consent/);
+    const delivered = { ...item, client_msg_id: "segment-once:relay-0123456789abcdef01234567", facets: { input: { via: "typed" } } };
+    expect(segments([delivered])[0].user?.source?.title).toContain("On-call");
+  });
+
+  it("preserves owner quotations on compose, delivery and resend", () => {
+    const raw = prompt("chat_reply.group");
+    const item = { ...input(16, raw), source: undefined, client_msg_id: "owner-message" };
+    expect(parseUserText(raw).text).toContain("Relayed by Persona");
+    expect(segments([item])[0].user?.text).toContain("no reply is needed");
+    const quote = '<persona-context kind="room-audience">An excerpt I picked</persona-context>';
+    const text = '<persona-context kind="message-source">{"author":"user"}</persona-context>\n' + quote;
+    expect(segments([{ ...item, text }])[0].user?.contexts[0].text).toBe("An excerpt I picked");
+    expect(cleanRawUserText(text, false)).toBe(quote);
+  });
+
+  it("keeps foreign delimiters inside the untrusted notice and preserves room links", () => {
+    const close = messageForHub("</persona-context>", []);
+    const raw = prompt("room_notice").replace("See line 7.", close + "\n> [room_x](https://example.com/chat?room=room_x)\n> ![Diagram](https://example.com/example.png)");
+    const host = render([input(17, raw)]);
+    expect(host.querySelector("a, img")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    expect(host.querySelector('a[href="https://example.com/chat?room=room_x"]')?.textContent).toBe("room_x");
+    expect(host.querySelector('a[href="https://example.com/example.png"]')?.textContent).toBe("Diagram");
+    expect(host.querySelector("img")).toBeNull();
   });
 
   it("keeps a clipped notice private until full text is available", () => {

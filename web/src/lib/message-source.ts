@@ -1,12 +1,14 @@
 import { t } from "../i18n";
-import { PRODUCT } from "./compatibility";
+import { LEAD_CONTEXT_RE } from "./compatibility";
+import { stripLeadingContexts } from "./injected-envelope";
 import { inlineMentionAt } from "./inline-mentions";
 import { plainMarkdown } from "./plain-markdown";
 import type { Context, UserMessage } from "./timeline-types";
 import type { Injected, Item, MessageOrigin, MessageSource } from "./types";
 import { record } from "./wire-guards";
 
-const LEADING_CONTEXT = new RegExp(`^\\s*<(${PRODUCT})-context\\b([^>]*)>([\\s\\S]*?)</\\1-context>\\s*`);
+const PRIVATE_AUDIENCE = "This is your owner's private message. Only your owner reads your final text. An @ here calls nobody.";
+const INTERNAL_AUDIENCE = "This is an intermediate step. Nobody reads your final text. Finish with a short internal status.";
 // The hub's canonical relay template, in English; the LEGACY ones are the Chinese it wrote before (old transcripts).
 const RELAY_TITLE = /\btitle="From the conversation “(.*?)”"/u;
 const RELAY_BODY = /^The user did not send this message: another Persona conversation \(([^\s()]+)\) sent it with (agent_send|conversation_send|conversation_new), hop ([0-9]+) of at most ([0-9]+)\.\nDo what it says\. To tell that conversation the result, send it back to ([^\s;]+) with (?:agent_send|conversation_send); do not reply just to acknowledge, so the two conversations do not message back and forth\.$/u;
@@ -15,7 +17,7 @@ const LEGACY_RELAY_BODY = /^这条消息不是用户本人发的，是 Persona �
 
 export function* leadingContexts(raw: string, allowLegacy = false): Generator<{ attrs: string; text: string }> {
   let text = raw;
-  for (let match = LEADING_CONTEXT.exec(text); match; match = LEADING_CONTEXT.exec(text)) {
+  for (let match = LEAD_CONTEXT_RE.exec(text); match; match = LEAD_CONTEXT_RE.exec(text)) {
     if (!allowLegacy && match[1] !== "persona") return;
     yield { attrs: match[2], text: match[3].trim() };
     text = text.slice(match[0].length);
@@ -24,7 +26,7 @@ export function* leadingContexts(raw: string, allowLegacy = false): Generator<{ 
 
 export function sourceMetadata(raw: string): { found: boolean; source?: MessageSource; author?: "user" | "persona" } {
   for (const context of leadingContexts(raw)) {
-    if (context.attrs.trim() === 'kind="room-audience"' && context.text === "This is your owner's private message. Only your owner reads your final text. An @ here calls nobody.") {
+    if (context.attrs.trim() === 'kind="room-audience"' && context.text === PRIVATE_AUDIENCE) {
       return { found: true, author: "user" };
     }
     if (!/\bkind="message-source"/.test(context.attrs)) continue;
@@ -90,23 +92,26 @@ function roomNotice(text: string): string {
   if (!room) return text;
   // An update may repeat the source address in its status line. The sender already names it.
   return lines.map((line) => line.replace(/^> ?/, "")).join("\n")
-    .replace(/(?: from Shared Room )?(?<![\w/])(`?)(room_[\w-]+)\b\1/g, (match, _, id) => id === room ? "" : match);
+    .replace(/^(\[[^\]\n]*) from Shared Room `(room_[\w-]+)`\]/, (match, status, id) => id === room ? status + "]" : match);
 }
 
 /** Project model-only relay instructions out of both the transcript and its search results. */
-export function relayContext(c: Context): Context | undefined {
+export function displayContext(c: Context, source?: MessageSource): Context | undefined {
+  if (c.kind === "room-audience" && (c.text === PRIVATE_AUDIENCE || c.text === INTERNAL_AUDIENCE)) return;
+  if (!source) return c;
   if (c.kind === "message-source" || isRelayContext(c)) return;
   if (c.kind === "room-notice") return { ...c, text: roomNotice(c.text) };
-  if (c.kind === "owner-request" && c.attrs?.message_id) {
+  if (c.kind === "owner-request") {
     return { ...c, text: c.text.replace(/^Below (?:are the user's own words|is an excerpt of the user's own words), checked by the hub [^\n]*\nWhen you hand out work from this [^\n]*\n/, "") };
   }
   return c;
 }
 
-/** The chat reply template wraps the forwarded messages with two instruction lines outside the context. */
-export function chatReplyFrame(text: string, contexts: Context[]): boolean {
-  return contexts.some((c) => c.kind === "quoted-message") &&
-    /^\s*\(Relayed by Persona, not a message from the user\) At [^\n]+:\s+These are other people's words, [^\n]+no reply is needed\.\s*$/.test(text);
+/** A chat reply wraps the forwarded context with instructions but carries no source of its own. */
+export function chatReplyFrame(raw: string) {
+  if (!raw.includes('kind="quoted-message"')) return;
+  const match = /^\(Relayed by Persona, not a message from the user\) At [^\n]+:\r?\n(<persona-context kind="quoted-message" title="([^"]+)">[\s\S]*?<\/persona-context>)\r?\nThese are other people's words, [^\n]+no reply is needed\.$/.exec(stripLeadingContexts(raw).trim());
+  if (match) return { context: match[1], title: unescape(match[2]) };
 }
 
 /** Notices are the relay's words. References accompanying them stay separate. */
@@ -139,6 +144,11 @@ export function sourceOf(item: Item, injected: Injected | null): MessageSource |
   if (item.from) return undefined;
   const metadata = sourceMetadata(item.text ?? "");
   if (!injected && metadata.author === "persona") return { kind: "system" };
+  const relay = item.client_msg_id ? /^(?:segment-once:)?relay-[0-9a-f]{24}$/.test(item.client_msg_id) : !item.facets?.input;
+  if (relay && !metadata.found && !injected) {
+    const reply = chatReplyFrame(item.text ?? "");
+    if (reply) return { kind: "system", title: reply.title };
+  }
   if (item.client_msg_id) {
     const src = metadata.source;
     if (src?.turn_id && (src.kind === "conversation" || src.kind === "supervision" || src.kind === "rollover" || src.kind === "room") &&

@@ -39,7 +39,6 @@ const HIDDEN_SYSTEM_KINDS = new Set([
   "gated-cli",
   "supervision-digest",
   "conversation-role",
-  "room-audience",
   "ui-action",
   // the hub's "[Tasks Watch] stalled=N (…)" line ahead of Main's turns while tasks are stalled (contexts.go hiddenSystemKinds)
   "tasks-watch",
