@@ -447,7 +447,7 @@ export interface PillSetup {
   model?: string;
   compactModel?: string;
   effort?: string;
-  speed?: ModelSpeed | "auto";
+  speed?: ModelSpeed;
 }
 
 /** What the pill says: the engine, the launcher and the model the session runs (its list's name for it once read), the

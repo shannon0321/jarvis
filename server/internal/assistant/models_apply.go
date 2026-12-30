@@ -14,6 +14,33 @@ import (
 
 // ---- what a node call runs on ----
 
+// A chat can follow a model named in its own settings or an active tier.
+// Do not apply this to peer launches, which require the caller to name the model or tier.
+func (s *Service) namesChatDefault(ctx context.Context, purpose string) func(string, string) bool {
+	if purpose != purposeMain && purpose != "agent.new" {
+		return nil
+	}
+	return func(launcher, model string) bool {
+		b, err := s.resolveModel(ctx, purpose)
+		if err == nil && b.Provider == launcherProvider(launcher) && b.Model == model {
+			return true
+		}
+		for _, tier := range s.supervisionTiers(ctx) {
+			if tier.Launcher == launcher && tier.Model == model {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func chatPurpose(params map[string]any) string {
+	if params["is_main"] == true {
+		return purposeMain
+	}
+	return "assistant"
+}
+
 // applyModel fills params (a node call's: session.start, assistant.send…) with what purpose id runs on; a launcher,
 // model, effort or permission_mode already in params is this call's own pick.
 func (s *Service) applyModel(ctx context.Context, id string, params map[string]any) error {

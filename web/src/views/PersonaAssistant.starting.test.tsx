@@ -167,7 +167,7 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     expect(pickedFast()).toBe(false);
   });
 
-  it("a Fast-only Recent pick names the displayed launcher, model and effort in the first request", async () => {
+  it.each(["recent", "standard"])("a %s pick names the displayed launcher, model, effort and speed in the first request", async (pick) => {
     Object.assign(getState(), { features: [ASSISTANT_START_SERVICE_TIER_FEATURE] });
     localStorage.setItem(panelStoreKey("assistant", "recent"), JSON.stringify([{ provider: "codex", model: "gpt-fast", effort: "low", fast: true }]));
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -191,9 +191,12 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
     const recent = document.querySelector<HTMLElement>('[data-panel-row="recent:0"]')!;
     expect(recent.getAttribute("aria-disabled")).toBeNull();
     expect(recent.querySelector("[data-row-setup]")?.getAttribute("title")).toContain("Fast");
-    await act(async () => recent.click());
+    const speeds = Array.from(document.querySelectorAll<HTMLElement>("[data-speed-picker] [data-panel-speed]"));
+    expect(speeds.map((button) => button.dataset.panelSpeed)).toEqual(["standard", "fast"]);
+    expect(speeds.every((button) => button.getAttribute("aria-checked") === "false")).toBe(true);
+    await act(async () => (pick === "recent" ? recent : speeds[0]).click());
     await send();
-    expect(sentBody()).toMatchObject({ launcher: "codex", model: "gpt-fast", effort: "low", service_tier: "priority" });
+    expect(sentBody()).toMatchObject({ launcher: "codex", model: "gpt-fast", effort: "low", service_tier: pick === "recent" ? "priority" : "default" });
   });
 
   it("an older hub gets no service_tier even when a downgraded page held a draft", async () => {

@@ -12,6 +12,12 @@ export function modelSpeed(value?: string): ModelSpeed | undefined {
   return modelSpeeds.find((speed) => speed === value);
 }
 
+/** An omitted speed inherits the CLI setting, which the catalog may not know. */
+export function startSpeedValue(speeds: readonly string[] | undefined, value?: string): ModelSpeed | undefined {
+  const speed = modelSpeed(value);
+  return speed && speeds?.includes(speed) ? speed : undefined;
+}
+
 export function serviceTierForSpeed(speed: ModelSpeed): string {
   return tiersBySpeed[speed];
 }

@@ -523,3 +523,78 @@ func TestTaskStartedConversationFollowsMainChat(t *testing.T) {
 		t.Fatalf("on its pick: %v %v", p, err)
 	}
 }
+
+func TestChatModelAdmissionReplay(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	fixture := func(t *testing.T, binding string) (*Service, *fakeHub) {
+		s, f := pickFixture(t)
+		f.agentModels = map[string][]proto.AgentModel{"cx": {
+			{ID: model, Default: true, ExplicitOnly: true, Efforts: []string{"high", "xhigh"}},
+			{ID: "other", Efforts: []string{"low"}},
+		}}
+		setModel(t, s, "assistant", ModelBinding{Provider: "launcher.agy-rt", Model: "scheduled"})
+		setModel(t, s, purposeMain, ModelBinding{Provider: "launcher.cx", Model: binding, Effort: "xhigh"})
+		setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.cx", Model: binding, Effort: "high"})
+		return s, f
+	}
+	for _, tc := range []struct{ name, binding, body, want, effort string }{
+		{"named main", model, `{"main":true,"prompt":"Inspect."}`, model, "xhigh"},
+		{"speed alone", model, `{"main":true,"prompt":"Inspect.","service_tier":"default"}`, model, "xhigh"},
+		{"launcher only", model, `{"main":true,"prompt":"Inspect.","launcher":"cx","effort":"high"}`, model, "high"},
+		{"named override", model, `{"main":true,"prompt":"Inspect.","launcher":"cx","model":"other","effort":"low"}`, "other", "low"},
+		{"active tier", "", `{"main":true,"prompt":"Inspect."}`, model, "xhigh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := fixture(t, tc.binding)
+			if tc.binding == "" {
+				putTierProfiles(t, s, "economy", map[string]ModelTier{"review": {Launcher: "cx", Model: model, Effort: "high"}}, nil)
+			}
+			code, sess := startConv(t, s, tc.body)
+			if code != http.StatusOK {
+				t.Fatalf("first send: %d", code)
+			}
+			p := f.lastSend(t)
+			if p["model"] != tc.want || p["effort"] != tc.effort {
+				t.Fatalf("first send: %v", p)
+			}
+			f.setSessions("server", proto.Session{SessionID: sess.SessionID, Launcher: "cx", Agent: "codex", Assistant: true, Model: tc.want})
+			if p, err := send(t, s, sess.SessionID, map[string]any{}); err != nil || p["model"] != tc.want || p["effort"] != tc.effort {
+				t.Fatalf("resume: %v %v", p, err)
+			}
+			if b, err := s.resolveModel(t.Context(), "schedule"); err != nil || b.Provider != "launcher.agy-rt" || b.Model != "scheduled" {
+				t.Fatalf("schedule: %+v %v", b, err)
+			}
+		})
+	}
+	t.Run("agent", func(t *testing.T) {
+		s, _ := fixture(t, model)
+		p, err := s.AgentStartParams(t.Context(), AgentStartParams{MachineID: "server", Params: map[string]any{"context_policy": map[string]any{}}})
+		if err != nil || p["model"] != model || p["effort"] != "high" {
+			t.Fatalf("agent: %v %v", p, err)
+		}
+		p, err = s.AgentResumeParams(t.Context(), AgentResumeParams{MachineID: "server", SessionID: "external"})
+		if err != nil || p["model"] != model || p["effort"] != "high" {
+			t.Fatalf("resume: %v %v", p, err)
+		}
+	})
+	t.Run("agent active tier", func(t *testing.T) {
+		s, _ := fixture(t, "")
+		putTierProfiles(t, s, "economy", map[string]ModelTier{"review": {Launcher: "cx", Model: model, Effort: "xhigh"}}, nil)
+		p, err := s.AgentStartParams(t.Context(), AgentStartParams{MachineID: "server"})
+		if err != nil || p["model"] != model || p["effort"] != "high" {
+			t.Fatalf("agent default: %v %v", p, err)
+		}
+		p, err = s.AgentResumeParams(t.Context(), AgentResumeParams{MachineID: "server", SessionID: "external"})
+		if err != nil || p["model"] != model || p["effort"] != "high" {
+			t.Fatalf("resume default: %v %v", p, err)
+		}
+	})
+	t.Run("unqualified default", func(t *testing.T) {
+		s, _ := fixture(t, "")
+		putTierProfiles(t, s, "economy", map[string]ModelTier{"other": {Launcher: "gw", Model: model}, "empty": {Launcher: "cx"}}, map[string]ModelTier{"review": {Launcher: "cx", Model: model}})
+		r := appRequest(t, s, "POST", "/api/v1/assistant/conversations", `{"main":true,"prompt":"Inspect."}`, "en")
+		if r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), "requires a named model") {
+			t.Fatalf("unqualified: %d %s", r.Code, r.Body.String())
+		}
+	})
+}

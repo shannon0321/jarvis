@@ -393,6 +393,9 @@ describe("a launcher of the other engine", () => {
 
   it("a pick sends one request recording the switch, as for another launcher", () => {
     expect(pickPlan(session(), { provider: "cx", model: "gpt-5.5" }, raw, engine)).toEqual([{ launcher: "cx", from: "claude" }]);
+    const row = { id: "named", name: "Named", default: true, explicit_only: true };
+    expect(pickPlan(session(), { provider: "cx", model: "named", effort: "high" }, () => ({ agent: "codex", models: [row] }), engine))
+      .toEqual([{ launcher: "cx", from: "claude", model: "named", effort: "high" }]);
     expect(pickPlan(session(), { provider: "cx", model: "gpt-5.5-mini", effort: "low" }, raw, engine)).toEqual([{ launcher: "cx", from: "claude", model: "gpt-5.5-mini", effort: "low" }]);
     expect(pickPlan(terminalCodex(), { provider: "claude", model: "opus", effort: "high" }, raw, engine)).toEqual([{ launcher: "claude", from: "cx", model: "opus", effort: "high" }]);
     // without the feature: nothing

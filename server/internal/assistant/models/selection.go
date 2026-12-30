@@ -20,6 +20,7 @@ type SelectionRequest struct {
 	ExplicitLauncher, ExplicitModel bool
 	Remembered, RequireDefault      bool
 	AdmitLauncher                   func() error
+	NamesDefault                    func(launcher, model string) bool
 	DefaultChoices                  string
 	ReadContext                     bool
 	ContextPeer                     bool
@@ -43,7 +44,7 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 			return Selection{}, err
 		}
 	}
-	if req.Model == "" && req.Effort == "" && !req.RequireDefault && !req.ReadContext {
+	if req.Model == "" && req.Effort == "" && !req.RequireDefault && !req.ReadContext && req.NamesDefault == nil {
 		return Selection{}, nil
 	}
 	if req.Model != "" && !proto.ValidModelID(req.Model) {
@@ -79,8 +80,12 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 		model = req.Model
 	}
 	policy := modelcatalog.ForLauncher(req.Launcher, catalog.Agent).Catalog
-	if !req.ExplicitModel && (row.ExplicitOnly || policy.RequiresExplicit(req.Model, row.ID, row.Resolved)) {
-		return Selection{}, i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
+	restricted := row.ExplicitOnly || policy.RequiresExplicit(req.Model, row.ID, row.Resolved)
+	if restricted && !req.ExplicitModel {
+		// A named binding authorizes only the exact catalog model, never an inferred alias or typed ID.
+		if req.NamesDefault == nil || model == "" || model != cmp.Or(row.Resolved, row.ID) || !req.NamesDefault(req.Launcher, model) {
+			return Selection{}, i18n.ErrEnglish("assistant-models.err_selection_explicit", i18n.Args{"model": cmp.Or(model, req.Model)})
+		}
 	}
 	if req.Effort != "" {
 		levels := row.Efforts
@@ -117,7 +122,7 @@ func ValidateSelection(ctx context.Context, req SelectionRequest, read CatalogRe
 			}
 		}
 	}
-	if req.Model == "" && !req.RequireDefault && selected.ContextBinding == nil {
+	if req.Model == "" && !req.RequireDefault && !restricted && selected.ContextBinding == nil {
 		selected.Model = ""
 	}
 	return selected, nil

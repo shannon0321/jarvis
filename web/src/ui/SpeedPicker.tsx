@@ -25,7 +25,7 @@ export function SpeedSegments({ speeds, value, disabled, onChange, onReselect }:
   );
 }
 
-/** New starts have an Auto choice. A running thread has only its native speeds. */
+/** Only settings can clear a speed override. Chats show the effective native speed. */
 export function SpeedPicker({ speeds, inherited, allowInherit = true, ...props }: SpeedProps & { speeds?: string[]; inherited?: string; allowInherit?: boolean }) {
   const choices = modelSpeeds.filter((speed) => speeds?.includes(speed));
   if (choices.length < 2) return null;
@@ -37,7 +37,7 @@ export function SpeedPicker({ speeds, inherited, allowInherit = true, ...props }
         {t("ui-modelpanel.speed")}
         {!props.value && auto && <span className="ml-1.5 font-normal text-ink-2">{speedTitle(auto)}</span>}
       </div>
-      <SpeedSegments {...props} speeds={allowInherit ? ["", ...choices] : choices} />
+      <SpeedSegments {...props} onReselect={props.onReselect ?? (allowInherit ? undefined : props.onChange)} speeds={allowInherit ? ["", ...choices] : choices} />
       {(active === "fast" || active === "ultrafast") && <span className="w-full text-submeta text-ink-2">{t("ui-modelpanel.speed_cost")}</span>}
     </div>
   );

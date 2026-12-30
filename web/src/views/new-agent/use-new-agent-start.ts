@@ -44,7 +44,7 @@ function submitLaunch({ destination, desktop, model, draft, preset }: StartForm)
   const { mid, workspace } = destination;
   const { choice, startOptions, desktopStart, launcher, agent, behavior, permissionMode } = model;
   const picks = startPicks({ ...startOptions, model: choice.model, effort: choice.effort });
-  const { speed } = choice;
+  const { speed } = model.speed;
   rememberStart(mid, desktop.directory, model, { ...picks, speed });
   const ultracode = model.ultracodeShown && !model.ultracodeBlocked && model.ultracode ? true : undefined;
   const defaultEffort = Boolean(startOptions.list?.supports_start_effort) && Boolean(choice.launcher) && !picks.effort;

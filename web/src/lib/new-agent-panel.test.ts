@@ -366,3 +366,10 @@ it("uses advertised speeds for the selected model and disarms stale choices", ()
   expect(startSpeed({ ...choice, model: "other" }, { speed: "standard" }, launcher, second).active).toBe("fast");
   expect(startSpeed(choice, {}, launcher).active).toBeUndefined();
 });
+
+it("resolves old Auto speed as unset while preserving the launcher's selected speed", () => {
+  const list = { agent: "codex", models: [{ id: "named", name: "Named", default: true, speeds: ["standard", "fast"] }] };
+  const choice = { launcher: "local", model: "", effort: "high", speed: "auto" };
+  expect(startSpeed(choice, {}, undefined, list)).toMatchObject({ active: undefined, blocked: false, speed: undefined });
+  expect(startSpeed(choice, { speed: "fast" }, undefined, list).active).toBe("fast");
+});

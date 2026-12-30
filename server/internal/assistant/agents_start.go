@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // What a new or resumed Agent runs on: the manager's. The hub asks before it starts one the app asked for
@@ -102,16 +103,11 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 			params["async"] = !hosted && harnesspolicy.CanStartPending(launcher, runtimeAsync)
 		}
 		if name != "" {
-			if s.startTakesContext(ctx, p.MachineID, name, params) {
-				model, _ := params["model"].(string)
-				effort, _ := params["effort"].(string)
-				if err := s.resolveLaunchSelection(ctx, p.MachineID, models.SelectionRequest{Launcher: name, Model: model, Effort: effort,
-					ExplicitLauncher: own.launcher != "", ExplicitModel: own.model != "" || own.tier != ""}, params); err != nil {
-					return nil, badRequest(err, s.appLang(ctx, p.Lang))
+			if err := s.resolveAgentSelection(ctx, p.MachineID, name, params, own); err != nil {
+				if _, scoped := err.(*rpc.Error); scoped {
+					return nil, err
 				}
-			}
-			if err := s.launcherScopeErr(ctx, p.MachineID, name); err != nil {
-				return nil, err // a provider out of this computer's scope (models_launchers_scope.go)
+				return nil, badRequest(err, s.appLang(ctx, p.Lang))
 			}
 		}
 		if err := s.wireStartSpeed(ctx, p.MachineID, params); err != nil {
@@ -121,6 +117,20 @@ func (s *Service) AgentStartParams(ctx context.Context, p AgentStartParams) (map
 	delete(params, "launcher_default_effort")
 	setPlanThen(params, false)
 	return params, nil
+}
+
+// A new Agent and a launcher-less resume both follow the New Agent binding.
+// Older nodes already admit named choices locally, but an unnamed default still needs a catalog check.
+func (s *Service) resolveAgentSelection(ctx context.Context, machine, name string, params map[string]any, own startPick) error {
+	model, _ := params["model"].(string)
+	if model != "" && !s.startTakesContext(ctx, machine, name, params) {
+		return s.launcherScopeErr(ctx, machine, name)
+	}
+	effort, _ := params["effort"].(string)
+	return s.resolveLaunchSelection(ctx, machine, models.SelectionRequest{
+		Launcher: name, Model: model, Effort: effort, ExplicitLauncher: own.launcher != "", ExplicitModel: own.model != "",
+		NamesDefault: s.namesChatDefault(ctx, "agent.new"),
+	}, params)
 }
 
 // AgentResumeParams is agents.resume_params: a message that resumes an Agent started outside Persona (nothing on its
@@ -151,8 +161,8 @@ func (s *Service) AgentResumeParams(ctx context.Context, p AgentResumeParams) (m
 			return params, nil
 		}
 	}
-	if name, _ := q["launcher"].(string); s.launcherScopeErr(ctx, p.MachineID, name) != nil {
-		return params, nil // out of this computer's scope: the message goes as it was
+	if name, _ := q["launcher"].(string); s.resolveAgentSelection(ctx, p.MachineID, name, q, startPick{}) != nil {
+		return params, nil // the configured launcher or model cannot be used here
 	}
 	for _, k := range []string{"launcher", "model", "effort", "model_fingerprint"} {
 		if v, ok := q[k]; ok {

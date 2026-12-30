@@ -10,9 +10,9 @@ import { t } from "../../i18n";
 import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import { assistantPickKey, assistantSetup, assistantSpeedMatches, ASSISTANT_START_SERVICE_TIER_FEATURE, type AssistantChat, type AssistantSetup } from "../../lib/assistant-models";
 import { assistantPanel, assistantPickOf } from "../../lib/assistant-panel";
-import { pickEffort, pickFast, pickLauncher, pickModel, pickedServiceTier, pickServiceTier } from "../../lib/assistant-chat";
+import { pickEffort, pickFast, pickLauncher, pickModel, pickServiceTier } from "../../lib/assistant-chat";
 import { conversationModelPath, dropConversationPick } from "../../lib/assistant-pick";
-import { modelSpeed, serviceTierForSpeed, speedForServiceTier, startSpeedOptions } from "../../lib/model-speed";
+import { modelSpeed, serviceTierForSpeed, startSpeedValue, startSpeedOptions } from "../../lib/model-speed";
 import { useChosenManager } from "../../lib/manager-choice";
 import { configSpeed, type PanelConfig } from "../../lib/model-panel";
 import { usePanelQuotas } from "../../lib/panel-quotas";
@@ -169,10 +169,6 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
     return true;
   };
   const chooseStartSpeed = (now: PanelConfig, value: string) => {
-    if (!value) {
-      pickServiceTier();
-      return true;
-    }
     const list = modelList(mid, now.provider, "assistant").list;
     const row = currentModelRow(list?.models ?? [], now.model);
     const speed = modelSpeed(value);
@@ -224,7 +220,7 @@ function useAssistantChoices({ chat, mid, onClose }: Omit<ChoiceProps, "anchor">
   const currentSpeed: ModelPanelProps["currentSpeed"] = session && liveSpeeds.length > 1
     ? (onApplied) => <SessionSpeedPicker session={session} speeds={liveSpeeds} onApplied={onApplied} />
     : draftSpeeds.length > 1 && current ? (onApplied) => (
-      <SpeedPicker speeds={draftSpeeds} value={speedForServiceTier(pickedServiceTier())} inherited={setup.speed}
+      <SpeedPicker speeds={draftSpeeds} value={startSpeedValue(draftSpeeds, setup.speed)} allowInherit={false}
         onChange={(speed) => { if (chooseStartSpeed(current, speed)) onApplied(modelSpeed(speed)); }} />
     ) : undefined;
   const named = [launcher ? providerTitle(launcher) : setup.provider, row?.name].filter(Boolean).join(" · ");

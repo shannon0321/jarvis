@@ -225,7 +225,7 @@ func (s *Service) applyPick(ctx context.Context, p map[string]any, pick modelPic
 	}
 	if pick.Model == "" {
 		delete(p, "model")
-		return s.applyModel(ctx, "assistant", p)
+		return s.applyModel(ctx, chatPurpose(p), p)
 	}
 	p["model"] = pick.Model
 	s.resolvePickForDelivery(ctx, pick.MachineID, p)

@@ -12,7 +12,7 @@ import { t } from "../i18n";
 import { agentId, agentName } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
 import type { AssistantSetup } from "./assistant-models";
-import { defaultModel, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
+import { defaultModel, modelName, sendsModel, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
 import { validModelId } from "./model-id";
 import type { ModelSpeed } from "./model-speed";
 import { launcherWarning } from "./launcher-health";
@@ -120,14 +120,14 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
   return { providers, state };
 }
 
-/** What a pick of `config` keeps for the chat: the launcher, the model unless it is the launcher's default entry, the
+/** What a pick of `config` keeps for the chat: the launcher, the selected model except for a fixed launcher or a default alias, the
  *  effort when the setup has one. null: nothing to keep (an ID the hub would refuse, or the setup the chat runs now). */
 export function assistantPickOf(config: PanelConfig, list: LauncherModels | null | undefined, current: PanelConfig | null): ModelPick | null {
   const row = list?.models.find((m) => m.id === config.model);
   if (!row && !validModelId(config.model)) return null;
-  if (current && current.provider === config.provider && current.model === config.model && (current.effort || "") === (config.effort || "")) return null;
+  if (!row?.explicit_only && current && current.provider === config.provider && current.model === config.model && (current.effort || "") === (config.effort || "")) return null;
   const pick: ModelPick = { launcher: config.provider };
-  if (!row?.default || row.family) pick.model = config.model;
+  if (!row || (!list?.locked && sendsModel(row))) pick.model = config.model;
   if (config.effort) pick.effort = config.effort;
   return pick;
 }

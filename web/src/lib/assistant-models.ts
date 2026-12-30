@@ -10,7 +10,7 @@ import { agentId, sessionAgent } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
 import { conversationKey, launcherOffered, NEW_CONVERSATION, pickedEffort, pickedServiceTier, pickedLauncher, pickedModel } from "./assistant-chat";
 import type { LauncherDefault } from "./launcher-models";
-import { startSpeedOptions, modelSpeed, speedForServiceTier, type ModelSpeed } from "./model-speed";
+import { startSpeedOptions, startSpeedValue, modelSpeed, speedForServiceTier, type ModelSpeed } from "./model-speed";
 import { providerTitle } from "./provider-names";
 import { bindingSpeed, currentModelRow, pillModel, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";
 import type { ModelPick, Session } from "./types";
@@ -109,7 +109,10 @@ export function assistantSetup(c: AssistantChat, info: AssistantLaunchers | unde
     const inherited = bound || info?.launchers.find((l) => l.name === launcher)?.speed;
     speed = modelSpeed(inherited || undefined);
   }
-  if (pick) return { provider: pick.launcher, model: pick.model, effort: pick.effort ?? s?.effort, ...(speed ? { speed } : {}), source: "pick" };
+  if (pick) {
+    const inherited = c.isMain && !pick.model && pick.launcher === def?.provider ? def : undefined;
+    return { provider: pick.launcher, model: pick.model || inherited?.model, effort: pick.effort ?? inherited?.effort ?? s?.effort, ...(speed ? { speed } : {}), source: "pick" };
+  }
   const mismatch = mainChatAgentMismatch(c, info);
   if (s && mismatch) return { provider: mismatch.actualLauncher, model: s.model, effort: s.effort, ...(speed ? { speed } : {}), source: "own" };
   const fallback = info?.launchers[0]?.name || "";
@@ -161,6 +164,6 @@ export function assistantPillView(c: AssistantChat, setup: AssistantSetup, info:
   const speeds = startSpeedOptions(row?.speeds);
   if (c.session) {
     if (assistantSpeedMatches(c.session, setup, e)) out.speed = setup.speed;
-  } else if (speeds.length > 1) out.speed = setup.speed && speeds.includes(setup.speed) ? setup.speed : "auto";
+  } else if (speeds.length > 1) out.speed = startSpeedValue(speeds, setup.speed);
   return out;
 }

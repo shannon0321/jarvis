@@ -4,7 +4,7 @@
 // theirs, else the launcher's own), the setup that runs now, what a pick puts in the form and what the pill says. Pure:
 // views/NewAgentModel.tsx draws it, views/NewAgent.tsx holds the form.
 import { t } from "../i18n";
-import { modelSpeed } from "./model-speed";
+import { modelSpeed, startSpeedValue } from "./model-speed";
 import { agentId } from "./agent-kind";
 import {
   cliEfforts, defaultDetail, defaultModel, effortChoices, followedBinding, launcherAgent, modelEffortChoices, modelName, takesEffort, typedModelOffered, type AgentModel, type LauncherModels,
@@ -194,11 +194,11 @@ export function startSpeed(choice: ModelChoice, followed: ModelBinding, launcher
   const rows = list?.models ?? [];
   const speeds = currentModelRow(rows, model)?.speeds;
   const inherited = bindingSpeed(rows, model, followed.model, followed.speed) || launcher?.speed;
-  const active = choice.speed || inherited;
+  const speed = choice.speed === "auto" ? undefined : choice.speed;
   return {
-    speeds, inherited, speed: choice.speed,
-    blocked: Boolean(choice.speed && !speeds?.includes(choice.speed)),
-    active: active && speeds?.includes(active) ? active : undefined,
+    speeds, speed,
+    blocked: Boolean(speed && !speeds?.includes(speed)),
+    active: startSpeedValue(speeds, speed || inherited),
   };
 }
 
@@ -228,7 +228,7 @@ export function newAgentPill(o: { launchers: Launcher[]; runs: string; list: Mod
   };
   if (model) out.model = model;
   const speed = startSpeed(choice, followed, l, list);
-  if (speed.speeds && speed.speeds.length > 1) out.speed = modelSpeed(speed.active) ?? "auto";
+  if (speed.speeds && speed.speeds.length > 1) out.speed = speed.active;
   const compact = (activeId ? listed(list, activeId) : d)?.compact_name;
   if (compact) out.compactModel = compact;
   const effort = takesEffort(list, cliEfforts(agent, l)) ? choice.effort || settingsEffort(choice, followed, list) || modelDefault : "";

@@ -350,3 +350,9 @@ describe("startPicks default model handling", () => {
     expect(startPicks({ agent: "claude", list: claude, model: "default", effort: "" }).model).toBeUndefined();
   });
 });
+
+it("does not drop a saved, explicitly chosen model just because the catalog marks it default", () => {
+  const row = { id: "named", name: "Named", default: true, efforts: ["high"] };
+  const list = { agent: "codex", supports_start_effort: true, models: [row] };
+  expect(startPicks({ agent: list.agent, list, model: row.id, effort: "high" })).toEqual({ model: row.id, effort: "high" });
+});

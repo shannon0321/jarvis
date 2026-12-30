@@ -21,8 +21,10 @@ export interface AgentModel extends ModelCatalogEntry {
   description?: string;
   /** The concrete model an alias stands for with this launcher's settings. */
   resolved?: string;
-  /** What the agent runs when no model is given: picking it is the same as picking none. */
+  /** What the agent runs when no model is given. */
   default?: boolean;
+  /** The catalog requires a named choice even if this is the default row. */
+  explicit_only?: boolean;
   /** Thinking efforts it takes, weakest first; none: no effort setting. */
   efforts?: string[];
   default_effort?: string;
@@ -204,6 +206,11 @@ export function defaultModel(models: AgentModel[]): AgentModel | undefined {
   return models.find((m) => m.default);
 }
 
+/** A deliberate choice of a named default must survive the trip to the launcher. */
+export function sendsModel(row: AgentModel): boolean {
+  return !row.default || row.id !== "default";
+}
+
 /** Display only: explicit aliases win; raw GPT ids lose the prefix and separate their variant words. */
 export function modelName(m: { id: string; name?: string }): string {
   const name = m.name?.trim() ? m.name : m.id;
@@ -286,7 +293,7 @@ interface StartModelOptions {
   launcher?: Pick<Launcher, "harness">;
 }
 
-/** What a start sends: the model only when it is not the default and the launcher lets it through, the effort only where
+/** What a start sends: the selected model when the launcher lets it through, the effort only where
  *  the start takes one and only one the model takes (`effortChoices`). A launcher
  *  that takes typed IDs can accept one when its list couldn't be read (`undefined`); an older hub's `null` sends none. */
 export function startPicks(o: StartModelOptions & { model: string; effort: string }): { model?: string; effort?: string } {
@@ -295,7 +302,7 @@ export function startPicks(o: StartModelOptions & { model: string; effort: strin
   if (m) {
     // the default entry goes too when the model settings' own model would run instead (a preset picked it, #2225; the
     // picker's "Default" row picks "")
-    if ((!m.default || Boolean(m.family) || (o.followed?.model && o.followed.model !== m.id)) && !o.list?.locked) out.model = m.id;
+    if ((sendsModel(m) || (o.followed?.model && o.followed.model !== m.id)) && !o.list?.locked) out.model = m.id;
   } else if (o.model && o.list !== null && typedModelOffered(o.agent, o.list) && validModelId(o.model)) {
     out.model = o.model;
   }

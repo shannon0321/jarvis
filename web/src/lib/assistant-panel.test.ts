@@ -289,3 +289,21 @@ it("matches a model-less speed binding only to the default row in a new conversa
   expect(resolveSetup(draft, catalog, rows).speed).toBe("standard");
   expect(resolveSetup(chat({ session: session({ service_tier: "priority" }) }), catalog, rows).speed).toBe("fast");
 });
+
+it("keeps the named default on a deliberate pick and shows only an advertised speed", () => {
+  const entry = { id: "gpt-6.3-astra", name: "Astra", default: true, explicit_only: true, speeds: ["standard", "fast"] };
+  const list = { agent: "codex", models: [entry] };
+  const c = chat({ session: undefined, isMain: true, def: { provider: "codex", model: entry.id, effort: "high" } });
+  const setup = resolveSetup(c, info, () => ({ list }));
+  const pill = assistantPillView(c, setup, info, { list });
+  expect(pill).toMatchObject({ model: "Astra", effort: "high" });
+  expect(pill.speed).toBeUndefined();
+  const stored = session({ launcher: "codex", model: "other", effort: "low", model_pick: { launcher: "codex" } });
+  expect(resolveSetup({ ...c, session: stored }, info, () => ({ list }))).toMatchObject({ model: entry.id, effort: "high" });
+  const pick = { provider: setup.provider, model: entry.id, effort: "high" };
+  expect(assistantPickOf(pick, list, pick)).toEqual({ launcher: "codex", model: entry.id, effort: "high" });
+  const plain = { id: "other", name: "Other", default: true };
+  expect(assistantPickOf({ provider: "codex", model: plain.id }, { ...list, models: [plain] }, pick))
+    .toEqual({ launcher: "codex", model: plain.id });
+  expect(assistantPickOf(pick, { ...list, locked: "--model" }, null)).toEqual({ launcher: "codex", effort: "high" });
+});

@@ -176,8 +176,8 @@ function NewAgentPanel({ mid, launchers, choice, context, runs, configured, unav
       onForget={onForget}
       onRecheck={onRecheck}
       currentSpeed={(speed.speeds?.length ?? 0) > 1 ? (onApplied) => (
-        <SpeedPicker speeds={speed.speeds} value={speed.speed} inherited={speed.inherited} onChange={(value) => {
-          onChoice({ ...choice, speed: value || undefined });
+        <SpeedPicker speeds={speed.speeds} value={speed.active} allowInherit={false} onChange={(value) => {
+          onChoice({ ...choice, speed: value });
           onApplied(modelSpeed(value));
         }} />
       ) : undefined}

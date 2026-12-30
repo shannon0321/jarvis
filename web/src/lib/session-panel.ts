@@ -222,7 +222,7 @@ function switchPlan(s: Session, config: PanelConfig, list: LauncherModels | null
   if (!canMoveTo(s, kind, o)) return null;
   const row = list?.models.find((m) => m.id === config.model);
   if (!row && !validModelId(config.model)) return null;
-  const model = row?.default ? undefined : config.model;
+  const model = row?.default && (!row.explicit_only || list?.locked) ? undefined : config.model;
   if (model && list?.locked) return null;
   const step: { launcher: string; from: string; model?: string; effort?: string } = { launcher: config.provider, from: sessionLauncher(s) };
   if (model) step.model = model;

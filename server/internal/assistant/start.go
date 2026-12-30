@@ -410,10 +410,7 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 	}
 	purpose := p.Purpose
 	if purpose == "" {
-		purpose = "assistant"
-		if main {
-			purpose = purposeMain
-		}
+		purpose = chatPurpose(params)
 	}
 	if p.Launcher != "" && !p.RequireLauncher {
 		fit, refusal := s.mainChatFit(ctx, machine, p.Launcher)
@@ -1336,10 +1333,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 		}
 	}
 	pickedLauncher := l != ""
-	purpose := "assistant"
-	if p["is_main"] == true {
-		purpose = purposeMain
-	}
+	purpose := chatPurpose(p)
 	if pickedLauncher {
 		if err := s.applyPickedModel(ctx, p); err != nil {
 			return err
@@ -1394,6 +1388,7 @@ func (s *Service) resolveNewChatContext(ctx context.Context, machine string, par
 	}
 	return s.resolveLaunchSelection(withLauncherPurpose(ctx, "assistant"), machine, models.SelectionRequest{
 		Launcher: launcher, Model: model, Effort: effort, ExplicitLauncher: explicitLauncher, ExplicitModel: explicitModel,
+		NamesDefault: s.namesChatDefault(ctx, chatPurpose(params)),
 	}, params)
 }
 
@@ -1409,6 +1404,7 @@ func (s *Service) validateChatSelection(ctx context.Context, machine string, par
 	}
 	selected, err := s.validateSelection(withLauncherPurpose(ctx, "assistant"), machine, models.SelectionRequest{
 		Launcher: launcher, Model: model, Effort: effort, ExplicitLauncher: explicitLauncher, ExplicitModel: explicitModel,
+		NamesDefault: s.namesChatDefault(ctx, chatPurpose(params)),
 	})
 	if err == nil && selected != "" {
 		params["model"] = selected
