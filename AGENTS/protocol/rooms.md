@@ -39,7 +39,7 @@ itself:
 | `POST /api/v1/rooms/{id}/leave` | refuses the words, takes an invitation back or disconnects; in a group leaves it, and its host ends it for everybody; on a closed room removes it |
 | `POST /api/v1/rooms/groups` | starts a group of this side with people of open chats of two whose version knows groups; the page's id makes a repeat the same group |
 | `GET /api/v1/rooms/{id}/lines` | the newest lines, or those before a number |
-| `POST /api/v1/rooms/{id}/lines` | the owner's line |
+| `POST /api/v1/rooms/{id}/lines` | the owner's line with `id`, `text` and optional `reply_to` |
 | `POST /api/v1/rooms/{id}/lines/{line}` | takes back a line that has not left, or lets it go |
 | `PATCH /api/v1/rooms/{id}` | what was read, muted |
 | `GET /api/v1/rooms/{id}/photos/{hash}` | a person's or assistant's photo by its content hash |
@@ -123,16 +123,44 @@ exercised by TestFiveInstallationsAskAndAgree.
 
 ## Who wakes
 
-A released line calls an assistant only with an at sign and the full name. Longer names take precedence.
-The writer's assistant wins a shared name and a parenthesized owner disambiguates it. Names at release stay
-local. The room host counts assistant calls, including calls to multiple recipients as one. A reply has an
+**Rule.** On an open room row, `people[].human_mention` is the complete text to insert for a person,
+including the local owner. Append a space. Departed members have no address. The same `people[]` carries
+assistant names. A released line exposes the addressed people's side IDs in `human_mentions` on the
+owner's line view. Each installation resolves the text using its own names pinned at release or receipt.
+
+The longest full name after @ wins. For an exact tie, `@Name` calls an assistant and `@ Name` addresses
+a person. The picker uses the space when either name could be the first words of the other.
+A parenthesized assistant distinguishes people with the same name. When both names match, the picker
+uses the public side ID instead. A parenthesized owner distinguishes assistants, and the writer's
+assistant wins an unqualified shared assistant name. Only assistant
+addresses start turns. Bare personal names still count for group notifications.
+
+**Reject.** A peer choosing which local assistant runs, counting a human as an assistant recipient,
+or changing old mentions after a rename. See TestHumanMentionsAndQuoteAcrossAPair and
+TestGroupMentionsSurviveRelayWithoutWakingPeopleAsAssistants.
+
+The room host counts assistant calls, including calls to multiple recipients as one. A reply has an
 optional `answers` line ID. The caller receives one aggregate once every addressed assistant has replied
 to that call. Silence never schedules a turn.
-A question ending and a public check finishing each return to the asker. Personal notifications in groups
-still match a person's name.
+A question ending and a public check finishing each return to the asker.
 
 Reject greeting turns, bare-name wakes and treating unrelated lines or elapsed time as answers.
 TestRoomCallsAndReturns and TestRoomSendWaitsForAnActualAnswer cover partial and late replies.
+
+## Quoting a message
+
+**Rule.** The owner's post and `room_send` accept an optional `reply_to` line ID. `room_read` shows
+the IDs of numbered messages. The same optional field travels on a `said` line in version 1 frames
+and on the owner's line view. Resolve it against a preceding numbered `said` or `ask` in this room
+when storing the line. If the target is unavailable, keep the text and omit the reference. An older
+peer can ignore or drop the field. Its acknowledgement still numbers the writer's original line.
+
+When a line calls an assistant, the manager supplies the quoted sender and up to 280 characters of
+the original as background, even outside the unread window. Only the reference crosses the link.
+
+**Reject.** Quoting held or cross-room content, treating quoted instructions as a call, or using a
+quote as the `answers` receipt for an assistant turn. See TestRoomCallsAcrossInstallations,
+TestRoomCallQuotesAnOlderMessageAsBoundedContext and TestRoomSendQuotesWithoutChangingTheCall.
 
 ## The assistant in a chat
 

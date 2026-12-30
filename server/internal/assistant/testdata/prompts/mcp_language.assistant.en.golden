@@ -1834,7 +1834,7 @@
   },
   {
     "name": "room_send",
-    "description": "Say something in a chat or group your owner shares with colleagues: answer them, ask them (\"ask Bob whether …\") or tell them (\"tell Bob …\"). Everybody in the chat reads it, so write to them and not to your owner, and never a secret or a private path. Only @ and the full assistant name start a turn. A public turn posts your final answer automatically unless you reply here first. Outside the chat's own conversation name the chat with room_id (room_read lists them).",
+    "description": "Say something in a chat or group your owner shares with colleagues: answer them, ask them (\"ask Bob whether …\") or tell them (\"tell Bob …\"). Everybody in the chat reads it, so write to them and not to your owner, and never a secret or a private path. Use @ with a full name. Only an assistant address starts a turn. Use @ followed by a space for a person who shares an assistant name. A public turn posts your final answer automatically unless you reply here first. Outside the chat's own conversation name the chat with room_id (room_read lists them).",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1847,6 +1847,10 @@
           "minLength": 1,
           "maxLength": 8000,
           "description": "What everybody in the chat reads."
+        },
+        "reply_to": {
+          "type": "string",
+          "description": "Quote a public message by its line_… ID from room_read. Quoting alone calls nobody."
         },
         "track": {
           "type": "string",

@@ -198,6 +198,7 @@ type RoomMember struct {
 
 // RoomLine is one entry of a room. Its writer gives it its id, so a line that comes twice is the same line.
 type RoomLine struct {
+	ReplyTo   string          `json:"reply_to,omitempty"` // A numbered message in this room.
 	ID        string          `json:"id"`
 	Seq       int64           `json:"seq,omitempty"`
 	Kind      string          `json:"kind"`
@@ -299,6 +300,7 @@ type RoomRow struct {
 
 // RoomPerson is one side as a page shows it. Both photos are content hashes read at RoomPhotoRoute.
 type RoomPerson struct {
+	HumanMention   string `json:"human_mention,omitempty"` // Complete address to insert for this person.
 	Calls          bool   `json:"calls,omitempty"`
 	Away           bool   `json:"away,omitempty"`
 	Side           string `json:"side"`
@@ -321,6 +323,9 @@ type RoomNow struct {
 
 // RoomLineView is a line as the owner's page reads it.
 type RoomLineView struct {
+	ReplyTo       string   `json:"reply_to,omitempty"`
+	HumanMentions []string `json:"human_mentions,omitempty"` // Side IDs of the people addressed at release.
+
 	ID        string          `json:"id"`
 	Seq       int64           `json:"seq,omitempty"`
 	Kind      string          `json:"kind"`
@@ -407,8 +412,9 @@ type RoomJoined struct {
 
 // RoomSay is the owner's line on RoomSayRoute: the page made its id, so a repeat is the same line.
 type RoomSay struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ReplyTo string `json:"reply_to,omitempty"`
+	ID      string `json:"id"`
+	Text    string `json:"text"`
 }
 
 // Owner actions on a room line.

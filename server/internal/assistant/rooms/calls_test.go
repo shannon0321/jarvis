@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,15 +20,86 @@ func TestOnlyExactCalls(t *testing.T) {
 		"@Blue (Bob)": {them}, "@Blue (Unknown)": nil, "＠blue sky! @blue (bob) @BLUE SKY": {third, them},
 	} {
 		var got []string
-		for _, m := range Calls(text, us, false, people) {
+		for _, m := range addressesIn(text, us, false, people).calls {
 			got = append(got, m.Side)
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %v want %v", text, got, want)
 		}
 	}
-	if len(Calls("@Blue", us, true, people)) != 0 || len(Calls("@Blue", third, false, people)) != 0 {
+	if len(addressesIn("@Blue", us, true, people).calls) != 0 || len(addressesIn("@Blue", third, false, people).calls) != 0 {
 		t.Fatal("self or ambiguous call")
+	}
+}
+
+func TestHumanNameCannotCallAShorterAssistant(t *testing.T) {
+	t.Parallel()
+	people := []assistantwire.RoomPerson{
+		{Side: us, Name: "Alice", Assistant: "Blue"},
+		{Side: them, Name: "Blue Sky", Assistant: "Kira"},
+	}
+	if got := addressesIn("@Blue Sky, hello", us, false, people).calls; len(got) != 0 {
+		t.Fatalf("human address called %v", got)
+	}
+}
+
+func TestMixedHumanAndAssistantNamesUseWordBoundaries(t *testing.T) {
+	t.Parallel()
+	people := []assistantwire.RoomPerson{{Side: us, Name: "\u5c0f\u7f8e", Assistant: "\u5c0f\u660e"}}
+	got := addressesIn("＠\u5c0f\u7f8e @\u5c0f\u660e!", them, false, people)
+	if !slices.Equal(got.humans, []string{us}) || !slices.Equal(got.calls, []Mention{{Side: us, Name: people[0].Assistant}}) {
+		t.Fatalf("mixed addresses: %+v", got)
+	}
+	if got := addressesIn("mail@\u5c0f\u7f8e @\u5c0f\u7f8e2", them, false, people); len(got.humans) != 0 {
+		t.Fatalf("partial addresses: %+v", got)
+	}
+}
+
+func TestHumanPickerAddressesResolveOnlyToTheirPeople(t *testing.T) {
+	t.Parallel()
+	people := []assistantwire.RoomPerson{
+		{Side: us, Name: "Blue", Assistant: "Blue"},
+		{Side: them, Name: "Blue Sky", Assistant: "Kira"},
+		{Side: third, Name: "Blue Sky", Assistant: "Echo"},
+		{Side: "gone", Name: "Gone", Assistant: "Otto", Left: true},
+	}
+	for _, p := range people[:3] {
+		insert := humanMention(p, people)
+		got := addressesIn(insert+" hello "+insert, us, false, people)
+		if !strings.HasPrefix(insert, "@ ") || len(got.calls) != 0 || !slices.Equal(got.humans, []string{p.Side}) {
+			t.Errorf("%q for %s: %+v", insert, p.Side, got)
+		}
+	}
+	if humanMention(people[3], people) != "" {
+		t.Fatal("a departed member was offered")
+	}
+	got := addressesIn("@Blue @ Blue @Gone @Otto", us, false, people)
+	if !slices.Equal(got.humans, []string{us}) || !slices.Equal(got.calls, []Mention{{Side: us, Name: "Blue"}}) {
+		t.Fatalf("namesakes: %+v", got)
+	}
+}
+
+func TestHumanAddressesStayDistinctFromFollowingWordsAndOtherCalls(t *testing.T) {
+	t.Parallel()
+	people := []assistantwire.RoomPerson{
+		{Side: us, Name: "Will", Assistant: "Will Do"},
+		{Side: them, Name: "Bob", Assistant: "Kira"},
+		{Side: third, Name: "Carol", Assistant: "Echo"},
+	}
+	got := addressesIn(humanMention(people[0], people)+" do you agree?", them, false, people)
+	if !slices.Equal(got.humans, []string{us}) || len(got.calls) != 0 {
+		t.Fatalf("typed words redirected an address: %+v", got)
+	}
+	got = addressesIn("@Bob @Kira (cc @Echo)", us, false, people)
+	if !slices.Equal(got.humans, []string{them}) || !slices.Equal(got.calls, []Mention{{Side: third, Name: "Echo"}}) {
+		t.Fatalf("unrecognized qualifier swallowed an address: %+v", got)
+	}
+	people[2].Name, people[2].Assistant = "Bob", "Kira"
+	for _, p := range people[1:] {
+		got := addressesIn(humanMention(p, people), us, false, people)
+		if !slices.Equal(got.humans, []string{p.Side}) || len(got.calls) != 0 {
+			t.Fatalf("identical names on %s: %+v", p.Side, got)
+		}
 	}
 }
 

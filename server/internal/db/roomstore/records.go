@@ -42,6 +42,7 @@ type Person struct {
 
 // Line is one entry of a room.
 type Line struct {
+	ReplyTo   string          // A previous public message in this room.
 	Call      string          // The public request behind this side’s completed check.
 	Names     json.RawMessage // Local names at release, only for lines containing an address.
 	Collected bool            // This side delivered the response to its call.

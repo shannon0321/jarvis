@@ -21,7 +21,7 @@ Lines, oldest first:
 (older lines were left out; room_read with after 1 reads from the start)
 {{- end}}
 {{- range .Lines}}
-{{template "rooms/line" .}}
+{{if and .Seq .ID (not .Card)}}{{.ID}} {{end}}{{template "rooms/line" .}}
 {{- end}}
 {{- else}}
 
