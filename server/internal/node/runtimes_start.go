@@ -109,7 +109,18 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 		s, err := n.startRuntimeAsync(h, p)
 		return s, err, true
 	}
+	if h.id() == agyRuntimeID && p.SessionID == "" {
+		p.SessionID = "agy-" + identity.NewUUID()
+	}
 	s, err := n.runtimeStartOn(ctx, h, p)
+	// A drain can overtake a selected start. Only this pre-admission refusal
+	// allows one retry, with the same identity and the successor's tool binding.
+	if rpcCode(err) == "draining" && h.isRunner() {
+		next, _ := n.structuredRuntime(h.builtin, p.Launcher)
+		if next != nil && next != h && next.isRunner() {
+			s, err = n.runtimeStartOn(ctx, next, p)
+		}
+	}
 	return s, err, true
 }
 
@@ -125,9 +136,6 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		if err := n.prepareClaudeLauncher(ctx, h, p.Launcher); err != nil {
 			return nil, err
 		}
-	}
-	if h.id() == agyRuntimeID && p.SessionID == "" {
-		p.SessionID = "agy-" + identity.NewUUID()
 	}
 	if p.PermissionMode == "plan" {
 		// Only a runtime that promises read-only starts (caps.readonly) gets one: without that promise its provider

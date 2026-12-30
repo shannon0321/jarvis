@@ -115,6 +115,12 @@ until one does the older generation serves. The host (`node/runnergen`) then:
   automatic move pause it for the same generation pair and session epoch. A later quiet boundary or explicit input
   can try again.
 
+**Rule.** Route a fresh session to the current ready runner. If a drain overtakes the start, the runner's
+`draining` code proves it refused admission. Retry once on a different current runner of the same kind with the
+same launch identity and the successor's tool binding. Only the final result reaches task supervision.
+**Reject** replay after an uncertain reply or counting a drain refusal against launcher health.
+See [the concurrent start test](../../server/internal/node/runner_generations_test.go).
+
 Every row of a draining runner is one the host can move, one at work, or not the runner's to hold (a subagent goes with
 its conversation, and a row the host was never told of stays in the CLI's own files). A session whose process went has
 nothing at work: the driver ends its background commands, sub-agents and compaction with it (`harness.EndWork`), for

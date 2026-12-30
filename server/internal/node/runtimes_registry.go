@@ -11,8 +11,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/node/taskinput"
-	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -245,18 +245,26 @@ func (b *runtimeRegistry) remember(h *runtimeConn, id string, now time.Time) {
 	}
 }
 
-// byRuntime is the newest ready connection of the runtime with this id, nil when it is not connected. Callers hold b.mu.
+// byRuntime follows the generation coordinator for runners, which can reconnect
+// in any order. Other runtimes use their newest connection. Callers hold b.mu.
 func (b *runtimeRegistry) byRuntime(rt string) *runtimeConn {
-	var best *runtimeConn
+	var newest *runtimeConn
+	var runners []runnergen.Conn
 	for _, h := range b.conns {
 		h.mu.Lock()
-		ok, draining := h.ready && h.hello.Runtime == rt, h.draining
-		h.mu.Unlock()
-		if ok && (best == nil || best.isDraining() && !draining || best.isDraining() == draining && h.serial > best.serial) {
-			best = h
+		if h.ready && !h.draining && h.hello.Runtime == rt {
+			if h.runner != nil {
+				runners = append(runners, h.generationLocked())
+			} else if newest == nil || h.serial > newest.serial {
+				newest = h
+			}
 		}
+		h.mu.Unlock()
 	}
-	return best
+	if current, ok := runnergen.Current(runners); ok {
+		return b.conns[current.Serial]
+	}
+	return newest
 }
 
 // belongs is the runtime a session belongs to: the connection listing it, else the connected runtime that listed it
@@ -763,8 +771,8 @@ func (b *runtimeRegistry) appendSessionsMeta(dst []proto.Session) ([]proto.Sessi
 	return dst, inv
 }
 
-// launcherOwners maps each launcher name the runtimes offer to the one connection that answers for it: the one
-// connected first, so the form and session.start agree and do not change while both stay connected. The others'
+// launcherOwners offers only the current generation of each runner. Among runtimes
+// offering the same launcher, the first connection wins so the form and session.start agree. The others'
 // launcher of that name is not offered (logged once). A disabled engine runtime (b.hostOff) is left out before it can
 // claim a name, so it never hides an enabled runtime's launcher of the same name. Callers hold b.mu.
 func (b *runtimeRegistry) launcherOwners() map[string]*runtimeConn {
@@ -772,17 +780,15 @@ func (b *runtimeRegistry) launcherOwners() map[string]*runtimeConn {
 	for _, h := range b.conns {
 		conns = append(conns, h)
 	}
-	sort.Slice(conns, func(i, j int) bool { // a runner that drains starts no session: the current one offers them
-		di, dj := conns[i].isDraining(), conns[j].isDraining()
-		return !di && dj || di == dj && conns[i].serial < conns[j].serial
-	})
+	sort.Slice(conns, func(i, j int) bool { return conns[i].serial < conns[j].serial })
 	owners := map[string]*runtimeConn{}
 	ownerIDs := map[string]string{}
 	for _, h := range conns {
 		h.mu.Lock()
-		rt, ok := h.hello.Runtime, h.ready && h.hello.Caps.Start && (h.runner == nil || noderunner.Supports(h.runner.Kind))
+		rt, runner := h.hello.Runtime, h.runner != nil
+		ok := h.ready && h.hello.Caps.Start
 		h.mu.Unlock()
-		if !ok || b.hostOff != nil && b.hostOff(rt) {
+		if !ok || b.hostOff != nil && b.hostOff(rt) || runner && b.byRuntime(rt) != h {
 			continue
 		}
 		for _, l := range h.launcherList() {

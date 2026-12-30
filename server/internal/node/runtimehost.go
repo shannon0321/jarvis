@@ -795,8 +795,11 @@ type genRunner struct {
 func (g genRunner) Conn() runnergen.Conn {
 	g.h.mu.Lock()
 	defer g.h.mu.Unlock()
-	return runnergen.Conn{Serial: g.h.serial, Born: g.h.runner.At, Kind: g.h.runner.Kind, Outdated: g.h.runnerStale,
-		Draining: g.h.draining}
+	return g.h.generationLocked()
+}
+
+func (h *runtimeConn) generationLocked() runnergen.Conn {
+	return runnergen.Conn{Serial: h.serial, Born: h.runner.At, Kind: h.runner.Kind, Outdated: h.runnerStale, Draining: h.draining}
 }
 
 func (g genRunner) SetDraining(on bool) {

@@ -11,8 +11,12 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
 	"github.com/shannon0321/jarvis/server/internal/node/reload"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
@@ -312,4 +316,78 @@ func TestTheRunnerAtWorkOnASessionAnswersForIt(t *testing.T) {
 	if row, owner, ok := reg.rowOf("s"); !ok || owner != cur || row.Status != proto.StatusWorking {
 		t.Errorf("after the move: the current one answers %v, status %q; want its own word", owner == cur, row.Status)
 	}
+}
+
+// Block the starts at the runner while its replacement registers. Only a
+// coded drain proves the driver did not accept the start.
+func TestConcurrentSessionStartsAcrossRunnerDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, cwd := testNode(t)
+		n.runtimes = newRuntimeRegistry()
+		n.runtimeHost = &RuntimeHost{reg: n.runtimes, autoCompanions: true}
+		connect := func(stamp int64, start func(string) (any, error)) *runtimeConn {
+			h := switchRuntimeFixture(t, n, "codex", func(method string, p map[string]any) (any, error) {
+				if method != "session.start" {
+					return nil, &rpc.Error{Code: "unsupported"}
+				}
+				id := str(p["session_id"])
+				if p["client_msg_id"] != "input-"+id || p["first_input_deferred"] != true || p["managed_role"] == nil {
+					t.Errorf("lost launch identity or input boundary: %v", p)
+				}
+				return start(id)
+			})
+			h.runner = &noderunner.Record{Kind: "codex", At: time.Unix(stamp, 0)}
+			h.hello.Caps.ToolPreparation = assistantwire.DriverCapabilities{ManagedRoles: []string{assistantwire.ManagedRoleLeader}, PrivateCache: true}
+			return h
+		}
+		release := make(chan struct{})
+		var attempts, accepted atomic.Int32
+		old := connect(1, func(id string) (any, error) {
+			attempts.Add(1)
+			<-release
+			if id == "failed" {
+				return nil, &rpc.Error{Code: "provider_unavailable", Message: "RPC session.start failed (draining)"}
+			}
+			return nil, &rpc.Error{Code: "draining"}
+		})
+		ids := []string{"first", "second", "failed"}
+		results := make(chan error, len(ids))
+		for _, id := range ids {
+			raw, _ := json.Marshal(map[string]any{"launcher": "codex", "cwd": cwd, "session_id": id, "client_msg_id": "input-" + id,
+				"first_input_deferred": true, "managed_role": assistantwire.ManagedRoleStart{Role: assistantwire.ManagedRoleLeader, LaunchID: id, Epoch: 7}})
+			go func() {
+				_, err := n.handle(t.Context(), "session.start", raw)
+				if id == "failed" {
+					if rpcCode(err) != "provider_unavailable" {
+						t.Errorf("provider failure changed: %v", err)
+					}
+					err = nil
+				}
+				results <- err
+			}()
+		}
+		synctest.Wait()
+		current := connect(2, func(id string) (any, error) {
+			accepted.Add(1)
+			return map[string]any{"session": proto.Session{SessionID: id, Cwd: cwd, Launcher: "codex", Status: proto.StatusIdle}}, nil
+		})
+		if n.runtimes.launcherRuntime("codex") != current {
+			t.Error("the launcher still offers the predecessor before the drain acknowledgement")
+		}
+		genRunner{old, n.runtimes}.SetDraining(true)
+		close(release)
+		for range ids {
+			if err := <-results; err != nil {
+				t.Errorf("start: %v", err)
+			}
+		}
+		if attempts.Load() != 3 || accepted.Load() != 2 {
+			t.Fatalf("predecessor attempts %d, replacement starts %d", attempts.Load(), accepted.Load())
+		}
+		for _, id := range ids[:2] {
+			if n.runtimes.ownerOf(id) != current || current.catalogEpoch.Key(id) != "7" {
+				t.Errorf("%s missing owner or tool binding on the replacement", id)
+			}
+		}
+	})
 }
