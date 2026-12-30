@@ -122,6 +122,13 @@ def edge(root, message, deadline):
     return control(root / "run/hub-edge.sock", message, deadline)
 
 
+def hub_program(status):
+    name = Path(status.get("binary", "")).name
+    if name not in ("personad", "persona-hub"):
+        raise ValueError("unmanaged Hub binary")
+    return name
+
+
 def control(path, message, deadline):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(remaining(deadline))
@@ -435,7 +442,7 @@ class Executor:
     def adopt_single(self, host):
         """Import the pre-layer single-binary installer's verified generation pair."""
         legacy = self.root / "releases/source"
-        if self.receipt.exists() or not (legacy / "state.json").is_file() or (self.root / "bin/persona-hub").exists():
+        if self.receipt.exists() or not (legacy / "state.json").is_file():
             return
         prior = json.loads((legacy / "state.json").read_bytes())
         if prior.get("active"):
@@ -443,6 +450,8 @@ class Executor:
                 raise RuntimeError("hub already installed, use upgrade")
             if digest(self.root / "bin/personad") not in (prior["active"], prior.get("pending")):
                 return  # another publisher has since taken ownership
+            if hub_program(edge(self.root, {"t": "status"}, time.monotonic() + 9)) != "personad":
+                raise RuntimeError("split program ownership changed")
 
         def generation(key):
             if not re.fullmatch("[a-f0-9]{64}", key) or digest(legacy / key / "personad") != key:
@@ -474,16 +483,33 @@ class Executor:
             self.state["pending"] = pending
         save(self.receipt, self.state)
 
-    def capture(self, repo, target):
-        """Adopt a running installation once, retaining its actual executable inodes."""
+    def adopt_programs(self, configured, target):
+        """An older publisher installed split siblings even when personad kept serving."""
         deadline = time.monotonic() + 9
-        status = edge(self.root, {"t": "status"}, deadline)
+        hub = hub_program(edge(self.root, {"t": "status"}, deadline))
+        active = self.state.get("active")
+        if configured.get("hub") in ("persona-hub", "personad") and configured["hub"] != hub:
+            raise RuntimeError("split program ownership changed")
+        if active and Path(active["roles"]["hub"]["path"]).name != hub:
+            raise RuntimeError("split program ownership changed")
+        separate = (self.root / "bin/persona-manager").is_file()
+        if hub == "personad" and separate:
+            _, joined = self.live.roster(deadline)
+            if child_manager(joined) or configured.get("manager") == "personad":
+                separate = False
+                # Repair only the former updater's unkeyed capture. Publish reloads this predecessor.
+                if active and active.get("partial") and not active["tree"] and "manager" in active["roles"]:
+                    del active["roles"]["manager"]
+                    save(self.receipt, self.state)
+        if active:
+            if separate != ("manager" in active["roles"]):
+                raise RuntimeError("split program ownership changed")
+            return
+
         health, _ = self.live.read("/api/v1/health?source_probe=1", deadline)
         commit = health["commit"]
-        names = {"hub": Path(status["binary"]).name, "web": "web"}
-        if names["hub"] not in ("personad", "persona-hub"):
-            raise ValueError("unmanaged Hub binary")
-        if (self.root / "bin/persona-manager").is_file():
+        names = {"hub": hub, "web": "web"}
+        if separate:
             names["manager"] = "persona-manager"
         if (self.root / "bin/persona-node").is_file():
             names["node"] = "persona-node"
@@ -657,7 +683,7 @@ class Executor:
         if child and not status.get("source_barrier"):
             raise RuntimeError("child Manager handover requires a Hub Edge with source_barrier")
         if not recovery:
-            if status.get("version") != prior["version"]:
+            if hub_program(status) != Path(prior["path"]).name or status.get("version") != prior["version"]:
                 raise ValueError("serving slot changed during transaction")
             request["pid"] = status["pid"]
             pending["edge_requested"] = True

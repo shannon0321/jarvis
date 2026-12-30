@@ -8,10 +8,12 @@ import os
 from pathlib import Path
 import plistlib
 import platform
+import re
 import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from deploy import publish_web, release_report, source_update as update  # noqa: E402
@@ -19,6 +21,22 @@ from deploy.release_gc import digest, finish_backup  # noqa: E402
 import persona_identity as identity  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class Service(NamedTuple):
+    environment: dict
+    program: str
+
+
+def service_program(part, argv):
+    if not argv:
+        return ""
+    program = Path(argv[0]).name
+    # Match hub-systemd.sh's refusal of a wrapped split Hub without executing the wrapper.
+    if part == "hub" and program != "persona-hub" and any(
+            re.search(r"""(^|[\s/"'=])persona-hub($|[\s"';])""", arg) for arg in argv[1:]):
+        raise RuntimeError("split program ownership changed")
+    return program
 
 
 def services(home, config):
@@ -37,12 +55,18 @@ def services(home, config):
         for name in names:
             unit = units / (name + ".service")
             if unit.exists() or unit.with_name(unit.name + ".d").exists():
-                profiles.append(identity._unit_environment(unit, str(home), keys))
+                env, start = identity.unit_profile(unit, str(home), keys)
+                words = identity._unit_words(start.lstrip("-@:+!"))
+                profiles.append(Service(env, service_program(part, words)))
         for name in labels:
             plist = agents / (name + ".plist")
             if plist.exists():
-                env = plistlib.loads(plist.read_bytes()).get("EnvironmentVariables", {})
-                profiles.append({k: env[k] for k in keys if k in env})
+                job = plistlib.loads(plist.read_bytes())
+                env = job.get("EnvironmentVariables", {})
+                argv = job.get("ProgramArguments", [])
+                if job.get("Program"):
+                    argv = [job["Program"], *argv[1:]]
+                profiles.append(Service({k: env[k] for k in keys if k in env}, service_program(part, argv)))
         if len(profiles) > 1:
             raise RuntimeError(f"multiple {part} services installed")
         if profiles:
@@ -51,17 +75,22 @@ def services(home, config):
 
 
 def profile(home, env, installed):
-    selected = env if any(k in env for k in identity.HOME_KEYS) else installed.get("hub", {})
+    selected = env if any(k in env for k in identity.HOME_KEYS) else service_environment(installed, "hub")
     root = Path(identity.data_dir(home, selected)).resolve()
     for service in installed.values():
-        if Path(identity.data_dir(home, service)).resolve() != root:
+        if Path(identity.data_dir(home, service.environment)).resolve() != root:
             raise RuntimeError("another profile owns this account's services")
     return root
 
 
+def service_environment(installed, part):
+    service = installed.get(part, installed.get("hub"))
+    return service.environment if service else {}
+
+
 def config(root, installed):
     settings = json.loads((root / "hub.json").read_text())
-    listen = identity.env_value("LISTEN", installed.get("hub", {}))
+    listen = identity.env_value("LISTEN", service_environment(installed, "hub"))
     if listen:
         settings["listen"] = listen
     return settings
@@ -71,8 +100,7 @@ def live(root, installed):
     settings = config(root, installed)
     paths = {}
     for part, path in release_report.databases(root, settings):
-        service = installed.get(part, installed.get("hub", {}))
-        directory = identity.env_value("DATABASE_DIR", service)
+        directory = identity.env_value("DATABASE_DIR", service_environment(installed, part))
         if directory:
             if not Path(directory).is_absolute():
                 raise RuntimeError("service database directory must be absolute")
@@ -161,14 +189,11 @@ def apply(action, executor, installed):
         executor.activate(state["previous"], rollback=True)
         return
     revision = update.source_revision(ROOT, host)
-    if "active" not in state:
-        executor.capture(ROOT, revision)
+    executor.adopt_programs({part: service.program for part, service in installed.items()}, revision)
     active = state["active"]
     if active["platform"] != host:
         raise RuntimeError("source platform differs from installed programs")
     names = {role: Path(record["path"]).name for role, record in active["roles"].items()}
-    if names["hub"] == "personad" and (root / "bin/persona-hub").exists():
-        raise RuntimeError("split program ownership changed")
     executor.verify(active, installed=True)
     if action == "prepare-web":
         names = {"web": "web"}
