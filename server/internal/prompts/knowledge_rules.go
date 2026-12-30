@@ -1,7 +1,8 @@
 package prompts
 
-// StandingRule is one of the owner's standing rules as a hand-out names it: the full text and its page's short name.
-type StandingRule struct{ Rule, Name string }
+// StandingRule is one of the owner's standing rules as a hand-out names it: the full text, its page's short name and
+// its scope (shared/rule_scope).
+type StandingRule struct{ Rule, Name, Scope string }
 
 // CatalogPage is one L1 catalog or compaction re-read entry: its entity ID, short title, and count of missing code names.
 type CatalogPage struct {
@@ -40,16 +41,3 @@ type StandingRuleChanges struct {
 func RenderStandingRuleChanges(c StandingRuleChanges) string {
 	return render("agents/working_knowledge_change", c)
 }
-
-// RenderRulesToCheck is what todo_get adds for the main conversation about a task it supervises (tools/rules_to_check).
-func RenderRulesToCheck(rules []StandingRule) string { return render("tools/rules_to_check", rules) }
-
-// RulesReceipt names the rules a task received.
-type RulesReceipt struct {
-	Scope  string
-	Names  []string
-	Unread bool
-}
-
-// RenderRulesReceipt is that part of a task's receipt line (tools/rules_receipt).
-func RenderRulesReceipt(r RulesReceipt) string { return render("tools/rules_receipt", r) }

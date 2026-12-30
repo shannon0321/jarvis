@@ -344,12 +344,6 @@ func (s *Service) toolTodoGetResult(ctx context.Context, machine, self string, a
 	if !unchanged && view.NotesMode == todoread.NotesFull {
 		s.todoReads.Record(ctx, marks, sessionKey, t.ID, view.SpecRevision, t.Notes, time.Now())
 	}
-	if recordRead && t.DoneAt == nil && s.isMain(ctx, self) && supervisorOf(t) == self && len(result.Content) > 0 {
-		// Main reviews this task itself, so it sees the rules the task was handed, once in its context.
-		if block := s.knowledge.Show(ctx, s.sessionKey(machine, self), s.todoPlace(ctx, t)); block != "" {
-			result.Content[0].Text += "\n\n" + block
-		}
-	}
 	if self == "" || !recordRead {
 		return result, nil
 	}

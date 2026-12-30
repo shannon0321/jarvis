@@ -154,6 +154,10 @@ rule once, and delete a sentence before you add one.
   [standing-rule tests](../server/internal/assistant/rules_test.go).
 - **Reject.** An arbitrary low limit that makes a valid rule or criterion fail, lose an exception, or require
   cryptic shorthand to fit.
+- **Rule.** Every active standing rule goes to every Agent in full, under a heading that names its scope; a
+  `dispatch` rule only to whoever hands out work. Words only suggest knowledge pages, never rules.
+- **Reject.** Choosing rules by counting words or by the session's earlier work, or adding a field for the reader of a
+  plan to fill in so that rules can be chosen.
 
 Count rounds before bytes. A round sends the whole context again, a few hundred thousand tokens for the main
 conversation, so a message that asks for an action carries all that the action needs. Leave out what its reader does
@@ -206,7 +210,7 @@ task message. Ordinary turns carry recovery, rule notices, view feedback and Mai
 changes, replacing the `[Tasks Watch]` line) only when due. The transcript
 recognisers still strip historical snapshots and read historical closeouts.
 
-Standing Knowledge rules carry the complete instruction and its conditions into handouts, `todo_get` and
+Standing Knowledge rules carry the complete instruction and its conditions into handouts and
 context recovery. Reject byte or count budgets that omit applicable rules or cut their text. The dispatch
 and recovery regression in `assistant/knowledge_rules_test.go` checks the full rule at those boundaries.
 

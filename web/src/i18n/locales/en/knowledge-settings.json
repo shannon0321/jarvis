@@ -37,6 +37,7 @@
   "no_match": "No rule matches.",
   "page_status": "Page {page} of {pages} · {count} rules",
   "all_work": "All work",
+  "dispatch_scope": "Handing out work",
   "ended": "Retired · {count}",
   "end": "Retire",
   "restore": "Restore",

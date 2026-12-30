@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/bricks"
-	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/mcpsources"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
@@ -569,7 +568,7 @@ func (s *Service) standingTexts(ctx context.Context, kind string) []bricks.Text 
 			out = append(out, bricks.Text{Source: source, Body: body})
 		}
 	}
-	for _, rule := range s.knowledge.RulesOnly(ctx, knowledge.Place{}).Rules {
+	for _, rule := range s.knowledge.RulesOnly(ctx, sessioncap.Kind(kind) != sessioncap.KindWorker).Rules {
 		add(rule.Page, rule.Text)
 	}
 	switch sessioncap.Kind(kind) {

@@ -11,25 +11,31 @@ import (
 	"unicode/utf8"
 
 	engine "github.com/shannon0321/jarvis/server/internal/knowledge"
+	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 // mostMentioned is how many repositories a task's words bring in when neither an argument nor its folder names one.
 const mostMentioned = 3
 
+// pathRe is a path on a computer: its folders name no repository.
+var pathRe = lazyre.New(`(^|[^\w:/.~-])(?:~|\.{0,2})/[\w.~-][\w./~-]*`)
+
 // Place is where a piece of work is: the repositories it names (a repo argument, or those recognized for it before),
-// the Git remote of its folder, asked only when nothing is named, and its words.
+// the Git remote of its folder, asked only when nothing is named, and its words. Dispatches: the work hands out work
+// (Main's or a supervisor's).
 type Place struct {
-	Named  []string
-	Origin func(context.Context) string
-	Title  string
-	Texts  []string
+	Dispatches bool
+	Named      []string
+	Origin     func(context.Context) string
+	Title      string
+	Texts      []string
 }
 
 // Handout are the owner's rules and L1 catalog pages for a piece of work.
 type Handout struct {
 	Repos   []string              // the repositories recognized, as repo:<id>
-	Rules   []engine.Rule         // all rules in force for them
+	Rules   []engine.Rule         // all rules in force
 	Catalog []prompts.CatalogPage // L1 top-8 pages for this dispatch, <=800 bytes
 	Unread  bool                  // the store could not be read
 }
@@ -45,27 +51,20 @@ func (d *Domain) Handout(ctx context.Context, p Place) Handout {
 		return Handout{Unread: true}
 	}
 	matched := recognize(ctx, repos, p)
-	h := d.handout(rules, matched)
-	h.Catalog = d.catalog(ctx, matched, p.Title)
-	return h
+	return Handout{Repos: matched, Rules: engine.Select(rules, d.now(), p.Dispatches), Catalog: d.catalog(ctx, matched, p.Title)}
 }
 
-// RulesOnly is the owner's standing rules for work at p without building an L1 catalog.
-func (d *Domain) RulesOnly(ctx context.Context, p Place) Handout {
+// RulesOnly is the owner's standing rules, those for handing out work only when dispatches, without an L1 catalog.
+func (d *Domain) RulesOnly(ctx context.Context, dispatches bool) Handout {
 	if d == nil || !d.store.Mounted() {
 		return Handout{}
 	}
-	rules, repos, err := d.store.Standing(ctx)
+	rules, _, err := d.store.Standing(ctx)
 	if err != nil {
 		d.logf("knowledge: rules: %v", err)
 		return Handout{Unread: true}
 	}
-	return d.handout(rules, recognize(ctx, repos, p))
-}
-
-// handout is the rules in force for work in repos.
-func (d *Domain) handout(rules []engine.Rule, repos []string) Handout {
-	return Handout{Repos: repos, Rules: engine.Select(rules, d.now(), repos...)}
+	return Handout{Rules: engine.Select(rules, d.now(), dispatches)}
 }
 
 // recognize is the repositories of work at p: those it names, else the one its folder's remote is, else the three its
@@ -127,7 +126,7 @@ func remote(repos []engine.Repository, origin string) (string, bool) {
 }
 
 func mentioned(repos []engine.Repository, texts []string) []string {
-	text := strings.ToLower(strings.Join(texts, "\n"))
+	text := pathRe.ReplaceAllString(strings.ToLower(strings.Join(texts, "\n")), "$1 ")
 	hits := map[string]int{}
 	for _, r := range repos {
 		for _, name := range r.Names {
@@ -140,14 +139,6 @@ func mentioned(repos []engine.Repository, texts []string) []string {
 	ids = slices.DeleteFunc(ids, func(id string) bool { return hits[id] == 0 })
 	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(hits[b], hits[a]), cmp.Compare(a, b)) })
 	return ids[:min(len(ids), mostMentioned)]
-}
-
-// Scope names what the rules of h are for.
-func (h Handout) scope() string {
-	if len(h.Repos) == 0 {
-		return "global only, no repository recognized"
-	}
-	return "global and " + strings.Join(h.Repos, ", ")
 }
 
 // Names are the short names of the rules of h.
@@ -171,20 +162,6 @@ func (h Handout) CatalogIDs() []string {
 	return ids
 }
 
-// RulesReceipt identifies the rules shared by tasks independently of their catalog pages.
-func (h Handout) RulesReceipt() string {
-	if h.Unread {
-		return prompts.RenderRulesReceipt(prompts.RulesReceipt{Unread: true})
-	}
-	if len(h.Rules) == 0 {
-		return ""
-	}
-	return prompts.RenderRulesReceipt(prompts.RulesReceipt{
-		Scope: h.scope(),
-		Names: h.Names(),
-	})
-}
-
 // heard is what one conversation or Agent was told of the rules: the repositories of its work and each rule by page.
 // Lost marks a context that is gone: it is told in full again.
 type heard struct {
@@ -194,14 +171,15 @@ type heard struct {
 }
 
 type told struct {
-	Name string `json:"name"`
-	Rule string `json:"rule"`
+	Name  string `json:"name"`
+	Rule  string `json:"rule"`
+	Scope string `json:"scope"`
 }
 
 func heardOf(h Handout) heard {
 	out := heard{Repos: h.Repos, Rules: map[string]told{}}
 	for _, r := range h.Rules {
-		out.Rules[r.Page] = told{r.Name, r.Text}
+		out.Rules[r.Page] = told{r.Name, r.Text, r.Scope}
 	}
 	return out
 }
@@ -254,10 +232,14 @@ func (d *Domain) keep(ctx context.Context, key string, h heard) {
 	}
 }
 
+func standingRule(r engine.Rule) prompts.StandingRule {
+	return prompts.StandingRule{Rule: r.Text, Name: r.Name, Scope: r.Scope}
+}
+
 func listed(rules []engine.Rule) []prompts.StandingRule {
 	out := make([]prompts.StandingRule, len(rules))
 	for i, r := range rules {
-		out[i] = prompts.StandingRule{Rule: r.Text, Name: r.Name}
+		out[i] = standingRule(r)
 	}
 	return out
 }
@@ -284,8 +266,9 @@ func (d *Domain) Brief(ctx context.Context, p Place) (block string, told func(ke
 // Tell is what the conversation or Agent under key is to hear of the owner's rules before its next message, and told
 // records it once the message arrived; told is nil when there is nothing to record. work is where new work handed to it
 // is (nil: a message that hands out nothing). The rules come in full the first time and after its context was lost;
-// otherwise only what changed since it was told, and nothing comes to whom was never told and is handed nothing.
-func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block string, told func()) {
+// otherwise only what changed since it was told, and nothing comes to whom was never told and is handed nothing. It
+// hears the rules for handing out work when dispatches or its new work does.
+func (d *Domain) Tell(ctx context.Context, key string, work *Place, dispatches bool) (block string, told func()) {
 	if d == nil || !d.store.Mounted() {
 		return "", nil
 	}
@@ -299,15 +282,10 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 		return "", nil
 	}
 	repos := before.Repos
-	if work != nil { // keep the repositories of the new and ongoing work
-		repos = recognize(ctx, names, *work)
-		for _, id := range before.Repos {
-			if !slices.Contains(repos, id) {
-				repos = append(repos, id)
-			}
-		}
+	if work != nil {
+		repos, dispatches = recognize(ctx, names, *work), dispatches || work.Dispatches
 	}
-	h := d.handout(rules, repos)
+	h := Handout{Repos: repos, Rules: engine.Select(rules, d.now(), dispatches)}
 	now := heardOf(h)
 	if !known || before.Lost {
 		wk := prompts.WorkingKnowledge{Rules: listed(h.Rules)}
@@ -327,14 +305,21 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place) (block strin
 		var changes prompts.StandingRuleChanges
 		for _, r := range h.Rules {
 			if old, ok := before.Rules[r.Page]; !ok {
-				changes.Added = append(changes.Added, prompts.StandingRule{Rule: r.Text, Name: r.Name})
-			} else if old.Rule != r.Text {
-				changes.Changed = append(changes.Changed, prompts.StandingRule{Rule: r.Text, Name: r.Name})
+				changes.Added = append(changes.Added, standingRule(r))
+			} else if old.Rule != r.Text || old.Scope != r.Scope {
+				changes.Changed = append(changes.Changed, standingRule(r))
 			}
 		}
+		inForce := engine.Select(rules, d.now(), true)
 		for _, page := range slices.Sorted(maps.Keys(before.Rules)) {
 			old := before.Rules[page]
-			if _, kept := now.Rules[page]; !kept {
+			if _, kept := now.Rules[page]; kept {
+				continue
+			}
+			// One still in force was moved to those who hand out work: it has not ended.
+			if i := slices.IndexFunc(inForce, func(r engine.Rule) bool { return r.Page == page }); i >= 0 {
+				changes.Changed = append(changes.Changed, standingRule(inForce[i]))
+			} else {
 				changes.Ended = append(changes.Ended, prompts.StandingRule{Rule: old.Rule, Name: old.Name})
 			}
 		}
@@ -356,42 +341,7 @@ func (d *Domain) Heard(ctx context.Context, key string) bool {
 	return ok
 }
 
-// Repositories are those of the work key was told the rules of.
-func (d *Domain) Repositories(ctx context.Context, key string) []string {
-	if d == nil {
-		return nil
-	}
-	h, _, _ := d.recall(ctx, key)
-	return slices.Clone(h.Repos)
-}
-
-// Show is what todo_get adds for the main conversation under key about work at p: its rules not shown in this context.
-func (d *Domain) Show(ctx context.Context, key string, p Place) string {
-	h := d.RulesOnly(ctx, p)
-	if len(h.Rules) == 0 {
-		return ""
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	seen := d.shown[key]
-	if seen == nil {
-		seen = map[string]string{}
-		d.shown[key] = seen
-	}
-	var fresh []engine.Rule
-	for _, r := range h.Rules {
-		if seen[r.Page] != r.Text {
-			fresh = append(fresh, r)
-			seen[r.Page] = r.Text
-		}
-	}
-	if len(fresh) == 0 {
-		return ""
-	}
-	return prompts.RenderRulesToCheck(listed(fresh))
-}
-
-// Forget marks the context of key as gone: its next message brings the rules of its work in full.
+// Forget marks the context of key as gone: its next message brings the rules in full.
 func (d *Domain) Forget(ctx context.Context, key string) {
 	if d == nil {
 		return
@@ -400,7 +350,6 @@ func (d *Domain) Forget(ctx context.Context, key string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.lost[key]++
-	delete(d.shown, key)
 	if known {
 		h.Lost, h.Rules = true, nil
 		d.keep(ctx, key, h)

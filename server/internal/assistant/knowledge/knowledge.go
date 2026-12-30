@@ -64,10 +64,9 @@ type Domain struct {
 	logf        func(string, ...any)
 
 	mu    sync.Mutex
-	heard map[string]*heard            // what each conversation and Agent was told of the rules, as sessions keeps it
-	lost  map[string]int               // how often each one's context was lost since the manager started
-	shown map[string]map[string]string // the rules listed to each main conversation in its context: page → sentence
-	debt  map[string]*sessionDebt      // per-session knowledge debt for one-line completion nudges
+	heard map[string]*heard       // what each conversation and Agent was told of the rules, as sessions keeps it
+	lost  map[string]int          // how often each one's context was lost since the manager started
+	debt  map[string]*sessionDebt // per-session knowledge debt for one-line completion nudges
 }
 
 func New(d Dependencies) *Domain {
@@ -84,7 +83,7 @@ func New(d Dependencies) *Domain {
 		d.Logf = func(string, ...any) {}
 	}
 	return &Domain{store: d.Store, httpEnabled: d.HTTP, records: d.Records, lines: d.Lines, memory: d.Memory, lang: d.Lang, now: d.Now, logf: d.Logf,
-		heard: map[string]*heard{}, lost: map[string]int{}, shown: map[string]map[string]string{}, debt: map[string]*sessionDebt{}}
+		heard: map[string]*heard{}, lost: map[string]int{}, debt: map[string]*sessionDebt{}}
 }
 
 func (d *Domain) HTTPEnabled() bool { return d != nil && d.httpEnabled }

@@ -22,12 +22,14 @@ import (
 // passes, or when the owner ends it.
 
 const (
-	// ScopeGlobal is the scope of a rule for all work; every other is one repository's, repo:<id>.
-	ScopeGlobal = "global"
-	maxDisputes = 3
-	mostQuotes  = 3
-	mostCopies  = 3
-	ownerKind   = "user_confirmed"
+	// ScopeGlobal is the scope of a rule for all work, ScopeDispatch of one only for whoever hands out work; every
+	// other is one repository's, repo:<id>.
+	ScopeGlobal   = "global"
+	ScopeDispatch = "dispatch"
+	maxDisputes   = 3
+	mostQuotes    = 3
+	mostCopies    = 3
+	ownerKind     = "user_confirmed"
 )
 
 // ErrOwnerOnly refuses a write that would change a rule without the owner's word.
@@ -52,24 +54,19 @@ func (r Rule) InForce(day time.Time) bool {
 	return r.Status == "current" && (r.Until == "" || r.Until >= day.UTC().Format(time.DateOnly))
 }
 
-// Select are the rules in force on day for work in repos: the global ones, then each repository's in the order given,
-// each scope's oldest first, so that a new rule comes after the ones told before.
-func Select(rules []Rule, day time.Time, repos ...string) []Rule {
+// Select are the rules in force on day, in the order given; those for handing out work only when dispatches.
+func Select(rules []Rule, day time.Time, dispatches bool) []Rule {
 	var out []Rule
-	for _, scope := range append([]string{ScopeGlobal}, repos...) {
-		var of []Rule
-		for _, r := range rules {
-			if r.Scope == scope && r.InForce(day) {
-				of = append(of, r)
-			}
+	for _, r := range rules {
+		if r.InForce(day) && (dispatches || r.Scope != ScopeDispatch) {
+			out = append(out, r)
 		}
-		slices.SortFunc(of, func(a, b Rule) int { return cmp.Or(cmp.Compare(a.Since, b.Since), cmp.Compare(a.Page, b.Page)) })
-		out = append(out, of...)
 	}
 	return out
 }
 
-// Rules are every rule the store holds, in force or ended: the global ones first, then by repository, oldest first.
+// Rules are every rule the store holds, in force or ended: the global ones first, then the dispatch ones, then by
+// repository, oldest first.
 func (e *Engine) Rules(ctx context.Context) ([]Rule, error) {
 	rules, _, err := e.Standing(ctx)
 	return rules, err
@@ -183,7 +180,7 @@ func repositoriesOf(pages []Page, rules []Rule) []Repository {
 		}
 	}
 	for _, r := range rules {
-		if r.Scope != ScopeGlobal {
+		if strings.HasPrefix(r.Scope, "repo:") {
 			add(r.Scope, slices.DeleteFunc(named(r.Scope, false), func(name string) bool { return claimed[name] }))
 		}
 	}
@@ -328,8 +325,8 @@ func currentRepositories(pages []Page) map[string]bool {
 }
 
 func checkScope(scope string, repos map[string]bool) error {
-	if scope != ScopeGlobal && !repos[scope] {
-		return fmt.Errorf("applies_to is global or the id of a current repository page (repo:<id>); %q is neither", scope)
+	if scope != ScopeGlobal && scope != ScopeDispatch && !repos[scope] {
+		return fmt.Errorf("applies_to is global, dispatch or the id of a current repository page (repo:<id>); %q is none of them", scope)
 	}
 	return nil
 }
@@ -348,7 +345,7 @@ func checkRule(p Page, repos map[string]bool) error {
 	case m.EntityType != "decision":
 		return errors.New("a rule lives on a decision page of its own")
 	case len(m.AppliesTo) != 1:
-		return errors.New("applies_to is global or one repo:<id>")
+		return errors.New("applies_to is global, dispatch or one repo:<id>")
 	}
 	var problems []string
 	if err := checkRuleText(m.Rule); err != nil {
@@ -476,7 +473,7 @@ func planRule(root *os.Root, pages []Page, c *Change, now time.Time) (plan ruleP
 	}
 	scopeOK := false
 	if next.AppliesTo == "" {
-		problems = append(problems, "give applies_to: global for all work, or repo:<id> of a repository page")
+		problems = append(problems, "give applies_to: global for all work, dispatch for handing out work, or repo:<id> of a repository page")
 	} else if err := checkScope(next.AppliesTo, currentRepositories(pages)); err != nil {
 		problems = append(problems, err.Error())
 	} else {

@@ -11,6 +11,6 @@ Queued {{len .Tasks}} task(s) for dispatch:
 {{- end}}
 {{- if .Pending}} The request's supervisor Agent is pending.{{ $agent = true }}{{end}}
 {{- end}}
-{{end}}{{range $rules, $ids := .RuleSets}}For {{join $ids ", "}}, {{$rules}}.
+{{end}}{{if .RulesUnread}}The owner's rules could not be read, so none went along.
 {{end}}{{template "tools/dispatch_receipt" .Plan}}
 {{- if $agent}} A supervisor Agent checks and closes its pieces. Main accepts the goal and any piece reserved by the owner.{{end}}{{.Parents}}

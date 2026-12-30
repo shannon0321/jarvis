@@ -316,8 +316,7 @@ func (s *Service) planBatch(ctx context.Context, machine, sessionID string, task
 	if err := s.planBriefs(ctx, machine, sessionID, p.Tasks); err != nil {
 		return proto.ToolResult{}, err
 	}
-	s.planRules(ctx, p.Tasks)
-	receipt := prompts.PlanReceipt{}
+	receipt := prompts.PlanReceipt{RulesUnread: s.planRules(ctx, p.Tasks)}
 	admission.parent = parent
 	started, err := s.dispatchPlan(ctx, p, admission)
 	if err != nil {
@@ -336,7 +335,7 @@ func (s *Service) planBatch(ctx context.Context, machine, sessionID string, task
 		}
 		row := prompts.PlanReceiptTask{
 			Parent: s.taskParentReceipt(t.TodoID), Title: t.Title, Machine: t.Machine, TodoID: t.TodoID, Error: t.Error, PreviousLaunchUnconfirmed: unconfirmed[t.TodoID],
-			Rules: t.rulesReceipt, Catalog: t.Catalog, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
+			Catalog: t.Catalog, Joins: t.joins, Resumed: t.Wake == wakeResumed, Follows: t.Follows}
 		if t.Agent != nil {
 			row.Agent, row.Follows = short(t.Agent.Session), ""
 		}

@@ -33,6 +33,10 @@ func TestWorkIsRecognizedByItsRepositoryElseByItsWords(t *testing.T) {
 		{"a name two pages have settles nothing", Place{Origin: origin("github.com/other/sandbox"), Texts: []string{"kanban"}}, []string{"repo:kanban"}},
 		{"the three most mentioned words", Place{Texts: []string{"billing_server, billing_server; 看板 看板 看板", "gateway and persona-manager, kanban", "desk"}},
 			[]string{"repo:kanban", "repo:server", "repo:gateway"}},
+		{"a path on the computer names nothing", Place{Texts: []string{"Never touch ~/.desk, /srv/desk/data, ./gateway or (../kanban)."}}, nil},
+		{"a relative path names it", Place{Texts: []string{"Fix projects/x/desk."}}, []string{"repo:persona"}},
+		{"so does owner/name", Place{Texts: []string{"Fix example/desk."}}, []string{"repo:persona"}},
+		{"and a URL", Place{Texts: []string{"See https://example.com/team/billing_server."}}, []string{"repo:server"}},
 		{"nothing", Place{Texts: []string{"Reply to the mail."}}, nil},
 	} {
 		if got := recognize(t.Context(), repos, c.place); !slices.Equal(got, c.want) {

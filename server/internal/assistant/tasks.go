@@ -191,13 +191,11 @@ type PlanTask struct {
 	Queue *TaskQueue `json:"queue,omitempty"`
 
 	// RepoHint is task_plan's repo. StandingRepos, Rules and Catalog are the repositories recognized for the task, the
-	// names of the owner's rules and the L1 catalog entity IDs it is handed (assistant/knowledge); rulesReceipt groups
-	// the tasks handed the same rules in task_plan's answer.
+	// names of the owner's rules and the L1 catalog entity IDs it is handed (assistant/knowledge).
 	RepoHint      string   `json:"repo_hint,omitempty"`
 	StandingRepos []string `json:"standing_repos,omitempty"`
 	Rules         []string `json:"rules,omitempty"`
 	Catalog       []string `json:"catalog,omitempty"`
-	rulesReceipt  string
 
 	// defaulted: Launcher was filled in from a default by an earlier try of this start (startTaskAgent), not named by
 	// whoever planned the task, so a retry may still swap it for one its computer has (launcher_fit.go).

@@ -275,14 +275,15 @@ func TestCompactRecoveryIncludesNonNegotiableRulesWith16KiBBudget(t *testing.T) 
 	}
 }
 
-// The main conversation is given the owner's standing rules back after a compaction and with a rollover, as a worker is:
-// the global ones, since it works in no repository.
+// The main conversation is given the owner's standing rules back after a compaction and with a rollover: every one,
+// those for handing out work too, each with its scope.
 func TestMainRecoveryCarriesTheOwnersStandingRules(t *testing.T) {
 	ctx := t.Context()
 	s, _, _ := newSupervisedServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
 	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
 	ownerRule(t, store, "sidebar", "Group the sidebar by folder.", "repo:persona")
+	ownerRule(t, store, "name-the-area", "Name the Agent's area.", "dispatch")
 
 	compacted := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "conv1", RecoveryID: "r1", RecoveryOnly: true}).Recovery
 	rolled, err := s.continuity.Handoff(ctx, continuity.Reader{Machine: "server", Session: "conv1"}, continuity.Handoff{ID: "rov_rules"})
@@ -290,8 +291,15 @@ func TestMainRecoveryCarriesTheOwnersStandingRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, got := range map[string]string{"compaction": compacted, "rollover": rolled.Text} {
-		if !strings.Contains(got, "[rule | knowledge/simplicity-first] Delete before you add.") || strings.Contains(got, "Group the sidebar") {
-			t.Errorf("%s:\n%s", what, got)
+		if strings.Count(got, whichWins+"\n[rule | knowledge/") != 1 {
+			t.Errorf("%s does not say once which rule wins:\n%s", what, got)
+		}
+		for _, want := range []string{"[rule | knowledge/simplicity-first | All work] Delete before you add.",
+			"[rule | knowledge/name-the-area | When you hand out work] Name the Agent's area.",
+			"[rule | knowledge/sidebar | Only in `repo:persona`] Group the sidebar by folder."} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s lacks %q:\n%s", what, want, got)
+			}
 		}
 	}
 }

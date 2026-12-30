@@ -1054,9 +1054,6 @@ func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgen
 	defer s.endTaskStart(seat.ID, st, proto.Session{})
 	t := PlanTask{Title: seat.Title, Role: roleLeader, TodoID: seat.ID, supervising: true, Guarded: s.guardedTodo(ctx, seat.ID)}
 	s.leaderDefaults(ctx, &t, list)
-	for _, under := range list { // it holds that work to the owner's rules it was handed
-		t.StandingRepos = append(t.StandingRepos, s.todoPlace(ctx, under).Named...)
-	}
 	if !s.placeTask(ctx, &t) {
 		return TodoAgent{}, nil, fmt.Errorf("no computer to start it on (%q)", t.Machine)
 	}

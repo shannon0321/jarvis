@@ -29,8 +29,9 @@ func command(text string) bool {
 
 // Message is text, on its way to the Agent under key, behind what that Agent is to hear of the owner's rules, and what
 // records that it heard once the message arrived (nil: nothing to record). Work handed over brings its rules; an Agent
-// told none is told those of the task atWork finds it at; any other hears only what changed.
-func (d *Domain) Message(ctx context.Context, key, text string, atWork func() (Place, bool)) (string, func()) {
+// told none is told those of the task atWork finds it at; any other hears only what changed. dispatches: it hands out
+// work.
+func (d *Domain) Message(ctx context.Context, key, text string, dispatches bool, atWork func() (Place, bool)) (string, func()) {
 	if !d.Mounted() || command(text) {
 		return text, nil
 	}
@@ -44,7 +45,7 @@ func (d *Domain) Message(ctx context.Context, key, text string, atWork func() (P
 		}
 		work = &p
 	}
-	block, told := d.Tell(ctx, key, work)
+	block, told := d.Tell(ctx, key, work, dispatches)
 	return prompts.WithConversationRole(text, block), told
 }
 

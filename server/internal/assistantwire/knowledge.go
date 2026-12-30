@@ -21,8 +21,8 @@ func init() {
 		KnowledgeRulesPost, KnowledgePageGet)
 }
 
-// KnowledgeRule is one of the owner's standing rules as Settings shows it: the sentence, its scope (global or
-// repo:<id>) and since when, and the owner's words or answers behind it.
+// KnowledgeRule is one of the owner's standing rules as Settings shows it: the sentence, its scope (global,
+// dispatch or repo:<id>) and since when, and the owner's words or answers behind it.
 type KnowledgeRule struct {
 	Page     string   `json:"page"`
 	Rule     string   `json:"rule"`

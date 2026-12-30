@@ -180,6 +180,20 @@ func TestGoldenLogicalSegmentSummary(t *testing.T) {
 	golden(t, "segment_summary_en", english)
 }
 
+// The owner's rules under their scopes, as a first message carries them and as a later change does.
+func TestGoldenStandingRules(t *testing.T) {
+	rule := func(name, scope string) prompts.StandingRule {
+		return prompts.StandingRule{Rule: "Rule of " + name + ".", Name: name, Scope: scope}
+	}
+	golden(t, "standing_rules", prompts.RenderWorkingKnowledge(prompts.WorkingKnowledge{Rules: []prompts.StandingRule{
+		rule("first", "global"), rule("second", "global"), rule("third", "dispatch"), rule("fourth", "repo:desk"),
+	}}))
+	golden(t, "standing_rules_change", prompts.RenderStandingRuleChanges(prompts.StandingRuleChanges{
+		Added: []prompts.StandingRule{rule("fifth", "repo:desk")}, Changed: []prompts.StandingRule{rule("first", "dispatch")},
+		Ended: []prompts.StandingRule{rule("second", "global")},
+	}))
+}
+
 // The line a main conversation's tool result carries while supervision reports wait for its turn to end.
 func TestGoldenSupervisionWaiting(t *testing.T) {
 	golden(t, "supervision_waiting", prompts.RenderSupervisionWaiting(prompts.SupervisionWaiting{Reports: []prompts.SupervisionWaitingReport{

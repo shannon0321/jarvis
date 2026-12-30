@@ -42,14 +42,14 @@ func (s store) rule(t *testing.T, title, rule, scope, replaces string) ChangeRes
 
 func rulePage(title string) string { return "knowledge/entities/decisions/" + title + ".md" }
 
-func (s store) inForce(t *testing.T, repos ...string) []string {
+func (s store) inForce(t *testing.T) []string {
 	t.Helper()
 	rules, err := s.engine.Rules(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []string
-	for _, r := range Select(rules, ruleDay, repos...) {
+	for _, r := range Select(rules, ruleDay, false) {
 		out = append(out, r.Text)
 	}
 	return out
@@ -114,7 +114,7 @@ func TestARuleBesideOthersIsNotWrittenUntilWhatItReplacesIsAnswered(t *testing.T
 
 	const unrelated = "Record the decision in Settings."
 	s.rule(t, "settings-notes", unrelated, ScopeGlobal, "none")
-	if got := s.inForce(t); !slices.Equal(got, []string{"Company work runs on the old model.", unrelated}) {
+	if got := s.inForce(t); !slices.Equal(got, []string{"Company work runs on the old model.", unrelated, "The sidebar groups by folder."}) {
 		t.Fatalf("bare none should keep the existing rule: %q", got)
 	}
 	replaced := s.rule(t, "models-new", "Company work runs on the tier in Settings.", ScopeGlobal, "decision:none")
@@ -125,7 +125,7 @@ func TestARuleBesideOthersIsNotWrittenUntilWhatItReplacesIsAnswered(t *testing.T
 	if !strings.Contains(old, "status: superseded") || !strings.Contains(old, "superseded_by: decision:models-new") {
 		t.Fatalf("replaced page:\n%s", old)
 	}
-	if got := s.inForce(t, "repo:persona"); !slices.Equal(got, []string{"Company work runs on the tier in Settings.", unrelated, "The sidebar groups by folder."}) {
+	if got := s.inForce(t); !slices.Equal(got, []string{"Company work runs on the tier in Settings.", unrelated, "The sidebar groups by folder."}) {
 		t.Fatalf("in force = %q", got)
 	}
 }
@@ -413,23 +413,31 @@ func TestPublishDetailedStandingRules(t *testing.T) {
 	}
 }
 
-func TestSelectTakesTheGlobalRulesThenEachRepositorysOldestFirst(t *testing.T) {
+func TestSelectKeepsTheOrderAndGivesDispatchRulesOnlyToWhoHandsOutWork(t *testing.T) {
 	t.Parallel()
-	rule := func(text, scope, since, until, status string) Rule {
-		return Rule{Page: text, Name: text, Text: text, Scope: scope, Since: since, Until: until, Status: status}
+	s := rulesStore(t, nil)
+	s.rule(t, "sidebar", "The sidebar groups by folder.", "repo:persona", "")
+	s.rule(t, "name-the-area", "Name the Agent's area.", ScopeDispatch, "none")
+	s.rule(t, "simplicity-first", "Delete before you add.", ScopeGlobal, "none")
+	rules, repos, err := s.engine.Standing(t.Context())
+	if err != nil || len(repos) != 1 || repos[0].ID != "repo:persona" {
+		t.Fatalf("dispatch is no repository: %+v, %v", repos, err)
 	}
-	rules := []Rule{
-		rule("b", "repo:b", "2026-01-01", "", "current"), rule("late", ScopeGlobal, "2026-01-02", "", "current"),
-		rule("early", ScopeGlobal, "2025-01-01", "2026-01-02", "current"), rule("over", ScopeGlobal, "2025-01-01", "2026-01-01", "current"),
-		rule("gone", ScopeGlobal, "2025-01-01", "", "superseded"), rule("a", "repo:a", "2026-01-01", "", "current"),
-		rule("other", "repo:c", "2026-01-01", "", "current"),
+	rule := func(text, since, until, status string) Rule {
+		return Rule{Page: text, Text: text, Scope: ScopeGlobal, Since: since, Until: until, Status: status}
 	}
-	var got []string
-	for _, r := range Select(rules, ruleDay, "repo:b", "repo:a") {
-		got = append(got, r.Text)
-	}
-	if !slices.Equal(got, []string{"early", "late", "b", "a"}) {
-		t.Fatalf("selected %q", got)
+	rules = append(rules, rule("over", "2025-01-01", "2026-01-01", "current"), rule("gone", "2025-01-01", "", "superseded"))
+	for dispatches, want := range map[bool][]string{
+		true:  {"Delete before you add.", "Name the Agent's area.", "The sidebar groups by folder."},
+		false: {"Delete before you add.", "The sidebar groups by folder."},
+	} {
+		var got []string
+		for _, r := range Select(rules, ruleDay, dispatches) {
+			got = append(got, r.Text)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("dispatches %v: selected %q", dispatches, got)
+		}
 	}
 }
 
@@ -662,7 +670,7 @@ func TestSayingARuleAgainKeepsTheOtherEditsOrRefusesThem(t *testing.T) {
 	if err != nil || result.Rule == nil || result.Rule.Action != "confirmed" || !strings.Contains(result.Hint, "Delete before you add.") {
 		t.Fatalf("result = %+v, %v", result, err)
 	}
-	if got := s.inForce(t, "repo:persona"); !slices.Equal(got, []string{"Delete before you add.", "The sidebar groups by folder."}) {
+	if got := s.inForce(t); !slices.Equal(got, []string{"Delete before you add.", "The sidebar groups by folder."}) {
 		t.Fatalf("in force = %q", got)
 	}
 }

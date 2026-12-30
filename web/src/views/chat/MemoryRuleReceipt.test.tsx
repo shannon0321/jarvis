@@ -195,6 +195,11 @@ describe("MemoryRuleReceipt (L1 frameless whisper-light)", () => {
     expect(host.querySelector("[data-memory-view]")).not.toBeNull();
   });
 
+  it("labels a rule about handing out work", async () => {
+    await act(async () => root.render(<MemoryRuleReceipt item={ruleItem("d_1", "Name the area.", "dispatch")} />));
+    expect(host.querySelector('[data-testid="rule-line"]')?.textContent).toContain(t("knowledge-settings.dispatch_scope"));
+  });
+
   it("folds >=2 rules into one collapsed row, expands onto a 1px rail with aligned Undo and Settings link", async () => {
     const items = [
       ...Array.from({ length: 7 }, (_, i) => ruleItem(`g_${i}`, `Global rule ${i}`, "global")),

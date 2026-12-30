@@ -12,4 +12,4 @@ summary: Page kinds, markdown structure, bilingual questions, evidence format, a
   3. Concise body with durable facts.
   4. `## Evidence` with date (`YYYY-MM-DD`), kind (`doc`, `code`, `test`, `command`, `live_test`, `user_confirmed`), and concrete proofs.
 - `questions`: at least 2 items (at least one Chinese and one English-only) reflecting how future sessions will search for this page.
-- **Main standing rules**: include `rule`, `applies_to` (`global` or `repo:ID`), `quote` (owner words or `odc_` ID), `until` (`YYYY-MM-DD` or `none`), and `replaces` (superseded rule page, `same:PAGE`, or `none`). Each rule belongs on its own page. Write the full instruction in `rule`, with multiple sentences or paragraphs when needed.
+- **Main standing rules**: include `rule`, `applies_to` (`global`, `repo:ID`, or `dispatch` for a rule only for whoever hands out work), `quote` (owner words or `odc_` ID), `until` (`YYYY-MM-DD` or `none`), and `replaces` (superseded rule page, `same:PAGE`, or `none`). Each rule belongs on its own page. Write the full instruction in `rule`, with multiple sentences or paragraphs when needed.

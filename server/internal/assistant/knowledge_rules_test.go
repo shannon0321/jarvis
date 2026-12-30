@@ -101,54 +101,56 @@ func gitRemotes(f *fakeHub, remotes map[string]string) {
 	})
 }
 
-const standing = "The owner's standing rules for this work."
+const standing = "The owner's standing rules. They hold over"
 
-func TestEachTaskIsHandedTheOwnersRulesOfItsRepository(t *testing.T) {
-	s, f := newQuietServiceOn(t, todoTestDB(t))
+const whichWins = "A repository's rule holds only there, and there it wins over every other. A supervisor sends back work that breaks one and names it."
+
+func TestEveryAgentIsHandedEveryRuleUnderItsScope(t *testing.T) {
+	database := todoTestDB(t)
+	s, f := newQuietServiceOn(t, database)
 	store := rulesKnowledge(t, s)
 	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
 	ownerRule(t, store, "sidebar", "Group the sidebar by folder.", "repo:persona")
 	ownerRule(t, store, "server-review", "Review the server twice.", "repo:billing_server")
-	gitRemotes(f, map[string]string{"/work/persona": "github.com/example/desk"})
+	ownerRule(t, store, "name-the-area", "Name the Agent's area.", "dispatch")
+	gitRemotes(f, nil)
+	if _, err := store.Create(t.Context(), engine.Article{Domain: "tooling", Kind: "runbook",
+		Markdown:  "# Desk guide\n\n\u624b\u518c Desk guide.\n\n## Evidence\n- 2026-12-01 test Checked.\n",
+		Questions: []string{"\u624b\u518c Desk guide", "Desk guide"}}, "test/seed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutKnowledgeTold(t.Context(), "box/prior-1", []byte(`{"repos":["repo:persona"]}`), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutKnowledgeRead(t.Context(), "box", "prior-1", "knowledge/entities/runbooks/desk-guide.md", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 
-	raw := mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
-		{"title": "Fix the crash", "prompt": "Fix the sidebar crash.", "machine": "box", "cwd": "/work/persona", "done_when": []string{"Tests pass"}},
-		{"title": "Handler", "prompt": "Change the handler in billing_server.", "machine": "box", "cwd": "/work", "done_when": []string{"PR open"}},
-		{"title": "Audit layout", "prompt": "Inspect the navigation.", "machine": "box", "cwd": "/work/persona", "done_when": []string{"Findings reported"}},
-	}})
-	res, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", raw)
+	res, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
+		{"title": "Tidy", "prompt": "Tidy the notes; never touch ~/.persona.", "machine": "box", "cwd": "/work", "done_when": []string{"Tidy"}},
+	}}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt := resultText(res)
-	for _, want := range []string{"2 of the owner's rules went along (global and repo:persona): simplicity-first, sidebar",
-		"2 of the owner's rules went along (global and repo:billing_server): simplicity-first, server-review"} {
-		if !strings.Contains(receipt, want) {
-			t.Errorf("receipt lacks %q:\n%s", want, receipt)
-		}
+	if receipt := resultText(res); strings.Contains(receipt, "owner's rules") {
+		t.Errorf("the receipt speaks of rules that went along:\n%s", receipt)
 	}
-	ids := workReceipt(t, "task_plan", res).TodoIDs
-	if len(ids) != 3 || !strings.Contains(receipt, "For "+ids[0]+", "+ids[2]+", ") || strings.Count(receipt, "simplicity-first, sidebar") != 1 {
-		t.Fatalf("missing shared rule membership: %s", receipt)
+	waitFor(t, "the start", func() bool { return len(f.started()) == 1 })
+	prompt, _ := f.started()[0]["prompt"].(string)
+	role, _, _ := strings.Cut(prompt, "</persona-context>")
+	const listed = "All work\n1. Delete before you add. (simplicity-first)\n" +
+		"Only in `repo:billing_server`\n2. Review the server twice. (server-review)\n" +
+		"Only in `repo:persona`\n3. Group the sidebar by folder. (sidebar)"
+	if !strings.Contains(role, standing) || !strings.Contains(role, whichWins) || !strings.Contains(role, listed) || strings.Contains(role, "Name the Agent's area.") ||
+		strings.Contains(role, "When you hand out work") {
+		t.Errorf("the worker's rules:\n%s", role)
 	}
-	waitFor(t, "all starts", func() bool { return len(f.started()) == 3 })
-	for _, start := range f.started() {
-		prompt, _ := start["prompt"].(string)
-		cwd, _ := start["cwd"].(string)
-		t.Logf("assembled worker message: %d bytes", len(prompt))
-		role, _, found := strings.Cut(prompt, "</persona-context>")
-		if !found || !strings.HasPrefix(role, `<persona-context kind="conversation-role">`) || !strings.Contains(role, standing) {
-			t.Fatalf("%s: no rules in the role block:\n%s", cwd, prompt)
-		}
-		persona := cwd == "/work/persona"
-		if !strings.Contains(role, "Delete before you add.") || strings.Contains(role, "Group the sidebar") != persona ||
-			strings.Contains(role, "Review the server") == persona {
-			t.Errorf("%s: rules:\n%s", cwd, role)
-		}
+	if strings.Contains(prompt, "runbook:desk-guide") {
+		t.Errorf("a path brought in a repository's pages:\n%s", prompt)
 	}
 }
 
-func TestDetailedStandingRulesReachDispatchAndTodoGet(t *testing.T) {
+func TestDetailedStandingRulesReachDispatchAndRecovery(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
 	const quote = "Keep the complete review procedure with every task."
@@ -211,8 +213,8 @@ func TestDetailedStandingRulesReachDispatchAndTodoGet(t *testing.T) {
 		t.Fatalf("dispatch lacks the complete patched rule (%d bytes)", len(updated))
 	}
 	res, err := s.toolTodoGetResult(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"id": task.ID}), true)
-	if err != nil || !strings.Contains(resultText(res), updated) {
-		t.Fatalf("todo_get lacks the complete patched rule (%d bytes), err=%v", len(updated), err)
+	if err != nil || strings.Contains(resultText(res), "omit a checkpoint") {
+		t.Fatalf("todo_get carries rules, err=%v:\n%s", err, resultText(res))
 	}
 	workerID := task.Agents[0].SessionID
 	s.SessionsChanged(t.Context(), DeviceSessions{MachineID: "box", Sessions: []proto.Session{{
@@ -256,22 +258,22 @@ func TestAWorkComputerHearsNothingOfTheRules(t *testing.T) {
 	}
 }
 
-// A supervisor Agent holds work to the rules that work was handed: of every repository under it, whichever folder it
-// starts in.
-func TestASupervisorAgentIsHandedTheRulesOfTheWorkItChecks(t *testing.T) {
+// A supervisor Agent hands out work, so it is also given the rules about that: at its start, with its next message once
+// one is added, and after its context was lost.
+func TestOnlyWhoHandsOutWorkIsHandedTheDispatchRules(t *testing.T) {
 	s, f := newQuietServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
 	ownerRule(t, store, "sidebar", "Group the sidebar by folder.", "repo:persona")
-	ownerRule(t, store, "server-review", "Review the server twice.", "repo:billing_server")
-	gitRemotes(f, map[string]string{"/work/persona": "github.com/example/desk"})
+	ownerRule(t, store, "name-the-area", "Name the Agent's area.", "dispatch")
+	gitRemotes(f, nil)
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	parent, err := s.createTodo(t.Context(), "Release checklist", "Track release pieces", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runJSON(t, s, "conv1", "task_plan", map[string]any{"part_of": parent.ID, "tasks": []map[string]any{
-		{"title": "Fix the crash", "prompt": "Fix it.", "machine": "box", "cwd": "/work/persona", "supervisor": true, "done_when": []string{"Tests pass"}},
-		{"title": "Handler", "prompt": "Change the handler in billing_server.", "machine": "box", "cwd": "/work", "done_when": []string{"PR open"}},
+		{"title": "Fix the crash", "prompt": "Fix it.", "machine": "box", "cwd": "/work", "supervisor": true, "done_when": []string{"Tests pass"}},
+		{"title": "Handler", "prompt": "Change the handler.", "machine": "box", "cwd": "/work", "done_when": []string{"PR open"}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +281,7 @@ func TestASupervisorAgentIsHandedTheRulesOfTheWorkItChecks(t *testing.T) {
 	if err := s.startSeat(parent.ID); err != nil && !strings.Contains(err.Error(), errStartingAgain) {
 		t.Fatal(err)
 	}
+	var leader TodoAgent
 	var prompt string
 	waitFor(t, "the request's supervisor Agent", func() bool {
 		for _, start := range f.started() {
@@ -286,10 +289,36 @@ func TestASupervisorAgentIsHandedTheRulesOfTheWorkItChecks(t *testing.T) {
 				prompt = p
 			}
 		}
-		return prompt != ""
+		todo, _ := s.todoNow(parent.ID)
+		for _, a := range todo.Agents {
+			if a.Source == sourceLeader && a.SessionID != "" {
+				leader = a
+			}
+		}
+		return prompt != "" && leader.SessionID != "" && s.knowledge.Heard(t.Context(), s.sessionKey(leader.MachineID, leader.SessionID))
 	})
-	if !strings.Contains(prompt, "Group the sidebar by folder.") || !strings.Contains(prompt, "Review the server twice.") {
-		t.Errorf("the supervisor was not handed both repositories' rules:\n%s", prompt)
+	for _, want := range []string{"When you hand out work\n1. Name the Agent's area.", "Only in `repo:persona`\n2. Group the sidebar by folder."} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the supervisor lacks %q:\n%s", want, prompt)
+		}
+	}
+	for _, start := range f.started() {
+		if p, _ := start["prompt"].(string); p != prompt && strings.Contains(p, "Name the Agent's area.") {
+			t.Errorf("a worker was handed a dispatch rule:\n%s", p)
+		}
+	}
+
+	ownerRule(t, store, "say-why", "Say why you hand it out.", "dispatch")
+	if err := s.call(t.Context(), leader.MachineID, DeviceSessionSend, map[string]any{"session_id": leader.SessionID, "text": "Go on."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentToAgent(f)[len(sentToAgent(f))-1]; !strings.Contains(got, "New (When you hand out work): Say why you hand it out.") ||
+		strings.Contains(got, "No longer holds:") {
+		t.Errorf("the supervisor's next message:\n%s", got)
+	}
+	got, settled := s.continuity.Recover(t.Context(), continuity.Reader{Machine: leader.MachineID, Session: leader.SessionID}, "sup-1", 0)
+	if !settled || !strings.Contains(got, "[rule | knowledge/name-the-area | When you hand out work] Name the Agent's area.") {
+		t.Errorf("the supervisor's recovery (settled=%v):\n%s", settled, got)
 	}
 }
 
@@ -370,7 +399,7 @@ func TestAnAgentHearsOfAChangedRuleWithItsNextMessageOnly(t *testing.T) {
 		t.Fatalf("the sender's message changed: %q", sent["text"])
 	}
 	changed := sentToAgent(f)[len(sentToAgent(f))-1]
-	if !strings.Contains(changed, "changed since you were told them") || !strings.Contains(changed, "Now: Delete at the root before you add.") ||
+	if !strings.Contains(changed, "changed since you were told them") || !strings.Contains(changed, "Now (All work): Delete at the root before you add. (simplicity-first)") ||
 		strings.Contains(changed, "Group the sidebar") || !strings.HasSuffix(changed, "Go on.") {
 		t.Fatalf("after a change:\n%s", changed)
 	}
@@ -379,7 +408,7 @@ func TestAnAgentHearsOfAChangedRuleWithItsNextMessageOnly(t *testing.T) {
 		t.Fatalf("told twice:\n%s", again)
 	}
 	change("Delete first.")
-	if after := send(map[string]any{"text": "Go on."}); !strings.Contains(after, "Now: Delete first.") {
+	if after := send(map[string]any{"text": "Go on."}); !strings.Contains(after, "Now (All work): Delete first.") {
 		t.Fatalf("a change after a restart:\n%s", after)
 	}
 	// Its context gone, it hears the rules of the same work again, the repository's too.
@@ -396,46 +425,85 @@ func TestRulesToldToALostContextAreToldAgain(t *testing.T) {
 	store := rulesKnowledge(t, s)
 	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
 	work := knowledge.Place{Texts: []string{"Fix it."}}
-	block, told := s.knowledge.Tell(t.Context(), "box/a1", &work)
+	block, told := s.knowledge.Tell(t.Context(), "box/a1", &work, false)
 	if !strings.Contains(block, standing) {
 		t.Fatalf("first: %q", block)
 	}
 	s.knowledge.Forget(t.Context(), "box/a1")
 	told()
-	if block, _ := s.knowledge.Tell(t.Context(), "box/a1", &work); !strings.Contains(block, standing) {
+	if block, _ := s.knowledge.Tell(t.Context(), "box/a1", &work, false); !strings.Contains(block, standing) {
 		t.Fatalf("after losing it: %q", block)
 	}
 }
 
-// An Agent keeps the rules of its ongoing work when it is handed work in another repository.
-func TestNewWorkAddsItsRepositoryRulesWithoutDroppingEarlierRules(t *testing.T) {
+// Rules do not depend on the work, so a reused session handed work in another repository hears nothing new.
+func TestWorkInAnotherRepositoryTellsNoRulesAgain(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
-	for i := range 10 {
-		ownerRule(t, store, fmt.Sprintf("global-%d", i), fmt.Sprintf("Global rule %d.", i), "global")
-	}
-	for i := range 5 {
-		ownerRule(t, store, fmt.Sprintf("desk-%d", i), fmt.Sprintf("Desk rule %d.", i), "repo:persona")
-	}
-	for i := range 2 {
-		ownerRule(t, store, fmt.Sprintf("server-%d", i), fmt.Sprintf("Server rule %d.", i), "repo:billing_server")
-	}
+	ownerRule(t, store, "sidebar", "Group the sidebar by folder.", "repo:persona")
+	ownerRule(t, store, "server-review", "Review the server twice.", "repo:billing_server")
 	first := knowledge.Place{Named: []string{"persona"}}
-	_, told := s.knowledge.Tell(t.Context(), "box/a1", &first)
+	_, told := s.knowledge.Tell(t.Context(), "box/a1", &first, false)
 	told()
 	next := knowledge.Place{Named: []string{"billing_server"}}
-	block, told := s.knowledge.Tell(t.Context(), "box/a1", &next)
-	if told == nil || !strings.Contains(block, "New: Server rule 0.") || !strings.Contains(block, "New: Server rule 1.") ||
-		strings.Contains(block, "No longer holds:") {
-		t.Fatalf("the new repository's rules:\n%s", block)
+	block, told := s.knowledge.Tell(t.Context(), "box/a1", &next, false)
+	if block != "" {
+		t.Fatalf("new work told rules again:\n%s", block)
 	}
 	told()
-	s.knowledge.Forget(t.Context(), "box/a1")
-	restored, _ := s.knowledge.Tell(t.Context(), "box/a1", nil)
-	for _, want := range []string{"13. Desk rule 0.", "17. Desk rule 4."} {
-		if !strings.Contains(restored, want) {
-			t.Errorf("the full handout lacks %q:\n%s", want, restored)
-		}
+}
+
+func TestAScopeThatChangedIsToldWithTheNewScope(t *testing.T) {
+	s, _ := newQuietServiceOn(t, todoTestDB(t))
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
+	work := knowledge.Place{}
+	_, told := s.knowledge.Tell(t.Context(), "box/a1", &work, false)
+	told()
+	rules, err := store.Rules(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := store.Document(t.Context(), rules[0].Page, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := &engine.RuleWrite{Rule: rules[0].Text, AppliesTo: "repo:persona", Replaces: "none", Proof: "card"}
+	if _, err := store.Patch(t.Context(), doc.Ref, engine.PagePatch{Rule: write}, "test/owner"); err != nil {
+		t.Fatal(err)
+	}
+	if block, _ := s.knowledge.Tell(t.Context(), "box/a1", nil, false); !strings.Contains(block, "Now (Only in `repo:persona`): Delete before you add.") {
+		t.Fatalf("after a change of scope:\n%s", block)
+	}
+}
+
+// A rule moved to those who hand out work still holds: whoever no longer gets it hears where it went, once.
+func TestARuleMovedToThoseWhoHandOutWorkIsNotToldAsEnded(t *testing.T) {
+	s, _ := newQuietServiceOn(t, todoTestDB(t))
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
+	work := knowledge.Place{}
+	_, told := s.knowledge.Tell(t.Context(), "box/a1", &work, false)
+	told()
+	rules, err := store.Rules(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := store.Document(t.Context(), rules[0].Page, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := &engine.RuleWrite{Rule: rules[0].Text, AppliesTo: "dispatch", Replaces: "none", Proof: "card"}
+	if _, err := store.Patch(t.Context(), doc.Ref, engine.PagePatch{Rule: write}, "test/owner"); err != nil {
+		t.Fatal(err)
+	}
+	block, told := s.knowledge.Tell(t.Context(), "box/a1", nil, false)
+	if strings.Count(block, "Now (When you hand out work): Delete before you add.") != 1 || strings.Contains(block, "No longer holds") {
+		t.Fatalf("after the move:\n%s", block)
+	}
+	told()
+	if again, _ := s.knowledge.Tell(t.Context(), "box/a1", nil, false); again != "" {
+		t.Fatalf("told again:\n%s", again)
 	}
 }
 
@@ -524,7 +592,7 @@ func TestOnlyMainWritesARuleAndOnlyWithWhatTheOwnerSaidOrAnswered(t *testing.T) 
 	}
 }
 
-func TestMainSeesATasksRulesOnceWhenItReviewsItAndReadsAreRecorded(t *testing.T) {
+func TestTodoGetCarriesNoRulesAndReadsAreRecorded(t *testing.T) {
 	database := todoTestDB(t)
 	s, f := newQuietServiceOn(t, database)
 	store := rulesKnowledge(t, s)
@@ -537,18 +605,9 @@ func TestMainSeesATasksRulesOnceWhenItReviewsItAndReadsAreRecorded(t *testing.T)
 	}
 	waitFor(t, "the start", func() bool { return len(f.started()) == 1 })
 	todo := onlyTodo(s)
-	get := func() string {
-		res, err := s.toolTodoGetResult(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"id": todo.ID}), true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resultText(res)
-	}
-	if first := get(); !strings.Contains(first, "standing rules this task was handed") || !strings.Contains(first, "Delete before you add.") {
-		t.Fatalf("first todo_get:\n%s", first)
-	}
-	if second := get(); strings.Contains(second, "Delete before you add.") {
-		t.Fatalf("told twice:\n%s", second)
+	res, err := s.toolTodoGetResult(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"id": todo.ID}), true)
+	if err != nil || strings.Contains(resultText(res), "Delete before you add.") {
+		t.Fatalf("todo_get, err=%v:\n%s", err, resultText(res))
 	}
 
 	read := s.mcpCall(t.Context(), "box", "worker-1", "knowledge_read", json.RawMessage(`{"ref":"knowledge/entities/repos/persona.md"}`), false)
@@ -559,6 +618,30 @@ func TestMainSeesATasksRulesOnceWhenItReviewsItAndReadsAreRecorded(t *testing.T)
 	if err := database.QueryRow(t.Context(), `SELECT page FROM knowledge_reads WHERE machine_id = 'box' AND session_id = 'worker-1'`).Scan(&page); err != nil ||
 		page != "knowledge/entities/repos/persona.md" {
 		t.Fatalf("read recorded as %q: %v", page, err)
+	}
+}
+
+// Main reads no rules anywhere else, so one the owner starts by hand has them all in its first message.
+func TestAMainStartedByHandIsHandedEveryRuleOnce(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
+	ownerRule(t, store, "sidebar", "Group the sidebar by folder.", "repo:persona")
+	ownerRule(t, store, "name-the-area", "Name the Agent's area.", "dispatch")
+	if _, err := s.startMain(t.Context(), StartParams{Text: "Where were we?"}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	text, _ := f.sends[len(f.sends)-1]["text"].(string)
+	f.mu.Unlock()
+	for _, want := range []string{"All work", "When you hand out work", "Only in `repo:persona`",
+		"Delete before you add.", "Name the Agent's area.", "Group the sidebar by folder."} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("the first message has %d of %q:\n%s", strings.Count(text, want), want, text)
+		}
+	}
+	if !strings.HasSuffix(text, "Where were we?") {
+		t.Errorf("the owner's words do not end it:\n%s", text)
 	}
 }
 
@@ -936,7 +1019,7 @@ func TestPhase3CatalogHandoutCompactionReadRecoveryAndMainRolloverPages(t *testi
 
 	// 4. Continuity worker recovery carries standing rules and the references to pages already read.
 	workerRec, settled := s.continuity.Recover(t.Context(), continuity.Reader{Machine: "box", Session: workerID}, "wk-cp-1", 0)
-	if !settled || !strings.Contains(workerRec, "[rule | knowledge/simplicity-first] Delete before you add.") ||
+	if !settled || !strings.Contains(workerRec, whichWins+"\n[rule | knowledge/simplicity-first | All work] Delete before you add.") ||
 		!strings.Contains(workerRec, "[knowledge | runbook:persona-testing-fast] Persona testing fast") {
 		t.Fatalf("worker recovery missing rules or read pages (settled=%v):\n%s", settled, workerRec)
 	}

@@ -587,7 +587,7 @@ func (s *Service) startPlannedSeat(ctx context.Context, plan *PlanTask, retry, f
 		t, _ = s.todoNow(plan.TodoID)
 		text = strings.TrimSpace(opening + "\n\n" + text)
 		c, _ = s.session(ctx, plan.Agent.Machine, plan.Agent.Session)
-		ctx = knowledge.HandingOver(ctx, s.sessionKey(plan.Agent.Machine, plan.Agent.Session), s.taskPlace(*plan)) // the rules of its repository come along
+		ctx = knowledge.HandingOver(ctx, s.sessionKey(plan.Agent.Machine, plan.Agent.Session), s.taskPlace(*plan)) // handed as new work
 	}
 	text, err := s.seatWords(ctx, *plan, c, text)
 	if err != nil {

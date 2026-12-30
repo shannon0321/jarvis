@@ -101,24 +101,15 @@ func TestReviewSchemasRequireCompleteProbesAndPermitCacheReferencesOnlyWithAccep
 	}
 }
 
-func TestPlanReceiptSharesOnlyIdenticalRulesAcrossCatalogs(t *testing.T) {
+func TestPlanReceiptSaysOnceThatTheRulesCouldNotBeRead(t *testing.T) {
 	t.Parallel()
-	shared := RenderRulesReceipt(RulesReceipt{Names: strings.Fields(strings.Repeat("release-check review-evidence ", 7)), Scope: "global"})
-	batch := PlanReceipt{Plan: "example", Tasks: []PlanReceiptTask{
-		{Title: "Build", TodoID: "build", Rules: shared, Catalog: []string{"build-guide"}},
-		{Title: "Docs", TodoID: "docs", Rules: "docs-only"},
-		{Title: "Check", TodoID: "check", Rules: shared, Catalog: []string{"test-guide"}},
-		{Title: "Failed", Error: "unavailable", Rules: "not sent"},
-	}}
-	out := RenderPlanReceipt(batch)
-	if strings.Count(out, shared) != 1 || !strings.Contains(out, "For build, check, "+shared) || !strings.Contains(out, "For docs, docs-only") || strings.Contains(out, "not sent") {
+	const unread = "The owner's rules could not be read, so none went along."
+	batch := PlanReceipt{Plan: "example", RulesUnread: true, Tasks: []PlanReceiptTask{{Title: "Build", TodoID: "build"}, {Title: "Docs", TodoID: "docs"}}}
+	if out := RenderPlanReceipt(batch); strings.Count(out, unread) != 1 {
 		t.Fatal(out)
 	}
-	for _, row := range []struct{ title, page string }{{"Build", "build-guide"}, {"Check", "test-guide"}} {
-		_, rest, _ := strings.Cut(out, "- "+row.title)
-		line, _, _ := strings.Cut(rest, "\n")
-		if !strings.Contains(line, row.page) {
-			t.Fatal(out)
-		}
+	batch.RulesUnread = false
+	if out := RenderPlanReceipt(batch); strings.Contains(out, unread) {
+		t.Fatal(out)
 	}
 }

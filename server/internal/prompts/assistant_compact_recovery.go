@@ -15,6 +15,7 @@ func RenderCompactInstructions(language string) string {
 // RecoveryEntry keeps a source reference and the text it contributes to recovery.
 type RecoveryEntry struct {
 	Source, Text string
+	Scope        string // a standing rule's, named beside its source
 	DecisionTask string // decisions share their task reference after selection
 	Closed       bool   // a recent choice on a closed task only uses spare room
 	todo         *recoveryTodo
@@ -23,7 +24,7 @@ type RecoveryEntry struct {
 
 // RecoveryStandingRule carries an owner's Knowledge rule in full after context loss.
 func RecoveryStandingRule(rule StandingRule) RecoveryEntry {
-	return RecoveryEntry{Source: "knowledge/" + rule.Name, Text: rule.Rule, standing: true}
+	return RecoveryEntry{Source: "knowledge/" + rule.Name, Scope: rule.Scope, Text: rule.Rule, standing: true}
 }
 
 // CompactRecovery are the records a conversation goes on from once its context is lost: after a compaction

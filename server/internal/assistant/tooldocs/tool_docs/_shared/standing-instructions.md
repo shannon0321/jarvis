@@ -8,7 +8,7 @@ Store each directive in exactly one place so rules never drift or bloat per-turn
 
 | What the owner says | Where it goes |
 | --- | --- |
-| "From now on, always …" | A standing rule via `knowledge_create` or `knowledge_patch` (`rule`, `applies_to`, and their words or `odc_` ID in `quote`). Persona injects active rules into Agents automatically. |
+| "From now on, always …" | A standing rule via `knowledge_create` or `knowledge_patch` (`rule`, `applies_to`, and their words or `odc_` ID in `quote`). Persona injects active rules into Agents automatically; with `applies_to` `dispatch`, only into Main and supervisors. |
 | Who they are, how they like replies formatted | About me (`persona_settings` key `assistant.notes`). Every request carries it, so keep it short. |
 | A new direction or scope change for one active goal | `done_when` or `notes` on that to-do (`todo_update`), plus a 1-line `agent_send` if an Agent is actively running without a supervisor watch. |
 | A verified fact about a system, repo, person, or runbook | A knowledge page (`knowledge_create` / `knowledge_patch`). |

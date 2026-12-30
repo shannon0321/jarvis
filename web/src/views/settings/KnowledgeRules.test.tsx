@@ -85,6 +85,11 @@ describe("the owner's rules in Settings", () => {
     expect([...host.querySelectorAll('li > button[aria-expanded="true"]')]).toEqual([line("Group the sidebar.")]);
   });
 
+  it("names the rules about handing out work", async () => {
+    await mount({ rules: many(3, "dispatch", "one"), ended: [] });
+    expect(summary()).toBe(`${t("knowledge-settings.active_count", { count: 3 })} · ${t("knowledge-settings.dispatch_scope")}`);
+  });
+
   it("names the one scope in its count and not on each line", async () => {
     await mount({ rules: many(3, "repo:persona", "one"), ended: [] });
     expect(summary()).toBe(`${t("knowledge-settings.active_count", { count: 3 })} · persona`);

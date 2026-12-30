@@ -17,7 +17,7 @@ Update a page atomically: replace what stopped being true. Reread on conflict; n
     "summary": {"type": "string", "description": "Chinese and English; fix it when an edit makes it wrong."},
     "verify": {"type": "array", "items": {"type": "string"}, "description": "Questions that must find the page."},
     "topics": {"type": "array", "items": {"type": "string"}, "description": "Extra search terms."},
-    "rule": {"type": "string", "description": "Owner's full rule, including conditions and exceptions, with applies_to (global or repo:ID), quote (their words or odc_ id); until: YYYY-MM-DD or none; replaces: a rule it ends, same:PAGE or none."},
+    "rule": {"type": "string", "description": "Owner's full rule, including conditions and exceptions, with applies_to (global, repo:ID, or dispatch for only Main and supervisors), quote (their words or odc_ id); until: YYYY-MM-DD or none; replaces: a rule it ends, same:PAGE or none."},
     "applies_to": {"type": "string"}, "quote": {"type": "string"}, "until": {"type": "string"}, "replaces": {"type": "string"},
     "dispute": {"type": "string", "description": "Flag a wrong claim, alone."}
   },

@@ -111,35 +111,21 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 	return state
 }
 
-// knowledgeRules are the owner's standing rules for work at p, as recovery entries.
-func (s *Service) knowledgeRules(ctx context.Context, p knowledge.Place) (out []prompts.RecoveryEntry) {
-	for _, rule := range s.knowledge.RulesOnly(ctx, p).Rules {
-		out = append(out, prompts.RecoveryStandingRule(prompts.StandingRule{Rule: rule.Text, Name: rule.Name}))
-	}
-	return out
-}
-
 // recoveryRules returns the owner's standing knowledge rules, so that a compacted conversation keeps its
-// non-negotiable constraints: a worker session's by its repositories, and for Main the global ones ahead of its launch
-// policy.
-func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, todos []Todo, isWorker bool) []prompts.RecoveryEntry {
+// non-negotiable constraints, those for handing out work to Main and supervisors, and for Main its launch policy too.
+func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, isWorker bool) (out []prompts.RecoveryEntry) {
+	dispatches := !isWorker || s.isLeaderSession(r.Machine, r.Session)
+	for _, rule := range s.knowledge.RulesOnly(ctx, dispatches).Rules {
+		out = append(out, prompts.RecoveryStandingRule(prompts.StandingRule{Rule: rule.Text, Name: rule.Name, Scope: rule.Scope}))
+	}
 	if isWorker {
-		if s.knowledge == nil || !s.knowledge.Mounted() {
-			return nil
-		}
-		var place knowledge.Place
-		if repos := s.knowledge.Repositories(ctx, s.sessionKey(r.Machine, r.Session)); len(repos) > 0 {
-			place.Named = repos
-		} else if len(todos) > 0 {
-			place = s.todoPlace(ctx, todos[0])
-		}
-		return s.knowledgeRules(ctx, place)
+		return out
 	}
 	homes := map[string]string{}
 	for _, d := range s.devices(ctx) {
 		homes[d.ID] = d.Home
 	}
-	return append(s.knowledgeRules(ctx, knowledge.Place{}), todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes)...)
+	return append(out, todoread.RecoveryRules(time.Now(), s.settings(ctx).LaunchPolicy, homes)...)
 }
 
 // recoveryKnowledge returns the knowledge pages to carry across context loss: for Main, its top 5 most-opened pages
@@ -278,7 +264,7 @@ func (w openWork) State(ctx context.Context) (state, finished []prompts.Recovery
 	return state, finished
 }
 func (w openWork) Rules(ctx context.Context) []prompts.RecoveryEntry {
-	return w.s.recoveryRules(ctx, w.reader, w.todos, w.worker)
+	return w.s.recoveryRules(ctx, w.reader, w.worker)
 }
 func (w openWork) Decisions(ctx context.Context) ([]prompts.RecoveryEntry, int) {
 	return w.s.recoveryDecisions(ctx, w.todos, w.worker)

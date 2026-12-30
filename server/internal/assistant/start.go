@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/replylang"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
@@ -695,6 +696,9 @@ func (s *Service) startMain(ctx context.Context, p StartParams) (proto.Session, 
 			ctx = context.WithValue(ctx, legacyMainStartKey{}, claim)
 			p.Text = s.renderHandoff(ctx, handoff, p.Text)
 		}
+	}
+	if !empty { // Main reads the rules nowhere else
+		p.Text, _ = s.knowledge.First(ctx, p.Text, knowledge.Place{Dispatches: true})
 	}
 	p.MachineID, p.Purpose, p.Main = "", "", false
 	p.Origin, p.OriginRef, p.OpenedBy = OriginUser, "", "" // the main conversation is the user's, whatever channel opened it

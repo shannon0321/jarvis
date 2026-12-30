@@ -7,8 +7,10 @@
 [finished work | {{.Source}}] {{.Text}}{{end}}
 A follow-up goes to the Agent of finished work with task_plan and agent: its to-do ID.{{end}}
 {{- else if eq .Kind "rules"}}
-{{- range .Entries}}
-[rule | {{.Source}}] {{.Text}}{{end}}
+{{- range $i, $e := .Entries}}
+{{- if and (not $i) $e.Scope}}
+{{template "shared/rule_precedence"}}{{end}}
+[rule | {{.Source}}{{with .Scope}} | {{template "shared/rule_scope" .}}{{end}}] {{.Text}}{{end}}
 {{- else if eq .Kind "decisions"}}
 {{- range $i, $e := .Entries}}
 [{{if not $i}}owner decision | {{end}}{{.Source}}] {{.Text}}{{end}}

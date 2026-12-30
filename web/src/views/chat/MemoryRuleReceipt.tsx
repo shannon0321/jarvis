@@ -53,6 +53,7 @@ function safePageRef(raw: unknown): string | undefined {
 function ruleScopeLabel(appliesTo: string | undefined): string {
   const scope = (appliesTo ?? "").trim();
   if (!scope || scope === "global") return t("knowledge-settings.receipt_scope_global");
+  if (scope === "dispatch") return t("knowledge-settings.dispatch_scope");
   return scope.replace(/^repo:/, "");
 }
 

@@ -17,7 +17,7 @@ summary: Atomic edit operations, optimistic-lock ref handling, standing rule fie
 ## Standing rules (Main only)
 
 - `rule`: the complete instruction Agents must apply. Include its conditions and exceptions, with multiple sentences or paragraphs when needed. Use the page body for background and evidence.
-- `applies_to`: `"global"` or `"repo:<ID>"`.
+- `applies_to`: `"global"`, `"repo:<ID>"`, or `"dispatch"` for a rule only for whoever hands out work (Main and supervisors).
 - `quote`: the owner's exact words or decision card ID (`odc_...`). Never fabricate a quote.
 - `until`: `"YYYY-MM-DD"` expiry date or `"none"`.
 - `replaces`: the superseded rule page path, `"same:<PAGE>"`, or `"none"`. Always retire replaced rules so stale rules stop being handed out.

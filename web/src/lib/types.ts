@@ -761,7 +761,7 @@ export interface KnowledgeStoreStatus {
   revision: string;
 }
 
-/** One of the owner's standing rules (GET /assistant/knowledge/rules): the sentence, "global" or "repo:<id>", since
+/** One of the owner's standing rules (GET /assistant/knowledge/rules): the sentence, "global", "dispatch" or "repo:<id>", since
  *  when, and the owner's words or answers behind it. */
 export interface KnowledgeRule {
   page: string;

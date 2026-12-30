@@ -733,24 +733,27 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 // and ahead of the next message to one once they change. A work computer's Agent is handed none: the assistant's context
 // does not reach it.
 
-// taskPlace is where task t is, for the owner's rules it is handed: the repositories recognized for it or named, else
-// its folder's Git remote, and its words.
+// taskPlace is where task t is, for the owner's rules and catalog it is handed: the repositories recognized for it or
+// named, else its folder's Git remote, and its words; a leader's task hands out work.
 func (s *Service) taskPlace(t PlanTask) knowledge.Place {
 	named := t.StandingRepos
 	if len(named) == 0 && t.RepoHint != "" {
 		named = []string{t.RepoHint}
 	}
-	return knowledge.Place{Named: named, Origin: s.folderOrigin(t.Machine, t.home()), Title: t.Title, Texts: append([]string{t.Title, t.firstWords()}, t.DoneWhen...)}
+	return knowledge.Place{Dispatches: t.Role == roleLeader, Named: named, Origin: s.folderOrigin(t.Machine, t.home()), Title: t.Title, Texts: append([]string{t.Title, t.firstWords()}, t.DoneWhen...)}
 }
 
-// planRules records on each task which of the owner's rules and L1 catalog pages it is handed, for its plan and task_plan's answer.
-func (s *Service) planRules(ctx context.Context, tasks []PlanTask) {
+// planRules records on each task which of the owner's rules and L1 catalog pages it is handed, and reports rules that
+// could not be read.
+func (s *Service) planRules(ctx context.Context, tasks []PlanTask) (unread bool) {
 	for i := range tasks {
 		if t := &tasks[i]; !s.isWorkMachine(t.Machine) {
 			h := s.knowledge.Handout(ctx, s.taskPlace(*t))
-			t.StandingRepos, t.Rules, t.Catalog, t.rulesReceipt = h.Repos, h.Names(), h.CatalogIDs(), h.RulesReceipt()
+			t.StandingRepos, t.Rules, t.Catalog = h.Repos, h.Names(), h.CatalogIDs()
+			unread = unread || h.Unread
 		}
 	}
+	return unread
 }
 
 // originWait bounds asking a computer for a folder's Git remote; the rules are recognized from the words without it.
@@ -772,14 +775,10 @@ func (s *Service) folderOrigin(machine, dir string) func(context.Context) string
 	}
 }
 
-// todoPlace is where to-do t's work is, as far as its record tells: the repositories its Agents were told rules for, or
-// else its plan recognized, and its words.
+// todoPlace is where to-do t's work is, as far as its record tells: the repositories its plan recognized, and its words.
 func (s *Service) todoPlace(ctx context.Context, t Todo) knowledge.Place {
 	var place knowledge.Place
-	for _, a := range t.Agents {
-		place.Named = append(place.Named, s.knowledge.Repositories(ctx, s.sessionKey(a.MachineID, a.SessionID))...)
-	}
-	if t.PlanID != "" && len(place.Named) == 0 {
+	if t.PlanID != "" {
 		if plan, err := s.loadPlan(ctx, t.PlanID); err == nil {
 			for _, task := range plan.Tasks {
 				if task.TodoID == t.ID {
@@ -808,7 +807,7 @@ func (s *Service) rulesFirst(ctx context.Context, machine, prompt string, place 
 
 // tellRules is params of a message to a session behind what its Agent is to hear of the owner's rules, and what records
 // that it heard once the message arrived (nil: nothing to record). Every message goes this way (call), so a change
-// reaches an Agent with whatever is said to it next. Main sees a task's rules in todo_get instead.
+// reaches an Agent with whatever is said to it next. Main has them from its first message (startMain).
 func (s *Service) tellRules(ctx context.Context, device, method string, params any) (any, func()) {
 	p, ok := params.(map[string]any)
 	idKey, textKey := "session_id", "text"
@@ -826,7 +825,7 @@ func (s *Service) tellRules(ctx context.Context, device, method string, params a
 	if id == "" || text == "" || id == s.settings(ctx).Main || s.isWorkMachine(device) {
 		return params, nil
 	}
-	said, told := s.knowledge.Message(ctx, s.sessionKey(device, id), text, func() (knowledge.Place, bool) {
+	said, told := s.knowledge.Message(ctx, s.sessionKey(device, id), text, s.isLeaderSession(device, id), func() (knowledge.Place, bool) {
 		t, ok := s.openTodoOfAgent(s.canonical(device), id)
 		if !ok {
 			return knowledge.Place{}, false

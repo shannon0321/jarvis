@@ -33,6 +33,7 @@
   "no_match": "没有匹配的规矩。",
   "page_status": "第 {page} / {pages} 页 · 共 {count} 条",
   "all_work": "所有工作",
+  "dispatch_scope": "派活时",
   "ended": "已作废 · {count}",
   "end": "作废",
   "restore": "恢复",

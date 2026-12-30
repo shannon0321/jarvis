@@ -15,7 +15,8 @@ import { FoldGroup, Group, MANY, NoMatch, PagedList, Row, SettingsHint } from ".
 const PILLS = 4;
 
 /** "所有工作", or the repository's name. */
-const scopeName = (scope: string) => scope === "global" ? t("knowledge-settings.all_work") : scope.replace(/^repo:/, "");
+const scopeName = (scope: string) => scope === "global" ? t("knowledge-settings.all_work")
+  : scope === "dispatch" ? t("knowledge-settings.dispatch_scope") : scope.replace(/^repo:/, "");
 
 /** The id of the card an answer was given on. */
 const CARD = /^odc_[0-9a-f]+:\s*/;
