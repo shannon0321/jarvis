@@ -56,6 +56,8 @@ const fold = (key = "x:") => q<HTMLButtonElement>(`[data-fold-dots^="${key}"]`)!
 const drawn = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>("[data-state]")].map((dot) => dot.dataset.state);
 
 beforeEach(() => {
+  // only the calendar is fixed, at midday: a time a few minutes ahead reads without a date
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 12) });
   vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url.endsWith("/repositories") ? { schema_version: 1, manager: "assistant", todo_id: "t", revision: 1, repositories: [] } : {})));
   history.replaceState(null, "", "/");
   host = document.body.appendChild(document.createElement("div"));
@@ -66,6 +68,7 @@ afterEach(async () => {
   for (const name of getCockpit().whole) setWhole(name, false);
   host.remove();
   reset();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 

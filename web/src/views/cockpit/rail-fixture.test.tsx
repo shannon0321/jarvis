@@ -41,6 +41,8 @@ const row = (id: string) => host.querySelector<HTMLElement>(`[data-rail-task="${
 const line = (id: string) => row(id).parentElement!.querySelector(".ck-words")?.textContent;
 
 beforeEach(() => {
+  // only the calendar is fixed, at midday: a time a few minutes ahead reads without a date
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 28, 12) });
   data = cockpitFixture();
   resetCachedDecisions();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -61,6 +63,7 @@ afterEach(async () => {
   history.replaceState(null, "", "/");
   reset();
   resetCachedDecisions();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 

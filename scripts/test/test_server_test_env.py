@@ -58,7 +58,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
         self.assertEqual((child["TZ"], child["LANG"], child["LC_ALL"], child["GIT_CONFIG_NOSYSTEM"]), ("UTC", "C", "C", "1"))
 
     def test_go_test_environment_has_no_runtime_profile_and_is_cleaned_up(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir=ISOLATION.trusted_test_temp_root({})) as directory:
             root = Path(directory)
             profile = root / "live-profile"
             scratch = root / "scratch"
@@ -211,7 +211,7 @@ sys.exit(subprocess.call(sys.argv[1:]))
             self.assertEqual(ISOLATION.trusted_test_temp_root({}), Path("/var/tmp"))
 
     def test_explicit_scratch_precedence_and_untrusted_paths(self):
-        with tempfile.TemporaryDirectory() as directory, \
+        with tempfile.TemporaryDirectory(dir=ISOLATION.trusted_test_temp_root({})) as directory, \
              mock.patch.object(ISOLATION, "workspace_mount", return_value=(None, None)), \
              mock.patch.object(sys, "platform", "linux"):
             root = Path(directory).resolve()
