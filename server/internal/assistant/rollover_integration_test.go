@@ -829,15 +829,16 @@ func (rolloverNodes) NodeAnnounced(_, capability string) bool {
 }
 
 func TestMainRolloverKeepsDivergedNotesAndQueuedSupervision(t *testing.T) {
-	for _, blocked := range []bool{false, true} {
-		t.Run(map[bool]string{false: "notes diverged", true: "managed file changed"}[blocked], func(t *testing.T) {
-			replayMainRollover(t, blocked)
+	for _, scenario := range []string{"notes diverged", "managed file changed", "second edit"} {
+		t.Run(scenario, func(t *testing.T) {
+			replayMainRollover(t, scenario)
 		})
 	}
 }
 
-func replayMainRollover(t *testing.T, blocked bool) {
+func replayMainRollover(t *testing.T, scenario string) {
 	t.Helper()
+	blocked := scenario == "managed file changed"
 	s, f, store, _ := historyFixture(t)
 	ctx := t.Context()
 	const main = "main-chat"
@@ -856,15 +857,20 @@ func replayMainRollover(t *testing.T, blocked bool) {
 	nodes.setSessions("server", []proto.Session{row})
 	edit := editFrom(assistantwire.NotesVersion{Text: "Original"}, "Local edit")
 	ruleNotes(t, s, "Profile edit")
-	stubInstructionPrepare(f, func(_ string, in *assistantwire.InstructionSync) *assistantwire.InstructionResult {
-		if in == nil || in.AcceptedFile != "" {
-			t.Fatal("note conflict was overwritten")
-		}
-		if blocked {
-			return &assistantwire.InstructionResult{Conflict: &assistantwire.InstructionConflict{File: "AGENTS.md", Reason: "managed_file_changed"}}
-		}
-		return &assistantwire.InstructionResult{Edit: &edit}
-	})
+	if scenario == "second edit" {
+		base := assistantwire.NotesVersion{Revision: s.settings(ctx).NotesRevision, Text: s.notes(ctx)}
+		stubSecondNotesEdit(t, f, editFrom(base, "First notes"), editFrom(base, "Second notes"))
+	} else {
+		stubInstructionPrepare(f, func(_ string, in *assistantwire.InstructionSync) *assistantwire.InstructionResult {
+			if in == nil || in.AcceptedFile != "" {
+				t.Fatal("note conflict was overwritten")
+			}
+			if blocked {
+				return &assistantwire.InstructionResult{Conflict: &assistantwire.InstructionConflict{File: "AGENTS.md", Reason: "managed_file_changed"}}
+			}
+			return &assistantwire.InstructionResult{Edit: &edit}
+		})
+	}
 	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 		return segmentTarget{Registered: true, Engine: "agy|runtime:agy", Prepare: true}, nil
 	})
@@ -939,8 +945,12 @@ func replayMainRollover(t *testing.T, blocked bool) {
 		t.Fatalf("rollover blocked before candidate start: %v", err)
 	}
 	c, err = store.LogicalConversation(ctx, "server", main)
+	wantNotes := "Profile edit"
+	if scenario == "second edit" {
+		wantNotes = "First notes"
+	}
 	if err != nil || c.Epoch != 2 || c.Switch != nil || starts != 1 || retires != 1 || len(f.sends) != 2 ||
-		f.sends[1]["session_id"] != "fresh" || f.sends[1]["client_msg_id"] != "segment-once:worker-result" || s.notes(ctx) != "Profile edit" {
+		f.sends[1]["session_id"] != "fresh" || f.sends[1]["client_msg_id"] != "segment-once:worker-result" || s.notes(ctx) != wantNotes {
 		t.Fatalf("epoch=%d switch=%+v starts=%d retires=%d sends=%d err=%v", c.Epoch, c.Switch, starts, retires, len(f.sends), err)
 	}
 	first := f.sends[1]["text"].(string)

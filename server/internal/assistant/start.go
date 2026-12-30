@@ -215,14 +215,8 @@ func (s *Service) prepareInstructions(ctx context.Context, machine, dir, tmpl st
 			return "", false, s.instructionConflict(ctx, machine, dir, *conflict)
 		}
 		if edit := prep.Sync.Edit; edit != nil {
-			if acceptedFile != "" {
-				return "", false, s.instructionConflict(ctx, machine, dir, assistantwire.InstructionConflict{
-					File: "AGENTS.md", Reason: "changed_during_prepare", BaseSHA256: acceptedFile, LocalSHA256: edit.FileSHA256,
-				})
-			}
-			if err := s.acceptInstructionEdit(ctx, machine, dir, *edit); err != nil {
-				// A valid local edit can lose the notes CAS after the node has
-				// prepared the directory. Keep the two results independent.
+			if err := s.acceptInstructionEdit(ctx, machine, dir, *edit, acceptedFile); err != nil {
+				// The directory is ready even when the notes changed on either side.
 				return prep.Cwd, false, err
 			}
 			return s.prepareInstructions(ctx, machine, dir, tmpl, track, onlyChanged, mainTools, edit.FileSHA256)
@@ -329,8 +323,8 @@ func (s *Service) refreshSpaceInstructions(ctx context.Context, machine, space s
 	return nil
 }
 
-// preparedNotesConflict requires the Node's prepared directory. Only a notes edit that lost the
-// profile comparison returns both a directory and a conflict. Managed-file failures return no path.
+// preparedNotesConflict requires the Node's prepared directory and a valid notes proposal.
+// A managed-file conflict supplies no directory.
 func preparedNotesConflict(cwd string, err error) bool {
 	conflict := rpc.ErrorFrom(err)
 	return cwd != "" && conflict != nil && conflict.Code == assistantwire.CodeInstructionFileConflict
@@ -1523,7 +1517,7 @@ func (s *Service) instructionSyncNode(machine string) bool {
 	return ok && nodes.NodeAnnounced(machine, nodeproto.InstructionSync) && nodes.NodeAnnounced(machine, nodeproto.RuleNotice)
 }
 
-func (s *Service) acceptInstructionEdit(ctx context.Context, machine, dir string, edit assistantwire.NotesEdit) error {
+func (s *Service) acceptInstructionEdit(ctx context.Context, machine, dir string, edit assistantwire.NotesEdit, acceptedFile string) error {
 	notes := assistantwire.NormalizeNotes(edit.Text)
 	if notes != edit.Text || len(notes) > assistantwire.MaxInstructionNoteBytes ||
 		len(edit.BaseSHA256) != sha256.Size*2 || len(edit.FileSHA256) != sha256.Size*2 {
@@ -1531,6 +1525,12 @@ func (s *Service) acceptInstructionEdit(ctx context.Context, machine, dir string
 	}
 	if s.store() == nil {
 		return errors.New("instruction notes require a persistent profile store")
+	}
+	// Acknowledge only the accepted file. The next refresh will reconcile the second edit.
+	if acceptedFile != "" {
+		return s.instructionConflict(ctx, machine, dir, assistantwire.InstructionConflict{
+			File: "AGENTS.md", Reason: "changed_during_prepare", BaseSHA256: acceptedFile, LocalSHA256: edit.FileSHA256,
+		})
 	}
 	var current assistantwire.NotesVersion
 	_, err := s.updateSettings(ctx, func(v *Settings) error {
@@ -1572,7 +1572,7 @@ func (s *Service) instructionConflict(ctx context.Context, machine, dir string, 
 		Delivered string `json:"delivered"`
 	}{conflict, "none"})
 	if main := s.settings(ctx).Main; main != "" {
-		id := "instruction-conflict-" + assistantwire.InstructionSHA(machine+"\x00"+dir+"\x00"+string(details))
+		id := "instruction-conflict-" + assistantwire.InstructionSHA(main+"\x00"+machine+"\x00"+dir+"\x00"+string(details))
 		if _, err := s.appendFeedOnce(ctx, id, main, feedNotice, "", noticeBody{Text: msg}); err != nil {
 			s.logf("assistant: record instruction file conflict: %v", err)
 		}

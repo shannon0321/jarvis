@@ -63,7 +63,7 @@ func TestInstructionSyncPrepareAcceptsAnEditAndPreservesTheFrozenRevision(t *tes
 		seen[2].SystemMD != initial.SystemMD || s.notes(ctx) != proposed.Text || s.settings(ctx).NotesRevision != initial.Rendered.Revision+1 {
 		t.Fatalf("incorrect CAS, ACK or frozen snapshot: %#v", seen)
 	}
-	if err := s.acceptInstructionEdit(ctx, "server", s.assistantRel(), proposed); err != nil || s.settings(ctx).NotesRevision != initial.Rendered.Revision+1 {
+	if err := s.acceptInstructionEdit(ctx, "server", s.assistantRel(), proposed, ""); err != nil || s.settings(ctx).NotesRevision != initial.Rendered.Revision+1 {
 		t.Fatalf("a lost ACK replay advanced notes again: %v", err)
 	}
 	out := ruleMessage(s, "")
@@ -147,10 +147,9 @@ func TestInstructionSyncDivergedNotesAllowSendAndNotifyMainOnce(t *testing.T) {
 
 func TestInstructionSyncNewMainKeepsBothNotesAndStartsOnce(t *testing.T) {
 	ctx := t.Context()
-	s, hub := ruleService(t, &planMemStore{memStore: &memStore{}})
+	s, hub := ruleService(t, todoTestDB(t))
 	s.devs = instructionSyncDevs{ruleNodes()}
 	edit := editFrom(assistantwire.NotesVersion{Text: "Original notes"}, "Local notes")
-	setSettings(t, s, func(v *Settings) { v.Main = "" })
 	ruleNotes(t, s, "Profile notes")
 	stubInstructionPrepare(hub, func(_ string, in *assistantwire.InstructionSync) *assistantwire.InstructionResult {
 		if in.AcceptedFile != "" {
@@ -158,6 +157,11 @@ func TestInstructionSyncNewMainKeepsBothNotesAndStartsOnce(t *testing.T) {
 		}
 		return &assistantwire.InstructionResult{Edit: &edit}
 	})
+	s.refreshInstructions(ctx)
+	if feed := closeoutFeed(t, s, ruleMain); len(feed) != 1 || feed[0].Kind != feedNotice {
+		t.Fatalf("missing conflict on the previous Main: %+v", feed)
+	}
+	setSettings(t, s, func(v *Settings) { v.Main = "" })
 	sess, err := s.Start(ctx, StartParams{Main: true, Text: "First message", Untitled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -166,9 +170,51 @@ func TestInstructionSyncNewMainKeepsBothNotesAndStartsOnce(t *testing.T) {
 		len(hub.sends) != 1 || hub.sends[0]["text"] != "First message" || hub.sends[0]["cwd"] != "/home/me/.persona/assistant" {
 		t.Fatalf("Main did not start in the prepared directory: %+v, sends=%v", sess, hub.sends)
 	}
-	s.refreshInstructions(ctx)
+	for range 2 {
+		s.refreshInstructions(ctx)
+	}
 	if feed := closeoutFeed(t, s, sess.SessionID); len(feed) != 1 || feed[0].Kind != feedNotice {
 		t.Fatalf("conflict notice missing or duplicated: %+v", feed)
+	}
+}
+
+func stubSecondNotesEdit(t *testing.T, hub *fakeHub, first, second assistantwire.NotesEdit) {
+	t.Helper()
+	stubInstructionPrepare(hub, func(_ string, in *assistantwire.InstructionSync) *assistantwire.InstructionResult {
+		switch in.AcceptedFile {
+		case "":
+			return &assistantwire.InstructionResult{Edit: &first}
+		case first.FileSHA256:
+			return &assistantwire.InstructionResult{Edit: &second}
+		default:
+			t.Fatal("the second edit was acknowledged")
+			return nil
+		}
+	})
+}
+
+func TestInstructionSyncNewMainDuringSecondEdit(t *testing.T) {
+	for _, valid := range []bool{true, false} {
+		s, hub := ruleService(t, &memStore{})
+		s.devs = instructionSyncDevs{ruleNodes()}
+		ctx := t.Context()
+		base := assistantwire.NotesVersion{Revision: s.settings(ctx).NotesRevision, Text: s.notes(ctx)}
+		first, second := editFrom(base, "First notes"), editFrom(base, "Second notes")
+		if !valid {
+			second.FileSHA256 = ""
+		}
+		stubSecondNotesEdit(t, hub, first, second)
+		sess, err := s.Start(ctx, StartParams{Main: true, Text: "Continue", Untitled: true})
+		if s.notes(ctx) != first.Text || len(hub.prepared) != 2 {
+			t.Fatalf("unexpected saved notes or preparation count: %d", len(hub.prepared))
+		}
+		if !valid {
+			if err == nil || len(hub.sends) != 0 {
+				t.Fatal("invalid proposal allowed a start")
+			}
+		} else if err != nil || sess.SessionID == "" || len(hub.sends) != 1 || hub.sends[0]["text"] != "Continue" {
+			t.Fatalf("second edit blocked or repeated the start: %v, sends=%d", err, len(hub.sends))
+		}
 	}
 }
 
@@ -196,7 +242,7 @@ func TestInstructionSyncConcurrentRevisionsAllowOneWriter(t *testing.T) {
 		go func() {
 			ready.Done()
 			<-start
-			result <- s.acceptInstructionEdit(ctx, "server", s.assistantRel(), edit)
+			result <- s.acceptInstructionEdit(ctx, "server", s.assistantRel(), edit, "")
 		}()
 	}
 	ready.Wait()
