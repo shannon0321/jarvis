@@ -35,6 +35,7 @@ import (
 
 type planDispatch struct {
 	roomTask string
+	reserved bool
 	parent   taskParent
 	scoped   *supervisorPlan
 	moves    []managerstore.TaskPlanMove
@@ -42,7 +43,7 @@ type planDispatch struct {
 
 // dispatchPlan records p as started, opens or reuses a todo for each task, emits its feed and event updates,
 // and starts the agents in the background.
-func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...planDispatch) (*TaskPlan, error) {
+func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...planDispatch) (started *TaskPlan, err error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, err
 	}
@@ -120,6 +121,13 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 		defer s.taskParentMu.Unlock()
 	}
 	order, err := s.admitPlan(ctx, p, slots, &dispatch)
+	if dispatch.reserved {
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, s.rooms.DropReservations(context.WithoutCancel(ctx), p.Tasks[0].RoomID, dispatch.roomTask, slots))
+			}
+		}()
+	}
 	if err != nil {
 		for _, t := range p.Tasks {
 			s.releaseTakenTodo(t.ReuseTodo, t.seatClaim)
@@ -271,6 +279,17 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 			return nil, err
 		}
 	}
+	if dispatch.reserved {
+		for _, t := range p.Tasks {
+			if t.Error != "" {
+				continue
+			}
+			if err := s.rooms.JoinPlan(ctx, t.RoomID, dispatch.roomTask, p.Conversation, s.publicRoomTurn(p.Conversation), t.PublicTitle); err != nil {
+				s.logf("rooms: join after local admission: %v", err)
+			}
+			break
+		}
+	}
 	if _, err := s.appendFeed(ctx, p.Conversation, feedPlan, p.ID, map[string]any{"plan": s.planWithSpace(ctx, p)}); err != nil {
 		s.logf("task plan %s: feed: %v", p.ID, err)
 	}
@@ -355,9 +374,10 @@ func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, di
 		}
 	}
 	if dispatch.roomTask != "" {
-		if err := s.roomAgent.BindPlan(ctx, p.Conversation, p.Tasks[0].RoomID, dispatch.roomTask, p.Tasks[0].PublicTitle, slots); err != nil {
+		if err := s.rooms.BindTasks(ctx, p.Tasks[0].RoomID, dispatch.roomTask, slots); err != nil {
 			return nil, planwire.Rejected([]error{err})
 		}
+		dispatch.reserved = true
 	}
 	p.State = planStarted
 	if parent.group != "" {

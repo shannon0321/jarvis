@@ -87,7 +87,7 @@ func (s *Service) toolTaskPlanFrom(ctx context.Context, machine, sessionID strin
 	for i, t := range tasks {
 		titles[i] = t.PublicTitle
 	}
-	room, err := s.roomAgent.PlanRoom(ctx, sessionID, chat.ID, titles)
+	room, err := s.roomAgent.PlanRoom(ctx, sessionID, chat.ID, titles, chat.TaskID != "")
 	if chat.TaskID != "" && err == nil {
 		if _, own := s.roomAgent.RoomOf(sessionID); room == "" || !own && !s.isMain(ctx, sessionID) {
 			err = errors.New("room_task_id requires Main with room_id or the room conversation")

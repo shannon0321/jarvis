@@ -47,6 +47,20 @@ func isHex(s string) bool {
 	return strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') }) < 0
 }
 
+// ValidStepTitle checks the same public label and embedded URL constraints
+// as an outbound step before its private worker can start.
+func ValidStepTitle(title string, guard func(string) string) bool {
+	if title == "" || title != clean(title, assistantwire.RoomTitleMax) {
+		return false
+	}
+	for _, u := range taskURLs.FindAllString(title, -1) {
+		if !publicTaskURL(u, guard) {
+			return false
+		}
+	}
+	return true
+}
+
 // person is side's row of the room.
 func person(r roomstore.Room, side string) (roomstore.Person, bool) {
 	i := slices.IndexFunc(r.People, func(p roomstore.Person) bool { return p.Side == side })

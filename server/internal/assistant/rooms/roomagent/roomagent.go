@@ -27,9 +27,8 @@ type Rooms interface {
 	List(ctx context.Context) ([]rooms.Room, error)
 	Read(ctx context.Context, room string, after int64) (rooms.Page, error)
 	TaskList(ctx context.Context, room, filter string, before int64) (assistantwire.RoomTaskList, error)
-	TaskDetail(ctx context.Context, room, task string, after int64) (assistantwire.RoomTaskDetail, error)
-	TaskForPlan(ctx context.Context, room, task string) (assistantwire.RoomTaskSummary, error)
-	BindTasks(ctx context.Context, room, task string, todos []string) error
+	ReadTask(ctx context.Context, room, task string, after int64) (rooms.TaskRead, error)
+	TaskVerdict(ctx context.Context, room, line string) (rooms.Said, error)
 	Send(ctx context.Context, in rooms.Say) (rooms.Said, error)
 	Ask(ctx context.Context, in rooms.Asking) (rooms.Confirm, error)
 	Free(session string)
@@ -71,11 +70,11 @@ type Conversations interface {
 
 // Tracked is a to-do that waits for a colleague's answer in a chat.
 type Tracked struct {
-	ID, Room, Title string
-	Assistant       string // the colleague's assistant, who is to answer
-	Chat            string // the chat's conversation, "" before there is one
-	Caller          string // the conversation that asked
-	Asked           string // the words it sent
+	ID, Room, Title, Call string
+	Assistant             string // the colleague's assistant, who is to answer
+	Chat                  string // the chat's conversation, "" before there is one
+	Caller                string // the conversation that asked
+	Asked                 string // the words it sent
 }
 
 // Waiting is an open to-do of a chat that waits for an answer there.
@@ -85,6 +84,7 @@ type Waiting struct{ ID, Title string }
 type Todos interface {
 	Track(ctx context.Context, t Tracked) (string, error)
 	Answered(ctx context.Context, room, todo, call string) error
+	Conflict(session, room, line string) error
 	Waiting(ctx context.Context, room string) []Waiting
 	// Cards are the cards the chats' to-dos read as now; false while the to-dos are not read.
 	Cards(ctx context.Context) ([]rooms.Card, bool)

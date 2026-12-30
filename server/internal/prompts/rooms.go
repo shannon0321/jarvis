@@ -145,6 +145,11 @@ func RenderRoomTasks(ready bool, data string) string {
 	}{ready, data})
 }
 
+// RenderRoomConflict reconciles a losing local proposal without a public reply.
+func RenderRoomConflict(room, line string) string {
+	return render("rooms/conflict", struct{ Room, Line string }{room, line})
+}
+
 // RenderRoomTracked points a private supervisor at the recorded answer.
 func RenderRoomTracked(room, call string) string {
 	return render("rooms/tracked", struct{ Room, Call string }{room, call})

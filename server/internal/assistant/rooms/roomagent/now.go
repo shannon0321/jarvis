@@ -149,7 +149,8 @@ func (d *Domain) publish(ctx context.Context, session, room, id, line, text stri
 		return nil
 	}
 	_, err = chats.Send(ctx, rooms.Say{Room: room, Text: text, OnceID: id, Answers: line, Outcome: view.FinalOutcome(text)})
-	if rooms.CodeOf(err) == assistantwire.CodeRoomLineSecret {
+	switch rooms.CodeOf(err) {
+	case assistantwire.CodeRoomLineSecret, assistantwire.CodeRoomTaskConflict:
 		return nil // A permanent refusal must not stall the next call.
 	}
 	return err

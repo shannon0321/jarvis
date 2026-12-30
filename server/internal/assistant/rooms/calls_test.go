@@ -222,3 +222,36 @@ func TestTypedCallsSettleWithoutAnotherTurn(t *testing.T) {
 		t.Errorf("answer/call delivered %s, returned=%t", turn.Call.ID, turn.Returned)
 	}
 }
+
+func TestStoppedCheckCannotHoldUnrelatedCalls(t *testing.T) {
+	t.Parallel()
+	names, _ := json.Marshal([]assistantwire.RoomPerson{{Side: us, Assistant: "Blue"}, {Side: them, Assistant: "Green"}, {Side: third, Assistant: "Indigo"}})
+	first := saidLine("initial", "room", them, assistantwire.RoomSaidBody{Text: "@Blue please check", Outcome: "message"})
+	first.Seq, first.Names, first.Assistant, first.Stopped, first.Collected = 1, names, true, true, true
+	check := roomstore.Line{ID: "check", Kind: assistantwire.RoomKindTask, Seq: 2, Side: us, Call: first.ID, Todo: "local"}
+	fresh := saidLine("other", "room", third, assistantwire.RoomSaidBody{Text: "@Blue next"})
+	fresh.Seq, fresh.Names = 3, names
+	r := roomstore.Room{Heard: 1}
+	turn, until := classify([]roomstore.Line{first, check, fresh}).nextTurn(nil, r, us)
+	if turn.Call.ID != fresh.ID || until != 1 {
+		t.Fatalf("skipped gap: %+v until %d", turn, until)
+	}
+	first.Stopped = false
+	fresh.Collected = true
+	turn, until = classify([]roomstore.Line{first, check, fresh}).nextTurn(nil, r, us)
+	if turn.Result != "local" || turn.Answers != first.ID || until != 2 {
+		t.Fatalf("check lost on resume: %+v", turn)
+	}
+}
+
+func TestLaterEvidenceAfterCallbackNeedsPrivateReview(t *testing.T) {
+	t.Parallel()
+	c := conversation{calls: map[string][]Mention{"callback": {{Side: us}}}}
+	reply := saidLine("callback", "room", them, assistantwire.RoomSaidBody{Text: "@Blue review", Outcome: "message"})
+	reply.Seq = 3
+	other := saidLine("answer", "room", third, assistantwire.RoomSaidBody{Text: "Evidence attached", Outcome: "message"})
+	other.Seq = 4
+	if c.needsReview([]roomstore.Line{reply}, us) || !c.needsReview([]roomstore.Line{other, reply}, us) {
+		t.Fatal("callback swallowed later evidence or caused a double wake")
+	}
+}

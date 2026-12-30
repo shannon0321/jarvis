@@ -993,7 +993,7 @@ func (r roomTodos) Track(ctx context.Context, t roomagent.Tracked) (string, erro
 		}
 	}
 	check := now.Add(trackCheckAfter)
-	_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+	_, armed, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
 		if v.Supervisor != "" {
 			return false
 		}
@@ -1003,7 +1003,22 @@ func (r roomTodos) Track(ctx context.Context, t roomagent.Tracked) (string, erro
 		}
 		return true
 	})
+	if err == nil && armed && t.Call != "" {
+		var ready bool
+		ready, err = s.rooms.TrackedAnswer(ctx, t.Room, t.Call)
+		if err == nil && ready {
+			err = r.Answered(ctx, t.Room, todo.ID, t.Call)
+		}
+	}
 	return todo.ID, err
+}
+
+// Conflict records the private notice in the same durable relay as other
+// one-way room notices. The receiver deduplicates the proposal identity.
+func (r roomTodos) Conflict(session, room, line string) error {
+	_, err := r.s.queueRelayDurable(session, relayMsg{RoomID: room, Tool: "conversation_send", From: room, OnceID: "room-conflict:" + line,
+		At: time.Now().UTC(), Text: prompts.RenderRoomConflict(room, line)})
+	return err
 }
 
 // Answered brings forward the existing private check. Its deadline and note

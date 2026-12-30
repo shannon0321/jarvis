@@ -75,6 +75,7 @@ func (d *Domain) chat(ctx context.Context, tool, session, given string) (rooms.R
 func (d *Domain) read(ctx context.Context, session string, args json.RawMessage) (string, error) {
 	var in struct {
 		RoomID     string `json:"room_id"`
+		LineID     string `json:"line_id"`
 		After      int64  `json:"after"`
 		Before     int64  `json:"before"`
 		Tasks      string `json:"tasks"`
@@ -85,6 +86,8 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 	}
 	chats := d.deps.Rooms()
 	switch {
+	case in.LineID != "" && (in.Tasks != "" || in.RoomTaskID != "" || in.After != 0 || in.Before != 0):
+		return "", errors.New("room_read: use line_id alone to reconcile a local task action")
 	case in.After < 0 || in.Before < 0:
 		return "", errors.New("room_read: cursors must be nonnegative")
 	case in.Tasks != "" && in.Tasks != "recent" && in.Tasks != "active" && in.Tasks != "waiting":
@@ -92,12 +95,19 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 	case in.Tasks != "" && (in.RoomTaskID != "" || in.After != 0) || in.Tasks == "" && in.Before != 0:
 		return "", errors.New("room_read: use tasks with before or room_task_id with after")
 	}
-	if _, mine := chats.OfSession(session); !mine && strings.TrimSpace(in.RoomID) == "" && in.Tasks == "" && in.RoomTaskID == "" {
+	if _, mine := chats.OfSession(session); !mine && strings.TrimSpace(in.RoomID) == "" && in.Tasks == "" && in.RoomTaskID == "" && in.LineID == "" {
 		return d.list(ctx)
 	}
 	room, err := d.chat(ctx, assistantwire.RoomReadTool, session, in.RoomID)
 	if err != nil {
 		return "", err
+	}
+	if in.LineID != "" {
+		said, err := chats.TaskVerdict(ctx, room.ID, in.LineID)
+		if err != nil {
+			return sendError(room, err, said)
+		}
+		return prompts.RenderRoomSent(acknowledgement(room, said)), nil
 	}
 	if in.Tasks != "" {
 		page, err := chats.TaskList(ctx, room.ID, in.Tasks, in.Before)
@@ -107,7 +117,7 @@ func (d *Domain) read(ctx context.Context, session string, args json.RawMessage)
 		return prompts.RenderRoomTasks(room.TasksReady, publicJSON(page)), nil
 	}
 	if in.RoomTaskID != "" {
-		page, err := chats.TaskDetail(ctx, room.ID, in.RoomTaskID, in.After)
+		page, err := chats.ReadTask(ctx, room.ID, in.RoomTaskID, in.After)
 		if err != nil {
 			return "", err
 		}
@@ -217,6 +227,30 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 		say.OnceID, say.Answers = id, rooms.AnsweredLine(id)
 	}
 	said, err := chats.Send(ctx, say)
+	if err != nil {
+		return sendError(room, err, said)
+	}
+	out := acknowledgement(room, said)
+	if in.RoomTaskID != "" {
+		out.RoomTaskID = in.RoomTaskID
+	}
+	if track != "" {
+		answers := with.Assistant // who is to answer
+		if room.Group() {
+			answers = cmp.Or(strings.Join(out.Wakes, ", "), room.Name)
+		}
+		id, err := d.deps.Todos.Track(ctx, Tracked{ID: say.Track, Call: said.Line, Room: room.ID, Title: track, Assistant: answers, Chat: room.Session,
+			Caller: session, Asked: text})
+		if err != nil {
+			out.TrackError = i18n.English(err) // the line has left: it is not undone
+		} else {
+			out.Todo = id
+		}
+	}
+	return prompts.RenderRoomSent(out), nil
+}
+
+func sendError(room rooms.Room, err error, said rooms.Said) (string, error) {
 	switch rooms.CodeOf(err) {
 	case assistantwire.CodeRoomTaskConflict:
 		var conflict *rooms.Failure
@@ -227,38 +261,25 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	case assistantwire.CodeRoomClosed:
 		return "", fmt.Errorf("room_send: %s is not open any more", called(room))
 	}
-	if err != nil {
-		return "", fmt.Errorf("room_send: %w", err)
-	}
+	return "", fmt.Errorf("room_send: %w", err)
+}
+
+func acknowledgement(room rooms.Room, said rooms.Said) prompts.RoomSent {
+	with := other(room)
 	out := prompts.RoomSent{Other: with.Name, OtherAssistant: with.Assistant, Seq: said.Seq, Away: said.Away,
-		Group: room.Group(), Line: said.Line, Status: "applied", RoomTaskID: in.RoomTaskID}
+		Group: room.Group(), Line: said.Line, Status: "applied"}
 	if said.Seq == 0 {
 		out.Status = "pending"
 	}
-	if in.Task != nil {
-		out.RoomTaskID = cmp.Or(in.Task.RoomTaskID, said.Line)
-	}
 	if said.Task != nil {
+		out.RoomTaskID = said.Task.RoomTaskID
 		out.Rev = said.Task.Rev
 		out.Actor = publicJSON(said.Task.NextActor)
 	}
 	for _, m := range said.Wakes {
 		out.Wakes = append(out.Wakes, m.Name)
 	}
-	if track != "" {
-		answers := with.Assistant // who is to answer
-		if room.Group() {
-			answers = cmp.Or(strings.Join(out.Wakes, ", "), room.Name)
-		}
-		id, err := d.deps.Todos.Track(ctx, Tracked{ID: say.Track, Room: room.ID, Title: track, Assistant: answers, Chat: room.Session,
-			Caller: session, Asked: text})
-		if err != nil {
-			out.TrackError = i18n.English(err) // the line has left: it is not undone
-		} else {
-			out.Todo = id
-		}
-	}
-	return prompts.RenderRoomSent(out), nil
+	return out
 }
 
 // invocation uses the MCP correlator. Each call from a client without
@@ -289,7 +310,7 @@ func (d *Domain) outgoingTask(ctx context.Context, session, room string, task *a
 }
 
 // Only the public wire projections are quoted in tool responses.
-func publicJSON[T assistantwire.RoomTaskList | assistantwire.RoomTaskDetail | *assistantwire.RoomTaskSummary | *assistantwire.RoomTaskActor](v T) string {
+func publicJSON[T assistantwire.RoomTaskList | rooms.TaskRead | *assistantwire.RoomTaskSummary | *assistantwire.RoomTaskActor](v T) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }

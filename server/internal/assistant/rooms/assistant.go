@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -105,7 +106,7 @@ func linesOf(lines []roomstore.Line, r roomstore.Room, me string) []LineOf {
 			}
 		case assistantwire.RoomKindRoomTask:
 			a := moveBody(l)
-			v.Text, v.RoomTaskID, v.Task = a.Text, a.RoomTaskID, l.Task
+			v.Text, v.RoomTaskID, v.Task, v.Links = a.Text, a.RoomTaskID, l.Task, a.Links
 		case assistantwire.RoomKindTask:
 			b := taskBody(l)
 			v.Card, v.Title, v.State = b.Card, b.Title, b.State
@@ -307,6 +308,53 @@ func (d *Domain) Read(ctx context.Context, room string, after int64) (Page, erro
 	return page, nil
 }
 
+// TaskRead adds verified responses to the actions on this page. An answer
+// can be an ordinary message without a contextual task pointer.
+type TaskRead struct {
+	assistantwire.RoomTaskDetail
+	Replies map[string][]assistantwire.RoomLine `json:"replies,omitempty"`
+}
+
+func (d *Domain) ReadTask(ctx context.Context, room, task string, after int64) (TaskRead, error) {
+	page, err := d.TaskDetail(ctx, room, task, after)
+	if err != nil {
+		return TaskRead{}, err
+	}
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return TaskRead{}, err
+	}
+	talk, err := d.turnTalk(ctx, r, me)
+	if err != nil {
+		return TaskRead{}, err
+	}
+	c := classify(talk)
+	out := TaskRead{RoomTaskDetail: page, Replies: map[string][]assistantwire.RoomLine{}}
+	for _, l := range page.History {
+		for _, reply := range c.answersFor(l.ID) {
+			if reply.Seq <= page.AsOfSeq {
+				out.Replies[l.ID] = append(out.Replies[l.ID], assistantwire.RoomLine{ID: reply.ID, Side: reply.Side, Seq: reply.Seq, Assistant: true, Kind: reply.Kind, At: reply.At, Body: reply.Body})
+			}
+		}
+	}
+	return out, nil
+}
+
+// TrackedAnswer closes the race between publishing a question and arming
+// its private check. Both paths use the same verified aggregate.
+func (d *Domain) TrackedAnswer(ctx context.Context, room, call string) (bool, error) {
+	r, me, err := d.find(ctx, room)
+	if err != nil {
+		return false, err
+	}
+	talk, err := d.turnTalk(ctx, r, me)
+	if err != nil {
+		return false, err
+	}
+	c := classify(talk)
+	return c.typed[call] && !c.stopped[call] && c.needsReview(c.answersFor(call), me), nil
+}
+
 // fit is the first of lines that a read holds.
 func fit(lines []roomstore.Line) []roomstore.Line {
 	size, n := 0, 0
@@ -420,7 +468,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			var posted bool
 			_, posted, err = st.Line(ctx, eventID(r.ID, me+":"+id))
 			if err == nil && !posted {
-				posted, err = d.exchangeStopped(ctx, r, me, r.Pending)
+				posted, err = d.exchangeStopped(ctx, r, me, answers)
 			}
 			if err == nil {
 				// A persisted call can still be running when the manager starts.
@@ -440,6 +488,13 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			return
 		}
 		d.with(room, func(l *live) { l.busy, l.tries, l.retryAt = "", 0, time.Time{} })
+	}
+	if r.Host != me {
+		if err := d.reconcileProposals(ctx, r, me); err != nil {
+			d.deps.Logf("rooms: %s: reconcile: %v", room, err)
+			d.retry(room, last)
+			return
+		}
 	}
 	talk, err := d.turnTalk(ctx, r, me)
 	if err != nil {
@@ -477,6 +532,28 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			turn.Lines = slices.DeleteFunc(turn.Lines, func(l LineOf) bool { return l.ID == id })
 		}
 	}
+	if id := turn.Call.RoomTaskID; id != "" && !turn.Returned {
+		book, err := d.taskBook(ctx, r, me, id)
+		if err != nil {
+			d.retry(room, last)
+			return
+		}
+		if task := book.tasks[id]; task != nil {
+			turn.Call.Task = &task.RoomTaskSummary
+			if turn.Call.Kind == assistantwire.RoomKindRoomTask && (task.ReadOnly || task.Rev != turn.Call.Seq) {
+				d.tell(room)
+				return
+			}
+			for _, l := range slices.Backward(task.history) {
+				if l.Kind == assistantwire.RoomKindRoomTask {
+					if a := moveBody(l); a.Op == assistantwire.RoomTaskUpdate {
+						turn.Call.Progress = &a
+						break
+					}
+				}
+			}
+		}
+	}
 	if turn.Result != "" {
 		turn.Result = d.deps.CheckResult(turn.Result)
 	}
@@ -498,10 +575,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: tell: %v", room, err)
 		return
 	}
-	collected, pending := "", ""
-	if turn.Call.Assistant && (turn.Call.Kind == assistantwire.RoomKindSaid || turn.Call.Kind == assistantwire.RoomKindRoomTask) {
-		collected = turn.Call.ID
-	}
+	pending := ""
 	if d.deps.Finish != nil {
 		pending = turn.Call.ID
 	}
@@ -515,7 +589,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			l.busy, l.again = "", true
 		}
 	})
-	if err := st.Admit(ctx, room, session, until, collected, pending); err != nil {
+	if err := st.Admit(ctx, room, session, until, turn.Call.ID, pending); err != nil {
 		d.deps.Logf("rooms: %s: admit: %v", room, err)
 		d.retry(room, last)
 		return
@@ -532,6 +606,85 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 }
 
+// DropReservations releases only unpublished work after local admission fails.
+func (d *Domain) DropReservations(ctx context.Context, room, task string, todos []string) error {
+	return d.store().DropReservations(ctx, room, task, todos)
+}
+
+// JoinPlan follows local admission. A member's unnumbered create is
+// reconciled on sync using the very same identity as this path.
+func (d *Domain) JoinPlan(ctx context.Context, room, task, session, delivery, title string) error {
+	current, err := d.TaskForPlan(ctx, room, task)
+	if err != nil || current.Rev == 0 {
+		return err
+	}
+	me, err := d.self(ctx)
+	if err != nil {
+		return err
+	}
+	if current.NextActor == nil || current.NextActor.Kind != assistantwire.RoomActorAssistant || current.NextActor.Side != me {
+		return nil
+	}
+	switch current.State {
+	case assistantwire.RoomTaskOpen:
+		return d.joinWork(ctx, room, session, current, "", title)
+	case assistantwire.RoomTaskWaitingPeer:
+		return d.joinWork(ctx, room, session, current, AnsweredLine(delivery), title)
+	}
+	return nil
+}
+
+func (d *Domain) joinWork(ctx context.Context, room, session string, task assistantwire.RoomTaskSummary, answer, title string) error {
+	id := "join:" + task.RoomTaskID + ":" + strconv.FormatInt(task.Rev, 10)
+	_, err := d.Send(ctx, Say{Room: room, Session: session, OnceID: id, Answers: answer, Text: title,
+		Task: &assistantwire.RoomTaskInput{Op: assistantwire.RoomTaskJoin, RoomTaskID: task.RoomTaskID, IfRev: task.Rev}})
+	return err
+}
+
+// reconcileProposals settles numbered local writes exactly once. A peer
+// conflict goes to the initiating session through its private relay.
+func (d *Domain) reconcileProposals(ctx context.Context, r roomstore.Room, me string) error {
+	st := d.store()
+	proposals, err := st.UnsettledProposals(ctx, r.ID, me)
+	if err != nil {
+		return err
+	}
+	for _, l := range proposals {
+		result, err := d.TaskVerdict(ctx, r.ID, l.ID)
+		if CodeOf(err) == assistantwire.CodeRoomTaskConflict {
+			_, err = d.deps.Tell(ctx, Turn{Room: Room{ID: r.ID}, Session: l.Origin, Local: &LocalReceipt{Conflict: l.ID}})
+		}
+		if err != nil {
+			return err
+		}
+		if result.Seq != 0 {
+			if err := st.SettleProposal(ctx, r.ID, l.ID); err != nil {
+				return err
+			}
+		}
+	}
+	if !d.TasksReady(r, me) {
+		return nil
+	}
+	ids, err := st.PendingJoins(ctx, r.ID)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	book, err := d.taskBook(ctx, r, me, "")
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		task := book.tasks[id]
+		if task != nil && task.CreatorSide == me && task.State == assistantwire.RoomTaskOpen && task.live() {
+			if err := d.joinWork(ctx, r.ID, r.Session, task.RoomTaskSummary, "", task.NextAction); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // collectReplies records complete typed exchanges without admitting a public
 // turn. A tracked answer advances only its own private supervision check.
 func (d *Domain) collectReplies(ctx context.Context, c conversation, r roomstore.Room, me string) error {
@@ -544,7 +697,7 @@ func (d *Domain) collectReplies(ctx context.Context, c conversation, r roomstore
 			continue
 		}
 		if l.Todo != "" && c.needsReview(answers, me) {
-			_, err := d.deps.Tell(ctx, Turn{Room: Room{ID: r.ID}, Session: r.Session, Returned: true, Result: l.Todo, Call: linesOf([]roomstore.Line{l}, r, me)[0]})
+			_, err := d.deps.Tell(ctx, Turn{Room: Room{ID: r.ID}, Session: r.Session, Local: &LocalReceipt{Track: l.Todo}, Call: LineOf{ID: l.ID}})
 			if err != nil {
 				return err
 			}

@@ -1722,7 +1722,7 @@ func TestGoldenRoomPrompts(t *testing.T) {
 	golden(t, "room_check", prompts.RenderRoomCheck("room_x", 6, "Review pending."))
 	golden(t, "room_result", prompts.RenderRoomResult(prompts.RoomResult{Title: "Check the export", Note: "Ready."}))
 	golden(t, "room_mention", prompts.RenderRoomMention())
-	golden(t, "room_tasks", prompts.RenderRoomTasks(true, `{"tasks":[],"as_of_seq":13,"complete":true,"more":false}`)+"\n"+prompts.RenderRoomTracked("room_x", "line_x"))
+	golden(t, "room_tasks", prompts.RenderRoomTasks(true, `{"tasks":[],"as_of_seq":13,"complete":true,"more":false}`)+"\n"+prompts.RenderRoomTracked("room_x", "line_x")+"\n"+prompts.RenderRoomConflict("room_x", "line_y"))
 	people := prompts.RoomPeople{Owner: "Alice", Assistant: "Friday", Other: "Bob", OtherAssistant: "Kira", OtherTeam: "Billing"}
 	bob := prompts.RoomLine{ID: "line_000000000000000000000003", Seq: 3, At: "05-06 14:27", Name: "Bob", Person: "Bob", Text: prompts.RoomText("@Friday can we move it?\nTo 21:30.")}
 	kira := prompts.RoomLine{Seq: 4, At: "05-06 14:28", Name: "Kira", Person: "Bob", Assistant: true, Text: prompts.RoomText("I asked.")}
@@ -2107,6 +2107,11 @@ func TestRoomPlanBindsWorkersOnBothInstallations(t *testing.T) {
 		r.s.rooms = side.Domain
 		task := map[string]any{"title": "Private title", "public_title": "Check for " + side.Name, "machine": "box", "cwd": "/code/app", "prompt": "Private instructions", "done_when": []string{"Private criteria"}}
 		args := map[string]any{"room_id": room, "room_task_id": sent.Line, "tasks": []any{task}}
+		bad := maps.Clone(task)
+		bad["public_title"] = "Review http://example.org"
+		if out, failed := r.call("conv1", "task_plan", map[string]any{"room_id": room, "room_task_id": sent.Line, "tasks": []any{task, bad}}); !failed || !strings.Contains(out, "public_title") {
+			t.Fatalf("unpublishable step: %s", out)
+		}
 		if out, failed := r.call("conv1", "task_plan", args); failed {
 			t.Fatalf("%s: %s", side.Name, out)
 		}
@@ -2167,6 +2172,7 @@ func TestRoomExchangeStopIsLocalAndResumable(t *testing.T) {
 	b.Start()
 	n.Sync()
 	queued := send(a, "@Green check", answer, "message")
+	legacy := send(a, "@Green another question", answer, "")
 	if len(b.Turns(room)) != len(turns) {
 		t.Fatal("stopped call admitted")
 	}
@@ -2184,7 +2190,7 @@ func TestRoomExchangeStopIsLocalAndResumable(t *testing.T) {
 	act(assistantwire.RoomResumeExchange)
 	n.Sync()
 	got := b.Turns(room)
-	if len(got) != len(turns)+2 || got[len(got)-1].Call.ID != queued {
+	if len(got) != len(turns)+3 || got[len(got)-2].Call.ID != queued || got[len(got)-1].Call.ID != legacy {
 		t.Fatalf("lost queued call after resume: %d turns", len(got))
 	}
 }
@@ -2240,13 +2246,110 @@ func TestRoomTaskToolReplayAndPaging(t *testing.T) {
 	if got := host.Turns(room); len(got) != before+1 || got[before].Call.Task == nil || got[before].Call.Task.Goal != "Verify output" {
 		t.Fatal("handoff missing, duplicated or lost task context")
 	}
+	if _, err := host.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "Verified", Answers: task.RoomTaskID, Outcome: "conclusion"}); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	check("", "room_read", `"line_id":"`+task.RoomTaskID+`"`, "status=applied")
 	check("", "room_read", `"after":0`, "tasks_ready=true", task.RoomTaskID)
 	check("", "room_read", `"tasks":"waiting"`, task.RoomTaskID, "as_of_seq", "more", "complete")
-	check("", "room_read", `"room_task_id":"`+task.RoomTaskID+`","after":0`, "All checks pass", "history", "steps", "as_of_seq")
+	check("", "room_read", `"room_task_id":"`+task.RoomTaskID+`","after":0`, "All checks pass", "history", "steps", "as_of_seq", "Verified", "replies")
+	if _, err := member.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "New evidence", Task: &assistantwire.RoomTaskInput{Op: "update", RoomTaskID: task.RoomTaskID, Links: []assistantwire.RoomTaskLink{{Label: "Result", URL: "https://example.org/check"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	if _, err := member.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "@Blue verify again", Outcome: "message", RoomTaskID: task.RoomTaskID}); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	turns := host.Turns(room)
+	last := turns[len(turns)-1].Call
+	if last.Task == nil || last.Progress == nil || last.Progress.Text != "New evidence" || len(last.Progress.Links) != 1 {
+		t.Fatalf("missing public context: %+v", last)
+	}
 	check("conflict", "room_send", `"text":"stale","task":{"op":"join","if_rev":99,"room_task_id":"`+task.RoomTaskID+`"}`, "room_task_conflict", task.RoomTaskID)
 	for _, args := range []string{`"tasks":"all"`, `"before":3`, `"tasks":"active","after":1`, `"tasks":"recent","room_task_id":"x"`} {
 		if _, err := call("", "room_read", args); err == nil {
 			t.Errorf("accepted %s", args)
 		}
+	}
+}
+
+func TestRoomMemberReconcilesBoundCreateAndLosingProposal(t *testing.T) {
+	n := roomstest.New(t)
+	a, b := n.Side("Alice", "Blue"), n.Side("Bob", "Green")
+	room := n.Connect(a, b)
+	n.Sync()
+	ctx := t.Context()
+	create := func() rooms.Said {
+		t.Helper()
+		sent, err := b.Domain.Send(ctx, rooms.Say{Room: room, Session: "main", Text: "Verify", Task: &assistantwire.RoomTaskInput{Op: "create", Title: "Review", Goal: "Verify output", Acceptance: "Pass"}})
+		if err != nil || sent.Seq != 0 {
+			t.Fatalf("pending create: %+v %v", sent, err)
+		}
+		return sent
+	}
+	first := create()
+	if err := b.Domain.BindTasks(ctx, room, first.Line, []string{"local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Domain.JoinPlan(ctx, room, first.Line, "main", "", "Review"); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	if page, err := a.Domain.TaskDetail(ctx, room, first.Line, 0); err != nil || page.Task.State != "in_progress" || len(page.History) != 2 {
+		t.Fatalf("deferred join: %+v %v", page, err)
+	}
+	second := create()
+	n.Sync()
+	snapshot, err := b.Domain.TaskDetail(ctx, room, second.Line, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Domain.BindTasks(ctx, room, second.Line, []string{"local"}); rooms.CodeOf(err) != assistantwire.CodeRoomTaskConflict {
+		t.Fatalf("bound twice: %v", err)
+	}
+	var losing string
+	for _, text := range []string{"First", "Second"} {
+		move, err := b.Domain.Send(ctx, rooms.Say{Room: room, Session: "main", Text: text, Task: &assistantwire.RoomTaskInput{Op: "join", RoomTaskID: second.Line, IfRev: snapshot.Task.Rev}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		losing = move.Line
+	}
+	n.Sync()
+	n.Sync()
+	notices := 0
+	for _, turn := range b.Turns(room) {
+		if turn.Local != nil && turn.Local.Conflict == losing && turn.Session == "main" {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("private receipts = %d", notices)
+	}
+	agent := roomagent.New(roomagent.Dependencies{Rooms: func() roomagent.Rooms { return b.Domain }})
+	out, err := agent.Tool(ctx, "main", "room_read", json.RawMessage(`{"room_id":"`+room+`","line_id":"`+losing+`"}`))
+	if err != nil || !strings.Contains(out, "status=conflict") || !strings.Contains(out, second.Line) {
+		t.Fatalf("reconcile: %q %v", out, err)
+	}
+}
+
+func TestRoomTrackReconcilesAnAnswerBeforeArming(t *testing.T) {
+	r := newRoomFixture(t)
+	r.open()
+	ctx := t.Context()
+	line := r.line(aliceSide, true, "@Kira review")
+	line.Body, _ = json.Marshal(assistantwire.RoomSaidBody{Outcome: "message", Text: "@Kira review"})
+	line.Todo = "todo_0000000000000001"
+	if _, _, err := r.st.Write(ctx, line, true); err != nil {
+		t.Fatal(err)
+	}
+	r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Outcome: "message", Text: "Checks passed", Answers: line.ID})
+	r.tick()
+	id, err := (roomTodos{r.s}).Track(ctx, roomagent.Tracked{ID: line.Todo, Room: testRoom, Title: "Wait", Chat: r.session(), Call: line.ID, Caller: "conv1"})
+	got, ok := r.s.todoNow(id)
+	if err != nil || !ok || got.Supervision == nil || !strings.Contains(got.Supervision.CheckNote, line.ID) || got.Supervision.NextCheckAt.After(time.Now()) {
+		t.Fatalf("late tracking did not find answer: %v", err)
 	}
 }

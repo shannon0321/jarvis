@@ -3,6 +3,7 @@ package roomagent
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -25,8 +26,11 @@ const quoteRunes = 280
 // Tell is rooms.Dependencies.Tell: it brings the chat's new lines into its conversation, opening one when there is
 // none or the one there was is gone. rooms.ErrBusy while the conversation is at work.
 func (d *Domain) Tell(ctx context.Context, t rooms.Turn) (string, error) {
-	if t.Returned && t.Result != "" {
-		return t.Session, d.deps.Todos.Answered(ctx, t.Room.ID, t.Result, t.Call.ID)
+	if t.Local != nil {
+		if t.Local.Conflict != "" {
+			return t.Session, d.deps.Todos.Conflict(t.Session, t.Room.ID, t.Local.Conflict)
+		}
+		return t.Session, d.deps.Todos.Answered(ctx, t.Room.ID, t.Local.Track, t.Call.ID)
 	}
 	conversations := d.deps.Conversations
 	session := t.Session
@@ -90,7 +94,12 @@ func (d *Domain) message(ctx context.Context, t rooms.Turn, opening bool) (Messa
 	turn.Call = d.line(ctx, t.Call)
 	turn.TasksReady = t.Room.TasksReady
 	if t.Call.Task != nil {
-		turn.Task = publicJSON(t.Call.Task)
+		data, _ := json.Marshal(struct {
+			*assistantwire.RoomTaskSummary
+			Progress *assistantwire.RoomTaskAction `json:"latest_update,omitempty"`
+			Links    []assistantwire.RoomTaskLink  `json:"request_links,omitempty"`
+		}{t.Call.Task, t.Call.Progress, t.Call.Links})
+		turn.Task = string(data)
 	}
 	if t.Quote != nil {
 		quote := *t.Quote
