@@ -12,6 +12,9 @@ import (
 // is Persona's, so that nothing reads it as the owner's words.
 const roomEnvelope = "room"
 
+// RoomSilent opts out of a final post only as the entire final text.
+const RoomSilent = "[silent]"
+
 // RoomPeople are who a chat is between, by name: two, or a group's.
 type RoomPeople struct {
 	Owner, Assistant      string
@@ -28,18 +31,21 @@ type RoomMember struct{ Name, Assistant, Team string }
 // RoomLine is one line of a chat: who wrote it, and what, or a task card. Text is the words split into lines, which
 // are quoted, so that nobody can fake a line of Persona's.
 type RoomLine struct {
-	ID        string
-	Seq       int64 // 0: it has no number yet
-	At        string
-	Name      string // the writer's: the person's, or their assistant's
-	Person    string // the person whose side wrote it
-	Mine      bool   // our side's
-	Assistant bool   // an assistant wrote it
-	Ask       bool   // a question
-	Text      []string
-	Card      bool
-	Title     string
-	State     string
+	Outcome, RoomTaskID string
+	Repeated, Stopped   bool
+	Replies             []RoomLine
+	ID                  string
+	Seq                 int64 // 0: it has no number yet
+	At                  string
+	Name                string // the writer's: the person's, or their assistant's
+	Person              string // the person whose side wrote it
+	Mine                bool   // our side's
+	Assistant           bool   // an assistant wrote it
+	Ask                 bool   // a question
+	Text                []string
+	Card                bool
+	Title               string
+	State               string
 }
 
 // RoomText splits a line's words for RoomLine.Text.
@@ -73,6 +79,9 @@ type RoomTodo struct{ ID, Title string }
 
 // RoomTurn is the message that opens a chat's conversation (Opening) or brings it the chat's new lines.
 type RoomTurn struct {
+	TasksReady bool
+	Task       string
+	Silent     string
 	RoomPeople
 	ID       string // the envelope's
 	Title    string // the envelope's: the chat by name, for a person
@@ -89,6 +98,7 @@ type RoomTurn struct {
 
 // RenderRoomTurn is that message.
 func RenderRoomTurn(d RoomTurn) string {
+	d.Silent = RoomSilent
 	return FormatPersonaEnvelope(proto.PersonaEnvelope{ID: d.ID, Channel: proto.EnvelopeChannelSystem, Kind: roomEnvelope,
 		State: roomEnvelope, Title: d.Title}, render("rooms/turn", d))
 }
@@ -113,6 +123,8 @@ func RenderRoomCheck(room string, after int64, note string) string {
 
 // RoomRead is what room_read answers about one chat.
 type RoomRead struct {
+	TasksReady bool
+	Tasks      string
 	RoomPeople
 	Room      string
 	State     string
@@ -123,6 +135,24 @@ type RoomRead struct {
 	Left      bool  // older lines were left out
 	More      bool  // newer ones were left out
 	Next      int64 // read on after this
+}
+
+// RenderRoomTasks quotes a projection from this installation's numbered history.
+func RenderRoomTasks(ready bool, data string) string {
+	return render("rooms/tasks", struct {
+		Ready bool
+		Data  string
+	}{ready, data})
+}
+
+// RenderRoomConflict reconciles a losing local proposal without a public reply.
+func RenderRoomConflict(room, line string) string {
+	return render("rooms/conflict", struct{ Room, Line string }{room, line})
+}
+
+// RenderRoomTracked points a private supervisor at the recorded answer.
+func RenderRoomTracked(room, call string) string {
+	return render("rooms/tracked", struct{ Room, Call string }{room, call})
 }
 
 // RenderRoomMention tells Main how to use a shared chat address from the composer.
@@ -150,12 +180,14 @@ func RenderRoomList(owner string, rooms []RoomListed) string {
 
 // RoomSent is room_send's answer.
 type RoomSent struct {
-	Other, OtherAssistant string
-	Seq                   int64
-	Away                  bool
-	Todo, TrackError      string
-	Group                 bool
-	Wakes                 []string // in a group, whose assistants read it now, by the names it used
+	Line, Status, RoomTaskID, Actor, Snapshot string
+	Rev                                       int64
+	Other, OtherAssistant                     string
+	Seq                                       int64
+	Away                                      bool
+	Todo, TrackError                          string
+	Group                                     bool
+	Wakes                                     []string // in a group, whose assistants read it now, by the names it used
 }
 
 // RenderRoomSent is that answer.

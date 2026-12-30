@@ -10,6 +10,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+// Room is a batch destination, independent of the local task hierarchy.
+type Room struct{ ID, TaskID string }
+
 // Parent identifies a plan's parent. A legacy per-task ID names the parent
 // itself, while a top-level reference can group follow-up work.
 type Parent struct {
