@@ -15,6 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
+	"github.com/shannon0321/jarvis/server/internal/hubedge"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/operations/backup"
@@ -222,7 +223,7 @@ func (u *updater) candidateNewer(r *update.Published) bool {
 		return false
 	}
 	if r.Development != nil {
-		return r.Development.BackupID == "" && r.Development.Commit != u.h.build.Commit
+		return r.Development.BackupID == "" && (r.Development.Commit != u.h.build.Commit || u.partialSource.Load())
 	}
 	return u.h.build.Newer(r.Manifest.Build)
 }
@@ -268,6 +269,19 @@ func (u *updater) quiesceDevelopmentWriters(ctx context.Context, cfg update.Deve
 	if u.h.cfg == nil || !u.h.cfg.Assistant.StartsBuiltin() {
 		return nil, i18n.Err("hub-selfupdate.err_development_topology")
 	}
+	u.h.assistantProc.mu.Lock()
+	running := u.h.assistantProc.running
+	u.h.assistantProc.mu.Unlock()
+	if !running && u.h.slot != nil {
+		return nil, errUpdateBusy
+	}
+	if running {
+		release, err := hubedge.ReserveChild(filepath.Join(u.h.cfg.dir, "run"), os.Getpid())
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	if err := u.h.pauseDevelopmentWriters(ctx); err != nil {
 		return nil, i18n.Err("hub-selfupdate.err_development_quiesce", i18n.Args{"error": i18n.Localize(err, u.h.userLang())})
 	}
@@ -292,6 +306,7 @@ func (u *updater) checkDevelopment(ctx context.Context) (*update.Published, erro
 	current := sourceStatus(u.h.cfg.dir)
 	u.mu.Lock()
 	u.lastCheck = time.Now()
+	u.partialSource.Store(current["phase"] == "partial")
 	installed := current["phase"] == "active" && current["commit"] == candidate.Commit
 	if installed && !u.updateActiveLocked() {
 		u.release = nil
@@ -378,6 +393,8 @@ func (u *updater) applyDevelopmentSource(ctx context.Context, r *update.Publishe
 		return nil, err
 	}
 	u.set("building", "web/hub/node", "")
+	input["attempt"] = updateRecord{FromVersion: u.h.version, ToVersion: r.Manifest.Version, ToBuild: r.Manifest.Build,
+		Started: time.Now().UTC(), Source: "web-dev", Auto: auto, Commit: r.Manifest.Commit, Backup: backup}
 	return backup, u.runDevelopment(ctx, "source_update", input, &struct{}{})
 }
 

@@ -200,6 +200,10 @@ func TestAWarmMachineIsNotConnectedYet(t *testing.T) {
 	if got := h.upd.offline([]string{"box"}); len(got) != 1 {
 		t.Fatalf("a warm machine counts as back: %v", got)
 	}
+	report(devicewire.State{Machine: proto.Machine{Online: true}, Connected: true, ConnectedAt: time.Now(), WarmUntil: time.Now().Add(time.Minute)})
+	if len(h.sourceInventory()) != 0 {
+		t.Fatal("reconnect grace with stale connected_at counted as live")
+	}
 	report(devicewire.State{Machine: proto.Machine{Online: true}, Connected: true, ConnectedAt: time.Now()})
 	if _, ok := h.sourceInventory()["box"]; !ok {
 		t.Fatal("connected machine missing from live roster")

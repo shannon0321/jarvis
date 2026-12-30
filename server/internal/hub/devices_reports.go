@@ -759,7 +759,7 @@ func (h *Hub) sourceInventory() map[string]string {
 	for _, m := range h.machinesNow() {
 		m.mu.Lock()
 		id, owner, version := m.cfg.ID, cmp.Or(m.owner, devicesOwner), m.info.Version
-		connected := m.connected && m.online && !m.connectedAt.IsZero()
+		connected := m.connected && m.online && m.warmUntil.IsZero() && !m.connectedAt.IsZero()
 		m.mu.Unlock()
 		d := &h.devices
 		d.mu.Lock()

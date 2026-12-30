@@ -109,6 +109,8 @@ def pinned(directory, names):
             for generation in (state["active"], state.get("previous")):
                 if generation:
                     pins.update(role["folder"] for role in generation["roles"].values())
+                    for packages in generation.get("packages", {}).values():
+                        pins.update(record["folder"] for record in packages.values())
         elif entry.name == "sqlite-cutover":
             for plan in entry.iterdir():
                 if plan.is_symlink() or not re.fullmatch("[0-9a-f]{40}", plan.name):
@@ -163,7 +165,7 @@ def linked(home, names):
 
 def in_use(home):
     """Identities of the installed programs and of all that a readable process runs, works in, has open or maps."""
-    found = {identity((home / "bin" / name).stat()) for name in PROGRAMS}
+    found = {identity(file.stat()) for file in (home / "bin").iterdir() if file.is_file()}
     for process in PROC.glob("[0-9]*"):
         links = [process / "exe", process / "cwd"]
         with suppress(OSError):
@@ -211,6 +213,15 @@ def publish_backup(home, stream, proof):
         return None
     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
     commit, *checks = proof.split()
+    if commit == "source":
+        state = json.loads((directory / "source-state.json").read_bytes())
+        active = state.get("active")
+        if not active or state.get("pending") or checks != [active["commit"], active["tree"]]:
+            return None
+        for name, role in active["roles"].items():
+            if name != "web" and digest(home / role["path"]) != role["file_sha256"]:
+                return None
+        return retire(home, directory, active["commit"])
     if not re.fullmatch("[0-9a-f]{40}", commit) or len(checks) != len(PROGRAMS):
         return None
     expected = dict(zip(PROGRAMS, checks))
@@ -230,6 +241,10 @@ def publish_backup(home, stream, proof):
             stage.rename(target)
     if verified(target) is None or json.loads((target / RECEIPT).read_bytes())["sha256"] != expected:
         return None
+    return retire(home, directory, commit)
+
+
+def retire(home, directory, commit):
     releases = inventory(directory)
     pins = pinned(directory, {release.name for release in releases})
     if pins is None:

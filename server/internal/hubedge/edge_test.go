@@ -587,3 +587,16 @@ func TestSourceSwitchRequiresCurrentPredecessor(t *testing.T) {
 		t.Fatalf("lost predecessor: %v", err)
 	}
 }
+
+func TestSourceRollbackCannotSkipQueuedCandidate(t *testing.T) {
+	e := &edge{active: &proc{hello: Msg{Version: "A"}}}
+	// Only the serialized edge can conclude that a refused switch left A in place.
+	request := switchReq{m: Msg{SourceFrom: "B", Version: "A", Kind: KindRollback}}
+	if err := e.switchTo(request); err != nil {
+		t.Fatal(err)
+	}
+	e.active.hello.Version = "C"
+	if err := e.switchTo(request); err == nil {
+		t.Fatal("superseding generation displaced")
+	}
+}

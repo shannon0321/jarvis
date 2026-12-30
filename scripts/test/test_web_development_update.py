@@ -76,7 +76,7 @@ class DevelopmentFixtures(unittest.TestCase):
 
     def test_development_delegates_only_the_selected_source(self):
         commit = "a" * 40
-        request = {"runtime": str(self.root), "candidate": {"commit": commit}}
+        request = {"runtime": str(self.root), "candidate": {"commit": commit}, "attempt": {"auto": True}}
         with patch.object(webdev, "run", return_value=commit), patch.object(webdev.subprocess, "Popen") as launch:
             launch.return_value.wait.return_value = 0
             webdev.source_update(request)

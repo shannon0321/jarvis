@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -58,6 +60,7 @@ var (
 
 // updateRecord is one update in the history (Settings › hub › Update history).
 type updateRecord struct {
+	Epoch       uint64                    `json:"epoch,omitempty"`
 	FromVersion string                    `json:"from_version"`
 	ToVersion   string                    `json:"to_version"`
 	ToBuild     int64                     `json:"to_build"`
@@ -126,22 +129,23 @@ type updater struct {
 	idleEvery  time.Duration
 	manualIdle time.Duration
 
-	mu          sync.Mutex
-	settings    updateSettings
-	loaded      bool
-	state       string // idle | checking | available | downloading | waiting_idle | restarting | confirming | updated | rolled_back | failed
-	progress    string
-	errText     string
-	release     *update.Published
-	blocked     error  // why release cannot be installed here (unreplaced), as of when it was read; nil when it can
-	newestImage string // a Docker hub: the newest release tag of its image
-	lastCheck   time.Time
-	busy        []busyItem
-	running     bool
-	checking    bool
-	opGen       uint64 // bumped whenever an update or check starts, preventing busy-check ABA races
-	now         bool   // the user confirmed "Update now": stop waiting for idle
-	confirmed   bool   // no update to confirm, or this process confirmed it
+	mu            sync.Mutex
+	settings      updateSettings
+	loaded        bool
+	state         string // idle | checking | available | downloading | waiting_idle | restarting | confirming | updated | rolled_back | failed
+	progress      string
+	errText       string
+	release       *update.Published
+	blocked       error  // why release cannot be installed here (unreplaced), as of when it was read; nil when it can
+	newestImage   string // a Docker hub: the newest release tag of its image
+	lastCheck     time.Time
+	busy          []busyItem
+	partialSource atomic.Bool // a web-only deployment cannot cover a backend change
+	running       bool
+	checking      bool
+	opGen         uint64 // bumped whenever an update or check starts, preventing busy-check ABA races
+	now           bool   // the user confirmed "Update now": stop waiting for idle
+	confirmed     bool   // no update to confirm, or this process confirmed it
 
 	// refreshing is held by the one request reading latest.json for an install script (freshRelease); refreshTried
 	// is when one last did. releaseRead is when release was read: a read that worked (lastCheck is when the hub last
@@ -369,6 +373,12 @@ func (u *updater) boot() (bool, error) {
 func (u *updater) start(ctx context.Context) {
 	u.load(ctx)
 	u.recordRolledBack(ctx)
+	if !u.sourceSettled(ctx) {
+		u.mu.Lock()
+		u.confirmed = false
+		u.mu.Unlock()
+		go u.awaitSource(ctx)
+	}
 	var p update.Pending
 	ok, _ := update.Load(update.PendingPath(u.dir), &p)
 	confirming := ok && p.ToBuild == u.h.build.Number
@@ -430,11 +440,22 @@ func (u *updater) record(ctx context.Context, r updateRecord) error {
 	if err := u.loadLocked(ctx); err != nil {
 		return err
 	}
+	if r.Epoch != 0 {
+		for i, past := range u.settings.History {
+			if past.Epoch == r.Epoch && past.Commit == r.Commit {
+				if past.Result == "failed" && r.Result == "rolled_back" {
+					u.settings.History[i] = r
+					return u.saveLocked(ctx)
+				}
+				return nil
+			}
+		}
+	}
 	u.settings.History = append(u.settings.History, r)
 	if r.Result == "rolled_back" && !slices.Contains(u.settings.Bad, r.ToBuild) {
 		u.settings.Bad = append(u.settings.Bad, r.ToBuild)
 	}
-	if r.Result == "rolled_back" && r.Source == "web-dev" && !slices.Contains(u.settings.DevelopmentBad, r.Commit) {
+	if (r.Result == "rolled_back" || r.Auto && r.Result == "failed") && r.Source == "web-dev" && !slices.Contains(u.settings.DevelopmentBad, r.Commit) {
 		u.settings.DevelopmentBad = append(u.settings.DevelopmentBad, r.Commit)
 	}
 	return u.saveLocked(ctx)
@@ -779,6 +800,10 @@ func (u *updater) view() updateView { return u.viewIn(u.h.userLang()) }
 
 // viewIn is the view with its texts for people in l.
 func (u *updater) viewIn(l i18n.Lang) updateView {
+	var sourceState map[string]any
+	if u.h.cfg != nil {
+		sourceState = sourceStatus(u.h.cfg.dir)
+	}
 	release := releaseplan.Classify(u.h.releaseNodes()...) // before u.mu: it reads the machines
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -787,10 +812,20 @@ func (u *updater) viewIn(l i18n.Lang) updateView {
 		State: u.state, Progress: u.progress, Busy: u.busy, Error: u.errText, Auto: u.settings.auto() && selfUpdates,
 		AutoNotice: selfUpdates && !u.settings.AutoNoticeSeen, Confirmed: u.confirmed,
 		AutoUpdateNodes: u.nodesEnabledLocked(), UpdateURL: source.url, UpdateFrom: source.from, UpdateProxy: proxyShown(source.proxy), Release: release}
+	if phase := sourceState["phase"]; phase != nil && phase != "active" && phase != "partial" {
+		v.Confirmed = false
+		v.State = "confirming"
+		if phase == "rollback_blocked" {
+			v.State = "failed"
+		}
+	}
 	v.Source = "release"
 	v.Backup = u.settings.DevelopmentBackup
 	dv := &developmentView{Configured: u.developmentAvailable(), Branch: "main", CurrentCommit: u.h.build.Commit,
 		CurrentUpdatedAt: u.currentUpdatedAtLocked()}
+	if sourceState["phase"] == "active" {
+		dv.CurrentCommit = sourceState["commit"].(string)
+	}
 	if !dv.Configured {
 		dv.Why = u.developmentUnavailableWhy(l)
 	}
@@ -871,4 +906,52 @@ type imageView struct {
 	Name   string `json:"name"`
 	Tag    string `json:"tag"`
 	Pinned bool   `json:"pinned"`
+}
+
+// sourceSettled consumes the executor's durable verdict in whichever slot
+// survives. A pending reversal, including a blocked one, is never confirmed.
+func (u *updater) sourceSettled(ctx context.Context) bool {
+	if u.h.cfg == nil || u.h.cfg.dir == "" {
+		return true
+	}
+	var state struct {
+		Pending json.RawMessage
+		Outcome *updateRecord
+	}
+	path := filepath.Join(u.h.cfg.dir, "releases", "hub", "source-state.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || json.Unmarshal(data, &state) != nil {
+		return false
+	}
+	if state.Outcome != nil && u.record(ctx, *state.Outcome) != nil {
+		return false
+	}
+	return state.Pending == nil
+}
+
+func (u *updater) awaitSource(ctx context.Context) {
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(time.Minute)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			u.setState("failed")
+			return
+		case <-tick.C:
+			if u.sourceSettled(ctx) {
+				u.mu.Lock()
+				u.confirmed = true
+				u.mu.Unlock()
+				u.setState("idle")
+				return
+			}
+		}
+	}
 }

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/update"
@@ -141,6 +143,9 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 		if r.Development.BackupID == "" {
 			var err error
 			backup, err = u.applyDevelopmentSource(ctx, r, auto)
+			if u.h.stopping.Load() {
+				return // the successor consumes the durable result
+			}
 			if err != nil {
 				fail(err)
 				return
@@ -148,9 +153,9 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 			u.mu.Lock()
 			u.running, u.now, u.release = false, false, nil
 			u.mu.Unlock()
-			u.record(ctx, updateRecord{FromVersion: u.h.version, ToVersion: u.h.version, ToBuild: u.h.build.Number,
-				Started: started, Ended: time.Now(), Result: "updated", Auto: auto, Source: "web-dev", Commit: r.Manifest.Commit, Backup: backup})
-			u.setState("updated")
+			if u.sourceSettled(ctx) {
+				u.setState("updated")
+			}
 			return
 		}
 		if err := u.prepareDevelopmentBackup(ctx, r); err != nil {
@@ -293,6 +298,19 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 	} else {
 		p.Installing = true
 	}
+	// A release installer takes ownership away from the source executor
+	// only while holding the same publication lock, never during recovery.
+	root := filepath.Join(filepath.Dir(u.dir), "releases", "hub")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		fail(err)
+		return
+	}
+	unlock, err := link.LockFile(filepath.Join(root, ".publish.lock"), false)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer unlock()
 	if err := update.SavePreimages(&p); err != nil {
 		fail(err)
 		return
@@ -301,10 +319,20 @@ func (u *updater) installCandidate(ctx context.Context, auto bool, candidate *up
 		fail(err)
 		return
 	}
+	restoreSource, err := detachSourceState(root)
+	if err != nil {
+		_ = os.Remove(journal)
+		fail(err)
+		return
+	}
 	swapped = true
 	restore := func() {
 		if err := update.RestoreAll(p); err != nil {
 			u.h.logf("update: restore failed, recovery retained: %v", err)
+			return
+		}
+		if err := restoreSource(); err != nil {
+			u.h.logf("update: restore source receipt: %v", err)
 			return
 		}
 		swapped = false
@@ -538,4 +566,26 @@ func agentTitle(s proto.Session) string {
 		t = path.Base(s.Cwd)
 	}
 	return clip(oneLine(t), 24)
+}
+
+// detachSourceState transfers ownership to the release installer. A return to
+// source after a successful transfer adopts the installed files from scratch.
+func detachSourceState(root string) (func() error, error) {
+	path := filepath.Join(root, "source-state.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return func() error { return nil }, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state struct{ Pending json.RawMessage }
+	if json.Unmarshal(data, &state) != nil || state.Pending != nil {
+		return nil, errUpdateBusy
+	}
+	held := filepath.Join(root, "source-before-install.json")
+	if err := os.Rename(path, held); err != nil {
+		return nil, err
+	}
+	return func() error { return os.Rename(held, path) }, nil
 }

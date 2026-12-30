@@ -814,6 +814,7 @@ func (m *Machine) detach(err error, planned bool) {
 	// The hub ends what ran on the connection (terminals, the live text, its questions) when it sees it go.
 	m.mu.Lock()
 	m.peer = nil
+	m.connectedAt = time.Time{}
 	m.active, m.transport = nil, ""
 	if !planned && m.online && m.reconnectGrace > 0 && (m.cfg.Kind != kindLink || time.Now().Before(m.reloadUntil)) {
 		// A node the hub reaches itself that comes straight back (a resident node exec'ing a new binary, a relay

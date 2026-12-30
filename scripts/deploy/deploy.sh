@@ -541,6 +541,12 @@ switch_hub() {
 # version that replaced it.
 go_live() {
   local folder
+  # A different publisher cannot leave a source receipt claiming these files.
+  # The remote operation already holds the installation's publication lock.
+  on_hub 'cd "$PERSONA_HOME/releases/hub" && if [ -f source-state.json ]; then
+    python3 -c "import json,sys; sys.exit(bool(json.load(open(\"source-state.json\")).get(\"pending\")))" &&
+    mv source-state.json source-before-publish.json
+  fi' || return 1
   if on_hub '[ -d "$PERSONA_HOME/releases/hub/next/bin" ]'; then
     exchange || { echo "deploy: the programs did not all go in place; the hub was not switched, and releases/hub/next has the rest" >&2; return 1; }
     for folder in bin bin/nodes; do # the names from before the product was renamed; without one nothing new breaks
@@ -583,13 +589,15 @@ land() {
 # The local edge and the source CLI share a transaction and publication lock.
 # Remote staging and first service installation still need their transports.
 LOCAL_SOURCE=
+SOURCE_PUBLISH=
 if [ -n "$HUB_HERE" ] && [ -n "$WEB$ROLLBACK" ] && on_hub '[ -S "$PERSONA_HOME/run/hub-edge.sock" ] || [ -f "$PERSONA_HOME/releases/hub/source-state.json" ]'; then
   LOCAL_SOURCE=1
   if [ -n "$ROLLBACK" ]; then
     exec python3 -I ../scripts/source.py revert
   fi
   if [ -n "$HUB_TOO" ]; then
-    python3 -I ../scripts/source.py prepare
+    SOURCE_PUBLISH=1
+    PERSONA_UPDATE_URL="${PERSONA_UPDATE_URL:-${PERSONA_PUBLISH_URL:+$PERSONA_PUBLISH_URL/dl}}" python3 -I ../scripts/source.py prepare
   else
     python3 -I ../scripts/source.py prepare-web
   fi
@@ -654,7 +662,7 @@ PROGRAMS=(persona-hub persona-manager)
 if [ "$HUB_PROGRAM" != persona-hub ] || ! on_hub '[ -S "$PERSONA_HOME/node-attach.sock" ]'; then PROGRAMS+=(personad); fi
 hub_plat=
 if [ -n "$HUB_TOO" ]; then hub_plat=$(machine_platform "$HUB") || exit 2; fi
-if [ -z "$LOCAL_SOURCE" ] || [ ${#NODES[@]} -gt 0 ]; then build_all; fi
+if [ -z "$LOCAL_SOURCE" ]; then build_all; fi
 if [ -n "$HUB_TOO" ]; then
   python3 ../scripts/deploy/deployed_commits.py --local --commit "$COMMIT" --out bin/deployed-commits.txt
 fi
@@ -666,6 +674,7 @@ if [ "$(sh ../scripts/test/gate_record.sh tree)" != "$TREE" ]; then
   echo "deploy: the checkout changed while it was built; nothing was deployed" >&2
   exit 2
 fi
+(cd .. && sh scripts/test/gate_record.sh check-failures "$COMMIT")
 land
 
 # 2. Stage every artifact: each node's build where it will run, the hub's programs, node packages and web client. A
@@ -675,7 +684,12 @@ STAGED=()
 REPORT=()
 for t in ${NODES[@]+"${NODES[@]}"}; do
   if plat=$(machine_platform "$t"); then
-    if stage_node "$t" "bin/personad-$plat"; then STAGED+=("$t"); echo "$t: staged"
+    node_file="bin/personad-$plat"
+    if [ -n "$SOURCE_PUBLISH" ]; then
+      package=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"][sys.argv[2]]["personad"]["path"])' "$PERSONA_DEPLOY_RECEIPT.source" "$plat")
+      node_file="$(state_root hub)/$package"
+    fi
+    if stage_node "$t" "$node_file"; then STAGED+=("$t"); echo "$t: staged"
     elif [ $? = 3 ]; then echo "$t: unreachable, skipped" >&2
     else echo "$t: not staged, skipped" >&2; NOT_CURRENT=1; fi
   elif [ $? = 3 ]; then
@@ -741,7 +755,9 @@ fi
 
 # Only a successful full Hub switch supplies the holder of .publish.lock with the commit and the exact installed digests
 # it may retain.
-if [ -n "$HUB_TOO" ] && [ -n "${PERSONA_DEPLOY_RECEIPT:-}" ]; then
+if [ -n "$SOURCE_PUBLISH" ]; then
+  printf 'source %s %s\n' "$COMMIT" "$TREE" > "$PERSONA_DEPLOY_RECEIPT"
+elif [ -n "$HUB_TOO" ] && [ -n "${PERSONA_DEPLOY_RECEIPT:-}" ]; then
   {
     echo "$COMMIT"
     for program in personad persona-hub persona-manager; do

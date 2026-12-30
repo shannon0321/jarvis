@@ -39,6 +39,7 @@ class SourceInstall(unittest.TestCase):
                 (source.update, "source_revision", self.revision),
                 (source.update, "git", self.git),
                 (source.update, "build_role", self.build),
+                (source.update, "require_eligible", self.eligible),
                 (source.update, "edge", self.edge),
                 (source.update.Live, "roster", lambda _: ([], {"since": "before", "version": self.serving})),
                 (source.update.Live, "smoke", self.smoke),
@@ -49,20 +50,22 @@ class SourceInstall(unittest.TestCase):
 
     def revision(self, repo, platform):
         tree = self.tree or self.commit
-        keys = {role: tree for role in ("hub", "manager", "node")}
+        keys = {role: tree for role in ("hub", "manager", "node", "personad")}
         keys["web"] = self.web_key or tree
         keys["node"] = self.node_key or tree[0] * 64
         return dict(tree=tree, commit=self.commit, platform=platform, keys=keys, min_schema_version=self.floor)
 
+    def eligible(self, commit):
+        if commit == self.failed_tree:
+            raise RuntimeError("full verification failed")
+
     def git(self, repo, *args):
-        if args[0] == "for-each-ref":
-            return args[-1] if args[-1] == f"refs/release-gate-failed/{self.failed_tree}" else ""
         if args[0] == "status":
             return ""
         self.assertEqual(args, ("rev-parse", "HEAD"))
         return self.commit
 
-    def build(self, repo, folder, role, name, key, commit):
+    def build(self, repo, folder, role, name, key, commit, update_url=""):
         self.builds.append(role)
         if role != "web":
             (folder / name).write_text(key if role == "node" else commit)
@@ -78,7 +81,8 @@ class SourceInstall(unittest.TestCase):
     def edge(self, root, request, deadline):
         if request["t"] == "status":
             return {"version": self.serving, "pid": 42}
-        self.assertEqual(request["pid"], 42)
+        if request["kind"] == "deploy":
+            self.assertEqual(request["pid"], 42)
         self.calls.append("switch")
         if self.failure == "interrupt":
             self.failure = None
@@ -119,6 +123,50 @@ class SourceInstall(unittest.TestCase):
     def invoke(self, action):
         with contextlib.redirect_stdout(io.StringIO()):
             source.source(action, self.root, self.services)
+
+    def test_timed_out_switch_is_ordered_before_restore(self):
+        self.invoke("install")
+        first = self.serving
+        self.commit = "b" * 40
+        in_flight = []
+        seen = []
+
+        def delayed(root, request, deadline):
+            if request["t"] == "status":
+                return {"version": first, "pid": 42, "source_barrier": True}
+            seen.append(request["kind"])
+            if request["kind"] != "rollback":
+                in_flight.append(self.current.read_text())
+                raise TimeoutError("reply lost during standby")
+            self.assertTrue(json.loads(self.receipt.read_text())["pending"])
+            self.serving = in_flight.pop()
+            self.serving = self.current.read_text()
+
+        with patch.object(source.update, "edge", delayed):
+            with self.assertRaisesRegex(TimeoutError, "standby"):
+                self.invoke("upgrade")
+        self.assertEqual(seen, ["deploy", "rollback"])
+        self.assertFalse(in_flight)
+        self.assertEqual(self.serving, first)
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+    def test_explicit_reverse_uses_the_strict_shared_budget(self):
+        import time
+        self.invoke("install")
+        self.commit = "c" * 40
+        self.invoke("upgrade")
+        start = time.monotonic()
+        calls = []
+
+        def observe(root, request, deadline):
+            if request["t"] == "switch":
+                calls.append((request["kind"], deadline - start))
+            return self.edge(root, request, deadline)
+
+        with patch.object(source.update, "edge", observe):
+            self.invoke("rollback")
+        self.assertEqual(calls[0][0], "rollback")
+        self.assertLess(calls[0][1], 5)
 
     def test_install_upgrade_and_verified_rollback_are_local(self):
         self.invoke("install")
@@ -352,6 +400,153 @@ class SourceInstall(unittest.TestCase):
         self.assertNotIn("pending", json.loads(self.receipt.read_text()))
 
 
+    def test_web_publication_does_not_certify_backend_changes(self):
+        self.invoke("install")
+        executor = source.update.Executor(self.root, None)
+        old = executor.state["active"]
+        self.commit = "b" * 40
+        target = executor.stage(source.ROOT, self.revision(source.ROOT, old["platform"]), {"web": "web"})
+        self.assertTrue(target["partial"])
+        self.assertEqual(target["roles"]["hub"], old["roles"]["hub"])
+        self.assertNotEqual(target["roles"]["web"], old["roles"]["web"])
+
+    def test_personad_only_change_relinks_the_combined_program(self):
+        self.invoke("install")
+        executor = source.update.Executor(self.root, None)
+        active = executor.state["active"]
+        revision = self.revision(source.ROOT, active["platform"])
+        revision["keys"]["personad"] = "e" * 64
+        self.builds.clear()
+        executor.stage(source.ROOT, revision, {"hub": "personad", "node": "persona-node", "web": "web"})
+        self.assertEqual(self.builds, ["hub"])
+
+    def test_adoption_records_only_observed_identities(self):
+        self.invoke("install")
+        self.receipt.unlink()
+        executor = source.update.Executor(self.root, source.live(self.root, {}))
+        status = {"binary": str(self.current)}
+        health = {"commit": self.commit, "version": self.serving, "source_build_url": "https://example.org/updates"}
+        with patch.object(source.update, "edge", return_value=status), \
+                patch.object(executor.live, "read", return_value=(health, {})):
+            executor.capture(source.ROOT, {"platform": "linux-amd64", "min_schema_version": self.floor})
+        active = executor.state["active"]
+        self.assertTrue(active["partial"])
+        self.assertEqual(active["build_url"], health["source_build_url"])
+        self.assertTrue(all(r["input_key"] is None for r in active["roles"].values()))
+
+    def test_failure_on_initial_install_prevents_setup(self):
+        self.failed_tree = self.commit
+        with self.assertRaisesRegex(RuntimeError, "full verification failed"):
+            self.invoke("install")
+        self.assertNotIn("setup", self.calls)
+
+    def test_failed_automatic_attempt_is_saved_with_restored_generation(self):
+        self.invoke("install")
+        self.commit, self.failure = "b" * 40, "health"
+        attempt = json.dumps({"auto": True, "commit": self.commit, "source": "web-dev"})
+        with patch.dict("os.environ", {"PERSONA_SOURCE_ATTEMPT": attempt}):
+            with self.assertRaisesRegex(RuntimeError, "smoke failed"):
+                self.invoke("upgrade")
+        state = json.loads(self.receipt.read_text())
+        self.assertEqual(state["outcome"]["result"], "rolled_back")
+        self.assertEqual(state["outcome"]["commit"], self.commit)
+        self.assertEqual(state["active"]["commit"], "a" * 40)
+
+
+    def test_previous_single_binary_pending_is_recovered_before_build(self):
+        self.root.mkdir(parents=True)
+        self.current.parent.mkdir()
+        (self.root / "hub.json").write_text('{"listen":":8800"}')
+        legacy = self.root / "releases/source"
+        self.receipt.parent.mkdir(parents=True)
+        legacy.mkdir(parents=True)
+        keys = {}
+        for role, char in (("active", "a"), ("pending", "b")):
+            self.current.write_text("source-" + char * 40 + "-202601010000")
+            keys[role] = source.digest(self.current)
+            folder = legacy / keys[role]
+            (folder / "web/assets").mkdir(parents=True)
+            shutil.copyfile(self.current, folder / "personad")
+            (folder / "web/assets/main-12345678.js").write_text("old tab")
+        (legacy / "state.json").write_text(json.dumps(keys))
+        self.serving = self.current.read_text()
+        shutil.copytree(legacy / keys["active"] / "web", self.root / "web")
+        executor = source.update.Executor(self.root, source.live(self.root, {}))
+        executor.adopt_single("linux-amd64")
+        executor.recover()
+        self.assertEqual(source.digest(self.current), keys["active"])
+        self.assertNotIn("pending", json.loads(self.receipt.read_text()))
+
+    def test_source_publisher_proof_reaches_retention(self):
+        from deploy.release_gc import publish_backup
+        self.invoke("install")
+        active = json.loads(self.receipt.read_text())["active"]
+        with (self.receipt.parent / ".publish.lock").open("a") as lock:
+            proof = "source " + active["commit"] + " " + active["tree"]
+            self.assertEqual(publish_backup(self.root, lock, proof), [])
+            self.assertIsNone(publish_backup(self.root, lock, proof + "stale"))
+
+    def test_publisher_packages_are_pinned_by_platform_and_command(self):
+        from types import SimpleNamespace
+        from deploy.release_gc import pinned
+        self.invoke("install")
+        executor = source.update.Executor(self.root, None)
+        target = executor.state["active"]
+        platforms = (target["platform"], "darwin-arm64" if target["platform"] != "darwin-arm64" else "linux-amd64")
+        keys = {name: {"personad": "d"*64, "node": "a"*64, "link": "b"*64} for name in platforms}
+        graph = SimpleNamespace(PLATFORMS=platforms, role_keys=lambda *_: keys)
+        def build(_, folder, role, name, key, commit, url, platform):
+            (folder / name).write_text(platform + key)
+
+        with patch.dict(sys.modules, {"deploy.layer_inputs": graph}), patch.object(source.update, "build_role", build):
+            executor.stage_packages(source.ROOT, target)
+        source.update.save(self.receipt, executor.state)
+        kept = pinned(self.receipt.parent, set())
+        for platform in platforms:
+            records = target["packages"][platform]
+            self.assertEqual(set(records), {"personad", "persona-node", "persona-link"})
+            for record in records.values():
+                self.assertEqual(record["version"], record["input_key"])
+                self.assertEqual(record["file_sha256"], source.digest(self.root / record["path"]))
+                self.assertIn(record["folder"], kept)
+
+
+class SourceProbes(unittest.TestCase):
+    def test_old_peers_use_real_roster_and_sleeping_machine_stays_outside_the_cohort(self):
+        import time
+        live = source.update.Live({}, {})
+        serving = {"id": "live", "online": True, "kind": "local", "node_version": "old"}
+        manager = {"builtin": True, "online": True, "since": "joined", "version": "old"}
+        bodies = {
+            "/api/v1/machines": {"machines": [serving, {"id": "sleeping", "online": False}]},
+            "/api/v1/managers": {"managers": [manager]},
+            "/api/v1/health?source_probe=1": {"ok": True, "version": "old", "commit": "old"},
+            "/api/v1/hub/update": {"release": [{"id": "live", "reachable": True}]},
+            "/api/v1/assistant": {"conversations": []}, "/": b"shell",
+        }
+        roles = {"hub": {"built_from": "old", "version": "old"}, "web": {}, "node": {"version": "old"}}
+        generation = {"roles": roles, "min_schema_version": {}, "managed": False}
+        with patch.object(live, "read", side_effect=lambda path, _: (bodies[path], {})):
+            rows, _ = live.roster(time.monotonic() + 1)
+            self.assertEqual(rows, [serving])
+            live.smoke(generation, {"machines": ["live"]}, time.monotonic() + 1)
+            roles["node"]["version"] = "new"
+            with patch.object(source.update.time, "sleep", side_effect=TimeoutError("old stdio")):
+                with self.assertRaisesRegex(TimeoutError, "old stdio"):
+                    live.smoke(generation, {"machines": ["live"], "local_node": "live"}, time.monotonic() + 1)
+
+    def test_cold_build_keeps_go_settings_and_update_source(self):
+        with tempfile.TemporaryDirectory() as home:
+            repo = Path(home)
+            (repo / "server").mkdir()
+            (repo / "server/build-tags.txt").write_text("public")
+            with patch.dict("os.environ", {"GOPROXY": "https://example.org"}), \
+                    patch.object(subprocess, "run") as run, patch.object(source.update, "version_of", return_value="k"):
+                source.update.build_role(repo, repo, "hub", "persona-hub", "k", "rev", "https://example.org/dl")
+            self.assertEqual(run.call_args.kwargs["env"]["GOPROXY"], "https://example.org")
+            self.assertIn("-X main.updateURL=https://example.org/dl", " ".join(map(str, run.call_args.args[0])))
+
+
 class SourcePolicy(unittest.TestCase):
     def test_no_signer_needed_and_opt_in_checks_the_receipt(self):
         with tempfile.TemporaryDirectory() as work:
@@ -361,6 +556,9 @@ class SourcePolicy(unittest.TestCase):
             policy.write_text(json.dumps(source.update.DEFAULT_POLICY))
             tree = "a" * 40
             keys = {role: "b" * 64 for role in ("web", "hub", "manager", "node", "link")}
+            gate = patch.object(source.update, "require_eligible")
+            self.addCleanup(gate.stop)
+            gate.start()
             with patch.object(source.update, "git", side_effect=["c" * 40, tree, "", "false"]), \
                     patch.object(source.update, "compute_role_keys", return_value=keys) as classify:
                 result = source.update.source_revision(root, "linux-amd64")

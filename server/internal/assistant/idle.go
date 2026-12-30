@@ -44,12 +44,19 @@ func (b *BusHub) drainReplies(ctx context.Context) (func() bool, string) {
 	return func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if b.admitted != admitted {
+		if b.reloading || b.admitted != admitted {
 			return false
 		}
 		b.reloading = true
 		return true
 	}, ""
+}
+
+// ResumeAdmission releases a handover reservation when its owner disconnects.
+func (b *BusHub) ResumeAdmission() {
+	b.mu.Lock()
+	b.reloading = false
+	b.mu.Unlock()
 }
 
 // extServing is what idle needs of the extensions (extmgr.Manager): the requests relayed to them being served.

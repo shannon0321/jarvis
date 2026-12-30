@@ -237,7 +237,7 @@ def scenario(base, old, new, seconds, strict):
     return result
 
 
-def source_rollback(base, old, new):
+def source_rollback(base, old, new, mode):
     """Real split programs, one temporary local node and an injected post-swap failure.
 
     old and new each contain persona-hub, persona-manager and persona-node. Run
@@ -246,6 +246,7 @@ def source_rollback(base, old, new):
     sys.path.insert(0, str(ROOT / "scripts"))
     from deploy import source_update as update
 
+    base = base / mode
     state = base / "state"
     (state / "bin").mkdir(parents=True)
     (state / "releases/hub").mkdir(parents=True)
@@ -254,7 +255,7 @@ def source_rollback(base, old, new):
     address = f"http://127.0.0.1:{port}"
     cfg = {"listen": f"127.0.0.1:{port}", "public_url": address, "token": secrets.token_hex(24),
            "machines": [{"id": "fixture", "name": "fixture", "kind": "local"}],
-           "mesh": {"discovery": False}, "assistant": {"mode": "service"}}
+           "mesh": {"discovery": False}, "assistant": {"mode": mode}}
     (state / "hub.json").write_text(json.dumps(cfg))
     env = {"HOME": str(base), "PERSONA_HOME": str(state), "XDG_CONFIG_HOME": str(base / "config"),
            "XDG_DATA_HOME": str(base / "data"), "XDG_CACHE_HOME": str(base / "cache"), "TMPDIR": str(base / "tmp"),
@@ -271,7 +272,7 @@ def source_rollback(base, old, new):
         (web / "index.html").write_text(f'<script type="module" src="./{entry}"></script>')
         (web / ".vite/manifest.json").write_text(json.dumps({"index.html": {"isEntry": True, "file": entry}}))
         roles = {}
-        commit = f"{n:040d}"
+        commit = update.git(ROOT, "rev-parse", "HEAD^" if n == 1 else "HEAD")
         for role in ("hub", "manager", "web"):
             name = "web" if role == "web" else "persona-" + role
             if role != "web":
@@ -316,10 +317,11 @@ def source_rollback(base, old, new):
         try:
             start(hub, "run")
             until("Hub", lambda: health(port), 15)
-            code = subprocess.check_output([hub, "manager-code"], env=env, text=True).splitlines()[0]
-            subprocess.run([manager, "join", "--builtin", address], env=dict(env, PERSONA_MANAGER_CODE=code),
-                           check=True, stdout=log, stderr=log)
-            start(manager, "assistant")
+            if mode == "service":
+                code = subprocess.check_output([hub, "manager-code"], env=env, text=True).splitlines()[0]
+                subprocess.run([manager, "join", "--builtin", address], env=dict(env, PERSONA_MANAGER_CODE=code),
+                               check=True, stdout=log, stderr=log)
+                start(manager, "assistant")
             version = active["roles"]["manager"]["version"]
             until("Manager join", lambda: update.release_report.manager(cfg, version) == (version, True), 10)
             initial = dict(epoch=0, phase="active", machines=["fixture"])
@@ -337,6 +339,21 @@ def source_rollback(base, old, new):
             assert live.read(prior_tab, time.monotonic() + 1)[0] == b"export default 2"
             assert "pending" not in json.loads(executor.receipt.read_bytes())
             assert measurements["forward"] < 5 and measurements["rollback"] < 5, measurements
+
+            # No resident socket. Replacing a file cannot update a Manager's
+            # existing stdio process. Require the new version on a real join.
+            node_dir = executor.releases / "trial-node"
+            node_dir.mkdir()
+            shutil.copy2(new / "persona-node", node_dir / "persona-node")
+            role = update.describe(node_dir, "node", "persona-node", "2" * 64, candidate["commit"])
+            only_node = dict(candidate, roles=dict(active["roles"], node=role))
+            executor.live = update.Live(cfg, live.databases)
+            slot = update.edge(state, {"t": "status"}, time.monotonic() + 1)["pid"]
+            began = time.monotonic()
+            executor.activate(only_node)
+            measurements["stdio"] = time.monotonic() - began
+            assert update.edge(state, {"t": "status"}, time.monotonic() + 1)["pid"] == slot
+            assert measurements["stdio"] < 5, measurements
             return measurements
         finally:
             for process in reversed(processes):
@@ -361,12 +378,15 @@ def main():
             for n in (1, 2):
                 folder = base / str(n)
                 folder.mkdir()
-                flags = f"-s -w -X main.version={str(n) * 64} -X main.commit={n:040d}"
+                commit = subprocess.check_output(["git", "rev-parse", "HEAD^" if n == 1 else "HEAD"],
+                                                 text=True, cwd=ROOT).strip()
+                flags = f"-s -w -X main.version={str(n) * 64} -X main.commit={commit}"
                 subprocess.run(["go", "build", "-trimpath", "-tags", (SERVER / "build-tags.txt").read_text().strip(),
                                 "-ldflags", flags, "-o", str(folder) + "/", "./cmd/persona-hub",
                                 "./cmd/persona-manager", "./cmd/persona-node"], cwd=SERVER,
                                env=dict(os.environ, CGO_ENABLED="0"), check=True)
-            print(json.dumps(source_rollback(base, base / "1", base / "2")))
+            for mode in ("service", "child"):
+                print(json.dumps({mode: source_rollback(base, base / "1", base / "2", mode)}), flush=True)
         return 0
     # Short: the edge's socket paths must stay under the platform's limit for a Unix socket address.
     base = Path(tempfile.mkdtemp(prefix="pov-", dir=Path("/tmp").resolve()))

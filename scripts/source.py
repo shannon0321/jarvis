@@ -113,27 +113,30 @@ def install(executor, installed, host):
     target = state["pending"]["candidate"]
     executor.verify(target)
     program = target["roles"]["hub"]
+    update.require_eligible(target["commit"])
     if current.exists() and digest(current) != program["file_sha256"]:
         raise RuntimeError("another installation owns this program")
-    node = target["roles"]["node"]
-    sibling = root / node["path"]
-    sibling.parent.mkdir(exist_ok=True)
-    if sibling.exists():
-        if digest(sibling) != node["file_sha256"]:
-            raise RuntimeError("another installation owns this node")
-    else:
-        os.link(executor.stored(node), sibling)
+    if "node" in target["roles"]:
+        node = target["roles"]["node"]
+        sibling = root / node["path"]
+        sibling.parent.mkdir(exist_ok=True)
+        if sibling.exists():
+            if digest(sibling) != node["file_sha256"]:
+                raise RuntimeError("another installation owns this node")
+        else:
+            os.link(executor.stored(node), sibling)
     with tempfile.TemporaryDirectory(dir=executor.releases) as work:
         staged = Path(work) / "web"
-        publish_web.prepare(web, executor.stored(target["roles"]["web"]), staged)
+        publish_web.prepare(web, executor.stored(target["roles"]["web"]), staged, former=not target["managed"])
         if not web.exists() or not any(web.iterdir()):
             publish_web.switch(web, staged)
         executor.verify(dict(roles={"web": target["roles"]["web"]}), installed=True)
+    update.require_eligible(target["commit"])
     subprocess.run([executor.stored(program), "hub", "setup"], check=True)
     executor.verify(target, installed=True)
     executor.live = live(root, installed)
-    ids, _ = executor.live.roster(time.monotonic() + 9)
-    executor.live.smoke(target, dict(epoch=state["epoch"], phase="installing", machines=ids),
+    online, _ = executor.live.roster(time.monotonic() + 9)
+    executor.live.smoke(target, dict(epoch=state["epoch"], phase="installing", machines=[m["id"] for m in online]),
                         time.monotonic() + 9)
     update.save(executor.receipt, dict(epoch=state["epoch"], active=target))
 
@@ -142,10 +145,12 @@ def apply(action, executor, installed):
     host = platform.system().lower() + "-" + {"x86_64": "amd64", "aarch64": "arm64"}.get(
         platform.machine(), platform.machine())
     state, root = executor.state, executor.root
+    if action != "install":
+        executor.live = live(root, installed)
+    executor.adopt_single(host)
     if action == "install":
         install(executor, installed, host)
         return
-    executor.live = live(root, installed)
     if state.get("pending"):
         if not state.get("active"):
             raise RuntimeError("complete the source installation first")
@@ -153,7 +158,7 @@ def apply(action, executor, installed):
     if action == "rollback":
         if not state.get("previous"):
             raise RuntimeError("no verified predecessor")
-        executor.activate(state["previous"])
+        executor.activate(state["previous"], rollback=True)
         return
     revision = update.source_revision(ROOT, host)
     if "active" not in state:
@@ -168,6 +173,8 @@ def apply(action, executor, installed):
     if action == "prepare-web":
         names = {"web": "web"}
     target = executor.stage(ROOT, revision, names)
+    if action == "prepare":
+        executor.stage_packages(ROOT, target)
     if target["roles"]["hub"] != active["roles"]["hub"] or target["roles"].get("manager") != active["roles"].get("manager"):
         snapshot(executor, target)
     if action in ("prepare", "prepare-web"):

@@ -189,7 +189,8 @@ def source_update(request):
     commit = request["candidate"]["commit"]
     if run(["git", "rev-parse", "HEAD"], source, output=True).strip() != commit:
         raise ValueError("source checkout changed")
-    env = dict(os.environ, PERSONA_HOME=request["runtime"])
+    env = dict(os.environ, PERSONA_HOME=request["runtime"],
+               PERSONA_SOURCE_ATTEMPT=json.dumps(request["attempt"]))
     process = subprocess.Popen([sys.executable, "-I", "scripts/source.py", "upgrade"], cwd=source,
                                env=env, stdin=subprocess.DEVNULL, start_new_session=True)
     if process.wait():

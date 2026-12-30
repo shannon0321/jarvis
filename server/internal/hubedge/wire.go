@@ -86,6 +86,10 @@ type Msg struct {
 	// Overlap: standby, this slot would apply no migration to the database the serving slot uses, so the serving one
 	// may be drained rather than released; done, the switch drained it.
 	Overlap bool `json:"overlap,omitempty"`
+	// A source switch checks the serving generation inside the edge queue.
+	SourceFrom    string `json:"source_from,omitempty"`
+	Child         bool   `json:"child,omitempty"`
+	SourceBarrier bool   `json:"source_barrier,omitempty"`
 }
 
 // lineWriter writes messages whole, one per line, from any goroutine.

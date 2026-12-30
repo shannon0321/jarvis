@@ -33,10 +33,14 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 	if src == sourceLoopback && h.cfg != nil && h.cfg.dir != "" {
 		if state := sourceStatus(h.cfg.dir); state != nil {
 			response["source_update"] = state
+			if state["phase"] != "active" && state["phase"] != "partial" {
+				response["update"] = map[string]any{"confirmed": false}
+			}
 		}
 		if r.URL.Query().Has("source_probe") && h.cfg.Token != "" &&
 			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.cfg.Token)) == 1 {
 			response["source_inventory"] = h.sourceInventory()
+			response["source_build_url"] = h.build.UpdateURL
 			if store, ok := h.store.(*hubstore.Store); ok {
 				if _, migrations, err := store.SnapshotSchema(r.Context()); err == nil && len(migrations) > 0 {
 					response["hub_schema"] = migrations[len(migrations)-1].Version
@@ -51,8 +55,11 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 // remains the one linked into this binary even on web-only updates.
 func sourceStatus(root string) map[string]any {
 	var state struct {
-		Epoch   uint64
-		Active  struct{ Commit string }
+		Epoch  uint64
+		Active struct {
+			Commit  string
+			Partial bool
+		}
 		Pending *struct {
 			Phase     string
 			Candidate struct{ Commit string }
@@ -63,6 +70,9 @@ func sourceStatus(root string) map[string]any {
 		return nil
 	}
 	phase, commit := "active", state.Active.Commit
+	if state.Active.Partial {
+		phase = "partial"
+	}
 	if p := state.Pending; p != nil {
 		phase = p.Phase
 		if phase == "verifying" || phase == "installing" {

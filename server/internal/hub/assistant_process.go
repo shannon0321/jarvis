@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/managerconf"
 	"github.com/shannon0321/jarvis/server/internal/procs"
+	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
 // The assistant runs as its own process, `personad assistant` (internal/assistant), on the hub's bus. Unless hub.json
@@ -50,6 +51,13 @@ var assistantCommand = func(ctx context.Context) (*exec.Cmd, error) {
 func managerBinary(ctx context.Context, self string, version func(context.Context, string) (string, error)) (bin, note string, err error) {
 	if !isProgram(self, "persona-hub") {
 		return self, "", nil
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(self), "..", "releases", "hub", "source-state.json")); err == nil {
+		if pm, note := update.SplitBeside(ctx, self, "persona-manager", version); pm != "" {
+			return pm, "", nil
+		} else if note != "" {
+			return "", "", errors.New(note)
+		}
 	}
 	pm := filepath.Join(filepath.Dir(self), "persona-manager"+filepath.Ext(self))
 	if _, statErr := os.Stat(pm); statErr == nil {

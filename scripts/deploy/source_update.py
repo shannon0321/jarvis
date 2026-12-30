@@ -1,5 +1,7 @@
 """One local source transaction. Git identity, installed files and serving processes are independent."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import signal
 import datetime
 import hashlib
 import json
@@ -28,31 +30,8 @@ def git(repo, *args):
 
 
 def compute_role_keys(repo_dir, rev, platform):
-    """Use the publisher's classifier. Older checkouts have only source paths."""
-    if Path(__file__).with_name("layer_inputs.py").exists():
-        from . import layer_inputs
-        return layer_inputs.compute_role_keys(repo_dir, rev, platform)
-    inputs = {name: hashlib.sha256((name + platform).encode()) for name in ("web", "hub", "manager", "node", "link")}
-    for line in git(repo_dir, "ls-tree", "-r", rev).splitlines():
-        path = line.partition("\t")[2]
-        if path.endswith("_test.go") or re.search(r"\.(test|spec|bench)\.[jt]sx?$", path):
-            continue
-        if path.startswith(("web/", "server/cmd/password-wasm/")):
-            roles = ["web"]
-        elif path.startswith(("server/internal/node/", "server/internal/nodecmd/", "server/cmd/persona-node/")):
-            roles = ["node"]
-        elif path.startswith(("server/internal/hub/", "server/internal/hubedge/", "server/cmd/persona-hub/")):
-            roles = ["hub"]
-        elif path.startswith(("server/internal/assistant/", "server/internal/manager/", "server/internal/devices/",
-                              "server/cmd/persona-manager/")):
-            roles = ["manager"]
-        elif path.startswith(("server/", "sdk/go/", "schema/", "spec/")):
-            roles = inputs
-        else:
-            continue
-        for role in roles:
-            inputs[role].update(line.encode() + b"\0")
-    return {name: key.hexdigest() for name, key in inputs.items()}
+    from .layer_inputs import compute_role_keys as classify
+    return classify(repo_dir, rev, platform)
 
 
 def source_revision(repo, platform):
@@ -63,6 +42,7 @@ def source_revision(repo, platform):
     policy = json.loads((repo / POLICY).read_bytes()) if (repo / POLICY).exists() else DEFAULT_POLICY
     if policy["format"] != 1 or policy["classifier"] != 1:
         raise ValueError("unsupported source policy")
+    require_eligible(commit)
     if policy.get("require_signed_tag", False) or git(
             repo, "config", "--type=bool", "--default=false", "--get", "persona.requireSignedTag") == "true":
         signers = git(repo, "config", "--path", "--get", "gpg.ssh.allowedSignersFile")
@@ -78,20 +58,25 @@ def source_revision(repo, platform):
                 min_schema_version=policy["min_schema_version"])
 
 
-def require_eligible(tree):
-    """A full verdict can arrive after staging. Ordinary clones need no publisher refs."""
+def require_eligible(commit):
+    """Use the same ancestry and repair policy as publication, without requiring a local pass."""
     repo = Path(__file__).resolve().parents[2]
-    failed = f"refs/release-gate-failed/{tree}"
-    if git(repo, "for-each-ref", "--format=%(refname)", failed):
-        raise RuntimeError(f"full verification failed for tree {tree}")
+    subprocess.run(["sh", "scripts/test/gate_record.sh", "check-failures", commit], cwd=repo, check=True)
 
 
-def program_keys(keys, names):
-    # A combined executable must relink for precisely the roles it still owns.
-    if names.get("hub") == "personad":
-        shared = [keys[r] for r in ("hub", "manager", "node") if r == "hub" or r not in names]
-        keys["hub"] = hashlib.sha256("".join(shared).encode()).hexdigest()
-    return keys
+@contextmanager
+def budget(deadline):
+    """Enforce one CLI wall-clock bound across I/O, hashing and worker joins."""
+    def expired(*_):
+        raise TimeoutError("source transaction deadline expired")
+
+    old = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, remaining(deadline))
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
 
 
 def save(path, state):
@@ -117,17 +102,21 @@ def remaining(deadline):
 
 def edge(root, message, deadline):
     """Use the same ordered control socket for forward and strict reverse switches."""
+    return control(root / "run/hub-edge.sock", message, deadline)
+
+
+def control(path, message, deadline):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(remaining(deadline))
-        sock.connect(str(root / "run/hub-edge.sock"))
+        sock.connect(str(path))
         sock.sendall(json.dumps(message).encode() + b"\n")
         with sock.makefile("rb") as stream:
             while True:
                 sock.settimeout(remaining(deadline))
                 answer = json.loads(stream.readline())
-                if answer["t"] != "progress":
-                    if message["t"] == "switch" and not answer.get("ok"):
-                        raise RuntimeError(answer["reason"])
+                if answer.get("t") != "progress":
+                    if message.get("t") != "status" and not answer.get("ok"):
+                        raise RuntimeError(answer.get("reason") or "manager busy")
                     return answer
 
 
@@ -173,7 +162,7 @@ def version_of(path):
     return subprocess.check_output([path, "version"], text=True, timeout=5).strip()
 
 
-def build_role(repo, folder, role, name, key, commit):
+def build_role(repo, folder, role, name, key, commit, update_url="", platform=None):
     if role == "web":
         web = repo / "web"
         subprocess.run(["npm", "run", "build:release"], cwd=web, check=True)
@@ -183,11 +172,17 @@ def build_role(repo, folder, role, name, key, commit):
     tags = (server / "build-tags.txt").read_text().strip()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M")
     flags = f"-s -w -X main.version={key} -X main.commit={commit} -X main.channel=release -X main.build={stamp}"
-    env = dict(os.environ, CGO_ENABLED="0", GOPROXY="off", GOTOOLCHAIN="local")
+    if update_url:
+        if any(c.isspace() for c in update_url):
+            raise ValueError("invalid build update URL")
+        flags += " -X main.updateURL=" + update_url
+    env = dict(os.environ, CGO_ENABLED="0")
+    if platform:
+        env["GOOS"], env["GOARCH"] = platform.split("-")
     program = folder / name
     subprocess.run(["go", "build", "-trimpath", "-mod=readonly", "-tags", tags, "-ldflags", flags,
                     "-o", program, "./cmd/" + name], cwd=server, env=env, check=True)
-    if version_of(program) != key:
+    if not platform and version_of(program) != key:
         raise ValueError(f"{role} build identity mismatch")
 
 
@@ -198,8 +193,15 @@ def describe(folder, role, name, key, commit):
     if role == "web":
         record["file_sha256"] = web_files(path)
         if (path / "index.html").exists():
-            publish_web.manifest_assets(path)
-            entry = json.loads((path / publish_web.MANIFEST).read_bytes())["index.html"]["file"]
+            if (path / publish_web.MANIFEST).is_file():
+                publish_web.manifest_assets(path)
+                entry = json.loads((path / publish_web.MANIFEST).read_bytes())["index.html"]["file"]
+            else:
+                match = re.search(rb"""<script\b[^>]*\bsrc=["']\.?/(assets/[\w.-]+\.js)["']""",
+                                  (path / "index.html").read_bytes())
+                if not match:
+                    raise ValueError("missing predecessor web entry")
+                entry = match[1].decode()
             if hasattr(publish_web, "generation_digests"):
                 assets = publish_web.generation_digests(path)
                 record["generation"] = assets
@@ -228,10 +230,8 @@ class Live:
         manager = next((m for m in managers["managers"] if m.get("builtin")), None)
         if not manager or not manager["online"] or not manager.get("since"):
             raise RuntimeError("manager is not joined")
-        ids = {m["id"] for m in machines["machines"]}
-        if not all(m["online"] for m in machines["machines"]):
-            raise RuntimeError("incomplete live fleet")
-        return sorted(ids), manager
+        online = [m for m in machines["machines"] if m["online"]]
+        return online, manager
 
     def smoke(self, generation, pending, deadline):
         roles = generation["roles"]
@@ -253,13 +253,17 @@ class Live:
                 raise ValueError("web build header mismatch")
             inventory = health.get("source_inventory")
             if inventory is None:
-                if generation.get("managed") or pending["machines"]:
+                if generation.get("managed"):
                     raise ValueError("missing live inventory")
-                return
-            if sorted(inventory) != pending["machines"]:
+                # A predecessor predating source probes still supplies the
+                # authenticated deployment report, with actual reachability.
+                report, _ = self.read("/api/v1/hub/update", deadline)
+                inventory = {m["id"]: None for m in report.get("release") or [] if m["reachable"]}
+            if not set(pending["machines"]).issubset(inventory):
                 raise RuntimeError("waiting for fresh machine reports")
-            if pending.get("resident") and inventory.get(pending["resident"]) != roles["node"]["version"]:
-                raise RuntimeError("resident controller still pending")
+            if pending.get("local_node") and generation.get("managed"):
+                if inventory.get(pending["local_node"]) != roles["node"]["version"]:
+                    raise RuntimeError("waiting for serving node generation")
 
         def client():
             shell, _ = self.read("/", deadline)
@@ -273,9 +277,13 @@ class Live:
                 raise ValueError("empty embedded shell")
 
         def membership():
-            ids, joined = self.roster(deadline)
-            if ids != pending["machines"] or joined["version"] != manager["version"]:
+            online, joined = self.roster(deadline)
+            if not set(pending["machines"]).issubset(m["id"] for m in online) or joined["version"] != manager["version"]:
                 raise RuntimeError("waiting for manager and frozen fleet")
+            if pending.get("local_node"):
+                if not any(m["id"] == pending["local_node"] and m.get("node_version") == roles["node"]["version"]
+                           for m in online):
+                    raise RuntimeError("waiting for local node")
             if joined["since"] == pending.get("rejoin_after"):
                 raise RuntimeError("waiting for a fresh manager join")
 
@@ -298,14 +306,17 @@ class Live:
         def schema():
             require_schema(database_versions(self.databases), generation["min_schema_version"])
 
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        pool = ThreadPoolExecutor(max_workers=4)
+        try:
             checks = [pool.submit(schema), pool.submit(observe, client)]
             # A predecessor can still answer while the watcher drains.
             # Only the successor's join authorizes its inventory and API proof.
-            observe(membership)
+            pool.submit(observe, membership).result(timeout=remaining(deadline))
             checks.extend(pool.submit(observe, check) for check in (serving, core))
             for check in checks:
                 check.result(timeout=remaining(deadline))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         remaining(deadline)
 
 
@@ -328,6 +339,48 @@ class Executor:
             if actual != record["file_sha256"]:
                 raise ValueError(f"unmanaged {role} content or corrupt generation")
 
+    def adopt_single(self, host):
+        """Import the pre-layer single-binary installer's verified generation pair."""
+        legacy = self.root / "releases/source"
+        if self.receipt.exists() or not (legacy / "state.json").is_file() or (self.root / "bin/persona-hub").exists():
+            return
+        prior = json.loads((legacy / "state.json").read_bytes())
+        if prior.get("active"):
+            if self.live is None:
+                raise RuntimeError("hub already installed, use upgrade")
+            if digest(self.root / "bin/personad") not in (prior["active"], prior.get("pending")):
+                return  # another publisher has since taken ownership
+
+        def generation(key):
+            if not re.fullmatch("[a-f0-9]{64}", key) or digest(legacy / key / "personad") != key:
+                raise ValueError("legacy program digest mismatch")
+            match = re.fullmatch("source-([0-9a-f]{40})-[0-9]+", version_of(legacy / key / "personad"))
+            if not match:
+                raise ValueError("legacy source identity mismatch")
+            commit = match[1]
+            folder = Path(tempfile.mkdtemp(prefix=f"source-{commit}-", dir=self.releases))
+            os.link(legacy / key / "personad", folder / "personad")
+            shutil.copytree(legacy / key / "web", folder / "web")
+            roles = {r: describe(folder, r, name, None, commit) for r, name in (("hub", "personad"), ("web", "web"))}
+            return dict(commit=commit, tree="", roles=roles, platform=host, managed=False,
+                        min_schema_version=DEFAULT_POLICY["min_schema_version"])
+
+        for name in ("active", "previous"):
+            if prior.get(name):
+                self.state[name] = generation(prior[name])
+        if prior.get("pending"):
+            candidate = generation(prior["pending"])
+            pending = {"phase": "installing", "candidate": candidate}
+            if "active" in self.state:
+                work = Path(tempfile.mkdtemp(prefix=".web-", dir=self.releases))
+                publish_web.prepare(self.root / "web", self.stored(self.state["active"]["roles"]["web"]),
+                                    work / "reverse", former=True)
+                online, _ = self.live.roster(time.monotonic() + 4)
+                pending.update(phase="reverting", epoch=0, machines=[m["id"] for m in online],
+                               changed=["hub", "web"], web_stage=work.name)
+            self.state["pending"] = pending
+        save(self.receipt, self.state)
+
     def capture(self, repo, target):
         """Adopt a running installation once, retaining its actual executable inodes."""
         deadline = time.monotonic() + 9
@@ -345,14 +398,13 @@ class Executor:
             names["node"] = "personad"
         if not re.fullmatch("[0-9a-f]{40}", commit):
             raise ValueError("missing installed Hub commit")
-        # A mirror need not contain the first install's original commit.
-        # Missing input evidence requires a one-time adoption build.
-        resolved = subprocess.run(["git", "rev-parse", "--verify", "--quiet", commit + "^{tree}"],
-                                  cwd=repo, text=True, stdout=subprocess.PIPE)
-        tree = resolved.stdout.strip()
-        keys = compute_role_keys(repo, tree, target["platform"]) if tree else {}
-        if keys:
-            program_keys(keys, names)
+        # A single binary commit proves neither the web nor any sibling's inputs.
+        # Record the actual files. Only builds selected by this executor supply keys.
+        build_url = health.get("source_build_url", "")
+        if "source_build_url" not in health:
+            view, _ = self.live.read("/api/v1/hub/update", deadline)
+            if view.get("update_url_from") == "build":
+                build_url = view.get("update_url", "")
         folder = Path(tempfile.mkdtemp(prefix=f"source-{commit}-", dir=self.releases))
         roles = {}
         for role, name in names.items():
@@ -365,27 +417,31 @@ class Executor:
                     (folder / name).mkdir()
             else:
                 os.link(self.root / "bin" / name, folder / name, follow_symlinks=False)
-            roles[role] = describe(folder, role, name, keys.get(role), commit)
-            if role == "web" and "entry" not in roles[role]:
-                roles[role]["input_key"] = None
-            if role == "node" and roles[role]["version"] != keys.get(role):
-                roles[role]["input_key"] = None
+            roles[role] = describe(folder, role, name, None, commit if role == "hub" else "")
         if roles["hub"]["version"] != health["version"]:
             raise ValueError("installed Hub differs from serving process")
-        self.state["active"] = dict(commit=commit, tree=tree, roles=roles, platform=target["platform"],
+        self.state["active"] = dict(commit=commit, tree="", partial=True, roles=roles, platform=target["platform"],
+                                    build_url=build_url,
                                     min_schema_version=target["min_schema_version"], managed="source_inventory" in health)
         save(self.receipt, self.state)
 
     def stage(self, repo, target, names):
         active = self.state.get("active", {})
         roles = dict(active.get("roles", {}))
-        keys = program_keys(target.pop("keys"), names)
-        changed = [role for role in names if roles.get(role, {}).get("input_key") != keys[role]]
+        inputs = target.pop("keys")
+        keys = {role: inputs["personad" if name == "personad" else role] for role, name in names.items()}
+        url = os.environ.get("PERSONA_UPDATE_URL") or active.get("build_url", "")
+        changed = [role for role in names if roles.get(role, {}).get("input_key") != keys[role]
+                   or (role == "hub" and url != active.get("build_url", ""))]
+        if active and set(names) != set(roles):
+            target["partial"] = True
+            url = active.get("build_url", "")
+        target["build_url"] = url
         if changed:
             with tempfile.TemporaryDirectory(dir=self.releases, prefix=".build-") as work:
                 folder = Path(work)
                 with ThreadPoolExecutor(max_workers=len(changed)) as pool:
-                    builds = [pool.submit(build_role, repo, folder, role, names[role], keys[role], target["commit"])
+                    builds = [pool.submit(build_role, repo, folder, role, names[role], keys[role], target["commit"], url)
                               for role in changed]
                     for build in builds:
                         build.result()
@@ -398,7 +454,49 @@ class Executor:
                 folder.rename(final)
                 for role in changed:
                     roles[role] = describe(final, role, names[role], keys[role], target["commit"])
-        return dict(target, roles=roles, managed=active.get("managed", False) or "hub" in changed)
+        return dict(target, roles=roles, packages=active.get("packages", {}),
+                    managed=active.get("managed", False) or "hub" in changed)
+
+    def stage_packages(self, repo, target):
+        """Build the publisher's missing platform/program pairs once, before land."""
+        from .layer_inputs import PLATFORMS, role_keys
+        inputs = role_keys(repo, target["tree"], PLATFORMS)
+        previous = target["packages"]
+        packages = {platform: {} for platform in PLATFORMS}
+        jobs = []
+        for platform in PLATFORMS:
+            for name, role in (("personad", "personad"), ("persona-node", "node"), ("persona-link", "link")):
+                key = inputs[platform][role]
+                old = previous.get(platform, {}).get(name)
+                if (old and old["input_key"] == key and self.state["active"].get("build_url") == target["build_url"]
+                        and digest(self.root / old["path"]) == old["file_sha256"]):
+                    packages[platform][name] = old
+                else:
+                    jobs.append((platform, name, role, key))
+
+        def build(job):
+            platform, name, role, key = job
+            directory = folder / "nodes" / platform
+            directory.mkdir(parents=True, exist_ok=True)
+            file = directory / name
+            local = target["roles"].get("node")
+            if local and target["platform"] == platform and Path(local["path"]).name == name:
+                os.link(self.stored(local), file)
+            else:
+                build_role(repo, directory, role, name, key, target["commit"], target["build_url"], platform)
+            return dict(input_key=key, version=key, path=str(file.relative_to(self.root)),
+                        folder=folder.name, file_sha256=digest(file))
+
+        if jobs:
+            folder = Path(tempfile.mkdtemp(prefix=f"source-{target['commit']}-", dir=self.releases))
+            try:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    for (platform, name, _, _), record in zip(jobs, pool.map(build, jobs)):
+                        packages[platform][name] = record
+            except BaseException:
+                shutil.rmtree(folder)
+                raise
+        target["packages"] = packages
 
     def prepare_web(self, target, work):
         live = self.root / "web"
@@ -413,12 +511,14 @@ class Executor:
             publish_web.prepare(staged, live, reverse, former=True)
 
     def switch(self, before, after, pending, deadline):
-        """Replace each changed role once, preserving the verified predecessor on disk."""
-        reverse = pending["phase"] == "reverting"
+        """Only the serialized edge queue can settle a switch with a lost reply."""
+        recovery = pending["phase"] == "reverting"
+        reverse = recovery or pending["rollback"]
+        changes = pending["changed"]
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             temp = Path(work)
-            for role in ("node", "hub", "manager", "web"):
-                if role not in pending["changed"]:
+            for role in ("node", "manager", "hub", "web"):
+                if role not in changes:
                     continue
                 record = after["roles"][role]
                 prior = before["roles"][role]
@@ -427,11 +527,11 @@ class Executor:
                 actual = web_files(live) if role == "web" else digest(live)
                 if actual not in (record["file_sha256"], prior["file_sha256"]):
                     raise ValueError(f"unexpected {role} replacement")
-                if not reverse and role != "hub":
-                    require_eligible(after["tree"])
+                if not reverse:
+                    require_eligible(after["commit"])
                 if actual != record["file_sha256"]:
                     if role == "web":
-                        staged = self.releases / pending["web_stage"] / ("reverse" if reverse else "forward")
+                        staged = self.releases / pending["web_stage"] / ("reverse" if recovery else "forward")
                         if web_files(staged) != record["file_sha256"]:
                             raise ValueError("web stage digest mismatch")
                         publish_web.switch(live, staged)
@@ -441,33 +541,49 @@ class Executor:
                     else:
                         os.link(stored, temp / role)
                         os.replace(temp / role, live)
-                if role == "hub":
-                    status = edge(self.root, {"t": "status"}, deadline)
-                    if status.get("version") == record["version"]:
-                        continue
-                    if status.get("version") != prior["version"]:
-                        raise ValueError("serving slot changed during transaction")
-                    if not reverse:
-                        require_eligible(after["tree"])
-                    edge(self.root, dict(t="switch", kind="rollback" if reverse else "deploy", pid=status["pid"],
-                                        binary=str(live), prev=str(self.stored(prior))), deadline)
+                if role == "hub" and (not recovery or pending.get("edge_requested", True)):
+                    request = dict(t="switch", kind="rollback" if reverse else "deploy",
+                                   binary=str(live), prev=str(self.stored(prior)), version=record["version"],
+                                   source_from=prior["version"], child=pending.get("child", False))
+                    if not recovery:
+                        status = edge(self.root, {"t": "status"}, deadline)
+                        if status.get("version") != prior["version"]:
+                            raise ValueError("serving slot changed during transaction")
+                        if request["child"] and not status.get("source_barrier"):
+                            raise RuntimeError("edge cannot drain a child manager")
+                        request["pid"] = status["pid"]
+                        pending["edge_requested"] = True
+                        save(self.receipt, self.state)
+                    edge(self.root, request, deadline)
                 remaining(deadline)
+        if pending.get("rejoin"):
+            control(self.root / "run/manager-handover.sock", {"op": "rejoin"}, deadline)
 
-    def recover(self):
+    def outcome(self, result):
+        pending = self.state["pending"]
+        if attempt := pending.get("attempt"):
+            self.state["outcome"] = dict(attempt, result=result, epoch=pending["epoch"],
+                                         ended=datetime.datetime.now(datetime.timezone.utc).isoformat())
+
+    def recover(self, deadline=None):
         pending = self.state["pending"]
         active = self.state["active"]
-        deadline = time.monotonic() + 4.95
+        if deadline is None:
+            deadline = time.monotonic() + 4.95
         pending["phase"] = "reverting"
         pending.pop("rejoin_after", None)
         save(self.receipt, self.state)
         try:
-            self.verify(active)
-            self.switch(pending["candidate"], active, pending, deadline)
-            self.live.smoke(active, pending, deadline)
+            with budget(deadline):
+                self.verify(active)
+                self.switch(pending["candidate"], active, pending, deadline)
+                self.live.smoke(active, pending, deadline)
         except Exception as error:
             pending["phase"] = "rollback_blocked"
+            self.outcome("failed")
             save(self.receipt, self.state)
             raise RuntimeError(f"rollback_blocked: {error}") from error
+        self.outcome("rolled_back")
         self.finish()
 
     def finish(self):
@@ -479,44 +595,63 @@ class Executor:
                 raise ValueError("invalid transaction stage")
             shutil.rmtree(self.releases / name)
 
-    def activate(self, target):
+    def activate(self, target, rollback=False):
+        deadline = time.monotonic() + (4.95 if rollback else 18)
+        try:
+            with budget(deadline):
+                self.handover(target, rollback, deadline)
+        except Exception:
+            if self.state.get("pending"):
+                self.recover(deadline if rollback else None)
+            raise
+        if self.state["pending"]["changed"] or target.get("packages") != self.state["active"].get("packages"):
+            self.state["previous"] = self.state["active"]
+        self.state["active"] = target
+        self.outcome("updated")
+        self.finish()
+
+    def handover(self, target, rollback, deadline):
         active = self.state["active"]
         self.verify(active, installed=True)
         self.verify(target)
         require_schema(database_versions(self.live.databases), target["min_schema_version"])
-        ids, joined = self.live.roster(time.monotonic() + 9)
+        online, joined = self.live.roster(deadline)
         if joined["version"] != active["roles"].get("manager", active["roles"]["hub"])["version"]:
             raise RuntimeError("serving manager differs from predecessor")
         changes = [r for r, record in target["roles"].items() if active["roles"][r] != record]
-        require_eligible(target["tree"])
+        if not rollback:
+            require_eligible(target["commit"])
         self.state["epoch"] += 1
-        pending = dict(epoch=self.state["epoch"], phase="verifying", candidate=target, changed=changes, machines=ids)
-        if "manager" in changes or "hub" in changes:
+        child = joined.get("deploy") == "child"
+        pending = dict(epoch=self.state["epoch"], phase="verifying", candidate=target, changed=changes,
+                       machines=sorted(m["id"] for m in online), child=child, rollback=rollback, edge_requested=False)
+        if attempt := os.environ.get("PERSONA_SOURCE_ATTEMPT"):
+            pending["attempt"] = json.loads(attempt)
+        if "node" in changes:
+            local = [m["id"] for m in online if m["kind"] == "local"]
+            if len(local) > 1:
+                raise ValueError("cannot identify local node")
+            if local:
+                pending["local_node"] = local[0]
+        temporary = pending.get("local_node") and not (self.root / "node-attach.sock").is_socket()
+        # A child goes with the slot. A service watches its executable. A
+        # temporary node alone needs its owning Manager to reopen the transport.
+        manager_replaced = "hub" in changes if child else "manager" in changes
+        if not manager_replaced and (temporary or child and "manager" in changes):
+            pending["rejoin"] = True
+        if "manager" in changes or "hub" in changes or pending.get("rejoin"):
             pending["rejoin_after"] = joined["since"]
-        if "node" in changes and (self.root / "node-attach.sock").is_socket():
-            roster, _ = self.live.read("/api/v1/machines", time.monotonic() + 1)
-            local = [m["id"] for m in roster["machines"] if m["kind"] == "local"]
-            if len(local) != 1:
-                raise ValueError("cannot identify resident")
-            pending["resident"] = local[0]
         if "web" in changes:
             work = Path(tempfile.mkdtemp(prefix=".web-", dir=self.releases))
             try:
                 self.prepare_web(target, work)
-            except Exception:
+            except BaseException:
                 shutil.rmtree(work)
                 raise
             pending["web_stage"] = work.name
         self.state["pending"] = pending
         save(self.receipt, self.state)
-        try:
-            self.switch(active, target, pending, time.monotonic() + 9)
-            self.live.smoke(target, pending, time.monotonic() + 9)
-            require_eligible(target["tree"])
-        except Exception:
-            self.recover()
-            raise
-        if changes:
-            self.state["previous"] = active
-        self.state["active"] = target
-        self.finish()
+        self.switch(active, target, pending, deadline)
+        self.live.smoke(target, pending, min(deadline, time.monotonic() + 9))
+        if not rollback:
+            require_eligible(target["commit"])

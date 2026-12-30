@@ -142,6 +142,15 @@ func (e *edge) switchTo(r switchReq) error {
 	if m.PID != 0 && (old == nil || m.PID != old.cmd.Process.Pid) {
 		return errors.New("serving slot changed before handover")
 	}
+	if m.SourceFrom != "" {
+		if m.Kind == KindRollback && m.SourceFrom != m.Version && old.hello.Version == m.Version {
+			// This is a queue barrier, not an out-of-band status observation.
+			return nil
+		}
+		if old.hello.Version != m.SourceFrom {
+			return errors.New("source predecessor changed")
+		}
+	}
 	progress := r.progress
 	if progress == nil {
 		progress = func(string) {}
@@ -166,6 +175,18 @@ func (e *edge) switchTo(r switchReq) error {
 		e.kill(green)
 		e.logf("hub edge: %s did not start: %v; slot %s goes on", m.Binary, err, nameOf(old))
 		return fmt.Errorf("the new hub did not start: %w", err)
+	}
+	if m.SourceFrom != "" && m.Version != green.hello.Version {
+		e.kill(green)
+		return errors.New("standby differs from the requested source generation")
+	}
+	if m.Child {
+		release, err := ReserveChild(e.o.RunDir, old.cmd.Process.Pid)
+		if err != nil {
+			e.kill(green)
+			return err
+		}
+		defer release()
 	}
 	overlap := e.overlaps(old, green, m.Kind)
 	e.mu.Lock()
