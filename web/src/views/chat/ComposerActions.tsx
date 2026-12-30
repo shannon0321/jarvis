@@ -42,7 +42,7 @@ function SendStop({ onStop, sending, stopping, steer, canSend, onSend }: { onSto
 }
 
 export function ComposerPlus({ open, disabled, uploading, onClick }: {
-  open: boolean;
+  open?: boolean;
   disabled: boolean;
   uploading: boolean;
   onClick: () => void;
@@ -51,9 +51,9 @@ export function ComposerPlus({ open, disabled, uploading, onClick }: {
     <button
       type="button"
       data-composer-plus
-      aria-label={t("chat-composer.add_more")}
-      title={t("chat-composer.more_actions")}
-      aria-haspopup="listbox"
+      aria-label={t(open === undefined ? "chat-composerpanel.add_files" : "chat-composer.add_more")}
+      title={t(open === undefined ? "chat-composerpanel.add_files" : "chat-composer.more_actions")}
+      aria-haspopup={open === undefined ? undefined : "listbox"}
       aria-expanded={open}
       disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}

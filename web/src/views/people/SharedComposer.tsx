@@ -1,8 +1,9 @@
 // The shared draft changes audience only when the owner changes tabs.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { conversationKey, pickedLauncher, pickedModel } from "../../lib/assistant-chat";
+import { addLocalFiles, getComposerFiles } from "../../lib/composer-files";
 import { keepChoice, storedValue } from "../../lib/compatibility";
 import { sendDraft, storeDraft, useLeftDraft } from "../../lib/drafts";
 import { sendToSession } from "../../lib/outbox";
@@ -10,7 +11,7 @@ import { isGroup, partnerOf, readersOf, useRoom, whoseAssistant } from "../../li
 import { say } from "../../lib/room-talk";
 import { getSession, useStore } from "../../lib/store";
 import type { RoomRow } from "../../lib/types";
-import { cx } from "../../ui/atoms";
+import { cx, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useEscapeClose } from "../../ui/overlay";
 import { useThumb } from "../../ui/Segmented";
@@ -26,14 +27,15 @@ import "./people.css";
 export interface SharedComposerProps {
   /** The room's id. */
   room: string;
+  pane: RefObject<HTMLElement | null>;
   /** In a column beside a page: tighter edges, and no row under the box. */
   narrow?: boolean;
 }
 
-export function SharedComposer({ room: id, narrow }: SharedComposerProps) {
+export function SharedComposer({ room: id, narrow, pane }: SharedComposerProps) {
   const { room } = useRoom(id);
   const them = room && partnerOf(room);
-  return room?.state === "open" && (them || isGroup(room)) ? <Box key={room.id} room={room} narrow={narrow} /> : null;
+  return room?.state === "open" && (them || isGroup(room)) ? <Box key={room.id} room={room} pane={pane} narrow={narrow} /> : null;
 }
 
 /** Whom the box writes to: everybody in the chat, or the owner's assistant alone. */
@@ -70,7 +72,7 @@ function addresses(room: RoomRow): MentionSource {
   return { addresses: [...assists, ...people], files: () => [], sessions: false, allowsFileQuery: () => false };
 }
 
-function Box({ room, narrow }: { room: RoomRow; narrow?: boolean }) {
+function Box({ room, narrow, pane }: { room: RoomRow } & Omit<SharedComposerProps, "room">) {
   const host = useRef<HTMLDivElement>(null);
   const [side, setSide] = useState<Side>(() => storedValue(tabKey(room.id)) === "own" ? "own" : "all");
   const calls = useStore((s) => room.calls && s.features.includes("room_calls_v1"));
@@ -84,6 +86,32 @@ function Box({ room, narrow }: { room: RoomRow; narrow?: boolean }) {
   const left = useLeftDraft(own ? everybody : private_).text;
   const row = useStore(() => session ? getSession(session.machine_id, session.session_id) : undefined);
   const offline = useShownOffline();
+  const pick = useCallback((files: File[]) => {
+    const all = [...getComposerFiles(everybody), ...files];
+    if (all.length > 20 || all.reduce((size, file) => size + file.size, 0) > 8 * 1024 * 1024) {
+      return toast(t("rooms.attachment_limit"), "error");
+    }
+    const invalid = files.find((f) => !f.size || new TextEncoder().encode(f.name).length > 255
+      || /[\\/:*?"<>|\p{Control}\p{Bidi_Control}]/u.test(f.name) || /^[. ]*$/.test(f.name) || f.name !== f.name.trim());
+    if (invalid) return toast(t("rooms.attachment_invalid", { name: invalid.name }), "error");
+    addLocalFiles(everybody, files);
+  }, [everybody]);
+  const attach = !own && room.attachments ? pick : undefined;
+  useEffect(() => {
+    const target = pane.current;
+    if (!target || !attach || offline) return;
+    const handle = (e: DragEvent) => {
+      if (host.current?.contains(e.target as Node) || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      if (e.type === "drop") attach(Array.from(e.dataTransfer.files));
+    };
+    target.addEventListener("dragover", handle);
+    target.addEventListener("drop", handle);
+    return () => {
+      target.removeEventListener("dragover", handle);
+      target.removeEventListener("drop", handle);
+    };
+  }, [attach, offline, pane]);
   const focusInput = useCallback(() => {
     requestAnimationFrame(() => host.current?.querySelector<HTMLTextAreaElement>("[data-composer-input]")?.focus({ preventScroll: true }));
   }, []);
@@ -108,7 +136,8 @@ function Box({ room, narrow }: { room: RoomRow; narrow?: boolean }) {
   };
   const send = async (out: Outgoing) => {
     if (!own) {
-      say(room.id, out.text, reply?.id);
+      if (out.localFiles && !room.attachments) return false;
+      say(room.id, out.text, reply?.id, out.localFiles);
       if (reply) setRoomReply(room.id, null);
       return true;
     }
@@ -160,7 +189,7 @@ function Box({ room, narrow }: { room: RoomRow; narrow?: boolean }) {
         agent={row?.agent}
         disabled={Boolean(offline) || waits}
         commands={NO_COMMANDS}
-        textOnly={!own}
+        shared={own ? undefined : { pick: attach }}
         mention={own ? undefined : mention}
         note={note}
         onSend={send}

@@ -18,7 +18,7 @@ const row = shape<RoomRow>(
   {
     words: list(string), agreed: list(string), closed_by: (value): value is "me" | "them" => string(value), expires_at: string,
     session: shape<{ machine_id: string; session_id: string }>({ machine_id: string, session_id: string }),
-    calls: boolean, prompts: list(shape<RoomPrompt>({ line: id, text: string, at: string }, { if_yes: string })), paused: id,
+    attachments: boolean, calls: boolean, prompts: list(shape<RoomPrompt>({ line: id, text: string, at: string }, { if_yes: string })), paused: id,
     now: list(shape<{ side: string; doing: string; answers?: string }>({ side: id, doing: string }, { answers: id })), away_since: string, muted: boolean,
     name: string, host: id, groups: boolean, permission_mode: string, default_permission_mode: string,
   },

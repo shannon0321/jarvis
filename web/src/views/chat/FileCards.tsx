@@ -62,16 +62,20 @@ function FileCard({ f, mid }: { f: AttachedFile; mid: string }) {
         </figcaption>
       </figure>
     );
+  return <FileCardButton name={f.name} title={f.path} meta={meta} image={f.kind === "image"}
+    onClick={() => openPanel({ kind: "file", mid, path: f.path })} />;
+}
+
+export function FileCardButton({ name, meta, title, image, download, onClick }: {
+  name: string; meta: string; title: string; image?: boolean; download?: boolean; onClick: () => void;
+}) {
   return (
-    <button
-      type="button"
-      onClick={() => openPanel({ kind: "file", mid, path: f.path })}
-      className="flex max-w-[360px] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover"
-      title={f.path}
-    >
-      <Icon name={f.kind === "image" ? "image" : "read"} size={16} className="shrink-0 text-ink-3" />
-      <span className="min-w-0 truncate text-[13px] text-ink">{f.name}</span>
-      {meta && <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{meta}</span>}
+    <button type="button" onClick={onClick} title={title} aria-label={download ? title : undefined}
+      className="touch-hit flex max-w-[min(360px,100%)] min-w-0 items-center gap-2 rounded-[12px] bg-inset px-3 py-2 text-left shadow-hairline hover:bg-hover">
+      <Icon name={image ? "image" : "read"} size={16} className="shrink-0 text-ink-3" />
+      <span className="min-w-0 truncate text-meta text-ink">{name}</span>
+      {meta && <span className="shrink-0 text-label text-ink-3 tabular-nums">{meta}</span>}
+      {download && <Icon name="download" size={15} className="shrink-0 text-ink-2" />}
     </button>
   );
 }

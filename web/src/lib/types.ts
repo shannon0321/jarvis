@@ -909,6 +909,7 @@ export interface RoomPerson {
 export interface RoomPrompt { line: string; text: string; if_yes?: string; at: string }
 
 export interface RoomRow {
+  attachments?: boolean;
   calls?: boolean;
   prompts?: RoomPrompt[];
   paused?: string;
@@ -977,6 +978,8 @@ export interface RoomTop {
   all: number;
 }
 
+export interface RoomAttachment { name: string; mime: string; size: number }
+
 /** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task, event or ask, or one a
  *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private or secret. */
 export interface RoomLine {
@@ -988,7 +991,7 @@ export interface RoomLine {
   side: string;
   assistant?: boolean;
   at: string;
-  body: Record<string, unknown> & { answers?: string };
+  body: Record<string, unknown> & { answers?: string; attachments?: RoomAttachment[] };
   held?: string;
   leaves_at?: string;
   todo_id?: string;

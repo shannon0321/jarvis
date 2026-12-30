@@ -15,6 +15,7 @@ import injections from "../../../../spec/fixtures/injected/cases.json";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { clearEchoes } from "../../lib/decision-echo";
 import { resetCachedDecisions } from "../../lib/decisions";
+import { storedValue } from "../../lib/compatibility";
 import { storedDraft } from "../../lib/drafts";
 import { column } from "../../lib/entry";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
@@ -146,6 +147,158 @@ async function show(rows = room, features: string[] = []) {
   await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
   await settle(200);
 }
+
+describe("room attachments", () => {
+  const picker = () => host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const chips = () => host.querySelectorAll("[data-shared-composer] [data-unsaved] button");
+  const note = new File(["hi"], "notes.txt", { type: "text/plain" });
+  const picture = new File(["png"], "screen.png", { type: "image/png" });
+  let upload: Upload;
+  class Upload {
+    upload = { onprogress: (_event: Partial<ProgressEvent>) => {} };
+    onload = () => {};
+    status = 200;
+    responseText = "";
+    open(method: string, url: string) { expect([method, url]).toEqual(["POST", "/api/v1/rooms/" + ID + "/attachments"]); }
+    headers = new Headers();
+    setRequestHeader(key: string, value: string) { this.headers.set(key, value); }
+    getResponseHeader() { return null; }
+    send(data: string) {
+      calls.push({ method: "POST", path: "/attachments", body: JSON.parse(data) });
+      upload = this;
+    }
+  }
+  beforeEach(() => {
+    vi.stubGlobal("XMLHttpRequest", Upload);
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() { this.callback([{ isIntersecting: true }]); }
+      disconnect() {}
+    });
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:pic", revokeObjectURL: vi.fn() }));
+    for (const [file, text] of [[picture, "png"], [note, "hi"]] as const) {
+      Object.defineProperty(file, "arrayBuffer", { configurable: true, value: async () => new TextEncoder().encode(text).buffer });
+    }
+  });
+
+  it("keeps the public box text-only without the capability", async () => {
+    await show(open());
+    expect(host.querySelector("[data-composer-plus]")).toBeNull();
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { files: [picture] } });
+    await act(async () => { box().dispatchEvent(paste); });
+    expect(paste.defaultPrevented).toBe(false);
+    expect(chips()).toHaveLength(0);
+  });
+
+  it("rejects an oversized batch and accepts a subsequent composer drop once", async () => {
+    await show(open({ attachments: true }));
+    const drop = (files: File[]) => act(async () => {
+      box().dispatchEvent(Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { types: ["Files"], files } }));
+    });
+    await drop(Array(21).fill(note));
+    expect(chips()).toHaveLength(0);
+    await drop([note]);
+    expect(chips()).toHaveLength(1);
+    await press(chips()[0]);
+  });
+
+  it("picks several files locally, removes one, isolates the private draft and uploads a file alone with progress and retry", async () => {
+    await show(open({ attachments: true, session: undefined }));
+    const input = picker();
+    expect(input.multiple).toBe(true);
+    const click = vi.spyOn(input, "click").mockImplementation(() => {});
+    await press(host.querySelector("[data-composer-plus]"));
+    expect(click).toHaveBeenCalledOnce();
+    Object.defineProperty(input, "files", { value: [picture, note] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(chips()).toHaveLength(2);
+    expect(host.querySelector('[data-shared-composer] img[alt="screen.png"]')).toBeTruthy();
+    await press(chips()[0]);
+    await press(host.querySelector('[data-tab="own"]'));
+    expect(chips()).toHaveLength(0);
+    await press(host.querySelector('[data-tab="all"]'));
+    expect(chips()).toHaveLength(1);
+    expect(sent("POST", "/attachments")).toHaveLength(0);
+    await send();
+    const body = sent("POST", "/attachments")[0].body!;
+    expect(upload.headers.get("X-Persona-Manager")).toBe("assistant");
+    expect(body).toEqual({ id: expect.stringMatching(/^line_/), text: "", attachments: [{ name: "notes.txt", data: "aGk=" }] });
+    expect(chips()).toHaveLength(0);
+    expect(sent("POST", "/rooms/" + ID + "/lines")).toHaveLength(0);
+    await act(async () => upload.upload.onprogress({ lengthComputable: true, loaded: 8, total: 16 }));
+    expect(host.querySelector("[data-sending]")?.textContent).toContain("50%");
+    await act(async () => {
+      upload.status = 413;
+      upload.responseText = JSON.stringify({ error: "File too large" });
+      upload.onload();
+    });
+    expect(host.querySelector("[data-failed]")?.textContent).toContain("File too large");
+    await press(button(t("rooms.try_again")));
+    expect(sent("POST", "/attachments")[1].body).toEqual(body);
+    await act(async () => {
+      upload.responseText = JSON.stringify(said(undefined, ME, "", { id: String(body.id), held: "five_seconds", leaves_at: "2030-01-01T12:00:30Z",
+        body: { attachments: [{ name: note.name, mime: note.type, size: note.size }] } }));
+      upload.onload();
+    });
+    expect(host.querySelector("[data-sending]")).toBeNull();
+    expect(host.querySelector("[data-line]")?.textContent).toContain(note.name);
+    await press(host.querySelector("[data-take-back]"));
+    expect(chips()).toHaveLength(1);
+    expect(chips()[0].getAttribute("aria-label")).toContain(note.name);
+  });
+
+  it("pastes an image and drops a file on the room while replying with human and assistant mentions", async () => {
+    lines = [said(1, BOB, "Check this")];
+    await show(open({ attachments: true, people: people.map((p) => ({ ...p, human_mention: "@" + p.name })) }), ["room_calls_v1"]);
+    await press(host.querySelector("[data-room-reply-trigger]"));
+    await type("@Bob @Kira please check");
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), { clipboardData: { items: [{ kind: "file", getAsFile: () => picture }] } });
+    const drop = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { types: ["Files"], files: [note] } });
+    await act(async () => {
+      box().dispatchEvent(paste);
+      host.querySelector("[data-room-scroll]")!.dispatchEvent(drop);
+    });
+    expect([paste.defaultPrevented, drop.defaultPrevented]).toEqual([true, true]);
+    expect(host.querySelector("[data-room-reply-bar]")).toBeTruthy();
+    expect(chips()).toHaveLength(2);
+    await act(async () => {
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    const body = sent("POST", "/attachments")[0].body!;
+    expect(body).toMatchObject({ text: "@Bob @Kira please check", reply_to: "line_1",
+      attachments: [{ name: picture.name, data: "cG5n" }, { name: note.name, data: "aGk=" }] });
+    expect(host.querySelector("[data-room-reply-bar]")).toBeNull();
+    expect(storedValue("persona.roomSending")).toBeNull();
+    await act(async () => {
+      upload.responseText = JSON.stringify(said(undefined, ME, String(body.text), { id: String(body.id), reply_to: "line_1" }));
+      upload.onload();
+    });
+  });
+
+  it("renders authenticated images, downloads files by original index and quotes a file-only line", async () => {
+    lines = [said(1, BOB, "", { body: { attachments: [
+      { name: note.name, mime: note.type, size: note.size },
+      { name: picture.name, mime: picture.type, size: picture.size },
+    ] } })];
+    await show(open({ attachments: true }));
+    expect(host.querySelector('[data-line] img[alt="screen.png"]')?.getAttribute("src")).toBe("blob:pic");
+    const path = "/rooms/" + ID + "/lines/line_1/attachments/";
+    expect(sent("GET", path + "1")).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(path + "1?inline=1"), expect.anything());
+    let downloaded: string | undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloaded = this.download;
+    });
+    const card = [...host.querySelectorAll("[data-line] button")].find((b) => b.textContent.includes(note.name));
+    expect(card?.textContent).toContain("2 B");
+    await press(card);
+    expect(sent("GET", path + "0")).toHaveLength(1);
+    expect(downloaded).toBe(note.name);
+    click.mockRestore();
+    await press(host.querySelector("[data-room-reply-trigger]"));
+    expect(host.querySelector("[data-room-reply-bar]")?.textContent).toContain(note.name);
+  });
+});
 
 describe("room permissions", () => {
   const feature = ["room_permission_mode_v1"];

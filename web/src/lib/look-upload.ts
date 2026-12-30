@@ -2,11 +2,10 @@
 // square (with the circle the avatar shows), names it, and the hub makes a package of it (POST /looks/uploads), which
 // it then chooses. Uploaded looks can be deleted again (DELETE /looks/uploads/{id}). The crop's geometry, the export's
 // size and encoding and the requests are here; the dialog is views/assistant/LookUpload.tsx.
-import { ApiError, CLIENT_PLATFORM, CLIENT_VERSION, api, enc, errorText, getToken } from "./api";
-import { BASE } from "./base";
-import { CLIENT_HEADERS, compatibleEnvelope } from "./compatibility";
+import { ApiError, api, enc, errorText } from "./api";
+import { compatibleEnvelope } from "./compatibility";
 import type { LookCurrent, LookView } from "./persona";
-import { currentLanguage } from "../i18n";
+import { xhrPost, type ProgressPost } from "./progress-post";
 
 /** hello / health `features`: the hub makes avatars from uploaded images. Without it the picker offers no upload. */
 export const LOOK_UPLOADS_FEATURE = "look_uploads";
@@ -197,56 +196,6 @@ export interface UploadAnswer {
   look: LookView;
   current?: LookCurrent;
 }
-
-/** Sends a JSON body and reports the bytes sent (fetch cannot). Rejects with an ApiError carrying the hub's code and
- *  words, a TypeError when the hub can't be reached, or an AbortError. */
-export type ProgressPost = <T>(path: string, json: unknown, opts: { onProgress?: (sent: number, total: number) => void; signal?: AbortSignal }) => Promise<T>;
-
-export const xhrPost: ProgressPost = <T,>(path: string, json: unknown, opts: { onProgress?: (sent: number, total: number) => void; signal?: AbortSignal }) =>
-  new Promise<T>((resolve, reject) => {
-    const body = JSON.stringify(json);
-    const xhr = new XMLHttpRequest();
-    let settled = false;
-    const finish = (done: () => void) => {
-      if (settled) return;
-      settled = true;
-      opts.signal?.removeEventListener("abort", cancel);
-      done();
-    };
-    const cancel = () => {
-      finish(() => reject(new DOMException("aborted", "AbortError")));
-      xhr.abort();
-    };
-    if (opts.signal?.aborted) return reject(new DOMException("aborted", "AbortError"));
-    xhr.open("POST", `${BASE}/api/v1${path}`);
-    xhr.setRequestHeader("Authorization", `Bearer ${getToken()}`);
-    // the hub words its refusals in the interface language (AGENTS/protocol/i18n.md "Protocol")
-    xhr.setRequestHeader("Accept-Language", currentLanguage());
-    CLIENT_HEADERS.forEach((name) => xhr.setRequestHeader(name, `${CLIENT_PLATFORM}/${CLIENT_VERSION}`));
-    xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.upload.onprogress = (e) => {
-      if (!settled) opts.onProgress?.(e.loaded, e.lengthComputable ? e.total : body.length);
-    };
-    xhr.onload = () => {
-      let data: Record<string, unknown> = {};
-      let isJson = false;
-      try {
-        const parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
-        isJson = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
-        if (isJson) data = parsed;
-      } catch {
-        // a proxy's HTML page says nothing a person can use: the status stands in for it
-        data = { error: /^\s*</.test(xhr.responseText) ? "" : xhr.responseText };
-      }
-      if (xhr.status >= 200 && xhr.status < 300) return finish(() => resolve(compatibleEnvelope(data) as T));
-      const msg = typeof data.error === "string" && data.error ? data.error : `HTTP ${xhr.status}`;
-      finish(() => reject(new ApiError(xhr.status, msg, data, isJson, xhr.getResponseHeader("X-Request-Id") ?? undefined)));
-    };
-    xhr.onerror = () => finish(() => reject(new TypeError("network")));
-    xhr.onabort = () => finish(() => reject(new DOMException("aborted", "AbortError")));
-    opts.signal?.addEventListener("abort", cancel, { once: true });
-    xhr.send(body);
-  });
 
 /** The choice as the hub answered it, with its built-in ids the way this page names them. */
 function currentOf(cur: LookCurrent | undefined): LookCurrent | undefined {

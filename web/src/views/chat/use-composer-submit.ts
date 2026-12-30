@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { releaseAttachments } from "../../lib/attachments";
-import { addFiles, filesBusy, getComposerFiles, restoreFiles, takeLocalFiles, takeReadyFiles, withFiles } from "../../lib/composer-files";
+import { addLocalFiles, filesBusy, getComposerFiles, restoreFiles, takeLocalFiles, takeReadyFiles, withFiles } from "../../lib/composer-files";
 import { getQuotes, sendDraft, setQuotes, withQuoteBlock } from "../../lib/drafts";
 import { messageMentionRefs, shiftInlineMentions } from "../../lib/inline-mentions";
 import { addContext, getContexts, removeContext, withContexts } from "../../lib/links";
@@ -12,7 +12,7 @@ import type { Attachment, EditingLast, Outgoing } from "./composer-types";
 import type { ComposerDraftScope } from "./use-composer-draft";
 
 export function useComposerSubmit({
-  scope, disabled, blocked, editingLast, suggestion, working, deferred, machineId, steerWhileBusy,
+  scope, disabled, blocked, editingLast, suggestion, working, deferred, steerWhileBusy,
   readText, clearText, pickerCommand, hasImages, reading, takeImages, restoreImages, input, box, onSend, record,
 }: {
   scope: ComposerDraftScope;
@@ -22,7 +22,6 @@ export function useComposerSubmit({
   suggestion?: string;
   working?: boolean;
   deferred: boolean;
-  machineId?: string;
   steerWhileBusy?: boolean;
   readText: () => string;
   clearText: () => void;
@@ -79,7 +78,7 @@ export function useComposerSubmit({
     // An accepted draft is cleared immediately so the next draft can be typed while the outbox works.
     const images = takeImages();
     const files = takeReadyFiles(key);
-    const localFiles = deferred ? takeLocalFiles(key) : [];
+    const localFiles = takeLocalFiles(key);
     selected.forEach((ref) => removeContext(key, ref.id));
     setQuotes(key, []);
     clearText();
@@ -88,7 +87,7 @@ export function useComposerSubmit({
       input.current?.focus({ preventScroll: true });
     }
 
-    const said = !text.trim() && !images.length && (files.length || localFiles.length) ? t("chat-composer.see_files") : text;
+    const said = !text.trim() && !images.length && (files.length || deferred && localFiles.length) ? t("chat-composer.see_files") : text;
     const quoted = withQuoteBlock(quotes, said);
     const body = withFiles(quoted, files);
     const wireRefs = shiftInlineMentions(refs, quoted.trimStart().length - said.length);
@@ -116,7 +115,7 @@ export function useComposerSubmit({
       if (serialized) sendDraft(key, { type: "unsent", text: serialized });
       refs.filter((r) => !composerSelection(r)).forEach((r) => addContext(key, r));
       const overflow = restoreFiles(key, files);
-      if (localFiles.length && machineId) addFiles(key, machineId, localFiles, true);
+      if (localFiles.length) addLocalFiles(key, localFiles);
       if (overflow.length) sendDraft(key, { type: "unsent", text: withFiles("", overflow) });
       if (quotes.length && !getQuotes(key).list.length) setQuotes(key, quotes);
     } finally {

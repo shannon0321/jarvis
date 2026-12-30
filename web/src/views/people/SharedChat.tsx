@@ -1,6 +1,6 @@
 // A chat shared with a colleague and both assistants, at /chat/{id}: its lines and the message box.
 // A chat that ended stays readable; one that has not opened yet is a way to connect.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatList, t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
 import { isGroup, partnerOf, personOf, readersOf, roomName, useRoom, wantsToConnect } from "../../lib/rooms";
@@ -20,12 +20,13 @@ const ConnectDialog = lazyDialog(() => import("./ConnectDialog").then((m) => m.C
 const DisconnectChat = lazyDialog(() => import("./DisconnectChat").then((m) => m.DisconnectChat));
 
 export function SharedChat({ id }: { id: string }) {
+  const pane = useRef<HTMLDivElement>(null);
   const { room } = useRoom(id);
   const them = room && partnerOf(room);
   const column = useChatColumn();
   const unopened = room?.state === "invited" || room?.state === "comparing";
   return (
-    <div data-shared-chat={id} data-room-state={room?.state} className="chat-layout flex h-full min-h-0 flex-col bg-page" style={column.style} id={column.id}>
+    <div ref={pane} data-shared-chat={id} data-room-state={room?.state} className="chat-layout flex h-full min-h-0 flex-col bg-page" style={column.style} id={column.id}>
       <PageHead className="gap-1.5 border-line/70">
         <h1 className={cx(TITLE, "flex flex-1 items-center")}>
           {room && (them || isGroup(room)) ? (
@@ -40,7 +41,7 @@ export function SharedChat({ id }: { id: string }) {
       {unopened && room ? <Unopened room={room} /> : <RoomTranscript id={id} />}
       {room && !unopened && (
         <div data-chat-dock className="chat-column flex flex-col gap-1.5 pb-2 max-sm:[:root:not([data-kb])_&]:pb-[max(8px,env(safe-area-inset-bottom))] sm:pb-4 [@media(max-height:500px)]:pb-1.5">
-          {room.state === "closed" ? <Ended room={room} /> : <SharedComposer room={id} />}
+          {room.state === "closed" ? <Ended room={room} /> : <SharedComposer pane={pane} room={id} />}
         </div>
       )}
     </div>

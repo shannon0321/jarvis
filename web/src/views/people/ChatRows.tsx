@@ -4,13 +4,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { formatList, t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
+import { addLocalFiles } from "../../lib/composer-files";
 import { imageURL } from "../../lib/api";
 import { clock } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
 import { entryFailure, discardOutbox, retryOutbox, sendToSession, type OutboxEntry } from "../../lib/outbox";
 import { roomMentionTargets, type RoomMentionTarget } from "../../lib/room-mentions";
 import { partnerOf, personOf, roomName, whoseAssistant } from "../../lib/rooms";
-import { saidText, sayAgain, sendAnyway, takeBack, type RoomCard as Card, type TalkLine } from "../../lib/room-talk";
+import { localRoomFiles, saidText, sayAgain, sendAnyway, takeBack, type RoomCard as Card, type TalkLine } from "../../lib/room-talk";
 import { sameValue } from "../../lib/stable-lines";
 import type { RoomPerson, RoomRow } from "../../lib/types";
 import { sendDraft } from "../../lib/drafts";
@@ -22,6 +23,7 @@ import { Markdown } from "../../ui/Markdown";
 import { AnsweredCard } from "../chat/AnsweredInteractions";
 import { WorkGroup, type WorkProps } from "../chat/WorkGroup";
 import { RoomAvatar, RoomFace } from "./parts";
+import { RoomAttachments } from "./RoomAttachments";
 import { RoomCard } from "./RoomCard";
 import { RoomQuestions } from "./RoomQuestions";
 import { setRoomReply, sharedDraft } from "./drafts";
@@ -54,6 +56,8 @@ function withdraw(room: string, line: TalkLine, quote?: { id: string; name: stri
   const words = saidText(line);
   takeBack(room, line.id).then((taken) => {
     if (!taken) return;
+    const files = localRoomFiles(line);
+    if (files) addLocalFiles(sharedDraft(room), files);
     if (words) sendDraft(sharedDraft(room), { type: "unsent", text: words });
     if (line.reply_to && quote?.name) setRoomReply(room, { id: quote.id, name: quote.name, text: quote.text });
   }, (e) => toast(errorText(e), "error"));
@@ -122,7 +126,8 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
   if (line.held === "five_seconds" && line.leaves_at) under = <Leaving at={line.leaves_at} onTake={() => withdraw(room, line, quote)} />;
   else if (line.sending?.uncertain) under = <Under><span>{t("lib-outbox.delivery_unknown")}</span><Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press></Under>;
   else if (line.sending?.failed) under = <Under data-failed=""><span className="text-red">{t("rooms.not_sent", { why: line.sending.failed })}</span><Press onClick={() => sayAgain(line.id)}>{t("rooms.try_again")}</Press><Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press></Under>;
-  else if (line.sending) under = <Under data-sending=""><span>{t("rooms.sending")}</span>{!line.sending.busy && <Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press>}</Under>;
+  else if (line.sending) under = <Under data-sending=""><span role="status">{line.sending.progress === undefined ? t("rooms.sending")
+    : line.sending.progress === 100 ? t("chat-composer.file_saving") : t("rooms.upload_progress", { percent: line.sending.progress })}</span>{!line.sending.busy && <Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press>}</Under>;
   else if (waits) under = <Under data-waits=""><span className="flex items-center gap-1"><Icon name="clock" size={11} className="text-status-waiting" />{t("rooms.waits_for", { person: waitsFor! })}</span><Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press></Under>;
   else if (line.body.decided === true) under = <Under><span className="flex min-w-0 items-start gap-1"><Icon name="check" size={11} className="mt-[3px] shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{mine ? t("rooms.decided_me") : t("rooms.decided_them", { person: person.name })}</span></span></Under>;
   const stacked = Boolean(narrow);
@@ -171,7 +176,8 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
                 </button>
               </blockquote>
             )}
-            {assistant ? <Reply text={saidText(line)} untrusted={!mine} mentions={mentions} /> : <Markdown text={saidText(line)} lineBreaks untrusted={!mine} roomMentions={mentions} />}
+            {saidText(line) && (assistant ? <Reply text={saidText(line)} untrusted={!mine} mentions={mentions} /> : <Markdown text={saidText(line)} lineBreaks untrusted={!mine} roomMentions={mentions} />)}
+            <RoomAttachments room={room} line={line} />
           </div>
         )}
         {under}
@@ -274,9 +280,10 @@ function Kept({ room, line, me, name, own, at, narrow }: { room: string; line: T
   return (
     <div data-line={line.id} data-kept={line.held} className="flex min-w-0 flex-col gap-2">
       <PrivateLine room={room} me={me} words={{ by: "owner", text: words }} own={own} at={at} narrow={narrow} />
+      <RoomAttachments room={room} line={line} />
       <PrivateLine room={room} me={me} words={{ by: "assistant", text: why }} own={own} narrow={narrow} />
       <span className={cx("flex flex-wrap items-center gap-1.5", !narrow && "sm:pl-6")}>
-        {line.held === "for_assistant" ? <Button size="sm" onClick={() => void forAssistant()}>{t("rooms.yes_for_you")}</Button>
+        {line.held === "for_assistant" && !line.body.attachments?.length ? <Button size="sm" onClick={() => void forAssistant()}>{t("rooms.yes_for_you")}</Button>
           : <Button size="sm" data-take-back="" onClick={() => withdraw(room, line)}>{t("rooms.take_back_line")}</Button>}
         {line.held !== "secret" && <Button size="sm" tone="quiet" onClick={() => sendAnyway(room, line.id).catch((e) => toast(errorText(e), "error"))}>
           {line.held === "for_assistant" ? t("rooms.send_to", { name }) : t("rooms.send_anyway")}
@@ -342,6 +349,7 @@ export function Fold({ row, room, own, narrow, revealLine, mentions }: { row: Ex
                   {inside.card
                     ? <div className="mt-0.5"><RoomCard title={inside.card.title} state={inside.card.state} onOpen={inside.mine && inside.line.todo_id ? () => openTask(inside.line.todo_id!) : undefined} className={narrow ? "w-full" : "w-full sm:w-auto"} /></div>
                     : <Markdown text={saidText(inside.line)} lineBreaks untrusted={!inside.mine} roomMentions={inside.line.human_mentions !== undefined ? roomMentionTargets(room, inside.line.human_mentions) : mentions} />}
+                  <RoomAttachments room={room.id} line={inside.line} />
                 </div>
               </li>
             );

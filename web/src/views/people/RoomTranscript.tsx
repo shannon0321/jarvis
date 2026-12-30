@@ -49,6 +49,11 @@ export function RoomTranscript({ id, narrow }: RoomTranscriptProps) {
   );
 }
 
+function quoteText(line: TalkLine): string {
+  const text = questionOf(line)?.question ?? saidText(line);
+  return plainMarkdown(text).replace(/\s+/g, " ").trim() || line.body.attachments?.[0]?.name || "";
+}
+
 const NO_BLOCKS: Block[] = [];
 /** Upper bound on older-page fetches when jumping to a quoted message outside the loaded window. */
 const MAX_JUMP_PAGES = 5;
@@ -192,7 +197,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
     const who = personOf(room, target.side);
     if (!who) return;
     const name = target.assistant ? who.assistant : who.name;
-    const text = plainMarkdown(questionOf(target)?.question ?? saidText(target)).replace(/\s+/g, " ").trim();
+    const text = quoteText(target);
     setRoomReply(room.id, { id: target.id, name, text });
   }, [room]);
   const replyHandler = room.state === "open" ? onReply : undefined;
@@ -218,7 +223,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         const showQuote = Boolean(replyTargetId) || Boolean(quoted && caller && quoted.seq && line.seq && quoted.seq + 1 < line.seq);
         const quote = showQuote && targetId
           ? quoted && caller
-            ? { id: quoted.id, name: quoted.assistant ? caller.assistant : caller.name, text: plainMarkdown(questionOf(quoted)?.question ?? saidText(quoted)).replace(/\s+/g, " ").trim() }
+            ? { id: quoted.id, name: quoted.assistant ? caller.assistant : caller.name, text: quoteText(quoted) }
             : { id: targetId, name: "", text: "" }
           : undefined;
         const mentions = line.human_mentions !== undefined ? roomMentionTargets(room, line.human_mentions) : baseMentions;

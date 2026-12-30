@@ -19,9 +19,9 @@ vi.mock("./api", async (orig) => {
 import { ApiError } from "./api";
 import {
   acceptsType, base64Bytes, bigEnough, canSend, centeredCrop, clampCrop, cropSide, deleteUploadedLook, encodingFor, EXPORT_MAX, exportCrop,
-  exportRect, MIN_SIDE, maxZoom, NAME_MAX, panCrop, PNG_LIMIT, refusalText, SUBTITLE_MAX, uploadBody, uploadLook, xhrPost, ZOOM_MAX, zoomCrop,
-  type ProgressPost,
+  exportRect, MIN_SIDE, maxZoom, NAME_MAX, panCrop, PNG_LIMIT, refusalText, SUBTITLE_MAX, uploadBody, uploadLook, ZOOM_MAX, zoomCrop,
 } from "./look-upload";
+import { xhrPost, type ProgressPost } from "./progress-post";
 
 const wide = { w: 3000, h: 2000 };
 
