@@ -47,6 +47,11 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
     const el = scroller.current;
     if (el && more && el.clientHeight && el.scrollHeight <= el.clientHeight) older();
   }, [scroller, first, more, older]);
+  // A disclosure grows below its trigger, even when opened at the tail.
+  const hold = useCallback((row: Element) => {
+    stick.current = false;
+    anchors.current = [{ row, bottom: row.getBoundingClientRect().bottom + scroller.current!.scrollTop }];
+  }, [scroller]);
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -54,7 +59,7 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
     if (stick.current) {
       anchors.current = [];
       latest.current.onEnd();
-    } else if (el.scrollTop < NEAR_TOP || !anchors.current.length) {
+    } else {
       // A prepend can regroup private blocks or fold the first few messages.
       // Keep the visible rows in reading order so the first survivor holds the place.
       const bounds = el.getBoundingClientRect();
@@ -62,10 +67,14 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
       for (const row of content.current!.children) {
         const edge = row.getBoundingClientRect();
         if (edge.top >= bounds.bottom) break;
-        if (edge.bottom > bounds.top) anchors.current.push({ row, bottom: edge.bottom + el.scrollTop });
+        if (edge.bottom > bounds.top) {
+          // A shared card can grow below the viewport while its history is being read.
+          const mark = row.querySelector("[data-goal-heading]") ?? row;
+          anchors.current.push({ row: mark, bottom: mark.getBoundingClientRect().bottom + el.scrollTop });
+        }
       }
     }
     if (latest.current.more && el.scrollTop < NEAR_TOP) latest.current.older();
   }, [scroller, content]);
-  return { onScroll, atEnd: stick };
+  return { onScroll, atEnd: stick, hold };
 }

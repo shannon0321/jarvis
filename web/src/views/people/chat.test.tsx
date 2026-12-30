@@ -21,7 +21,7 @@ import { column } from "../../lib/entry";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
-import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow } from "../../lib/types";
+import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow, RoomTaskSummary } from "../../lib/types";
 import { SharedChat } from "./SharedChat";
 import { sharedDraft } from "./drafts";
 
@@ -49,6 +49,7 @@ class Socket {
 }
 
 let room: RoomRow, lines: RoomLine[], calls: { method: string; path: string; body?: Record<string, unknown> }[];
+let taskRead: (url: URL) => Response;
 let items: Item[];
 let decisions: ExternalDecision[];
 let mission: ReturnType<typeof missionStore>;
@@ -88,6 +89,7 @@ beforeEach(() => {
   history.replaceState(null, "", `/chat/${ID}`);
   calls = [];
   lines = [];
+  taskRead = () => Response.json({});
   items = [];
   decisions = [];
   mission = missionStore({ ...EMPTY_MISSION, fresh: [], online: true, known: true, reading: false, hold: () => {} });
@@ -99,6 +101,7 @@ beforeEach(() => {
     if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: [{ id: ID, row: room }] }] });
     if (path === "/decisions") return Response.json({ decisions });
     if (path === `/rooms/${ID}/lines` && !init.method) return Response.json({ lines, more: false });
+    if (path.startsWith(`/rooms/${ID}/tasks`)) return taskRead(new URL(url, "http://hub"));
     if (path.endsWith("/items")) return Response.json({ items, has_more: false });
     const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     calls.push({ method: init.method ?? "GET", path, body });
@@ -379,6 +382,80 @@ describe("room permissions", () => {
   it("stays hidden when an older manager has no room policy", async () => {
     await show(open(), feature);
     expect(picker()).toBeNull();
+  });
+});
+
+describe("a goal shared in the room", () => {
+  const step = { step_id: "card_1", version: 1, public_title: "Check", state: "working", updated_seq: 3, side: ME, local_todo_id: "todo_mine" };
+  const task: RoomTaskSummary = {
+    room_task_id: "line_1", creator_side: ME, title: "Release", goal: "Publish", acceptance: "All checks pass",
+    state: "in_progress", rev: 2, updated_seq: 5, next_actor: { side: BOB, kind: "assistant" }, next_action: "Verify the build",
+    steps: [step, { ...step, side: BOB, public_title: "Review", local_todo_id: "todo_theirs", updated_seq: 4, state: "done" },
+      { ...step, public_title: "Prepare", updated_seq: 5, state: "done", step_id: "card_2", local_todo_id: undefined }],
+  };
+  const anchor = (patch: Partial<RoomTaskSummary> = {}) => said(1, ME, "", {
+    kind: "room_task", assistant: true, body: { op: "create", room_task_id: task.room_task_id }, room_task: { ...task, ...patch },
+  });
+  const capable = (rev = 1) => open({ tasks_ready: true, active_tasks: 2, rev });
+  const advance = async (rev: number) => {
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d" + (rev - 1), digest: "d" + rev, rows: [{ id: ID, row: capable(rev) }] });
+    await settle();
+  };
+
+  it("keeps one working or latest step per side and opens only local work inside paged detail", async () => {
+    lines = [anchor(), said(6, BOB, "Still here")];
+    const move = (seq: number, text: string) => said(seq, ME, "", { kind: "room_task", assistant: true, body: {
+      op: "handoff", room_task_id: task.room_task_id, text, to: task.next_actor, links: [{ label: "Proof", url: "https://example.org/review" }],
+    } });
+    taskRead = (url) => url.searchParams.get("after") === "2"
+      ? Response.json({ task, as_of_seq: 6, more: false, complete: true, history: [move(5, "Second")] })
+      : Response.json({ task, as_of_seq: 6, more: true, complete: false, next: 2, history: [move(2, "First")] });
+    await show(capable());
+    const card = host.querySelector("[data-room-task]")!;
+    expect(host.querySelector("[data-room-goals]")?.textContent).toBe(t("rooms-tasks.count", { count: 2 }));
+    expect(card.textContent).toContain(t("rooms-tasks.next", { actor: "Kira" }) + " Verify the build");
+    expect([...card.querySelectorAll("[data-step-title]")].map((el) => el.textContent)).toEqual(["Check", "Review"]);
+    expect(card.textContent).toContain(t("rooms-tasks.extra", { count: 1 }));
+    expect(button(t("rooms-tasks.my_work"))).toBeUndefined();
+    await press(card.querySelector("[data-goal-timeline]"));
+    const detail = card.querySelector("[data-goal-detail]")!;
+    expect(detail.textContent).toContain(task.acceptance);
+    expect(detail.querySelectorAll("[data-step-title]")).toHaveLength(3);
+    expect(detail.querySelector("a")?.href).toBe("https://example.org/review");
+    await press(button(t("rooms-tasks.more"), detail));
+    expect([...detail.querySelectorAll("ol li p")].map((el) => el.textContent)).toEqual(["First", "Second"]);
+    expect(detail.querySelectorAll(".room-private button")).toHaveLength(1);
+    await press(button(t("rooms-tasks.my_work"), detail));
+    expect(column().task?.id).toBe("todo_mine");
+  });
+
+  it("separates pending sync, a conflicting move and a confirmed local stop from the holder", async () => {
+    const exchange = { exchange_line_id: "line_call", exchange_repeated: true };
+    lines = [anchor({ ...exchange, sync_status: "syncing", last_synced_at: open().at })];
+    await show(capable());
+    const card = host.querySelector("[data-room-task]")!;
+    expect(card.textContent).toContain(t("rooms-tasks.repeated"));
+    expect(card.textContent).toContain(t("rooms-tasks.syncing"));
+    await press(button(t("rooms-tasks.stop"), card));
+    expect(button(t("rooms-tasks.undo"))).toBeUndefined();
+    lines = [anchor({ ...exchange, exchange_stopped: true, sync_status: "failed", delivery_error: "room_task_conflict" })];
+    await advance(2);
+    expect(host.querySelector("[data-room-task]")).toBe(card);
+    expect(card.textContent).toContain(t("rooms-tasks.conflict"));
+    expect(card.textContent).toContain("Verify the build");
+    await press(button(t("rooms-tasks.undo"), card));
+    expect(sent("POST", "/rooms/" + ID + "/lines/line_call").map((call) => call.body)).toEqual([{ do: "stop_exchange" }, { do: "resume_exchange" }]);
+  });
+
+  it("sends the named human's public reply with its goal across the ordinary composer", async () => {
+    lines = [anchor({ state: "waiting_human", next_actor: { side: ME, kind: "human" }, next_action: "Ready?" })];
+    await show(capable());
+    await press(button(t("rooms.reply_action")));
+    await type("Yes");
+    await send();
+    const message = sent("POST", "/rooms/" + ID + "/lines")[0].body;
+    expect(message).toMatchObject({ room_task_id: task.room_task_id, text: "Yes" });
+    expect(message).not.toHaveProperty("reply_to");
   });
 });
 

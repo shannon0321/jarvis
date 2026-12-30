@@ -23,9 +23,10 @@ import { column } from "../../lib/entry";
 import { openChatBeside } from "../../lib/panel";
 import { useRoomNeeds } from "../../lib/rooms";
 import { flushRows, resetRows, rowsHello } from "../../lib/rows/store";
+import { stateName } from "../../lib/state-labels";
 import { getState, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
-import type { ExternalDecision, Interaction, RoomRow, Session } from "../../lib/types";
+import type { ExternalDecision, Interaction, RoomRow, RoomTaskSummary, Session } from "../../lib/types";
 import { todoView } from "../../test-support/todo-view";
 import { ChatDockCards } from "../chat/ChatDock";
 import { MissionProvider, useMissionPart } from "../cockpit/mission-context";
@@ -70,6 +71,7 @@ let host: HTMLDivElement, root: Root;
 let decisions: ExternalDecision[];
 let writes: { method: string; path: string; body: unknown }[];
 let rooms: RoomRow[];
+let readGoals: (url: URL) => Response;
 /** The path whose writes the hub refuses. */
 let fail: string;
 
@@ -105,6 +107,7 @@ beforeEach(() => {
   writes = [];
   fail = "";
   rooms = [{ ...OPEN, muted: false }];
+  readGoals = () => Response.json({ tasks: [], more: false, complete: true, as_of_seq: 0 });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://x").pathname.replace("/api/v1", "");
     if (init?.method && init.method !== "GET") {
@@ -113,6 +116,7 @@ beforeEach(() => {
     }
     if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: rooms.map((room) => ({ id: room.id, row: room })) }] });
     if (path === "/decisions") return Response.json({ decisions });
+    if (path.startsWith(`/rooms/${ROOM}/tasks`)) return readGoals(new URL(url, "http://x"));
     if (path === `/rooms/${ROOM}/lines`) return Response.json({ lines: [card], more: false });
     if (path.includes("/photos/")) return new Response(new Blob(["jpeg"]));
     return Response.json({});
@@ -195,6 +199,36 @@ describe("a task that came from a chat", () => {
 });
 
 describe("the column beside a chat", () => {
+  it("counts shared goals separately, filters waits and pages recent work without mixing revisions", async () => {
+    const active: RoomTaskSummary = { room_task_id: "line_1", creator_side: OPEN.me, title: "Review", goal: "Release", acceptance: "OK",
+      state: "in_progress", next_actor: { side: OPEN.me, kind: "assistant" }, next_action: "Check", rev: 2, updated_seq: 5, steps: [] };
+    const wait: RoomTaskSummary = { ...active, room_task_id: "line_3", state: "waiting_human", title: "Confirm", next_actor: { side: OPEN.me, kind: "human" } };
+    const done: RoomTaskSummary = { ...active, room_task_id: "line_2", title: "Publish", state: "done", next_actor: undefined, result: "Passed" };
+    rooms = [{ ...OPEN, tasks_ready: true, active_tasks: 2 }];
+    readGoals = ({ searchParams: params }) => {
+      const filter = params.get("filter");
+      const page = { as_of_seq: 7, more: false, complete: true };
+      if (params.get("before") === "4") return Response.json({ ...page, as_of_seq: 8, tasks: [active] });
+      if (filter === "recent") return Response.json({ ...page, more: true, complete: false, tasks: [done], next: 4 });
+      return Response.json({ ...page, tasks: filter === "waiting" ? [wait] : [active, wait] });
+    };
+    await draw(<Column chat={ROOM} />);
+    const goals = () => [...host.querySelectorAll<HTMLElement>("[data-shared-goal]")].map((el) => el.dataset.sharedGoal);
+    const tabs = host.querySelectorAll("[data-shared-goals] [role=radio]");
+    expect([tabs[0].textContent, tabs[1].textContent]).toEqual([t("rooms-tasks.active") + "2", stateName("waiting") + "1"]);
+    expect(goals()).toEqual(["line_1", "line_3"]);
+    expect(rows()).toEqual(["t_for", "t_with", "t_answered"]);
+    await click(tabs[1]);
+    expect(goals()).toEqual(["line_3"]);
+    expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Alice");
+    await click(tabs[2]);
+    expect(goals()).toEqual(["line_2"]);
+    expect(host.querySelector("[data-shared-goal]")?.textContent).toContain("Passed");
+    await click(host.querySelector("[data-shared-goals] button:not([role]):not([data-shared-goal])"));
+    expect(host.querySelector("[data-shared-goals] [role=alert]")?.textContent).toContain(t("rooms-tasks.changed"));
+    expect(goals()).toEqual(["line_2"]);
+  });
+
   it("lists the chat's own tasks and who reads it, and leads to all tasks and back", async () => {
     await draw(<Column chat={ROOM} />);
     expect(host.querySelector("[data-chat-tasks]")).not.toBeNull();

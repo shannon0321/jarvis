@@ -82,6 +82,18 @@ describe("the owner's private conversation", () => {
 });
 
 describe("the chat's rows", () => {
+  it("keeps the shared create anchor between two runs of chatter, never showing internal moves or folding it", () => {
+    const anchor = bot(4, ME, { id: "line_goal", kind: "room_task", body: { op: "create" }, room_task: {
+      room_task_id: "line_goal", creator_side: ME, title: "Check", goal: "Verify rollout", acceptance: "Passed",
+      state: "in_progress", rev: 4, updated_seq: 10, steps: [],
+    } });
+    const run = [bot(1, ME), bot(2, BOB), bot(3, ME)];
+    const rows = timeline([...run, anchor, bot(5, ME, { kind: "room_task", body: { op: "step", room_task_id: anchor.id } }),
+      bot(6, BOB), bot(7, ME), bot(8, BOB)], [], ME, false, true);
+    expect(rows.map((row) => row.kind)).toEqual(["fold", "said", "goal", "fold", "said"]);
+    expect(rows[2].key).toBe(anchor.id);
+  });
+
   it("put the private words where their time is, those next to each other in one frame", () => {
     seq = 0;
     const lines = [line(1, BOB), line(5, BOB), line(9, ME)];

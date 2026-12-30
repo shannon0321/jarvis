@@ -1,9 +1,8 @@
-// The right column beside a shared chat: the tasks that came of it, in the zones and rows of the task column (MissionRail.tsx),
-// and under them who reads the chat, muting it and disconnecting. All of it is the owner's alone: the chat shows of a task only
-// its public title and state.
-import { useState } from "react";
+// Shared goals and the owner's private task zones stay mounted under the detail page for Back.
+import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
+import { leaveColumn } from "../../lib/panel";
 import { waitsForOwner, type MissionRow } from "../../lib/mission";
 import { TasksOf } from "../../lib/room-task";
 import { setRoomMuted } from "../../lib/room-talk";
@@ -20,6 +19,8 @@ import type { AgentRef } from "../cockpit/rail-context";
 import { ReminderRow } from "../cockpit/Reminders";
 import { Zone } from "../cockpit/Row";
 import { TaskRow } from "../cockpit/TaskRow";
+import { GoalDetail } from "./SharedGoal";
+import { SharedGoals } from "./SharedGoals";
 import { RoomAvatar, RoomFace } from "./parts";
 
 // asked for by a press, so its code comes with the press
@@ -28,8 +29,21 @@ const DisconnectChat = lazyDialog(() => import("./DisconnectChat").then((m) => m
 /** How far down a zone the last task that waits for the owner stands: a fold begins below it. */
 const pinned = (rows: readonly MissionRow[]) => rows.findLastIndex(waitsForOwner) + 1;
 
-export function ChatTasks({ room: id, agent }: { room: string; agent?: AgentRef }) {
+export function ChatTasks({ room: id, agent, goal }: { room: string; agent?: AgentRef; goal?: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const selected = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (goal) heading.current?.focus({ preventScroll: true });
+    else if (selected.current) {
+      const rows = list.current?.querySelectorAll<HTMLElement>("[data-shared-goal]");
+      const row = Array.from(rows ?? []).find((el) => el.dataset.sharedGoal === selected.current);
+      (row ?? heading.current)?.focus({ preventScroll: true });
+    }
+    selected.current = goal;
+  }, [goal]);
   const { room, here } = useRoom(id), mission = useMission(), now = useRailClock();
+  const shared = room && (room.tasks_ready || room.active_tasks !== undefined);
   const ofChat = (rows: readonly MissionRow[]) => rows.filter((row) => row.todo?.room_id === id);
   const active = ofChat([...mission.fresh, ...mission.active]), waiting = ofChat(mission.waiting), done = ofChat(mission.done), reminders = ofChat(mission.reminders);
   const some = active.length + waiting.length + done.length + reminders.length > 0;
@@ -37,21 +51,30 @@ export function ChatTasks({ room: id, agent }: { room: string; agent?: AgentRef 
   const line = (row: MissionRow) => <li key={row.id} data-flip={row.id}><TaskRow row={row} now={now} agent={agent} /></li>;
   return (
     <section data-chat-tasks={id} aria-label={t("rooms-tasks.tasks_in_chat")} className="flex min-h-0 flex-1 flex-col">
-      <PageHead><h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink outline-none">{t("rooms-tasks.tasks_in_chat")}</h2></PageHead>
-      <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none">
-          <div className="px-2 pt-2 pb-6">
-            <TasksOf.Provider value={id}>
-              <Zone id="active" title={t("cockpit.zone_active")} rows={active} pinnedCount={pinned(active)} ground render={line} />
-              <Zone id="waiting" title={stateName("waiting")} rows={waiting} render={line} />
-              <Zone id="done" title={t("cockpit.done_today")} rows={done} pinnedCount={pinned(done)} home render={line} />
-              <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} pinnedCount={pinned(reminders)} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
-            </TasksOf.Provider>
-            {!mission.loaded ? <Loading /> : !some && <p className="px-2.5 py-1 text-meta text-ink-3">{t("rooms-tasks.nothing_yet")}</p>}
-            {room ? <Chat room={room} /> : here && <p className="px-2.5 pt-4 text-meta text-ink-3">{t("rooms-tasks.gone")}</p>}
+      <PageHead><h2 ref={heading} tabIndex={-1} className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink outline-none">{t(goal ? "rooms-tasks.detail" : "rooms-tasks.tasks_in_chat")}</h2></PageHead>
+      {goal && room && <div data-task-scroll="" className="min-h-0 flex-1 scroll-p-ring overflow-y-auto overscroll-contain px-4 pt-3 pb-6">
+        <GoalDetail key={goal} room={room} id={goal} onReply={leaveColumn} />
+      </div>}
+      <div ref={list} className={goal ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+        <Glide order={order} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div data-rail-scroll className="min-h-0 flex-1 scroll-p-ring overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none">
+            <div className="px-2 pt-2 pb-6">
+              {shared && <>
+                <SharedGoals room={room} />
+                <h3 className="border-t border-line px-2.5 pt-4 pb-2 text-meta font-medium text-ink-2">{t("rooms-tasks.local")}</h3>
+              </>}
+              <TasksOf.Provider value={id}>
+                <Zone id="active" title={t("cockpit.zone_active")} rows={active} pinnedCount={pinned(active)} ground render={line} />
+                <Zone id="waiting" title={stateName("waiting")} rows={waiting} render={line} />
+                <Zone id="done" title={t("cockpit.done_today")} rows={done} pinnedCount={pinned(done)} home render={line} />
+                <Zone id="reminders" title={t("cockpit.reminders")} rows={reminders} pinnedCount={pinned(reminders)} render={(row) => row.todo && <ReminderRow key={row.id} todo={row.todo} due={row.asking} />} />
+              </TasksOf.Provider>
+              {!mission.loaded ? <Loading /> : !some && <p className="px-2.5 py-1 text-meta text-ink-3">{t("rooms-tasks.nothing_yet")}</p>}
+              {room ? <Chat room={room} /> : here && <p className="px-2.5 pt-4 text-meta text-ink-3">{t("rooms-tasks.gone")}</p>}
+            </div>
           </div>
-        </div>
-      </Glide>
+        </Glide>
+      </div>
     </section>
   );
 }

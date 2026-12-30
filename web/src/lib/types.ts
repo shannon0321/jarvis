@@ -984,6 +984,8 @@ export interface RoomAttachment { name: string; mime: string; size: number }
 export interface RoomTaskActor { side: string; kind: "assistant" | "human" }
 export interface RoomTaskLink { label: string; url: string }
 export interface RoomTaskStep {
+  /** Owner detail only. Never copied into a public move. */
+  local_todo_id?: string;
   step_id: string;
   version: number;
   public_title: string;
@@ -1007,6 +1009,13 @@ export interface RoomTaskAction {
 }
 export interface RoomTaskStepView extends RoomTaskStep { side: string; updated_seq: number }
 export interface RoomTaskSummary {
+  /** Local delivery and call state, independent of the shared goal. */
+  sync_status?: "synced" | "syncing" | "failed";
+  last_synced_at?: string;
+  delivery_error?: string;
+  exchange_line_id?: string;
+  exchange_repeated?: boolean;
+  exchange_stopped?: boolean;
   room_task_id: string;
   creator_side: string;
   title: string;
@@ -1032,6 +1041,8 @@ export interface RoomLine {
   reply_to?: string;
   human_mentions?: string[];
   room_task?: RoomTaskSummary;
+  exchange_repeated?: boolean;
+  exchange_stopped?: boolean;
   id: string;
   seq?: number;
   kind: string;

@@ -7,7 +7,7 @@ import { stepPosition, type ChatLine, type Step } from "../../lib/timeline-types
 import { workToolFailed } from "../../lib/tool-outcome";
 import { isOwnMessage } from "../../lib/turn-input";
 import { personaCall } from "../../lib/turn-labels";
-import type { Item } from "../../lib/types";
+import type { Item, RoomTaskSummary } from "../../lib/types";
 import { workBlocks, type WorkGroupNode, type WorkNode } from "../../lib/work-groups";
 
 /** The source of the messages that only bring the room's lines into the assistant's conversation (proto.SourceRoom): the
@@ -35,6 +35,7 @@ export type Block = { id: string; ts?: string } & (
 
 export type Row =
   | { kind: "event"; key: string; line: TalkLine }
+  | { kind: "goal"; key: string; task: RoomTaskSummary }
   /** A line somebody said, or a task's card. */
   | { kind: "said"; key: string; line: TalkLine; mine: boolean; joins: boolean; card?: RoomCard }
   /** A question an assistant asks for a yes from some: the roll call. */
@@ -73,6 +74,10 @@ export function privateBlocks(lines: readonly ChatLine[]): Block[] {
 
 function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" }> | undefined {
   if (line.kind === "continue") return undefined;
+  if (line.kind === "room_task") {
+    const task = line.room_task;
+    return task?.room_task_id === line.id ? { kind: "goal", key: line.id, task } : undefined;
+  }
   const mine = line.side === me;
   // that a question is over is said by the question itself
   if (line.kind === "event") return line.body.what === "closed" ? undefined : { kind: "event", key: line.id, line };
@@ -85,7 +90,7 @@ function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" 
 }
 
 /** A line of an assistant's chatter: said by one, to nobody in particular, and nothing the owner decided or holds. */
-const chatter = (row: Row) => row.kind === "said" && !row.card && Boolean(row.line.assistant) && !row.line.held && !row.line.sending && row.line.body.decided !== true;
+const chatter = (row: Row) => row.kind === "said" && !row.card && !row.line.exchange_repeated && row.line.exchange_stopped === undefined && Boolean(row.line.assistant) && !row.line.held && !row.line.sending && row.line.body.decided !== true;
 
 /** Folds a run of such lines into one, the last of them left in sight; what the owner's assistant did between them folds
  *  with them. In a chat of two, more than CHATTER lines. In a group, GROUP_CHATTER or more by two or more assistants, and

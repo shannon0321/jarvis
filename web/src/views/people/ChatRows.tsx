@@ -59,7 +59,8 @@ function withdraw(room: string, line: TalkLine, quote?: { id: string; name: stri
     const files = localRoomFiles(line);
     if (files) addLocalFiles(sharedDraft(room), files);
     if (words) sendDraft(sharedDraft(room), { type: "unsent", text: words });
-    if (line.reply_to && quote?.name) setRoomReply(room, { id: quote.id, name: quote.name, text: quote.text });
+    if (line.body.room_task_id) setRoomReply(room, { id: line.body.room_task_id, name: t("rooms-tasks.detail"), text: "", task: line.body.room_task_id });
+    else if (line.reply_to && quote?.name) setRoomReply(room, { id: quote.id, name: quote.name, text: quote.text });
   }, (e) => toast(errorText(e), "error"));
 }
 

@@ -7,6 +7,8 @@ export const sharedDraft = (room: string): string => `room:${room}`;
 export interface RoomReplyTarget {
   /** Numbered public room line ID sent as `reply_to`. */
   id: string;
+  /** A contextual public answer, distinct from a quoted line. */
+  task?: string;
   /** Sender display name (person or assistant). */
   name: string;
   /** Clipped single-line plain preview of the quoted message. */

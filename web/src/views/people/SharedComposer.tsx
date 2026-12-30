@@ -137,7 +137,11 @@ function Box({ room, narrow, pane }: { room: RoomRow } & Omit<SharedComposerProp
   const send = async (out: Outgoing) => {
     if (!own) {
       if (out.localFiles && !room.attachments) return false;
-      say(room.id, out.text, reply?.id, out.localFiles);
+      if (reply?.task && !room.tasks_ready) {
+        toast(t("rooms-tasks.unsupported"), "error");
+        return false;
+      }
+      say(room.id, out.text, reply?.task ? undefined : reply?.id, out.localFiles, reply?.task);
       if (reply) setRoomReply(room.id, null);
       return true;
     }
