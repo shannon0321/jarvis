@@ -47,6 +47,11 @@ func TestInvalidationDuringReadCannotPublishTheOldGeneration(t *testing.T) {
 	if old := <-result; latest != 2 || old != 2 || read() != 2 || reads.Load() != 2 {
 		t.Fatalf("old=%d latest=%d reads=%d", old, latest, reads.Load())
 	}
+	gen := c.Generation()
+	c.Invalidate()
+	if got := c.Generation(); got != gen+1 {
+		t.Fatalf("generation = %d, want %d", got, gen+1)
+	}
 }
 
 func TestIndexSnapshotResolvesDirectKeysFirstAndExpires(t *testing.T) {

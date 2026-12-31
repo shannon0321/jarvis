@@ -134,17 +134,20 @@ func (p Page) Bare(h *conversationlog.ConversationHistory) bool {
 }
 
 // BareSource reports the same of page as the answer to any query. That nothing is before or after a line can be the
-// truth or all that such a source knows, which its newest page tells.
-func (d *Domain) BareSource(ctx context.Context, machine string, p Params, page Page, h *conversationlog.ConversationHistory) bool {
+// truth or all that such a source knows, which its newest page tells. A failed confirmation read returns an error
+// rather than claiming the source is non-bare.
+func (d *Domain) BareSource(ctx context.Context, machine string, p Params, page Page, h *conversationlog.ConversationHistory) (bool, error) {
 	if intValue(p.After) <= 0 && intValue(p.Before) <= 0 && p.Through == nil {
-		return page.Bare(h)
+		return page.Bare(h), nil
 	}
 	if h.End() == 0 || len(page.Items) > 0 || page.History != h.History {
-		return false
+		return false, nil
 	}
 	var newest Page
-	err := d.Read(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": p.SessionID, "limit": 1, "lazy_images": true}, &newest)
-	return err == nil && newest.Bare(h)
+	if err := d.Read(ctx, machine, assistantwire.DeviceSessionItems, map[string]any{"session_id": p.SessionID, "limit": 1, "lazy_images": true}, &newest); err != nil {
+		return false, err
+	}
+	return newest.Bare(h), nil
 }
 
 // ApplyPresentation folds work and strips image bytes only after source items and coverage are known.
@@ -371,32 +374,18 @@ func (d *Domain) preparePage(ctx context.Context, machine, sid string, previous 
 		Revision: revision, FromSeq: from, ThroughSeq: through, Tail: tail, Items: page.Items}, nil
 }
 
-type itemLookupStore interface {
-	ConversationItem(context.Context, string, string, string, string) (*conversationlog.Item, error)
-}
-
-func storedItemCurrent(ctx context.Context, st itemLookupStore, page conversationlog.ConversationPage, it proto.Item) bool {
-	existing, err := st.ConversationItem(ctx, page.MachineID, page.SessionID, page.History, it.ID)
-	if err != nil || existing == nil || !existing.Complete || existing.Item.Seq != it.Seq || len(existing.Item.Text) != it.FullSize {
-		return false
-	}
-	return transcript.LightItem(existing.Item).Text == it.Text
-}
-
 func (d *Domain) storePage(ctx context.Context, st Store, page conversationlog.ConversationPage) error {
 	var items []proto.Item
 	upgradeCtx, cancelUpgrades := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelUpgrades()
-	lookup, _ := st.(itemLookupStore)
-	sameHistory := lookup != nil && page.ExpectedHistory != "" && page.ExpectedHistory == page.History
 	upgrades := 0
 	for i, it := range page.Items {
 		// Full source text below the storage limit is worth recovering; oversized
 		// output remains a reference and cannot turn a page into an unbounded fetch.
+		// Without an authoritative full-body digest from the source, clipped items
+		// are always re-fetched so same-length edits past the preview and outcome-only
+		// updates are never masked by a previously stored complete row.
 		if it.FullSize > 0 && it.FullSize <= conversationlog.MaxItemBytes && upgrades < 2 && upgradeCtx.Err() == nil {
-			if sameHistory && storedItemCurrent(upgradeCtx, lookup, page, it) {
-				continue
-			}
 			upgrades++
 			var full proto.Item
 			if err := d.Read(upgradeCtx, page.MachineID, "session.item", map[string]any{"session_id": page.SessionID, "item_id": it.ID}, &full); err == nil && full.ID == it.ID && full.Seq == it.Seq {

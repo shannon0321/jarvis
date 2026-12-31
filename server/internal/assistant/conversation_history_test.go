@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,7 +284,7 @@ func TestMainReplyStopsAtGeneratedSupervision(t *testing.T) {
 }
 
 func TestHistorySweepStopsReprobingQuietAndZeroRevConversations(t *testing.T) {
-	s, f, _, rt := historyFixture(t)
+	s, f, database, rt := historyFixture(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	s.history.clock = func() time.Time { return now }
 
@@ -320,15 +321,23 @@ func TestHistorySweepStopsReprobingQuietAndZeroRevConversations(t *testing.T) {
 		t.Fatalf("31s sweep with 1 active + 2 quiet rows issued %d RPCs, want 2", got)
 	}
 
-	// Once the active conversation settles past historyActiveWindow, all three go quiet.
+	// Once active settles past historyActiveWindow, none probe within the calm revalidation window.
 	active.Status = proto.StatusIdle
 	active.UpdatedAt = now.Add(-historyActiveWindow - time.Second)
 	f.setSessions("server", quiet, zeroRev, active)
-	now = now.Add(time.Hour)
+	now = now.Add(5 * time.Minute)
 	reads.Store(0)
 	s.historySweep(ctx, st)
 	if got := reads.Load(); got != 0 {
-		t.Fatalf("settled sweep after 1h issued %d RPCs, want 0", got)
+		t.Fatalf("settled sweep at +5m issued %d RPCs, want 0", got)
+	}
+
+	// Past the calm revalidation window (historyQuietProbe + historyQuietJitter), quiet chats DO revalidate.
+	now = now.Add(historyQuietProbe + historyQuietJitter)
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got != 6 {
+		t.Fatalf("calm revalidation sweep across 3 quiet rows issued %d RPCs, want 6", got)
 	}
 
 	// A revision advance on a quiet row or metadata change on a rev=0 row immediately syncs.
@@ -348,22 +357,102 @@ func TestHistorySweepStopsReprobingQuietAndZeroRevConversations(t *testing.T) {
 	if got := reads.Load(); got == 0 {
 		t.Fatal("historySignal did not wake sync for quiet row")
 	}
+
+	// Node reconnect dirties quiet rows so they revalidate immediately on the next sweep.
+	reads.Store(0)
+	s.historyMachineReconnected("server")
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got != 6 {
+		t.Fatalf("post-reconnect sweep across 3 quiet rows issued %d RPCs, want 6", got)
+	}
+
+	// Same-rev cache hit must never bypass conversationAvailable after a durable deletion.
+	if err := database.PutConversationDeletion(ctx, "server", "side-chat", json.RawMessage(`{"machine":"server","id":"side-chat"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.historySync(ctx, st, "server", quiet); err == nil {
+		t.Fatal("same-rev cache hit bypassed conversationAvailable after deletion")
+	}
+	// Sweep evicts deleted and absent sessions from synced/probed maps.
+	f.setSessions("server", active)
+	s.historySweep(ctx, st)
+	s.history.mu.Lock()
+	_, keptQuiet := s.history.synced[historyKey{"server", "side-chat"}]
+	_, keptAbsent := s.history.synced[historyKey{"server", "lead-chat"}]
+	_, keptActive := s.history.synced[historyKey{"server", "main-chat"}]
+	s.history.mu.Unlock()
+	if keptQuiet || keptAbsent || !keptActive {
+		t.Fatalf("eviction state: quiet=%v absent=%v active=%v", keptQuiet, keptAbsent, keptActive)
+	}
 }
 
-func TestHistorySyncSkipsRedundantFullItemUpgradesAndUnblocksLaterItems(t *testing.T) {
+func TestHistoryReconnectEdgeDirtiesQuietConversations(t *testing.T) {
+	database := todoTestDB(t)
+	devs := newFleetDevs()
+	devs.add("server", "Server")
+	f := newFakeHub().withMachine()
+	f.known["main-chat"] = true
+	s := withSettings(t, f, New(Options{Hub: f, Devices: devs, Store: func() Store { return database }, Logf: testLogf(t)}))
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+
+	rt := &historyRuntime{history: "h1", items: []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hello"},
+		{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "initial"},
+	}}
+	var reads atomic.Int32
+	f.answerNode(DeviceSessionItems, func(m string, raw json.RawMessage) (any, error) {
+		reads.Add(1)
+		return rt.page(m, raw)
+	})
+	f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
+		return map[string]any{"summary": "ok"}, nil
+	})
+	row := proto.Session{SessionID: "main-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Rev: 10, UpdatedAt: now.Add(-time.Hour)}
+	devs.mu.Lock()
+	devs.machines["server"].connected = now
+	devs.mu.Unlock()
+	devs.setSessions("server", []proto.Session{row})
+	s.setSessions("server", []proto.Session{row})
+
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	s.historySweep(ctx, st)
+	if reads.Load() == 0 {
+		t.Fatal("initial sweep did not sync conversation")
+	}
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if reads.Load() != 0 {
+		t.Fatalf("repeat sweep before reconnect issued %d RPCs, want 0", reads.Load())
+	}
+
+	// Simulate node reconnect with a newer ConnectedAt and unchanged Rev.
+	devs.mu.Lock()
+	devs.machines["server"].connected = now.Add(5 * time.Second)
+	devs.mu.Unlock()
+	s.setSessions("server", []proto.Session{row})
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if reads.Load() == 0 {
+		t.Fatal("node reconnect did not dirty quiet conversation for revalidation")
+	}
+}
+
+func TestHistorySyncRefetchesSameLengthEditBeyondPreviewAndOutcomeChange(t *testing.T) {
 	s, f, database, rt := historyFixture(t)
 	ctx := t.Context()
 	st := s.historyDB(ctx)
 	const machine, id = "server", "main-chat"
 
-	big1 := "tool-one-" + strings.Repeat("a", 5000)
-	big2 := "tool-two-" + strings.Repeat("b", 5000)
-	big3 := "tool-three-" + strings.Repeat("c", 5000)
+	prefix := strings.Repeat("a", 4200)
 	fullItems := []proto.Item{
-		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "run tools"},
-		{ID: "t1", Seq: 2, Role: "assistant", Kind: proto.KindToolResult, Text: big1},
-		{ID: "t2", Seq: 3, Role: "assistant", Kind: proto.KindToolResult, Text: big2},
-		{ID: "t3", Seq: 4, Role: "assistant", Kind: proto.KindToolResult, Text: big3},
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "run command"},
+		{
+			ID: "t1", Seq: 2, Role: "assistant", Kind: proto.KindToolResult,
+			Text:    prefix + "-BEFORE-TAIL",
+			Outcome: &proto.ToolOutcome{Status: proto.OutcomeBackground},
+		},
 	}
 	setLight := func() {
 		rt.mu.Lock()
@@ -375,16 +464,13 @@ func TestHistorySyncSkipsRedundantFullItemUpgradesAndUnblocksLaterItems(t *testi
 	}
 	setLight()
 
-	var itemCalls []string
-	var callsMu sync.Mutex
+	var itemCalls atomic.Int32
 	f.answerNode("session.item", func(_ string, raw json.RawMessage) (any, error) {
 		var p historyParams
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
-		callsMu.Lock()
-		itemCalls = append(itemCalls, p.ItemID)
-		callsMu.Unlock()
+		itemCalls.Add(1)
 		for _, it := range fullItems {
 			if it.ID == p.ItemID {
 				return it, nil
@@ -397,44 +483,281 @@ func TestHistorySyncSkipsRedundantFullItemUpgradesAndUnblocksLaterItems(t *testi
 	if err := s.historySync(ctx, st, machine, row); err != nil {
 		t.Fatal(err)
 	}
-	// First sync upgrades the first two large items (per-page cap = 2).
-	if !slices.Equal(itemCalls, []string{"t1", "t2"}) {
-		t.Fatalf("first sync upgraded %v, want [t1 t2]", itemCalls)
+	if itemCalls.Load() != 1 {
+		t.Fatalf("first sync item calls = %d, want 1", itemCalls.Load())
 	}
 
-	// Second sync on the same exchange must skip already-complete t1/t2 and upgrade t3.
-	itemCalls = nil
+	// Same-length edit past the 4 KiB preview (preview and FullSize remain byte-for-byte identical).
+	fullItems[1].Text = prefix + "-AFTER!-TAIL"
+	setLight()
 	row.Rev = 11
 	if err := s.historySync(ctx, st, machine, row); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(itemCalls, []string{"t3"}) {
-		t.Fatalf("second sync upgraded %v, want [t3]", itemCalls)
+	stored, err := database.ConversationItem(ctx, machine, id, "h1", "t1")
+	if err != nil || stored == nil || !stored.Complete || !strings.HasSuffix(stored.Item.Text, "-AFTER!-TAIL") {
+		t.Fatalf("same-length edit beyond 4 KiB was missed: stored=%+v err=%v", stored, err)
 	}
 
-	// Third sync on the same exchange must issue zero session.item calls.
-	itemCalls = nil
+	// Outcome-only change preserving ID, Seq, Text, and FullSize (running step -> ok with exit code).
+	exit := 0
+	fullItems[1].Outcome = &proto.ToolOutcome{Status: proto.OutcomeOK, ExitCode: &exit}
+	setLight()
 	row.Rev = 12
 	if err := s.historySync(ctx, st, machine, row); err != nil {
 		t.Fatal(err)
 	}
-	if len(itemCalls) != 0 {
-		t.Fatalf("third sync issued redundant session.item calls: %v", itemCalls)
+	stored, err = database.ConversationItem(ctx, machine, id, "h1", "t1")
+	if err != nil || stored == nil || stored.Item.Outcome == nil || stored.Item.Outcome.Status != proto.OutcomeOK {
+		t.Fatalf("outcome-only transition was missed: stored=%+v err=%v", stored, err)
+	}
+}
+
+type failingObserveStore struct {
+	*managerstore.Store
+	failRev atomic.Int32
+	calls   atomic.Int32
+}
+
+func (w *failingObserveStore) ObserveConversationRevision(ctx context.Context, machine, session string, revision int64) error {
+	w.calls.Add(1)
+	if w.failRev.Add(-1) >= 0 {
+		return errors.New("transient observe busy")
+	}
+	return w.Store.ObserveConversationRevision(ctx, machine, session, revision)
+}
+
+func TestHistorySyncRetriesObserveAfterTransientFailure(t *testing.T) {
+	database := todoTestDB(t)
+	wrapped := &failingObserveStore{Store: database}
+	wrapped.failRev.Store(1)
+	ctx := t.Context()
+	if err := database.AdoptConversation(ctx, "server", "main-chat", "seg-1", "codex", "h1"); err != nil {
+		t.Fatal(err)
 	}
 
-	// Editing t1's full content invalidates the match and re-fetches t1.
-	fullItems[1].Text = "tool-one-edited-" + strings.Repeat("z", 5010)
-	setLight()
-	row.Rev = 13
+	f := newFakeHub().withMachine()
+	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return wrapped }, Logf: testLogf(t)}))
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+	rt := &historyRuntime{history: "h1", items: []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hi"},
+		{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "hello"},
+	}}
+	f.answerNode(DeviceSessionItems, rt.page)
+	f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
+		return map[string]any{"summary": "summary"}, nil
+	})
+	row := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusIdle, Rev: 55, UpdatedAt: now.Add(-time.Hour)}
+	f.setSessions("server", row)
+	// Prime probedAt so the retry exercises the unchanged + non-zero probedAt path too.
+	s.history.mu.Lock()
+	s.history.probed = map[historyKey]time.Time{{"server", "main-chat"}: now.Add(-time.Second)}
+	s.history.mu.Unlock()
+
+	// First sync: Remember persists rev 55, then Observe fails transiently.
+	if err := s.historySync(ctx, wrapped, "server", row); err == nil {
+		t.Fatal("expected transient Observe failure")
+	}
+	c, err := database.LogicalConversation(ctx, "server", "main-chat")
+	if err != nil || c.Segments[0].SourceRevision == 55 {
+		t.Fatalf("revision unexpectedly observed on failed pass: %+v %v", c, err)
+	}
+
+	// Retry with same rev and already-complete DB history: Observe MUST run and commit rev 55.
+	if err := s.historySync(ctx, wrapped, "server", row); err != nil {
+		t.Fatalf("retry sync failed: %v", err)
+	}
+	c, err = database.LogicalConversation(ctx, "server", "main-chat")
+	if err != nil || c.Segments[0].SourceRevision != 55 {
+		t.Fatalf("retry did not observe rev 55: %+v %v", c, err)
+	}
+	before := wrapped.calls.Load()
+	if err := s.historySync(ctx, wrapped, "server", row); err != nil {
+		t.Fatal(err)
+	}
+	if wrapped.calls.Load() != before {
+		t.Fatalf("synced row re-ran Observe after success: before=%d after=%d", before, wrapped.calls.Load())
+	}
+}
+
+func TestHistorySegmentChangedForcesReobservationAfterConcurrentInsert(t *testing.T) {
+	s, f, database, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+
+	row := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusIdle, Rev: 77, UpdatedAt: now.Add(-time.Hour)}
+	f.setSessions("server", row)
+	// Sync standalone conversation before it becomes a logical segment.
+	s.historySweep(ctx, st)
+
+	// Simulate concurrent segment insertion + post-commit notification.
+	if err := database.AdoptConversation(ctx, "server", "main-chat", "seg-1", "codex", "h1"); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an in-flight sync from before Adopt finishing with stale obsReq=0 after historySegmentChanged.
+	s.historySegmentChanged("server", "main-chat")
+	s.recordHistorySynced(historyKey{"server", "main-chat"}, 0, 0, now, row, true)
+	s.history.mu.Lock()
+	_, cached := s.history.synced[historyKey{"server", "main-chat"}]
+	s.history.mu.Unlock()
+	if cached {
+		t.Fatal("stale concurrent sync overwrote pending segment observation")
+	}
+
+	// Next sweep must observe rev 77 on the newly committed logical segment.
+	_ = rt
+	s.historySweep(ctx, st)
+	c, err := database.LogicalConversation(ctx, "server", "main-chat")
+	if err != nil || c == nil || len(c.Segments) == 0 || c.Segments[0].SourceRevision != 77 {
+		t.Fatalf("new segment did not receive revision 77: %+v %v", c, err)
+	}
+}
+
+func TestHistorySyncHandoffErrorBacksOffForOneMinute(t *testing.T) {
+	var logs []string
+	var logMu sync.Mutex
+	s, f, _, rt := historyFixture(t, func(format string, args ...any) {
+		logMu.Lock()
+		logs = append(logs, fmt.Sprintf(format, args...))
+		logMu.Unlock()
+	})
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+
+	var handoffCalls atomic.Int32
+	var failHandoff atomic.Bool
+	failHandoff.Store(true)
+	f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
+		handoffCalls.Add(1)
+		if failHandoff.Load() {
+			return nil, errors.New("handoff unavailable")
+		}
+		return map[string]any{"summary": "recovered summary"}, nil
+	})
+	row := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusIdle, Rev: 100, UpdatedAt: now.Add(-time.Hour)}
+	f.setSessions("server", row)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+
+	s.historySweep(ctx, st)
+	if handoffCalls.Load() != 1 {
+		t.Fatalf("initial sweep handoff calls = %d, want 1", handoffCalls.Load())
+	}
+	logMu.Lock()
+	logged := slices.ContainsFunc(logs, func(line string) bool { return strings.Contains(line, "handoff unavailable") })
+	logMu.Unlock()
+	if !logged {
+		t.Fatalf("handoff error was not logged: %v", logs)
+	}
+
+	// Immediate repeat sweep within 1m must back off (0 handoff retries).
+	now = now.Add(30 * time.Second)
+	s.historySweep(ctx, st)
+	if handoffCalls.Load() != 1 {
+		t.Fatalf("sweep during 1m backoff retried handoff: calls=%d", handoffCalls.Load())
+	}
+
+	// After 1m backoff expires, sweep retries and completes summary sync.
+	failHandoff.Store(false)
+	now = now.Add(31 * time.Second)
+	s.historySweep(ctx, st)
+	if handoffCalls.Load() != 2 {
+		t.Fatalf("post-backoff sweep handoff calls = %d, want 2", handoffCalls.Load())
+	}
+	h, err := st.ConversationHistory(ctx, "server", "main-chat")
+	if err != nil || h == nil || !h.SummaryKnown || h.Summary != "recovered summary" {
+		t.Fatalf("recovered summary not persisted: %+v %v", h, err)
+	}
+	_ = rt
+}
+
+func TestHistorySweepReloadsLogicalIndexAfterMidSweepInvalidation(t *testing.T) {
+	s, hub, st, raw := absorbedPair(t)
+	ctx := t.Context()
+	rt1 := &historyRuntime{history: "h1", items: []proto.Item{{ID: "a1", Seq: 1, Role: "assistant", Kind: proto.KindText, Text: "one"}}}
+	rt2 := &historyRuntime{history: "h2", items: []proto.Item{{ID: "a2", Seq: 1, Role: "assistant", Kind: proto.KindText, Text: "two"}}}
+	var adopted atomic.Bool
+	raw.machines["connected"].call = func(method string, params json.RawMessage) (any, error) {
+		switch method {
+		case DeviceSessionItems:
+			var p historyParams
+			_ = json.Unmarshal(params, &p)
+			if p.SessionID == "first-chat" {
+				if adopted.CompareAndSwap(false, true) {
+					// Adopt second-chat under original alias "server" mid-sweep and invalidate logical cache.
+					if err := st.AdoptConversation(ctx, "server", "second-chat", "seg-second", "codex", "h2"); err != nil {
+						return nil, err
+					}
+					s.logicalChanged()
+				}
+				return rt1.page("connected", params)
+			}
+			return rt2.page("connected", params)
+		case DeviceAssistantHandoff:
+			return map[string]any{"summary": "ok"}, nil
+		}
+		return map[string]any{}, nil
+	}
+	for _, method := range []string{DeviceSessionItems, DeviceAssistantHandoff} {
+		hub.answerNode(method, func(machine string, params json.RawMessage) (any, error) {
+			return raw.CallNode(ctx, machine, method, params)
+		})
+	}
+	raw.setSessions("connected", []proto.Session{
+		{SessionID: "first-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Rev: 1},
+		{SessionID: "second-chat", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, Rev: 1},
+	})
+	s.historySweep(ctx, st)
+	h, err := st.ConversationHistory(ctx, "server", "second-chat")
+	if err != nil || h == nil || h.History != "h2" {
+		t.Fatalf("mid-sweep logical invalidation was not reloaded: server=%+v err=%v", h, err)
+	}
+	if dup, err := st.ConversationHistory(ctx, "connected", "second-chat"); err != nil || dup != nil {
+		t.Fatalf("second-chat synced under stale absorbed key: %+v %v", dup, err)
+	}
+}
+
+func TestBareSourceConfirmationReadFailureReturnsRetryableError(t *testing.T) {
+	s, f, _, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+	const machine, id = "server", "main-chat"
+
+	row := proto.Session{SessionID: id, Assistant: true, Status: proto.StatusWorking, Rev: 100, UpdatedAt: now}
+	f.setSessions(machine, row)
 	if err := s.historySync(ctx, st, machine, row); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(itemCalls, []string{"t1"}) {
-		t.Fatalf("edited item sync upgraded %v, want [t1]", itemCalls)
+
+	// On the next probe, after_seq returns empty page, and BareSource's limit=1 confirmation read fails.
+	f.answerNode(DeviceSessionItems, func(m string, raw json.RawMessage) (any, error) {
+		var p historyParams
+		_ = json.Unmarshal(raw, &p)
+		if p.After == nil && p.Limit == 1 {
+			return nil, errors.New("confirm read failed")
+		}
+		return rt.page(m, raw)
+	})
+	now = now.Add(31 * time.Second)
+	err := s.historySync(ctx, st, machine, row)
+	if err == nil || !strings.Contains(err.Error(), "confirm read failed") {
+		t.Fatalf("failed BareSource confirmation read returned %v, want retryable error", err)
 	}
-	stored, err := database.ConversationItem(ctx, machine, id, "h1", "t1")
-	if err != nil || stored == nil || !stored.Complete || stored.Item.Text != fullItems[1].Text {
-		t.Fatalf("edited t1 stored as complete=%v len=%d err=%v", stored != nil && stored.Complete, len(stored.Item.Text), err)
+
+	// Interactive historyCall with an uncached after_seq whose BareSource confirmation fails falls back to partial stored history.
+	row.Rev = 101
+	f.setSessions(machine, row)
+	after := 6
+	raw, _ := json.Marshal(historyParams{SessionID: id, After: &after, LazyImages: true})
+	res, handled, callErr := s.historyCall(ctx, machine, DeviceSessionItems, raw, historyParams{SessionID: id, After: &after, LazyImages: true})
+	page, ok := res.(historyPage)
+	if callErr != nil || !handled || !ok || !page.Partial {
+		t.Fatalf("historyCall on failed BareSource confirm: handled=%v page=%+v err=%v", handled, res, callErr)
 	}
 }
 

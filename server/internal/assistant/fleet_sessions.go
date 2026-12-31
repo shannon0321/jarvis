@@ -164,6 +164,9 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	s.roundsSeen(list)      // whose round each conversation is on (owner_preempt.go)
 	s.ownerRoundsSeen(list) // the owner-turn gates end with their rounds (relay_presence.go, #6394)
 	s.sessionsChanged(machine)
+	if reconnected {
+		s.historyMachineReconnected(machine)
+	}
 	s.historyWake()
 	// Messages from other conversations, for those no longer running; the todos' links and herdr marks.
 	d := DeviceSessions{MachineID: machine, Sessions: list, Connected: connected}

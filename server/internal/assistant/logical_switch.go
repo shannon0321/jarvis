@@ -261,6 +261,7 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 			return nil, err
 		}
 		s.logicalChanged()
+		s.historySegmentChanged(machine, id)
 		c, err = st.LogicalConversation(ctx, machine, id)
 		if err != nil {
 			return nil, err
@@ -600,6 +601,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			return err
 		}
 		s.logicalChanged()
+		s.historySegmentChanged(p.MachineID, reply.SessionID)
 		c, err = st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 		if err != nil {
 			return err
@@ -630,6 +632,9 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		c, err = st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 		if err != nil {
 			return err
+		}
+		if active, ok := c.Active(); ok {
+			s.historySegmentChanged(active.MachineID, active.SessionID)
 		}
 		s.logicalRebind(ctx, c)
 		s.wakeUndelivered()

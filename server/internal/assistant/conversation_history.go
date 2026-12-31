@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"slices"
 	"sync"
 	"time"
@@ -21,6 +23,9 @@ const (
 	conversationHistoryKey = "assistant.history"
 	historyActiveProbe     = 30 * time.Second
 	historyActiveWindow    = 5 * time.Minute
+	historyQuietProbe      = 20 * time.Minute
+	historyQuietJitter     = 10 * time.Minute
+	historyMaxSynced       = 4096
 )
 
 type historyParams = history.Params
@@ -33,19 +38,20 @@ type conversationHistoryStore interface {
 }
 
 type historySynced struct {
-	rev       int64
-	updatedAt time.Time
-	lastText  string
+	rev          int64
+	updatedAt    time.Time
+	lastTextHash uint64
 }
 
 type conversationHistoryBook struct {
-	mu               sync.Mutex
-	wake             chan struct{}
-	changes, checked map[historyKey]uint64
-	probed           map[historyKey]time.Time
-	synced           map[historyKey]historySynced
-	retry            map[historyKey]history.Retry
-	clock            func() time.Time
+	mu                      sync.Mutex
+	wake                    chan struct{}
+	changes, checked        map[historyKey]uint64
+	probed                  map[historyKey]time.Time
+	synced                  map[historyKey]historySynced
+	observeReq, observeDone map[historyKey]uint64
+	retry                   map[historyKey]history.Retry
+	clock                   func() time.Time
 }
 
 func (s *Service) historyNow() time.Time {
@@ -55,13 +61,120 @@ func (s *Service) historyNow() time.Time {
 	return time.Now()
 }
 
+func historyQuietInterval(k historyKey) time.Duration {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(k.machine))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(k.session))
+	return historyQuietProbe + time.Duration(h.Sum64()%uint64(historyQuietJitter))
+}
+
+func historyTextHash(rev int64, archived bool, lastText string) uint64 {
+	if rev > 0 || archived || lastText == "" {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(lastText))
+	return h.Sum64()
+}
+
 func (s *Service) historyForgetSynced(k historyKey) {
 	s.history.mu.Lock()
 	delete(s.history.synced, k)
 	s.history.mu.Unlock()
 }
 
-func (s *Service) recordHistorySynced(k historyKey, change uint64, probedAt time.Time, c proto.Session, complete bool) {
+func (s *Service) historyMachineReconnected(machine string) {
+	aliases := s.physicalAliases(machine)
+	s.history.mu.Lock()
+	for k := range s.history.probed {
+		if slices.Contains(aliases, k.machine) {
+			delete(s.history.probed, k)
+			delete(s.history.synced, k)
+		}
+	}
+	for k := range s.history.synced {
+		if slices.Contains(aliases, k.machine) {
+			delete(s.history.synced, k)
+		}
+	}
+	s.history.mu.Unlock()
+}
+
+func (s *Service) historySegmentChanged(machine, session string) {
+	if machine == "" || session == "" {
+		return
+	}
+	aliases := s.physicalAliases(machine)
+	s.history.mu.Lock()
+	if s.history.observeReq == nil {
+		s.history.observeReq = map[historyKey]uint64{}
+	}
+	for _, alias := range aliases {
+		k := historyKey{alias, session}
+		if s.history.retry[k].Deleted {
+			continue
+		}
+		s.history.observeReq[k]++
+		delete(s.history.synced, k)
+		delete(s.history.probed, k)
+		delete(s.history.retry, k)
+	}
+	s.history.mu.Unlock()
+	s.historyWake()
+}
+
+func (s *Service) markHistoryObservePending(k historyKey) uint64 {
+	s.history.mu.Lock()
+	defer s.history.mu.Unlock()
+	if s.history.observeReq == nil {
+		s.history.observeReq = map[historyKey]uint64{}
+	}
+	s.history.observeReq[k]++
+	delete(s.history.synced, k)
+	return s.history.observeReq[k]
+}
+
+func (s *Service) observeLogicalHistory(ctx context.Context, k historyKey, obsReq uint64, machine, sid, historyGen string, rev int64, invalidate bool) error {
+	logical, ok := s.store().(logicalConversationStore)
+	if !ok {
+		return nil
+	}
+	if err := logical.ObserveConversationSource(ctx, machine, sid, historyGen); err != nil {
+		s.markHistoryObserveFailed(k)
+		return err
+	}
+	if err := logical.ObserveConversationRevision(ctx, machine, sid, rev); err != nil {
+		s.markHistoryObserveFailed(k)
+		return err
+	}
+	s.history.mu.Lock()
+	if s.history.observeDone == nil {
+		s.history.observeDone = map[historyKey]uint64{}
+	}
+	if obsReq > s.history.observeDone[k] {
+		s.history.observeDone[k] = obsReq
+	}
+	s.history.mu.Unlock()
+	if invalidate {
+		s.logicalChanged()
+	}
+	return nil
+}
+
+func (s *Service) markHistoryObserveFailed(k historyKey) {
+	s.history.mu.Lock()
+	if s.history.observeReq == nil {
+		s.history.observeReq = map[historyKey]uint64{}
+	}
+	if s.history.observeReq[k] == s.history.observeDone[k] {
+		s.history.observeReq[k]++
+	}
+	delete(s.history.synced, k)
+	s.history.mu.Unlock()
+}
+
+func (s *Service) recordHistorySynced(k historyKey, change, obsReq uint64, probedAt time.Time, c proto.Session, complete bool) {
 	s.history.mu.Lock()
 	if s.history.checked == nil {
 		s.history.checked = map[historyKey]uint64{}
@@ -73,15 +186,64 @@ func (s *Service) recordHistorySynced(k historyKey, change uint64, probedAt time
 	if !probedAt.IsZero() {
 		s.history.probed[k] = probedAt
 	}
-	if complete {
+	observed := s.history.observeReq[k] == obsReq && s.history.observeDone[k] == obsReq
+	if complete && observed && !c.IsDeleted() {
 		if s.history.synced == nil {
 			s.history.synced = map[historyKey]historySynced{}
 		}
-		s.history.synced[k] = historySynced{rev: c.Rev, updatedAt: c.UpdatedAt, lastText: c.LastText}
+		s.history.synced[k] = historySynced{
+			rev:          c.Rev,
+			updatedAt:    c.UpdatedAt,
+			lastTextHash: historyTextHash(c.Rev, c.Archived, c.LastText),
+		}
+		s.evictHistorySyncedLocked(s.historyNow())
 	} else {
 		delete(s.history.synced, k)
 	}
 	delete(s.history.retry, k)
+	s.history.mu.Unlock()
+}
+
+func (s *Service) evictHistorySyncedLocked(now time.Time) {
+	if len(s.history.synced) <= historyMaxSynced {
+		return
+	}
+	maxAge := historyQuietProbe + historyQuietJitter
+	for k := range s.history.synced {
+		if at := s.history.probed[k]; at.IsZero() || now.Sub(at) >= maxAge {
+			delete(s.history.synced, k)
+			delete(s.history.probed, k)
+		}
+	}
+	for len(s.history.synced) > historyMaxSynced {
+		var oldestKey historyKey
+		var oldestAt time.Time
+		first := true
+		for k := range s.history.synced {
+			at := s.history.probed[k]
+			if first || at.Before(oldestAt) {
+				oldestKey, oldestAt, first = k, at, false
+			}
+		}
+		delete(s.history.synced, oldestKey)
+		delete(s.history.probed, oldestKey)
+	}
+}
+
+func (s *Service) pruneHistoryMachine(machine string, seen map[historyKey]bool) {
+	aliases := s.physicalAliases(machine)
+	s.history.mu.Lock()
+	for k := range s.history.synced {
+		if slices.Contains(aliases, k.machine) && !seen[k] {
+			delete(s.history.synced, k)
+			delete(s.history.probed, k)
+		}
+	}
+	for k := range s.history.probed {
+		if slices.Contains(aliases, k.machine) && !seen[k] {
+			delete(s.history.probed, k)
+		}
+	}
 	s.history.mu.Unlock()
 }
 
@@ -285,7 +447,14 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 	if err != nil && ctx.Err() != nil {
 		return nil, true, ctx.Err()
 	}
-	bare := err == nil && s.transcriptHistory.BareSource(ctx, machine, p, source, h)
+	var bare bool
+	if err == nil {
+		var bareErr error
+		bare, bareErr = s.transcriptHistory.BareSource(ctx, machine, p, source, h)
+		if bareErr != nil {
+			err = bareErr
+		}
+	}
 	if bare && !asksForRows(ctx) {
 		return nil, true, logicalRefusal(ctx, "missing_generation")
 	}
@@ -423,12 +592,19 @@ func (s *Service) historyLoop(ctx context.Context) {
 
 func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore) {
 	var logicalByKey map[[2]string]*managerstore.LogicalConversation
-	if _, ok := s.store().(logicalConversationStore); ok {
+	var logicalGen uint64
+	_, hasLogical := s.store().(logicalConversationStore)
+	loadLogical := func() error {
+		if !hasLogical {
+			return nil
+		}
+		logicalGen = s.logical.cache.Generation()
 		var err error
 		_, logicalByKey, err = s.logicalIndex()
-		if err != nil {
-			return
-		}
+		return err
+	}
+	if err := loadLogical(); err != nil {
+		return
 	}
 	for _, machine := range s.devices(ctx) {
 		if !machine.Online && !machine.Reachable {
@@ -451,12 +627,18 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 		} else {
 			continue
 		}
+		seen := make(map[historyKey]bool)
 		for _, c := range list {
 			if ctx.Err() != nil {
 				return
 			}
 			if !c.Assistant || c.PaneID != "" || c.IsDeleted() {
 				continue
+			}
+			if hasLogical && s.logical.cache.Generation() != logicalGen {
+				if err := loadLogical(); err != nil {
+					return
+				}
 			}
 			source := machine.ID
 			var root *managerstore.LogicalConversation
@@ -484,6 +666,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 					continue
 				}
 			}
+			seen[historyKey{source, c.SessionID}] = true
 			if err := s.historySync(ctx, st, source, c); err != nil && ctx.Err() == nil {
 				k := historyKey{source, c.SessionID}
 				if errors.Is(err, managerstore.ErrConversationHistoryChanged) {
@@ -500,6 +683,8 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 					delete(s.history.checked, k)
 					delete(s.history.probed, k)
 					delete(s.history.synced, k)
+					delete(s.history.observeReq, k)
+					delete(s.history.observeDone, k)
 					s.history.retry[k] = history.Retry{Deleted: true}
 				} else {
 					s.history.retry[k] = history.Retry{Until: s.historyNow().Add(time.Minute), Revision: c.Rev, Change: s.history.changes[k]}
@@ -509,6 +694,9 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 					s.logf("assistant: synchronize durable conversation: %v", err)
 				}
 			}
+		}
+		if ctx.Err() == nil && ctx.Value(logicalHistoryOnlyKey{}) == nil {
+			s.pruneHistoryMachine(machine.ID, seen)
 		}
 	}
 }
@@ -521,16 +709,25 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 	moved := change != s.history.checked[k]
 	probedAt := s.history.probed[k]
 	synced, hasSynced := s.history.synced[k]
+	obsReq := s.history.observeReq[k]
+	obsDone := s.history.observeDone[k]
 	retry := s.history.retry[k]
 	s.history.mu.Unlock()
 	if retry.Blocks(now, c.Rev, change) {
 		return nil
 	}
-	active := historySessionActive(c, now)
-	dueProbe := probedAt.IsZero() || (active && now.Sub(probedAt) >= historyActiveProbe)
-	zeroRevMoved := c.Rev == 0 && hasSynced && (!synced.updatedAt.Equal(c.UpdatedAt) || synced.lastText != c.LastText)
+	if err := s.conversationAvailable(ctx, machine, c.SessionID); err != nil {
+		return err
+	}
+	observePending := obsReq != obsDone
+	probeInterval := historyQuietInterval(k)
+	if historySessionActive(c, now) {
+		probeInterval = historyActiveProbe
+	}
+	dueProbe := probedAt.IsZero() || now.Sub(probedAt) >= probeInterval
+	zeroRevMoved := c.Rev == 0 && hasSynced && (!synced.updatedAt.Equal(c.UpdatedAt) || synced.lastTextHash != historyTextHash(c.Rev, c.Archived, c.LastText))
 	force := moved || dueProbe || zeroRevMoved
-	if !force && hasSynced && synced.rev == c.Rev {
+	if !force && !observePending && hasSynced && synced.rev == c.Rev {
 		return nil
 	}
 	read := 0 // the last line this sync read
@@ -538,8 +735,10 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 		if s.historyDB(ctx) == nil {
 			return nil
 		}
-		if err := s.conversationAvailable(ctx, machine, c.SessionID); err != nil {
-			return err
+		if i > 0 {
+			if err := s.conversationAvailable(ctx, machine, c.SessionID); err != nil {
+				return err
+			}
 		}
 		h, err := st.ConversationHistory(ctx, machine, c.SessionID)
 		if err != nil {
@@ -548,7 +747,12 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 		revision := c.Rev
 		if !force && h != nil && revision > 0 && h.Revision == revision && h.TailSeq != nil &&
 			conversationlog.Covers(h.Coverage, 0, *h.TailSeq) && h.SummaryKnown {
-			s.recordHistorySynced(k, change, probedAt, c, true)
+			if observePending {
+				if err := s.observeLogicalHistory(ctx, k, obsReq, machine, c.SessionID, h.History, c.Rev, true); err != nil {
+					return err
+				}
+			}
+			s.recordHistorySynced(k, change, obsReq, probedAt, c, true)
 			return nil
 		}
 		after := 0
@@ -587,7 +791,11 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 				return err
 			}
 		}
-		if s.transcriptHistory.BareSource(ctx, machine, p, page, h) {
+		bare, bareErr := s.transcriptHistory.BareSource(ctx, machine, p, page, h)
+		if bareErr != nil {
+			return bareErr
+		}
+		if bare {
 			return history.ErrBareSource
 		}
 		unchanged := h != nil && !page.Partial && !page.MoreAfter && len(page.Items) == 0 &&
@@ -599,17 +807,16 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 			if err := s.transcriptHistory.Remember(ctx, st, machine, c.SessionID, h, p, page, revision); err != nil {
 				return err
 			}
+			if _, ok := s.store().(logicalConversationStore); ok {
+				obsReq = s.markHistoryObservePending(k)
+				observePending = true
+			}
 		}
-		if logical, ok := s.store().(logicalConversationStore); ok && (!unchanged || probedAt.IsZero()) {
-			if err := logical.ObserveConversationSource(ctx, machine, c.SessionID, page.History); err != nil {
+		if !unchanged || probedAt.IsZero() || observePending {
+			if err := s.observeLogicalHistory(ctx, k, obsReq, machine, c.SessionID, page.History, c.Rev, !unchanged || observePending); err != nil {
 				return err
 			}
-			if err := logical.ObserveConversationRevision(ctx, machine, c.SessionID, c.Rev); err != nil {
-				return err
-			}
-			if !unchanged {
-				s.logicalChanged()
-			}
+			observePending = false
 		}
 		advanced := intValue(page.ToSeq)
 		for _, it := range page.Items {
@@ -637,27 +844,29 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 				cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				err := s.historySource(cctx, machine, DeviceAssistantHandoff, map[string]any{"session_id": c.SessionID}, &handoff)
 				cancel()
-				if err == nil {
-					// The summary is read through a separate runtime method. Fence a
-					// rewrite between the page and summary reads before checkpointing it.
-					var verified historyPage
-					cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-					verifyErr := s.historySource(cctx, machine, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "after_seq": intValue(fresh.TailSeq), "limit": 1, "lazy_images": true}, &verified)
-					cancel()
-					if verifyErr != nil {
-						return verifyErr
-					}
-					if verified.History != fresh.History {
-						return managerstore.ErrConversationHistoryChanged
-					}
-					if err := st.PutConversationSummary(ctx, machine, c.SessionID, fresh.History, fresh.Revision, clip(handoff.Summary, 12000)); err != nil {
-						return err
-					}
-					summaryKnown = true
+				if err != nil {
+					s.historyForgetSynced(k)
+					return fmt.Errorf("read conversation summary: %w", err)
 				}
+				// The summary is read through a separate runtime method. Fence a
+				// rewrite between the page and summary reads before checkpointing it.
+				var verified historyPage
+				cctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+				verifyErr := s.historySource(cctx, machine, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "after_seq": intValue(fresh.TailSeq), "limit": 1, "lazy_images": true}, &verified)
+				cancel()
+				if verifyErr != nil {
+					return verifyErr
+				}
+				if verified.History != fresh.History {
+					return managerstore.ErrConversationHistoryChanged
+				}
+				if err := st.PutConversationSummary(ctx, machine, c.SessionID, fresh.History, fresh.Revision, clip(handoff.Summary, 12000)); err != nil {
+					return err
+				}
+				summaryKnown = true
 			}
 			complete := fresh.TailSeq != nil && conversationlog.Covers(fresh.Coverage, 0, *fresh.TailSeq) && summaryKnown
-			s.recordHistorySynced(k, change, s.historyNow(), c, complete)
+			s.recordHistorySynced(k, change, obsReq, s.historyNow(), c, complete)
 			return nil
 		}
 	}

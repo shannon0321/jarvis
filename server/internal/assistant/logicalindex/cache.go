@@ -31,6 +31,13 @@ func (c *Cache) Invalidate() {
 	c.mu.Unlock()
 }
 
+// Generation returns the monotonic invalidation counter for the cached index.
+func (c *Cache) Generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation
+}
+
 func (c *Cache) Read(ctx context.Context, st Store, now func() time.Time) ([]managerstore.LogicalConversation, Index, error) {
 	for {
 		if err := ctx.Err(); err != nil {
