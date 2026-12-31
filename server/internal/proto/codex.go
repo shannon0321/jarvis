@@ -95,14 +95,12 @@ type CodexServer struct {
 }
 
 type SessionCapabilities struct {
-	// TurnReceipts is a built-in driver's replay channel. The Manager consumes it before presenting the row.
-	TurnReceipts *TurnReceipts `json:"turn_receipts,omitempty"`
-	Read         bool          `json:"read"`
-	Send         bool          `json:"send"`
-	Interrupt    bool          `json:"interrupt"`
-	Approve      bool          `json:"approve"`
-	Terminal     bool          `json:"terminal"`
-	Attach       bool          `json:"attach"`
+	Read      bool `json:"read"`
+	Send      bool `json:"send"`
+	Interrupt bool `json:"interrupt"`
+	Approve   bool `json:"approve"`
+	Terminal  bool `json:"terminal"`
+	Attach    bool `json:"attach"`
 	// PluginInput: a Claude outside Persona's terminals whose Persona plugin polls the node: the owner's own messages
 	// go in as their input while it rests, not as another session's through its inbox (docs/integrations/
 	// claude-integration.md "Owner input through the Persona plugin"). Absent from older nodes and everywhere else.
@@ -159,6 +157,8 @@ type SessionCapabilities struct {
 	Takeover *CodexTakeover `json:"takeover,omitempty"`
 	// Harness is the optional normalized descriptor advertised by newer nodes.
 	Harness *HarnessCapabilities `json:"harness,omitempty"`
+	// TurnReceipts is a built-in driver's replay channel. The Manager consumes it before presenting the row.
+	TurnReceipts *TurnReceipts `json:"turn_receipts,omitempty"`
 }
 
 type CodexTakeover struct {
