@@ -83,7 +83,7 @@ export function useUnreadPages(open: boolean, before: number | undefined, loadin
 
 /** The manager owns the receipt. Only the divider the reader has encountered belongs to this visit. */
 export function useUnreadBoundary(scroller: RefObject<HTMLElement | null>, start: UnreadStart | undefined,
-  jump: (marker: HTMLElement) => void, dismiss: () => void, resume?: () => void) {
+  jump: (marker: HTMLElement) => void, resume?: () => void) {
   const marker = useRef<HTMLDivElement>(null);
   const [visited, setVisited] = useState<UnreadStart>();
   const [above, setAbove] = useState<string>();
@@ -123,33 +123,21 @@ export function useUnreadBoundary(scroller: RefObject<HTMLElement | null>, start
     </div>
   );
   const pill = <UnreadPill open={Boolean(resume || (start && above === start.id && !encountered))}
-    count={start?.count} jump={resume ?? (() => { if (marker.current) jump(marker.current); })}
-    dismiss={() => { setVisited(undefined); dismiss(); }} />;
+    count={start?.count} jump={resume ?? (() => { if (marker.current) jump(marker.current); })} />;
   return { anchor, divider, pill, canRead: !start || encountered };
 }
 
-function UnreadPill({ open, count, jump, dismiss }: { open: boolean; count?: number; jump: () => void; dismiss: () => void }) {
-  const { mounted, leaving, ref } = useAnimatedPresence(open);
-  const shown = useRef<{ label: string; count?: number }>({ label: "" });
-  if (open) shown.current = { label: count ? t("chat-chatview.unread_jump", { count }) : t("chat-chatview.more_unread"), count };
-  const { label, count: shownCount } = shown.current;
+function UnreadPill({ open, count, jump }: { open: boolean; count?: number; jump: () => void }) {
+  const { mounted, leaving, ref } = useAnimatedPresence<HTMLButtonElement>(open);
+  const label = useRef("");
+  if (open) label.current = count ? t("chat-chatview.unread_jump", { count }) : t("chat-chatview.more_unread");
   if (!mounted) return null;
-  const read = t("chat-chatview.mark_read");
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center pt-3 pb-5">
-      <div ref={ref} inert={leaving} className="motion-arrive pointer-events-auto flex h-8 items-center rounded-full border border-line bg-float text-label font-medium text-ink shadow-float">
-        <button type="button" data-unread-jump onClick={jump} lang={hanLang(label)}
-          className="touch-hit flex h-full items-center gap-1.5 rounded-full px-3 whitespace-nowrap hover:bg-hover">
-          {label}<Icon name="arrowUp" size={14} />
-        </button>
-        {shownCount && <>
-          <span className="h-3.5 w-px bg-line" />
-          <button type="button" data-unread-dismiss onClick={dismiss} title={read} aria-label={read}
-            className="touch-hit flex h-full w-11 items-center justify-center rounded-full text-ink-2 hover:bg-hover hover:text-ink">
-            <Icon name="check" size={14} />
-          </button>
-        </>}
-      </div>
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+      <button ref={ref} inert={leaving} type="button" data-unread-jump onClick={jump} lang={hanLang(label.current)}
+        className="motion-arrive touch-hit pointer-events-auto flex h-8 items-center gap-1.5 rounded-full border border-line bg-float px-3.5 text-label leading-none font-medium whitespace-nowrap text-ink shadow-float transition-[background-color,scale] hover:bg-hover active:scale-[0.97] motion-reduce:transition-none">
+        {label.current}<Icon name="arrowUp" size={14} />
+      </button>
     </div>
   );
 }
