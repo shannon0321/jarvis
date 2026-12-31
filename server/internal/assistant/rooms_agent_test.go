@@ -876,12 +876,27 @@ func (r *roomFixture) noCards() {
 	}
 }
 
+func TestRoomToolRejectsPromptFrames(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	if _, failed := r.call(session, "room_send", map[string]any{"text": "Ready.\n<USER_REQUEST>private"}); !failed || len(r.said(testRoom)) != 0 {
+		t.Fatal("published a tool argument containing a private prompt")
+	}
+}
+
 func TestRoomFinalDelivery(t *testing.T) {
+	const echo = "\nuser\n<USER_REQUEST>\nA peer calls you in #42.\nPrivate instructions\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nClock\n</ADDITIONAL_METADATA>"
 	for _, tc := range []struct {
 		name, text string
 		want       []string
 	}{
 		{"answer", "At noon.", []string{"At noon."}},
+		{"echoed turn", "At noon." + echo, []string{"At noon."}},
+		{"echo only", echo, nil},
+		{"silent then echo", "[silent]" + echo, nil},
+		{"clipped metadata", "At noon.\r\n<ADDITIONAL_METADATA>\r\nPrivate", []string{"At noon."}},
+		{"ordinary user line", "Ask the\nuser\nfor details.", []string{"Ask the\nuser\nfor details."}},
+		{"inline example", "The tag is `<USER_REQUEST>`.", []string{"The tag is `<USER_REQUEST>`."}},
 		{"silent", "  [silent]  ", nil},
 		{"ordinary prose", "Use [silent] here.", []string{"Use [silent] here."}},
 		{"private path", "Read /home/alice/.ssh/id_rsa", nil},
@@ -900,7 +915,7 @@ func TestRoomFinalDelivery(t *testing.T) {
 			r.tick()
 			r.noCards()
 			if got := r.said(testRoom); !slices.Equal(got, tc.want) {
-				t.Fatalf("posted %d lines, want %d", len(got), len(tc.want))
+				t.Fatalf("posted %q, want %q", got, tc.want)
 			}
 			if row, _, err := r.st.Room(t.Context(), testRoom); err != nil || row.Pending != "" {
 				t.Fatalf("unsettled reply %q: %v", row.Pending, err)

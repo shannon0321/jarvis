@@ -332,7 +332,11 @@ func ownerView(l roomstore.Line) assistantwire.RoomLineView {
 		v.TodoID = l.Todo
 	}
 	if l.Kind == assistantwire.RoomKindSaid {
-		v.HumanMentions = addressed(l, saidBody(l).Text).humans
+		body, clipped := readSaid(l)
+		if clipped {
+			v.Body, _ = json.Marshal(body)
+		}
+		v.HumanMentions = addressed(l, body.Text).humans
 	}
 	if l.Held == assistantwire.RoomHeldFiveSeconds {
 		leaves := l.At.Add(fiveSeconds)

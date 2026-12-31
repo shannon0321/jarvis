@@ -315,7 +315,7 @@ input cursor. Publish the assistant's final message for every public turn as a r
 including after `room_send` or a shared task action.
 Stream plain natural text live. Stateful task actions and multiple mid-turn updates use `room_send`.
 When those posts already say everything, the assistant can explicitly choose the prompt's silent
-marker. Only that deliberate signal means there is no final text to publish.
+marker. Apply it to the public reply alone.
 The Room Chat prompt guides the assistant to give the result in its own words, conclude when
 settled, use an assistant @ address for a concrete request, and use a task action for shared work.
 An @ address in final text behaves as it does in any other message. Outcomes describe intent.
@@ -334,6 +334,13 @@ out of it. Private inputs and intermediate work stay private.
 text to enforce etiquette, or merging two outputs because their words match. A replay of one tool
 post followed by one final message must leave exactly those two lines in order.
 See TestRoomFinishAfterEarlyPublication.
+
+**Rule.** An echoed input or metadata frame ends the public reply. Keep the preceding text
+and settle an echo alone without posting. Apply the same boundary when reading and syncing
+older assistant lines, preserving their numbers. Refuse explicit sends containing a frame.
+
+**Reject** publishing a simulated next turn, or splitting ordinary prose on a role name.
+See TestRoomFinalDelivery and TestRoomAssistantReplayKeepsOnlyPublicReply.
 
 **Rule.** Preserve the silent marker in the room turn's source transcript. Read the native reply
 for settlement, including after reload. A stored display page can cover a step while omitting its text.

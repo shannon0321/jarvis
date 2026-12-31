@@ -69,13 +69,13 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 			return rooms.ErrIncomplete
 		}
 	}
-	if reply.failed || utf8.RuneCountInString(reply.text) > assistantwire.RoomTextMax {
-		reply.text = ""
-	}
-	if reply.text == prompts.RoomSilent {
+	text, echoed := rooms.CutPromptEcho(reply.text)
+	if reply.failed || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
+		text = ""
+	} else if text == prompts.RoomSilent || echoed && text == "" {
 		return nil
 	}
-	return d.publish(ctx, session, room, id, answers, reply.text)
+	return d.publish(ctx, session, room, id, answers, text)
 }
 
 type reply struct {

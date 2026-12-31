@@ -159,9 +159,21 @@ func moveBody(l roomstore.Line) (a assistantwire.RoomTaskAction) {
 	return a
 }
 
-func saidBody(l roomstore.Line) (b assistantwire.RoomSaidBody) {
-	_ = json.Unmarshal(l.Body, &b)
+func saidBody(l roomstore.Line) assistantwire.RoomSaidBody {
+	b, _ := readSaid(l)
 	return b
+}
+
+// Older installations stored whole generated turns. Keep their line identities on replay.
+func readSaid(l roomstore.Line) (b assistantwire.RoomSaidBody, clipped bool) {
+	_ = json.Unmarshal(l.Body, &b)
+	if l.Assistant {
+		b.Text, clipped = CutPromptEcho(b.Text)
+		if clipped && b.Text == "" {
+			b.Text = "…" // A numbered line must carry text for the peer to accept it.
+		}
+	}
+	return b, clipped
 }
 
 func taskBody(l roomstore.Line) (b assistantwire.RoomTaskBody) {

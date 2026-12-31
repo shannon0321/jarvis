@@ -277,6 +277,9 @@ func (d *Domain) Send(ctx context.Context, in Say) (Said, error) {
 	if err != nil {
 		return Said{}, err
 	}
+	if _, echoed := CutPromptEcho(text); echoed {
+		return Said{}, Fail(assistantwire.CodeRoomLineSecret, errors.New("private prompt in assistant message"))
+	}
 	if rule := d.deps.Guard(text); rule != "" {
 		return Said{}, Fail(assistantwire.CodeRoomLineSecret, fmt.Errorf("%s: a password, a key or a private path never leaves", rule))
 	}

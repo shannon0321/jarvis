@@ -109,6 +109,33 @@ func TestWhereARoomStands(t *testing.T) {
 	}
 }
 
+func TestRoomAssistantReplayKeepsOnlyPublicReply(t *testing.T) {
+	t.Parallel()
+	const text = "Ready.\nuser\n<USER_REQUEST>private"
+	lines := talk("AaA")
+	for i, raw := range []string{text, text, "<USER_REQUEST>private"} {
+		lines[i].Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: raw})
+	}
+	page := linesOf(lines, roomstore.Room{}, us)
+	wire := compose(half{mine: us, frames: []frame{{lines: lines}}}, func(string) string { return "" })
+	sent := wire.Rooms[0].Lines
+	if len(sent) != len(lines) {
+		t.Fatal("replay lost a sequence number")
+	}
+	for i, want := range []string{"Ready.", text, "…"} {
+		var peer, owner assistantwire.RoomSaidBody
+		if err := json.Unmarshal(sent[i].Body, &peer); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(ownerView(lines[i]).Body, &owner); err != nil {
+			t.Fatal(err)
+		}
+		if page[i].Text != want || peer.Text != want || owner.Text != want || sent[i].Seq != lines[i].Seq {
+			t.Errorf("line %d: read %q, sync %q, owner %q", i, page[i].Text, peer.Text, owner.Text)
+		}
+	}
+}
+
 // What crosses is built from public fields, its texts past the guard, within the limits of a call.
 func TestWhatMayCross(t *testing.T) {
 	guard := func(s string) string {

@@ -32,6 +32,7 @@ const (
 )
 
 var (
+	promptFrame = lazyre.New(`(?m)^[ \t]*(?:user\s+)?<(?:USER_REQUEST|ADDITIONAL_METADATA)>`)
 	taskURLs    = lazyre.New(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]<>"]+`)
 	wordPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`) // a kind, a card's state or an event, of this version or a newer
 	lookPattern = lazyre.New(`^[a-z0-9-]{0,40}$`)
@@ -54,6 +55,15 @@ func clean(s string, limit int) string {
 		return strings.TrimSpace(string(runes[:limit]))
 	}
 	return strings.TrimSpace(s)
+}
+
+// CutPromptEcho ends an assistant reply at the start of a generated input frame.
+// Everything from there belongs to the simulated turn, even if the export ends mid-frame.
+func CutPromptEcho(text string) (string, bool) {
+	if at := promptFrame.FindStringIndex(text); at != nil {
+		return strings.TrimSpace(text[:at[0]]), true
+	}
+	return text, false
 }
 
 // cleanText keeps a message's lines and drops its other control characters.
