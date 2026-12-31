@@ -127,7 +127,6 @@ func (c *cachedConn) ExecContext(ctx context.Context, query string, args []drive
 	if entry == nil {
 		return c.inner.(driver.ExecerContext).ExecContext(ctx, query, args)
 	}
-	entry.inUse = true
 	res, err := entry.execer.ExecContext(ctx, args)
 	entry.inUse = false
 	if err != nil {
@@ -147,7 +146,6 @@ func (c *cachedConn) QueryContext(ctx context.Context, query string, args []driv
 	if entry == nil {
 		return c.inner.(driver.QueryerContext).QueryContext(ctx, query, args)
 	}
-	entry.inUse = true
 	rows, err := entry.querier.QueryContext(ctx, args)
 	if err != nil {
 		entry.inUse = false
@@ -157,13 +155,24 @@ func (c *cachedConn) QueryContext(ctx context.Context, query string, args []driv
 	return &cachedRows{rows: rows, entry: entry}, nil
 }
 
+// acquire returns an active (inUse=true) cached statement, or (nil, nil) to fall
+// back to an uncached one-shot execution when the query is already active on this
+// connection or every cache slot is currently inUse.
 func (c *cachedConn) acquire(ctx context.Context, query string) (*cachedStmt, error) {
 	if entry, ok := c.stmts[query]; ok {
 		if entry.inUse {
 			return nil, nil
 		}
 		c.moveToFront(entry)
+		entry.inUse = true
 		return entry, nil
+	}
+	// Reserve an idle slot before preparing/admitting so a full all-inUse cache
+	// never evicts and closes the newly prepared statement itself.
+	for len(c.stmts) >= maxCachedStmts {
+		if !c.evictLRU() {
+			return nil, nil
+		}
 	}
 	st, err := c.inner.(driver.ConnPrepareContext).PrepareContext(ctx, query)
 	if err != nil {
@@ -175,12 +184,9 @@ func (c *cachedConn) acquire(ctx context.Context, query string) (*cachedStmt, er
 		_ = st.Close()
 		return nil, nil
 	}
-	entry := &cachedStmt{query: query, stmt: st, execer: execer, querier: querier}
+	entry := &cachedStmt{query: query, stmt: st, execer: execer, querier: querier, inUse: true}
 	c.stmts[query] = entry
 	c.pushFront(entry)
-	if len(c.stmts) > maxCachedStmts {
-		c.evictLRU()
-	}
 	return entry, nil
 }
 
@@ -202,13 +208,14 @@ func (c *cachedConn) flushIdle() {
 	}
 }
 
-func (c *cachedConn) evictLRU() {
+func (c *cachedConn) evictLRU() bool {
 	for entry := c.tail; entry != nil; entry = entry.prev {
 		if !entry.inUse {
 			c.remove(entry)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (c *cachedConn) remove(entry *cachedStmt) {

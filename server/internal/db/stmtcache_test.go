@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
+	"modernc.org/sqlite"
 )
 
 func TestStatementCacheReentryEvictionAndDDLInvalidation(t *testing.T) {
@@ -101,6 +104,150 @@ func TestStatementCacheReentryEvictionAndDDLInvalidation(t *testing.T) {
 	var got string
 	if err := d.QueryRow(ctx, `SELECT val FROM items WHERE id = $1`, 42).Scan(&got); err != nil || got != "fresh" {
 		t.Fatalf("post-DDL query: got=%q err=%v", got, err)
+	}
+}
+
+func TestStatementCacheSimultaneousOpenCursorsSaturation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := dbtest.Path(t)
+	d, err := OpenStandalone(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	if _, err := d.Exec(ctx, `CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(ctx, `INSERT INTO items (id, val) VALUES (1, 'one'), (2, 'two')`); err != nil {
+		t.Fatal(err)
+	}
+
+	const totalCursors = maxCachedStmts + 8 // 264 distinct simultaneously open cursors
+
+	// 1. Exercise 264 simultaneously open cursors + an overflow Exec inside one write Tx,
+	//    then roll back to confirm zero panics, clean execution, and no wedged rollback lock.
+	rollbackSentinel := errors.New("intentional rollback")
+	err = d.Transaction(ctx, func(tx *Tx) error {
+		openCursors := make([]Rows, 0, totalCursors)
+		defer func() {
+			for _, r := range openCursors {
+				_ = r.Close()
+			}
+		}()
+		for i := range totalCursors {
+			q := fmt.Sprintf(`SELECT id, val FROM items WHERE id = $1 AND val <> 'sat-%d'`, i)
+			r, err := tx.Query(ctx, q, 1)
+			if err != nil {
+				return fmt.Errorf("open cursor %d: %w", i, err)
+			}
+			openCursors = append(openCursors, r)
+		}
+		// While all 256 cached slots are simultaneously inUse, an overflow Exec must
+		// also fall back cleanly without evicting or closing any active handle.
+		if _, err := tx.Exec(ctx, `UPDATE items SET val = $1 WHERE id = 2`, "updated-under-saturation"); err != nil {
+			return fmt.Errorf("overflow exec under saturation: %w", err)
+		}
+		// Drain and verify every open cursor (including overflow cursors 257..264).
+		for i, r := range openCursors {
+			if !r.Next() {
+				return fmt.Errorf("cursor %d yielded no row (err=%v)", i, r.Err())
+			}
+			var id int
+			var val string
+			if err := r.Scan(&id, &val); err != nil || id != 1 || val != "one" {
+				return fmt.Errorf("cursor %d scan = (%d, %q, %v), want (1, one, nil)", i, id, val, err)
+			}
+			if err := r.Close(); err != nil {
+				return fmt.Errorf("cursor %d close: %w", i, err)
+			}
+		}
+		openCursors = nil
+		return rollbackSentinel
+	})
+	if !errors.Is(err, rollbackSentinel) {
+		t.Fatalf("saturated write tx rollback = %v, want %v", err, rollbackSentinel)
+	}
+	// Verify rollback took effect cleanly and the writer lock is not wedged.
+	var val string
+	if err := d.QueryRow(ctx, `SELECT val FROM items WHERE id = 2`).Scan(&val); err != nil || val != "two" {
+		t.Fatalf("post-rollback value = %q, %v; want two", val, err)
+	}
+
+	// 2. Verify exact cachedConn invariants directly on one driver connection:
+	//    256 cached entries stay active & un-evicted; cursor 257+ uses an uncached
+	//    one-shot handle; closing all cursors releases every slot with zero leaks.
+	base, err := sqlite.NewConnector("file:" + filepath.ToSlash(path) + "?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawConn, err := cachedConnector{base: base}.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := rawConn.(*cachedConn)
+	defer func() {
+		if err := cc.Close(); err != nil {
+			t.Errorf("cachedConn.Close: %v", err)
+		}
+		if len(cc.stmts) != 0 || cc.head != nil || cc.tail != nil {
+			t.Errorf("cachedConn leaked state after Close: len=%d head=%v tail=%v", len(cc.stmts), cc.head, cc.tail)
+		}
+	}()
+
+	rawRows := make([]driver.Rows, 0, totalCursors)
+	for i := range totalCursors {
+		q := fmt.Sprintf(`SELECT id FROM items WHERE id = 1 AND val <> 'raw-%d'`, i)
+		r, err := cc.QueryContext(ctx, q, nil)
+		if err != nil {
+			t.Fatalf("raw query %d: %v", i, err)
+		}
+		_, isCached := r.(*cachedRows)
+		if i < maxCachedStmts && !isCached {
+			t.Fatalf("cursor %d expected cachedRows, got %T", i, r)
+		}
+		if i >= maxCachedStmts && isCached {
+			t.Fatalf("overflow cursor %d must be uncached one-shot, got cachedRows", i)
+		}
+		rawRows = append(rawRows, r)
+	}
+	if len(cc.stmts) != maxCachedStmts {
+		t.Fatalf("cache len = %d, want %d", len(cc.stmts), maxCachedStmts)
+	}
+	for q, entry := range cc.stmts {
+		if !entry.inUse || entry.evicted {
+			t.Fatalf("entry %q state: inUse=%v evicted=%v; want inUse=true evicted=false", q, entry.inUse, entry.evicted)
+		}
+	}
+	// Step and close all 264 cursors cleanly.
+	dest := make([]driver.Value, 1)
+	for i, r := range rawRows {
+		if err := r.Next(dest); err != nil || dest[0] != int64(1) {
+			t.Fatalf("raw cursor %d Next = (%v, %v), want (1, nil)", i, dest[0], err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatalf("raw cursor %d Close: %v", i, err)
+		}
+	}
+	for q, entry := range cc.stmts {
+		if entry.inUse {
+			t.Fatalf("entry %q remained inUse after closing all cursors", q)
+		}
+	}
+	// After releasing active cursors, admitting a new query must evict an idle slot normally.
+	r, err := cc.QueryContext(ctx, `SELECT id FROM items WHERE id = 1 AND val <> 'after-release'`, nil)
+	if err != nil {
+		t.Fatalf("post-release query: %v", err)
+	}
+	if _, ok := r.(*cachedRows); !ok {
+		t.Fatalf("post-release query expected cachedRows, got %T", r)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("post-release Close: %v", err)
+	}
+	if len(cc.stmts) != maxCachedStmts {
+		t.Fatalf("post-release cache len = %d, want %d", len(cc.stmts), maxCachedStmts)
 	}
 }
 
