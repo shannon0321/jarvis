@@ -97,6 +97,9 @@ import React from "react";
 import { getKnownArchivedSessions, noteArchivedList } from "../lib/agent-archives";
 import { FOCUS_DECISION_EVENT, type FocusDecisionDetail } from "../lib/entity-reference-live";
 import { resetCachedDecisions } from "../lib/decisions";
+import { EMPTY_MISSION, MissionContext, missionStore } from "../lib/mission-store";
+import type { Todo } from "../lib/todos";
+import { todoView } from "../test-support/todo-view";
 import { forgetMarkdown } from "./markdown-cache";
 import { Markdown } from "./Markdown";
 import { Answer } from "../views/chat/Answer";
@@ -190,14 +193,76 @@ afterEach(() => {
 });
 
 describe("EntityReference & Markdown AST integration", () => {
+  it("renders raw labels on internal task links as the same live chip as a bare ID", () => {
+    const id = "todo_abcdef0123456789";
+    const path = `/todos/${id}`;
+    const query = `/todos?id=${id}`;
+    const external = `https://example.com${path}`;
+    const md = [
+      `\`${id}\``,
+      `[\`${id}\`](${path})`,
+      `[${id}](${path})`,
+      `[\`${id}\`](${query})`,
+      `[${id}](${query})`,
+      `[${id}](${location.origin}${path})`,
+      `[View audit](${path})`,
+      `[Review details](${query})`,
+      `[\`${id}\`](${external})`,
+      `[\`todo_1312a951a1ad634d\`](${path})`,
+    ].join("\n\n");
+    const child: Todo = {
+      id, title: "Review the audit", part_of: "todo_1312a951a1ad634d",
+      created_at: "2026-12-17T08:00:00Z", updated_at: "2026-12-17T08:00:00Z",
+      view: todoView("agent_running"),
+    };
+    const existing = storeState.todos as unknown[];
+    const mission = missionStore({ ...EMPTY_MISSION, fresh: [], online: true, known: true, reading: false, hold: () => {} });
+    act(() => root.render(
+      <MissionContext.Provider value={mission}><Markdown text={md} mid="box-a" entityRefs /></MissionContext.Provider>,
+    ));
+    const paragraphs = [...host.querySelectorAll("p")];
+    expect(paragraphs.slice(6).map((p) => {
+      const link = p.querySelector("a");
+      return [link?.textContent, link?.getAttribute("href"), p.querySelector("[data-entity-ref]")];
+    })).toEqual([
+      ["View audit", path, null],
+      ["Review details", query, null],
+      [id, external, null],
+      ["todo_1312a951a1ad634d", path, null],
+    ]);
+
+    const taskLink = paragraphs[1].querySelector("a")!;
+    expect(taskLink.getAttribute("href")).toBe(path);
+    act(() => taskLink.click());
+    expect(openTaskMock).toHaveBeenCalledWith(id);
+
+    act(() => emitStore({ todos: [...existing, child] }));
+    const chips = [...host.querySelectorAll("[data-entity-ref=todo]")];
+    expect(chips).toHaveLength(6);
+    expect(chips.map((chip) => ({
+      title: chip.querySelector("[data-entity-label=title]")?.textContent,
+      mark: chip.querySelector("[data-mark]")?.getAttribute("data-mark"),
+      href: chip.querySelector("a")?.getAttribute("href"),
+    }))).toEqual([query, path, path, query, query, path].map((href) => ({ title: child.title, mark: "live", href })));
+
+    act(() => emitStore({
+      todos: [...existing, { ...child, title: "Audit reviewed", done_at: child.updated_at, view: todoView("completed") }],
+    }));
+    expect(chips.map((chip) => ({
+      title: chip.querySelector("[data-entity-label=title]")?.textContent,
+      mark: chip.querySelector("[data-mark]")?.getAttribute("data-mark"),
+    }))).toEqual(Array(6).fill({ title: "Audit reviewed", mark: "done" }));
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
   it("keeps entity references disabled outside main chat and separates markdown-cache keys", () => {
-    const md = "See `todo_1312a951a1ad634d` now.";
+    const md = "See `todo_1312a951a1ad634d` and [`todo_1312a951a1ad634d`](/todos/todo_1312a951a1ad634d).";
     act(() => root.render(<Markdown text={md} />));
     expect(host.querySelector("[data-entity-ref]")).toBeNull();
 
     // Same markdown with entityRefs=true must NOT reuse the cached unlinked tree.
     act(() => root.render(<Markdown text={md} entityRefs />));
-    expect(host.querySelector('[data-entity-ref="todo"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-entity-ref="todo"]')).toHaveLength(2);
     expect(apiMock).not.toHaveBeenCalled();
 
     // Answer without entityRefs keeps references disabled; with entityRefs enables them.
@@ -205,7 +270,7 @@ describe("EntityReference & Markdown AST integration", () => {
     expect(host.querySelector("[data-entity-ref]")).toBeNull();
 
     act(() => root.render(<Answer item={{ id: "i1", seq: 1, kind: "text", role: "assistant", text: md }} mid="box-a" sid="s1" entityRefs />));
-    expect(host.querySelector('[data-entity-ref="todo"]')).not.toBeNull();
+    expect(host.querySelectorAll('[data-entity-ref="todo"]')).toHaveLength(2);
   });
 
   it("renders inline code, bold, and tables while exempting fenced code, existing links, git SHAs, and streaming tails", () => {

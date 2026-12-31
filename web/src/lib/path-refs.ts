@@ -10,6 +10,8 @@
 //   A path in backticks is whole, whatever it is written in, spaces too: a home path whose folder and file names are Chinese.
 // - Not inside a URL or a longer word; a sentence's full stop after it is not part of it.
 
+import { isPagePath } from "./base";
+
 export type PathRef = {
   /** Where it is in the text: [start, end) covers the path and its line. */
   start: number;
@@ -98,7 +100,7 @@ function fromMatch(m: RegExpMatchArray, at: number, trimPunctuation = true): Pat
   const hasLine = m[0] !== path;
   // A sentence's full stop (or an ellipsis) is not part of the path, unless the path is only dots.
   if (!hasLine && trimPunctuation) path = path.replace(/(?<=[^./])\.+$/, "");
-  if (!path || path === "~" || path === "/" || /^~?\/+$/.test(path)) return undefined;
+  if (!path || path === "~" || path === "/" || /^~?\/+$/.test(path) || (!hasLine && isPagePath(path))) return undefined;
   const num = (s?: string) => (s ? Number(s) : undefined);
   const line = num(m[2] ?? m[4]);
   return { start: at, end: at + (hasLine ? m[0].length : path.length), path, line: line || undefined, col: line ? num(m[3]) : undefined };

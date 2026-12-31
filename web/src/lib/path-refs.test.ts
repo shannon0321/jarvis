@@ -12,8 +12,11 @@ it("reuses sealed path matches while preserving limits, replacements and the gro
 });
 
 describe("findPathRefs", () => {
-  it("takes the path of an Agent's message for no file", () => {
-    expect(paths("[the design](/s/box/agent-1?at=m%230) and /s/src/a.ts, /tmp/x/a.md?")).toEqual(["/s/src/a.ts", "/tmp/x/a.md"]);
+  it("leaves app pages out of file discovery", () => {
+    expect(paths("[the design](/s/box/agent-1?at=m%230), [the task](/todos/todo_12345678), and /s/src/a.ts, /tmp/x/a.md?"))
+      .toEqual(["/s/src/a.ts", "/tmp/x/a.md"]);
+    expect(codePathRef("/todos/todo_12345678")).toBeUndefined();
+    expect(codePathRef("/todos?id=todo_12345678")).toBeUndefined();
   });
 
   it("finds absolute, ~ and relative paths with a folder, where a message names them", () => {

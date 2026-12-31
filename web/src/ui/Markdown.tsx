@@ -28,7 +28,7 @@ import { trimURL } from "../lib/path-refs";
 import { rehypePathLinks, textPaths, writtenText } from "./PathLinks";
 import { rehypeEntityReferences } from "../lib/entity-references";
 import { rehypeRoomMentions, roomMentionCacheKey, type RoomMentionTarget } from "../lib/room-mentions";
-import { EntityReferenceNode } from "./EntityReference";
+import { EntityReference, EntityReferenceNode } from "./EntityReference";
 import { usePathLinks } from "../lib/path-presence";
 import { StreamingBlock } from "./stream/Chunk";
 import { useStreamContainment } from "./stream/containment";
@@ -381,6 +381,10 @@ function Link({ href, children, mid, cwd, line, title: hover }: { href?: string;
 function anchor({ href, children, node }: React.ComponentProps<"a"> & ExtraProps, mid?: string, cwd?: string) {
   const to = href ? linkRoute(href) : undefined;
   if (to?.kind === "agent" && to.at) return <ReplyLink href={href!} mid={to.mid} sid={to.sid} words={textOf(children).trim()} lone={Boolean(node?.properties.dataLone)}>{children}</ReplyLink>;
+  const label = node?.properties.dataTodoLabel;
+  if (to?.kind === "task" && label === to.id) {
+    return <EntityReference kind="todo" raw={label} id={label.toLowerCase()} inlineCode={node?.properties.dataTodoCode === true} taskHref={linkHref(href!)} />;
+  }
   const line = Number(node?.properties?.dataLine) || undefined;
   const title = typeof node?.properties?.title === "string" ? node.properties.title : undefined;
   return <Link href={href} mid={mid} cwd={cwd} line={line} title={title}>{children}</Link>;

@@ -74,13 +74,15 @@ export interface EntityReferenceProps {
   bareHex?: boolean;
   inlineCode?: boolean;
   gap?: string;
+  taskHref?: string;
   children?: ReactNode;
 }
 
-export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, gap }: EntityReferenceProps) {
+export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, gap, taskHref }: EntityReferenceProps) {
   const manager = useLinkManager();
   const ref = useMemo(() => ({ kind, raw, id, machine, bareHex }), [kind, raw, id, machine, bareHex]);
   const live = useEntityReferenceLive(ref, manager);
+  const href = taskHref ?? live.href;
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewPos, setPreviewPos] = useState<{ left: number; top: number; below: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -149,6 +151,10 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
   }
 
   const runActivate = (openInNewTab: boolean) => {
+    if (taskHref) {
+      openEntityCandidate({ kind: "todo", id: raw }, openInNewTab);
+      return;
+    }
     if (busy) return;
     setBusy(true);
     void activateEntityReference(ref, manager, live.match, setOverlay, openInNewTab).finally(() => setBusy(false));
@@ -160,7 +166,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
     const mod = e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
     if (mod) {
       // Preserve native browser new-tab behavior when a direct href is already known.
-      if (live.href) return;
+      if (href) return;
       if (e.button === 0 && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         runActivate(true);
@@ -173,7 +179,7 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
 
   const onLinkKeyDown = (e: React.KeyboardEvent<HTMLAnchorElement>) => {
     if (e.key === "Enter" || e.key === " ") {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && live.href) return;
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && href) return;
       e.preventDefault();
       runActivate(e.metaKey || e.ctrlKey);
     }
@@ -211,8 +217,8 @@ export function EntityReference({ kind, raw, id, machine, bareHex, inlineCode, g
       onBlur={onFocusLeave}
     >
       <a
-        href={live.href}
-        role={live.href ? undefined : "button"}
+        href={href}
+        role={href ? undefined : "button"}
         tabIndex={0}
         aria-describedby={previewOpen ? tipId : undefined}
         aria-label={nativeTitle ? `${displayText} (${nativeTitle})` : displayText}

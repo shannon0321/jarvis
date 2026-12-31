@@ -154,7 +154,7 @@ export function resolveFileLink(baseDir: string, ref: string): { path: string; l
   // A bare dotted filename followed by a line looks like a URL scheme to the Markdown parser.
   const hasLine = suffix && Number(suffix[1]) > 0 && (/[/\\]/.test(bare) || /\.[^.:]+$/.test(bare));
   const fragment = /#L(\d{1,7})(?:-L?(\d{1,7}))?$/i.exec(src);
-  const path = resolveRef(baseDir, hasLine ? bare : pathRef);
+  const path = resolveRef(baseDir, hasLine ? bare : src);
   if (!path) return undefined;
   const line = Number(fragment?.[1] ?? (hasLine ? suffix[1] : 0)) || undefined;
   const end = Number(fragment?.[2]);

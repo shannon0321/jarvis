@@ -114,7 +114,7 @@ const CANDIDATE_RE = new RegExp(
   "gi",
 );
 
-const EXACT_TODO_CODE_RE = /^todo_[0-9a-f]{8,16}$/i;
+const EXACT_TODO_RE = /^todo_[0-9a-f]{8,16}$/i;
 const EXACT_DECISION_CODE_RE = /^odc_[0-9a-f]{12}$/i;
 const EXACT_PLAN_CODE_RE = /^plan_[0-9a-f]{12}$/i;
 const EXACT_PREFIXED_AGENT_CODE_RE = new RegExp(`^${PREFIXED_AGENT_INNER}$`, "i");
@@ -287,7 +287,7 @@ export function parseCodeEntityRef(codeText: string, opts?: EntityRefParseOption
   URL_MASK_RE.lastIndex = 0;
   const start = codeText.indexOf(trimmed);
   const end = start + trimmed.length;
-  if (EXACT_TODO_CODE_RE.test(trimmed)) {
+  if (EXACT_TODO_RE.test(trimmed)) {
     return { kind: "todo", raw: trimmed, id: trimmed.toLowerCase(), start, end };
   }
   if (EXACT_DECISION_CODE_RE.test(trimmed)) {
@@ -335,6 +335,15 @@ function isMathNode(n: HNode): boolean {
 function nodeText(n: HNode): string {
   if (n.type === "text") return n.value ?? "";
   return (n.children ?? []).map(nodeText).join("");
+}
+
+function markRawTodoLabel(link: HNode) {
+  const label = link.children?.length === 1 ? link.children[0] : undefined;
+  if (!label || (label.type !== "text" && label.tagName !== "code")) return;
+  const raw = nodeText(label);
+  if (EXACT_TODO_RE.test(raw)) {
+    link.properties = { ...link.properties, dataTodoLabel: raw, dataTodoCode: label.tagName === "code" };
+  }
 }
 
 function lastNonEmptyLeaf(node: HNode): HNode | null {
@@ -452,6 +461,7 @@ function walkNode(node: HNode, contextText: string, tailLeaf: HNode | null, colH
       continue;
     }
     if (c.type !== "element" || SKIP_TAGS.has(c.tagName ?? "") || isMathNode(c)) {
+      if (c.tagName === "a") markRawTodoLabel(c);
       out.push(c);
       continue;
     }

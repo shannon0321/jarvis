@@ -144,6 +144,7 @@ describe("where a link opens", () => {
     expect(linkRoute("/s/m1/abc-1", false, [])).toEqual({ kind: "agent", mid: "m1", sid: "abc-1" });
     expect(linkRoute("/s/m1/conv.1?at=x", false, [])).toEqual({ kind: "agent", mid: "m1", sid: "conv.1", at: "x" });
     expect(linkRoute("/todos/todo_1", false, [])).toEqual({ kind: "task", id: "todo_1" });
+    expect(linkRoute("/todos?id=todo%5F1", false, [])).toEqual({ kind: "task", id: "todo_1" });
     expect(linkRoute("/persona/c-1?at=m1", false, [])).toEqual({ kind: "page", path: "/persona/c-1?at=m1" });
     for (const file of ["/s/src/a.ts", "/todos/notes.md", "/s/m1", "/todos", "/s/m1/a/b", "/tmp/s/m1/abc-1", "/s/m1/%E0%A4%A"]) {
       expect(linkRoute(file, false, []).kind, file).toBe("none");
