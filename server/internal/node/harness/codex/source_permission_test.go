@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -30,7 +31,9 @@ func TestInputPermissionReadsThreadPolicyFromNativeReply(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{`{"approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}`, proto.ModeBypass},
 		{`{"approvalPolicy":"never","sandbox":"danger-full-access"}`, proto.ModeBypass},
-		{`{"approvalPolicy":"never","sandbox":{"type":"readOnly"}}`, proto.ModeDefault},
+		{`{"approvalPolicy":"never","sandbox":{"type":"readOnly"}}`, harnesspolicy.ModeReadOnly},
+		{`{"approvalPolicy":"never","sandbox":{"type":"readOnly","networkAccess":true}}`, ""},
+		{`{"approvalPolicy":"untrusted","sandbox":{"type":"readOnly"}}`, proto.ModeDefault},
 		{`{"approvalPolicy":"never"}`, ""},
 	} {
 		var reply threadReply

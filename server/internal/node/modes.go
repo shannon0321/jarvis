@@ -111,7 +111,10 @@ func validModes(mode, effort string) error { return validModesFor("claude", mode
 // (harnesspolicy.Engine). auto, the model's own default, is none of its levels and always taken.
 func validModesFor(kind, mode, effort string) error {
 	if mode != "" && !slices.Contains(permissionModes, mode) {
-		return refusal("invalid_argument", fmt.Sprintf("unknown permission mode %q", mode), nil)
+		engine, _ := harnesspolicy.EngineOf(kind)
+		if _, ok := engine.Permissions.Modes[mode]; !ok {
+			return refusal("invalid_argument", fmt.Sprintf("unknown permission mode %q", mode), nil)
+		}
 	}
 	if effort != effortAuto && !modelcatalog.Accepts(harnesspolicy.NamedCLI(kind), nil, effort) {
 		return unknownEffort(effort)

@@ -7,6 +7,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+// ModeReadOnly is for unattended starts. It is not an interactive plan or
+// a choice in the owner's permission picker.
+const ModeReadOnly = "readOnly"
+
 type Mode struct {
 	Args           []string
 	ApprovalPolicy string
@@ -56,6 +60,7 @@ var Codex = Profile{Live: true, Modes: map[string]Mode{
 	"acceptEdits":     {Args: []string{"-s", "workspace-write", "-a", "untrusted"}, ApprovalPolicy: "untrusted", Sandbox: "workspace-write", TurnSandbox: "workspaceWrite"},
 	"auto":            {Args: []string{"-s", "workspace-write", "-a", "on-request"}, ApprovalPolicy: "on-request", Sandbox: "workspace-write", TurnSandbox: "workspaceWrite"},
 	proto.ModePlan:    {Args: []string{"-s", "read-only", "-a", "untrusted"}, ApprovalPolicy: "untrusted", Sandbox: "read-only", TurnSandbox: "readOnly"},
+	ModeReadOnly:      {ApprovalPolicy: "never", Sandbox: "read-only", TurnSandbox: "readOnly"},
 	proto.ModeBypass:  {Args: []string{"-s", "danger-full-access", "-a", "never"}, ApprovalPolicy: "never", Sandbox: "danger-full-access", TurnSandbox: "dangerFullAccess"},
 }}
 

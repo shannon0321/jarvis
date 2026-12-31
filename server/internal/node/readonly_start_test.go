@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/host"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -151,5 +152,16 @@ func TestReadOnlyRuntimeStartReachesReadonlyRuntime(t *testing.T) {
 		if err := json.Unmarshal(raw, &start); err != nil || start["permission_mode"] != "plan" {
 			t.Fatalf("start lost the plan mode: %s (%v)", raw, err)
 		}
+	}
+}
+
+func TestUnattendedReadOnlyRequiresRunnerSupport(t *testing.T) {
+	n, _ := runtimeNode(t)
+	hello := paseoEngineHello()
+	hello["caps"].(map[string]any)["readonly"] = true
+	host := dialRuntime(t, n, hello)
+	_, err := nodeCall(t, n, "session.start", map[string]any{"cwd": "/w/app", "launcher": "paseo-codex", "permission_mode": harnesspolicy.ModeReadOnly, "first_input_deferred": true})
+	if rpcCode(err) != "readonly_unsupported" || len(host.got("session.start")) != 0 {
+		t.Fatalf("interactive runner took unattended start: %v, requests %v", err, host.got("session.start"))
 	}
 }

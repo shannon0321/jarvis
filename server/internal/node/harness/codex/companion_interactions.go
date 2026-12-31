@@ -93,18 +93,21 @@ func (p *companion) requestCard(s *companionSession, message Message) {
 		case "item/permissions/requestApproval":
 			p.wire.Reply(message.ID, params.PermissionReply(res, false))
 		default:
-			accept, decline := "accept", "decline"
-			if legacy {
-				accept, decline = "approved", "abort"
-			}
-			decision := decline
-			if res.Allowed() {
-				decision = accept
-			}
-			p.wire.Reply(message.ID, map[string]string{"decision": decision})
+			p.wire.Reply(message.ID, executionReply(message.Method, res.Allowed()))
 		}
 	})
 	r.mu.Unlock()
+}
+
+func executionReply(method string, allow bool) map[string]string {
+	accept, decline := "accept", "decline"
+	if method == "execCommandApproval" || method == "applyPatchApproval" {
+		accept, decline = "approved", "abort"
+	}
+	if allow {
+		return map[string]string{"decision": accept}
+	}
+	return map[string]string{"decision": decline}
 }
 
 func (s *companionSession) blockedByCard() bool {

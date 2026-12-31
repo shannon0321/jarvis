@@ -107,8 +107,9 @@ type runtimeHello struct {
 		Archive bool `json:"archive"`
 		// Readonly: a session.start with permission_mode "plan" either starts in a read-only mode before its first
 		// prompt runs or is refused with readonly_unsupported; it never falls back to a writable provider (#3238).
-		Readonly        bool                             `json:"readonly"`
-		ToolPreparation assistantwire.DriverCapabilities `json:"tool_preparation"`
+		Readonly           bool                             `json:"readonly"`
+		UnattendedReadOnly bool                             `json:"unattended_read_only"`
+		ToolPreparation    assistantwire.DriverCapabilities `json:"tool_preparation"`
 		// History: sessions.history goes to it (its driver's listHistory), for sessions active in a time window,
 		// inactive ones too (sessions_history.go).
 		History bool `json:"history"`

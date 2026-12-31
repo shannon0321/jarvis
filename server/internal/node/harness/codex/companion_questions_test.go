@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
@@ -233,5 +234,18 @@ func TestFullAccessApprovesToolsButLeavesQuestionsOpen(t *testing.T) {
 	answers <- proto.Resolution{Answers: map[string]string{"Which format?": "CSV"}}
 	if reply := app.receive(""); !strings.Contains(string(reply.Result), "CSV") {
 		t.Fatal(string(reply.Result))
+	}
+}
+
+func TestUnattendedReadOnlyDeclinesEscalation(t *testing.T) {
+	t.Parallel()
+	app, cards, answers := questionServerMode(t, harnesspolicy.ModeReadOnly)
+	answers <- proto.Resolution{}
+	app.write(map[string]any{"id": "approval", "method": "item/commandExecution/requestApproval", "params": map[string]string{
+		"threadId": "thread-main", "turnId": "active", "itemId": "run", "command": "/bin/bash -lc 'cat SKILL.md'",
+	}})
+	reply := app.receive("")
+	if len(cards) != 0 || !strings.Contains(string(reply.Result), `"decline"`) {
+		t.Fatalf("native escalation: %d cards, reply %s", len(cards), reply.Result)
 	}
 }

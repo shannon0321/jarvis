@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -20,8 +21,22 @@ type Specialists interface {
 	Send(context.Context, string, string, hookwire.AgentTargetConfig, AgentDeliveryRequest) (bool, error)
 }
 
+// SpecialistMode keeps native execution separate from the role's right to mark
+// assigned items. A model preset cannot grant a specialist full access.
+func SpecialistMode(agent, role string) string {
+	engine, _ := harnesspolicy.EngineOf(agent)
+	if _, ok := engine.Permissions.Modes[harnesspolicy.ModeReadOnly]; ok {
+		return harnesspolicy.ModeReadOnly
+	}
+	if role == "read_only" {
+		return proto.ModePlan
+	}
+	return proto.ModeDefault
+}
+
 func reusable(c proto.Session, t hookwire.AgentTargetConfig) bool {
-	return c.SessionID != "" && c.Cwd == t.Cwd && (t.Role != "read_only" || c.PermissionMode == proto.ModePlan) && !c.Archived && !c.IsDeleted() && !c.Assistant && !c.IsSubagent && !c.OffLauncher && c.StartError == "" &&
+	mode := SpecialistMode(c.Agent, t.Role)
+	return c.SessionID != "" && c.Cwd == t.Cwd && (mode == proto.ModeDefault || c.PermissionMode == mode) && !c.Archived && !c.IsDeleted() && !c.Assistant && !c.IsSubagent && !c.OffLauncher && c.StartError == "" &&
 		c.Status != proto.StatusOffline && c.Status != proto.StatusInterrupted && c.Status != proto.StatusBlocked && c.PendingInteractions == 0 &&
 		c.PermissionMode != proto.ModeBypass && (c.Capabilities == nil || c.Capabilities.Send)
 }

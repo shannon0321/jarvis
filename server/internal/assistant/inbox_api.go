@@ -22,8 +22,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/db/wiringstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -197,17 +199,23 @@ func (a inboxAgents) Session(ctx context.Context, machine, sid string) (proto.Se
 
 // Start leaves the first input to Send, once the actual session has its restricted role.
 func (a inboxAgents) Start(ctx context.Context, machine string, t hookwire.AgentTargetConfig) (proto.Session, error) {
-	mode := proto.ModeDefault
-	if t.Role == "read_only" {
-		mode = proto.ModePlan
-	}
 	params, err := a.s.AgentStartParams(ctx, AgentStartParams{MachineID: machine, Params: map[string]any{
 		"launch": "engine", "first_input_deferred": true, "cwd": t.Cwd, "title": t.Title, "tier": t.Tier,
-		"launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "permission_mode": mode,
+		"launcher": t.Launcher, "model": t.Model, "effort": t.Effort,
 	}})
 	if err != nil {
 		return proto.Session{}, err
 	}
+	agent, _ := params["agent_type"].(string)
+	mode := inboxconsumers.SpecialistMode(agent, t.Role)
+	if mode == harnesspolicy.ModeReadOnly {
+		nodes, ok := a.s.physicalDevices().(nodeAnnouncer)
+		if !ok || !nodes.NodeAnnounced(machine, nodeproto.UnattendedReadOnly) {
+			return proto.Session{}, i18n.Err("rpc-errors.readonly_unsupported")
+		}
+	}
+	params["permission_mode"] = mode
+	delete(params, "plan_then")
 	var res struct{ Session proto.Session }
 	if err := a.s.call(ctx, machine, DeviceSessionStart, params, &res); err != nil {
 		return proto.Session{}, err

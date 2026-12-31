@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -642,5 +644,55 @@ func TestResumeSnapshotCannotReopenACompletedTurn(t *testing.T) {
 	app.answer(resume, map[string]any{"thread": nativeThread{ID: storedThread, Status: "active", Turns: []nativeTurn{{ID: "done", Status: "inProgress"}}}})
 	if row := <-started; row.Status == proto.StatusWorking {
 		t.Fatal("resume snapshot reopened the completed turn")
+	}
+}
+
+func TestUnattendedReadOnlyThreadAndTurn(t *testing.T) {
+	t.Parallel()
+	cfg := Config{Dialect: "codex", State: filepath.Join(t.TempDir(), "state.json"), Profiles: []Profile{{Name: "codex"}}}
+	start := map[string]string{"launcher": "codex", "permission_mode": harnesspolicy.ModeReadOnly}
+	for _, method := range []string{"thread/start", "thread/resume"} {
+		f := newStoreFixture(t, cfg)
+		result := f.call("session.start", start)
+		app := f.spawned().app
+		req := app.receive(method)
+		var thread struct{ ApprovalPolicy, Sandbox string }
+		if err := json.Unmarshal(req.Params, &thread); err != nil || thread.ApprovalPolicy != "never" || thread.Sandbox != "read-only" {
+			t.Errorf("%s: %s (%v)", method, req.Params, err)
+		}
+		app.answer(req, map[string]any{"thread": map[string]string{"id": storedThread}, "approvalPolicy": "never", "sandbox": map[string]string{"type": "readOnly"}})
+		row := <-result
+		start = map[string]string{"resume_session_id": row.SessionID}
+		done := f.call("session.send", map[string]string{"session_id": row.SessionID, "text": "Inspect SKILL.md"})
+		turn := app.receive("turn/start")
+		var in struct {
+			ApprovalPolicy string
+			SandboxPolicy  struct {
+				Type          string
+				NetworkAccess bool
+			}
+		}
+		if err := json.Unmarshal(turn.Params, &in); err != nil || in.ApprovalPolicy != "never" || in.SandboxPolicy.Type != "readOnly" || in.SandboxPolicy.NetworkAccess {
+			t.Errorf("turn/start: %s (%v)", turn.Params, err)
+		}
+		app.answer(turn, map[string]any{"turn": map[string]string{"id": "turn-1"}})
+		<-done
+	}
+}
+
+func TestUnattendedReadOnlyRequiresNativeConfirmation(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	node, app := companionOnFixture(t, ctx, "codex")
+	go func() {
+		app.answer(app.receive("initialize"), map[string]any{})
+		app.receive("initialized")
+		app.answer(app.receive("thread/start"), map[string]any{"thread": map[string]string{"id": storedThread}, "approvalPolicy": "never", "sandbox": map[string]string{"type": "workspaceWrite"}})
+	}()
+	err := node.Call(ctx, "session.start", map[string]string{"launcher": "codex", "permission_mode": harnesspolicy.ModeReadOnly}, nil)
+	var refusal *rpc.Error
+	if !errors.As(err, &refusal) || refusal.Code != "readonly_unsupported" {
+		t.Fatalf("writable thread response: %v", err)
 	}
 }

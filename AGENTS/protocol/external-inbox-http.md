@@ -32,6 +32,12 @@ false and use one specialist observer. A reuse key keeps the Agent across runs. 
 gets a fresh session. Only a question or block about an assigned item goes to Main. See the
 [hook settings](../../server/internal/prompts/assistant/settings_hooks.md) for the rule format.
 
+**Rule.** A dedicated Codex observer uses a read-only sandbox with approvals disabled, including when its
+model tier specifies full access. The worker role can still mark assigned items through Persona. Use
+`role: "read_only"` to withhold that tool as well.
+**Reject** reusing a session with interactive or writable shell access. The
+[native replay](../../server/internal/node/harness/codex/companion_store_test.go) checks start and resume.
+
 **Reject** treating sender-supplied identity or trust as authorization, giving a worker unrelated items,
 or forwarding a routine completion. The [delivery replay](../../server/internal/assistant/inbox_observe_test.go)
 checks the handoff, including the external lineage of an escalation.

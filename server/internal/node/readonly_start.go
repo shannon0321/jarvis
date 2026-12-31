@@ -4,11 +4,22 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 func readonlyStartUnsupported() error {
 	return refusal("readonly_unsupported", i18n.T(i18n.Default, "rpc-errors.readonly_unsupported"), nil)
+}
+
+// A resident can still be connected to the preceding runner during an upgrade.
+func (h *runtimeConn) checkReadOnlyStart(mode string) error {
+	caps := h.declaration().Caps
+	if mode == proto.ModePlan && !caps.Readonly || mode == harnesspolicy.ModeReadOnly && !caps.UnattendedReadOnly {
+		return readonlyStartUnsupported()
+	}
+	return nil
 }
 
 // codexReadonlyArgs constrains a terminal Codex without changing other modes or the launcher's own arguments.

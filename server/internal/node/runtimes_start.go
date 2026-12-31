@@ -9,6 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
@@ -84,6 +85,9 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 		return nil, errRuntimeAway("Antigravity"), true
 	}
 	if h == nil {
+		if p.PermissionMode == harnesspolicy.ModeReadOnly {
+			return nil, readonlyStartUnsupported(), true
+		}
 		if p.ContextBinding != nil {
 			return nil, contextpolicy.Refuse(contextpolicy.Unsupported), true
 		}
@@ -137,15 +141,8 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return nil, err
 		}
 	}
-	if p.PermissionMode == "plan" {
-		// Only a runtime that promises read-only starts (caps.readonly) gets one: without that promise its provider
-		// may ignore the mode, or fall back to a writable one.
-		h.mu.Lock()
-		readonly := h.hello.Caps.Readonly
-		h.mu.Unlock()
-		if !readonly {
-			return nil, readonlyStartUnsupported()
-		}
+	if err := h.checkReadOnlyStart(p.PermissionMode); err != nil {
+		return nil, err
 	}
 	params, err := sessiontools.ManagedStartPayload(p.Cwd, p.Prompt, p.FirstInputDeferred, p.SessionID, p.ManagedRole, h.toolPreparation(), &h.catalogEpoch)
 	if err != nil {
@@ -319,6 +316,9 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 		if err := n.prepareClaudeLauncher(ctx, h, p.Launcher); err != nil {
 			return nil, err, true
 		}
+	}
+	if err := h.checkReadOnlyStart(p.PermissionMode); err != nil {
+		return nil, err, true
 	}
 	params := sessiontools.RuntimeResumePayload(p.Resume, p.Cwd, p.Prompt, p.Model, p.Effort, p.ClientMsgID, p.Images)
 	if p.Model == "" {

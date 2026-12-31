@@ -98,6 +98,7 @@ type nativeTurn struct {
 }
 
 type threadReply struct {
+	permission     string
 	ServiceTier    json.RawMessage `json:"serviceTier"`
 	Thread         nativeThread    `json:"thread"`
 	Model          string          `json:"model"`
@@ -484,10 +485,6 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	if model := cmp.Or(p.Model, profile.Model); model != "" && (p.ResumeID == "" || p.Model != "") {
 		params["model"] = model
 	}
-	if p.Mode != "" {
-		approval, sandbox := nativePolicy(p.Mode)
-		params["approvalPolicy"], params["sandbox"] = approval, sandbox
-	}
 	config, err := ThreadContextConfig(p.ContextBinding, p.Effort)
 	if err != nil {
 		return nil, err
@@ -509,8 +506,8 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	if tier != "" {
 		params["serviceTier"] = tier
 	}
-	var result threadReply
-	if err := app.wire.Call(ctx, method, params, &result); err != nil {
+	result, err := app.openThread(ctx, method, params, p.Mode)
+	if err != nil {
 		return nil, err
 	}
 	thread := result.Thread
@@ -556,7 +553,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	if s.row.SourceThreadID = thread.ID; !s.nameLocked(thread.Name) {
 		s.promptTitleLocked(cmp.Or(thread.Preview, p.Prompt, p.Text)) // a new thread's first message is the one it starts with
 	}
-	s.threadPermission = threadPermission(result)
+	s.threadPermission = result.permission
 	s.row.Cwd, s.row.Model, s.row.Effort = cmp.Or(thread.Cwd, p.Cwd), model, cmp.Or(result.Effort, p.Effort)
 	s.models = models
 	s.row.ServiceTier = ServiceTier(result.ServiceTier)
@@ -676,6 +673,22 @@ func (r *Runtime) stopStart(ctx context.Context, id, thread string) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// Check the applied policy before admitting any input, including on clean recovery.
+func (p *companion) openThread(ctx context.Context, method string, params map[string]any, mode string) (threadReply, error) {
+	if mode != "" {
+		params["approvalPolicy"], params["sandbox"] = nativePolicy(mode)
+	}
+	var reply threadReply
+	if err := p.wire.Call(ctx, method, params, &reply); err != nil {
+		return reply, err
+	}
+	reply.permission = threadPermission(reply)
+	if mode == harnesspolicy.ModeReadOnly && reply.permission != mode {
+		return reply, &rpc.Error{Code: "readonly_unsupported", Message: i18n.T(i18n.From(ctx), "rpc-errors.readonly_unsupported")}
+	}
+	return reply, nil
 }
 
 func nativePolicy(mode string) (string, string) {
@@ -1031,12 +1044,21 @@ func threadPermission(reply threadReply) string {
 	var approval, sandbox string
 	_ = json.Unmarshal(reply.ApprovalPolicy, &approval)
 	if json.Unmarshal(reply.Sandbox, &sandbox) != nil {
-		var policy struct{ Type string }
-		_ = json.Unmarshal(reply.Sandbox, &policy)
+		var policy struct {
+			Type          string
+			NetworkAccess bool
+		}
+		if json.Unmarshal(reply.Sandbox, &policy) != nil || policy.Type == "readOnly" && policy.NetworkAccess {
+			return ""
+		}
 		sandbox = policy.Type
 	}
 	if approval == "" || sandbox == "" {
 		return ""
+	}
+	readOnly := harnesspolicy.Codex.Modes[harnesspolicy.ModeReadOnly]
+	if approval == readOnly.ApprovalPolicy && (sandbox == readOnly.Sandbox || sandbox == readOnly.TurnSandbox) {
+		return harnesspolicy.ModeReadOnly
 	}
 	if sandbox == "dangerFullAccess" {
 		sandbox = "danger-full-access"

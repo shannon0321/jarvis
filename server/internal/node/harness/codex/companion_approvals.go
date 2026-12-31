@@ -6,24 +6,28 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/compat"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // mcpCall is a running call of an MCP tool.
 type mcpCall struct{ server, tool string }
 
-// A full-access session answers execution requests before a card can block its turn.
+// Unattended reads run in the sandbox. A request to leave it is a denial,
+// never a reason to authorize a command or interrupt the owner.
 func toolApproval(s *companionSession, method string, params CardRequest) (any, bool) {
-	if s.permissionMode() == proto.ModeBypass {
+	mode := s.permissionMode()
+	if mode == proto.ModeBypass || mode == harnesspolicy.ModeReadOnly {
+		allow := mode == proto.ModeBypass
 		switch method {
-		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
-			return map[string]string{"decision": "accept"}, true
-		case "execCommandApproval", "applyPatchApproval":
-			return map[string]string{"decision": "approved"}, true
+		case "item/commandExecution/requestApproval", "item/fileChange/requestApproval", "execCommandApproval", "applyPatchApproval":
+			return executionReply(method, allow), true
 		case "item/permissions/requestApproval":
-			return params.PermissionReply(proto.Resolution{Allow: new(true)}, false), true
+			return params.PermissionReply(proto.Resolution{Allow: &allow}, false), true
 		}
-		return params.MCPApproval(method)
+		if allow {
+			return params.MCPApproval(method)
+		}
 	}
 	call, ok := s.mcpRunning[params.ItemID]
 	if !ok && params.ServerName != "" {

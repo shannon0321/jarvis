@@ -218,10 +218,6 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	if snap.tier != "" {
 		params["serviceTier"] = snap.tier
 	}
-	if snap.mode != "" {
-		approval, sandbox := nativePolicy(snap.mode)
-		params["approvalPolicy"], params["sandbox"] = approval, sandbox
-	}
 	config, err := ThreadContextConfig(snap.binding, snap.effort)
 	if err != nil {
 		r.mu.Lock()
@@ -235,8 +231,7 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 
 	stepCtx, cancel := context.WithTimeout(ctx, restrictedRecoveryStepTimeout)
 	defer cancel()
-	var started threadReply
-	err = app.wire.Call(stepCtx, "thread/start", params, &started)
+	started, err := app.openThread(stepCtx, "thread/start", params, snap.mode)
 	var contextConfig ThreadContext
 	if err == nil && started.Thread.ID != "" {
 		contextConfig = app.contextSource.ReadThreadContext(stepCtx, app.wire.Call, cmp.Or(started.Thread.Cwd, snap.cwd), config)
@@ -267,7 +262,7 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	app.threads[started.Thread.ID] = s
 	s.row.SourceThreadID = started.Thread.ID
 	s.contextEvents, s.usageTotal = ContextEvents{}, 0
-	s.threadPermission = threadPermission(started)
+	s.threadPermission = started.permission
 	if snap.model != "" {
 		s.row.Model = snap.model
 	} else {

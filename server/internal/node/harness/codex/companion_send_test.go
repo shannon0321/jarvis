@@ -81,7 +81,12 @@ func companionWithHost(t *testing.T, ctx context.Context, dialect string, handle
 func (f *appFixture) startedThread() {
 	f.answer(f.receive("initialize"), map[string]any{})
 	f.receive("initialized")
-	f.answer(f.receive("thread/start"), map[string]any{"thread": map[string]string{"id": "thread-main"}, "model": "fixture"})
+	req := f.receive("thread/start")
+	var policy struct{ ApprovalPolicy, Sandbox string }
+	if err := json.Unmarshal(req.Params, &policy); err != nil {
+		f.t.Error(err)
+	}
+	f.answer(req, map[string]any{"thread": map[string]string{"id": "thread-main"}, "model": "fixture", "approvalPolicy": policy.ApprovalPolicy, "sandbox": policy.Sandbox})
 }
 
 // auto is the model's own default: the app-server is told no effort, since it knows no level of that name.

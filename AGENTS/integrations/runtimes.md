@@ -123,6 +123,9 @@ as `offline` with `start_error` for a while rather than letting it vanish; a mes
 `{queued: true}` when it goes later than the call's wait), and is refused once the start failed.
 The node does not take a session it saw listed only as starting or as failed for one of the runtime's once it leaves the list. `readonly: true` (`caps.readonly`): a `start` with `permission_mode: "plan"` runs in a read-only mode before its first prompt, or throws `readonly_unsupported` — never falling back to a writable
 provider. Without it the node refuses plan starts for the runtime itself. Task prompts can describe limits independently of the configured permission mode.
+The manager requires `unattended_read_only_v1` to start a specialist in `permission_mode: "readOnly"`.
+The runner must advertise `caps.unattended_read_only` and keep the sandbox read-only across turns and resumes.
+Reject interactive escalation and writable execution. Ordinary `plan` support alone is insufficient.
 A launcher entry may carry `prompt_optional: true`: a Codex one the runtime starts with no first message too, so the apps do not ask for one.
 
 A runtime reports what happens with the notifications of the protocol (`AGENTS/protocol/protocol.md`, "Runtime ↔
