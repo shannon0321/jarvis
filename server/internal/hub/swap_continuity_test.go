@@ -1,8 +1,10 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +22,67 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/hubedge"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
+
+func TestManagerBuildWarningUsesSourceReceipt(t *testing.T) {
+	hubBuild := strings.Repeat("a", 64)
+	managerBuild := strings.Repeat("b", 64)
+	otherBuild := strings.Repeat("c", 64)
+	active := `"active":{"roles":{"hub":{"version":"` + hubBuild + `"},"manager":{"version":"` + managerBuild + `"}}}`
+	pending := active + `,"pending":{"admit_managers":["` + managerBuild + `","` + otherBuild + `"]}`
+	for _, tc := range []struct {
+		name, receipt, reported string
+		wantWarning, wantReady  bool
+	}{
+		{"same generation", active, managerBuild, false, true},
+		{"unexpected build", active, otherBuild, true, true},
+		{"hub hash is not a Manager build", active, hubBuild, true, true},
+		{"admitted predecessor", pending, managerBuild, false, true},
+		{"admitted replacement", pending, otherBuild, false, true},
+		{"outside admission list", pending, hubBuild, true, false},
+		{"missing handshake version", active, "", false, true},
+		{"dev handshake version", active, "dev", false, true},
+		{"legacy common stamp", "", hubBuild, false, true},
+		{"legacy drift", "", otherBuild, true, true},
+		{"adopted single binary drift", `"active":{"roles":{"hub":{"version":"` + hubBuild + `"}}}`, otherBuild, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				h := &Hub{cfg: &Config{dir: t.TempDir()}, version: hubBuild,
+					slot: &hubedge.Slot{}, logger: log.New(&logs, "", 0)}
+				if tc.receipt != "" {
+					path := filepath.Join(h.cfg.dir, "releases", "hub", "source-state.json")
+					if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte("{"+tc.receipt+"}"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				a, b := net.Pipe()
+				defer a.Close()
+				defer b.Close()
+				peer, manager := rpc.New("hub", a), rpc.New("manager", b)
+				manager.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
+					return struct{}{}, nil
+				}
+				go peer.Serve(t.Context(), a)
+				go manager.Serve(t.Context(), b)
+				c := &busConn{peer: peer, presence: busPresence{Version: tc.reported}}
+				h.bus.current = map[string]*busConn{busAssistant: c}
+
+				h.assistantConnected(c)
+
+				if warned := strings.Contains(logs.String(), "the Agents triage may run in both or in neither"); warned != tc.wantWarning {
+					t.Errorf("warned = %v, want %v, log = %q", warned, tc.wantWarning, logs.String())
+				}
+				if ready := c.ready.Load(); ready != tc.wantReady {
+					t.Errorf("ready = %v, want %v", ready, tc.wantReady)
+				}
+			})
+		})
+	}
+}
 
 func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

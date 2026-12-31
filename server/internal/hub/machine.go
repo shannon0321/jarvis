@@ -240,7 +240,6 @@ func (m *Machine) snapshot() proto.Machine {
 				}
 			}
 		}
-		s.NodeMismatch = m.online && nodeMismatch(m.hub.version, m.info.Version)
 		can, why := m.canDeployLocked()
 		s.CanDeploy, s.DeployReason = &can, why
 		s.CanCreateDir = m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.SessionCreateDir)
@@ -996,15 +995,6 @@ func (m *Machine) onRequest(_ context.Context, method string, params json.RawMes
 		return m.checkAssistantView(params)
 	}
 	return nil, fmt.Errorf("unknown method %s", method)
-}
-
-// nodeMismatch: the node's personad is another build than the hub's. Builds are named <commit>[-dirty]-<time>
-// (deploy.sh); dev builds ("dev", empty) are never flagged. The local node is the hub binary itself.
-func nodeMismatch(hub, node string) bool {
-	if hub == "" || node == "" || hub == "dev" || node == "dev" {
-		return false
-	}
-	return hub != node
 }
 
 func (m *Machine) isOnline() bool {

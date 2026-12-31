@@ -640,33 +640,36 @@ func (h *Hub) assistantConnected(c *busConn) {
 	}
 	h.managerConnected() // agents_link.go
 	h.fleetConnected()   // what of the apps it needs (fleet_link.go)
-	if c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res) != nil {
-		return
-	}
-	var expected []string
-	if h.managedSlot() {
-		state, err := readSourceState(h.cfg.dir)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			h.logf("Manager admission: %v", err)
+	toolsErr := c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res)
+	expected, handover, err := h.expectedManagerBuilds()
+	managed := h.managedSlot()
+	if err != nil {
+		h.logf("Manager build expectation: %v", err)
+		if managed {
 			return
-		}
-		if state.Pending != nil {
-			expected = state.Pending.Managers
 		}
 	}
 	h.bus.mu.Lock()
-	defer h.bus.mu.Unlock()
-	if h.bus.current[busAssistant] != c || len(expected) != 0 && !slices.Contains(expected, c.presence.Version) {
+	if h.bus.current[busAssistant] != c {
+		h.bus.mu.Unlock()
 		return
 	}
-	a := &h.assistant
-	a.toolsMu.Lock()
-	a.tools = res.Tools
-	a.toolsMu.Unlock()
-	c.ready.Store(true)
-	if h.bus.admission != nil {
-		close(h.bus.admission)
-		h.bus.admission = nil
+	version := c.presence.Version
+	matches := slices.Contains(expected, version)
+	if toolsErr == nil && (!managed || !handover || matches) {
+		a := &h.assistant
+		a.toolsMu.Lock()
+		a.tools = res.Tools
+		a.toolsMu.Unlock()
+		c.ready.Store(true)
+		if h.bus.admission != nil {
+			close(h.bus.admission)
+			h.bus.admission = nil
+		}
+	}
+	h.bus.mu.Unlock()
+	if len(expected) != 0 && !matches && version != "" && version != "dev" {
+		h.logf("assistant: its build %q differs from the expected Manager builds %q: the Agents triage may run in both or in neither", version, expected)
 	}
 }
 

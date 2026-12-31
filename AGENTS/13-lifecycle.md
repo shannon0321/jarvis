@@ -18,6 +18,12 @@ then join ordered node events and their archive writes before closing the Manage
 **Reject** dispatch based on a prior connection, replay of a write after a lost reply, or closing the
 store while a queued observation can still write ([swap tests](../server/internal/hub/swap_continuity_test.go)).
 
+**Rule.** Compare a source-managed peer's build with its role in the publisher's receipt. During a Hub handover,
+use the executor's Manager admission list. Legacy bundles share one version stamp. The Manager owns Node update
+status and compares a Node with the package for its program and platform.
+**Reject** comparing independently built Hub, Manager, or Node role keys to each other
+([Manager build warning replay](../server/internal/hub/swap_continuity_test.go)).
+
 ## Owner input
 
 Authenticate owner input before assigning it priority. Persist the intent and its client message ID before scheduling it. Preserve order among owner inputs for one logical session and reserve capacity across the scheduler, transport, and Node admission. Yield new automatic work while owner input waits. Invoke only the adapter's negotiated steer or checkpoint operation and address the verified native turn. Within three seconds of admission, return the observed application, deferral, or uncertain disposition and its reason. Measure first output separately. A native acceptance reply and a transcript application receipt are separate events. Authorize a turn to act for the owner only after the native receipt proves that the turn received the authenticated input.

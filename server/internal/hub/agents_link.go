@@ -74,16 +74,12 @@ func (h *Hub) waitManagerOf(ctx context.Context, id string) bool {
 	return h.busConnOf(id) != nil
 }
 
-// managerConnected: the manager's handshake went through. A build other than the hub's may not split the Agents
-// business the same way (both triage, or neither): said in the log.
+// managerConnected ends the initial wait for the manager to connect.
 func (h *Hub) managerConnected() {
 	aw := &h.agentWork
 	aw.mu.Lock()
 	aw.everUp = true
 	aw.mu.Unlock()
-	if c := h.busConnOf(assistantwire.AssistantID); c != nil && nodeMismatch(h.version, c.presence.Version) {
-		h.logf("assistant: its build %q is not the hub's %q: the Agents triage may run in both or in neither", c.presence.Version, h.version)
-	}
 }
 
 // agentStartParams resolves the app's start on the machine's manager before

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -84,6 +85,7 @@ type sourceState struct {
 	Active struct {
 		Commit  string
 		Partial bool
+		Roles   map[string]struct{ Version string }
 	}
 	Pending *struct {
 		Phase      string
@@ -91,6 +93,33 @@ type sourceState struct {
 		Managers   []string `json:"admit_managers"`
 		HandoverBy int64    `json:"handover_by"`
 	}
+}
+
+// expectedManagerBuilds uses the publisher's role receipt for both the warning
+// and the pending admission fence. Unmanaged releases stamp a shared version.
+func (h *Hub) expectedManagerBuilds() (builds []string, handover bool, err error) {
+	version := h.version
+	if h.cfg != nil && h.cfg.dir != "" {
+		state, err := readSourceState(h.cfg.dir)
+		switch {
+		case err == nil:
+			if p := state.Pending; p != nil && len(p.Managers) != 0 {
+				return p.Managers, true, nil
+			}
+			role, split := state.Active.Roles["manager"]
+			if !split {
+				// An adopted single-binary generation has only a Hub role.
+				role = state.Active.Roles["hub"]
+			}
+			version = role.Version
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, false, err
+		}
+	}
+	if version == "" || version == "dev" {
+		return nil, false, nil
+	}
+	return []string{version}, false, nil
 }
 
 func readSourceState(root string) (sourceState, error) {
