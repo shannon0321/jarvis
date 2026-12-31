@@ -1617,7 +1617,12 @@ func (s *Service) keepAlways(ix proto.Interaction, r proto.Resolution) {
 // NodeDetached: a machine's node connection ended (devices.Options.Detached): the cards waiting on it that cannot be
 // claimed again end (resumable ones wait for their hook through the next connection), its list shows it.
 func (s *Service) NodeDetached(machine string) {
-	s.deliveryProbes.forget(s.canonical(machine))
+	canon := s.canonical(machine)
+	var connectedAt time.Time
+	if devs := s.physicalDevices(); devs != nil {
+		connectedAt = devs.ConnectedAt(canon)
+	}
+	s.deliveryProbes.forgetUnlessActive(canon, connectedAt)
 	if !s.fleetOn() {
 		return
 	}

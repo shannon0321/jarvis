@@ -28,8 +28,19 @@ const (
 // watchStore keeps the condition engine's state beside the repository links.
 type watchStore struct {
 	*memRepoStore
-	cmu   sync.Mutex
-	state json.RawMessage
+	cmu         sync.Mutex
+	state       json.RawMessage
+	onReadRepos func()
+}
+
+func (w *watchStore) TodoRepositories(ctx context.Context, id string) (repository.TaskSet, error) {
+	w.cmu.Lock()
+	hook := w.onReadRepos
+	w.cmu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return w.memRepoStore.TodoRepositories(ctx, id)
 }
 
 func (w *watchStore) LoadConditions(context.Context) (json.RawMessage, error) {
@@ -131,6 +142,7 @@ type deliveryWatchFixture struct {
 	probes  int
 	state   string
 	probeEr error
+	onProbe func()
 }
 
 func (fx *deliveryWatchFixture) probeCount() int {
@@ -142,6 +154,12 @@ func (fx *deliveryWatchFixture) probeCount() int {
 func (fx *deliveryWatchFixture) setProbeResult(state string, err error) {
 	fx.mu.Lock()
 	fx.state, fx.probeEr = state, err
+	fx.mu.Unlock()
+}
+
+func (fx *deliveryWatchFixture) setOnProbe(fn func()) {
+	fx.mu.Lock()
+	fx.onProbe = fn
 	fx.mu.Unlock()
 }
 
@@ -201,8 +219,11 @@ func acceptedWithPulls(t *testing.T, args, probeCaps, deliveryLink bool, state s
 		_ = json.Unmarshal(raw, &p)
 		fx.mu.Lock()
 		fx.probes++
-		curState, curErr := fx.state, fx.probeEr
+		curState, curErr, hook := fx.state, fx.probeEr, fx.onProbe
 		fx.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		if device != "server" || p.Command != "delivery_link" || len(p.Args) != 3 || !allowed[p.Args[2]] {
 			t.Errorf("probe on %s: %+v", device, p)
 		}
@@ -310,6 +331,7 @@ func TestAnAcceptedTodoDeliveryWatchCapabilityMatrix(t *testing.T) {
 		{"legacy configured node stays compatible", true, false, false, openState, nil, 1, 1, 0},
 		{"legacy unconfigured plain error stays quiet", true, false, false, "", errors.New("probe is not configured on this node"), 0, 1, 0},
 		{"legacy unconfigured coded error stays quiet", true, false, false, "", &rpc.Error{Code: nodeproto.CodeProbeNotConfigured, Message: "probe is not configured on this node"}, 0, 1, 0},
+		{"legacy different RPC code with legacy text is logged", true, false, false, "", &rpc.Error{Code: "other_error", Message: "probe is not configured on this node"}, 0, 1, 1},
 		{"legacy genuine runtime error is logged", true, false, false, "", runtimeErr, 0, 1, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -348,7 +370,7 @@ func TestAnAcceptedTodoLegacyUnconfiguredProbeCachesPerConnectionAndResetsOnReco
 		}
 	})
 
-	t.Run("resets on NodeDetached even with unchanged connection timestamp", func(t *testing.T) {
+	t.Run("resets on NodeDetached when disconnected even if reconnect reuses timestamp", func(t *testing.T) {
 		fx := acceptedWithPulls(t, true, false, false, "", &rpc.Error{Code: nodeproto.CodeProbeNotConfigured, Message: "probe is not configured on this node"})
 		fx.devs.setConnection(true, false, false, t1)
 		fx.s.watchDelivery(ctx, fx.todo)
@@ -357,11 +379,67 @@ func TestAnAcceptedTodoLegacyUnconfiguredProbeCachesPerConnectionAndResetsOnReco
 			t.Fatalf("before detach: probes=%d, want 1", fx.probeCount())
 		}
 
+		// Real devices.detach clears ConnectedAt before spawning async NodeDetached.
+		fx.devs.setConnection(true, false, false, time.Time{})
 		fx.s.NodeDetached("server")
+		fx.devs.setConnection(true, false, false, t1)
 		fx.setProbeResult(`{"state":"open"}`, nil)
 		fx.s.watchDelivery(ctx, fx.todo)
 		if fx.probeCount() != 2 || len(fx.st.streams(t)) != 1 {
 			t.Fatalf("after detach: probes=%d watches=%d, want 2/1", fx.probeCount(), len(fx.st.streams(t)))
+		}
+	})
+
+	t.Run("late async NodeDetached does not erase a newer active connection entry", func(t *testing.T) {
+		fx := acceptedWithPulls(t, true, false, false, "", errors.New("probe is not configured on this node"))
+		fx.devs.setConnection(true, false, false, t2)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 {
+			t.Fatalf("initial t2 probe: probes=%d, want 1", fx.probeCount())
+		}
+
+		// A late NodeDetached from an older connection arrives while t2 is active and cached.
+		fx.s.NodeDetached("server")
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 || fx.logs.countContaining("not watched") != 0 {
+			t.Fatalf("after late detach while t2 active: probes=%d logs=%d, want 1/0", fx.probeCount(), fx.logs.countContaining("not watched"))
+		}
+	})
+
+	t.Run("concurrent accepts on legacy unconfigured node coalesce into one probe", func(t *testing.T) {
+		fx := acceptedWithPulls(t, true, false, false, "", errors.New("probe is not configured on this node"))
+		fx.devs.setConnection(true, false, false, t1)
+
+		reposRead := make(chan struct{}, 2)
+		fx.st.cmu.Lock()
+		fx.st.onReadRepos = func() { reposRead <- struct{}{} }
+		fx.st.cmu.Unlock()
+
+		probeStarted := make(chan struct{}, 2)
+		releaseProbe := make(chan struct{})
+		fx.setOnProbe(func() {
+			probeStarted <- struct{}{}
+			<-releaseProbe
+		})
+
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				fx.s.watchDelivery(ctx, fx.todo)
+			}()
+		}
+
+		// Both goroutines pass the fast-path cache check and read repos while the single probe is in flight.
+		<-reposRead
+		<-reposRead
+		<-probeStarted
+		close(releaseProbe)
+		wg.Wait()
+
+		if fx.probeCount() != 1 || len(fx.st.streams(t)) != 0 || fx.logs.countContaining("not watched") != 0 {
+			t.Fatalf("concurrent legacy accepts: probes=%d watches=%d logs=%d, want 1/0/0", fx.probeCount(), len(fx.st.streams(t)), fx.logs.countContaining("not watched"))
 		}
 	})
 

@@ -103,11 +103,19 @@ func (s *Service) todoRepositoryRows(ctx context.Context, id string) ([]reposito
 
 const legacyProbeNotConfiguredMessage = "probe is not configured on this node"
 
+type deliveryProbeKey struct {
+	machine     string
+	connectedAt int64
+}
+
 // deliveryProbeBook remembers legacy nodes (announcing ConditionArgs without ConditionProbeCaps) whose current
 // connection reported delivery_link unconfigured, keyed by ConnectedAt so reconnections and upgrades re-evaluate.
+// Concurrent initial probes for the same (machine, ConnectedAt) coalesce behind the first probe so an unconfigured
+// legacy node receives at most one probe RPC per connection.
 type deliveryProbeBook struct {
 	mu           sync.Mutex
 	unconfigured map[string]time.Time
+	inFlight     map[deliveryProbeKey]chan struct{}
 }
 
 func (b *deliveryProbeBook) isUnconfigured(machine string, connectedAt time.Time) bool {
@@ -118,6 +126,48 @@ func (b *deliveryProbeBook) isUnconfigured(machine string, connectedAt time.Time
 	defer b.mu.Unlock()
 	at, ok := b.unconfigured[machine]
 	return ok && at.Equal(connectedAt)
+}
+
+// beginLegacyProbe checks whether (machine, connectedAt) is already known unconfigured and otherwise claims the
+// single initial-probe slot for that connection so concurrent accepts wait for the first probe's verdict.
+func (b *deliveryProbeBook) beginLegacyProbe(ctx context.Context, machine string, connectedAt time.Time) (skip bool, release func()) {
+	if machine == "" || connectedAt.IsZero() {
+		return false, nil
+	}
+	key := deliveryProbeKey{machine: machine, connectedAt: connectedAt.UnixNano()}
+	for {
+		b.mu.Lock()
+		if at, ok := b.unconfigured[machine]; ok && at.Equal(connectedAt) {
+			b.mu.Unlock()
+			return true, nil
+		}
+		if wait, busy := b.inFlight[key]; busy {
+			b.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return true, nil
+			}
+		}
+		if b.inFlight == nil {
+			b.inFlight = map[deliveryProbeKey]chan struct{}{}
+		}
+		done := make(chan struct{})
+		b.inFlight[key] = done
+		b.mu.Unlock()
+		var once sync.Once
+		return false, func() {
+			once.Do(func() {
+				b.mu.Lock()
+				if b.inFlight[key] == done {
+					delete(b.inFlight, key)
+				}
+				b.mu.Unlock()
+				close(done)
+			})
+		}
+	}
 }
 
 func (b *deliveryProbeBook) markUnconfigured(machine string, connectedAt time.Time) {
@@ -144,17 +194,28 @@ func (b *deliveryProbeBook) forget(machine string) {
 	b.mu.Unlock()
 }
 
+// forgetUnlessActive clears machine's cached unconfigured state unless it belongs to the currently active
+// (non-zero) connection, so an asynchronous late NodeDetached cannot erase a newer connection's entry.
+func (b *deliveryProbeBook) forgetUnlessActive(machine string, currentConnectedAt time.Time) {
+	if machine == "" {
+		return
+	}
+	b.mu.Lock()
+	if at, ok := b.unconfigured[machine]; ok {
+		if currentConnectedAt.IsZero() || !at.Equal(currentConnectedAt) {
+			delete(b.unconfigured, machine)
+		}
+	}
+	b.mu.Unlock()
+}
+
 func isProbeNotConfigured(err error) bool {
 	if err == nil {
 		return false
 	}
 	if coded := rpc.ErrorFrom(err); coded != nil {
-		if coded.Code == nodeproto.CodeProbeNotConfigured {
-			return true
-		}
-		if coded.Code == "" && coded.Message == legacyProbeNotConfiguredMessage {
-			return true
-		}
+		return coded.Code == nodeproto.CodeProbeNotConfigured ||
+			(coded.Code == "" && coded.Message == legacyProbeNotConfiguredMessage)
 	}
 	return err.Error() == legacyProbeNotConfiguredMessage
 }
@@ -191,7 +252,22 @@ func (s *Service) watchDelivery(ctx context.Context, t Todo) {
 	if err != nil {
 		s.logf("task %s: delivery links not read: %v", t.ID, err)
 	}
-	for _, l := range artifactwatch.Links(repos) {
+	links := artifactwatch.Links(repos)
+	if len(links) == 0 {
+		return
+	}
+	var release func()
+	if !probeCaps {
+		var skip bool
+		skip, release = s.deliveryProbes.beginLegacyProbe(ctx, machine, connectedAt)
+		if skip {
+			return
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	for _, l := range links {
 		p := conditions.Probe{ConditionProbe: artifactwatch.Probe(l), Machine: machine}
 		if _, err := s.conditions.Stream(ctx, conditions.Ref{Machine: machine, Todo: t.ID}, p, artifactwatch.Lifetime, l.URL, artifactwatch.Open); err != nil {
 			if !probeCaps && isProbeNotConfigured(err) {
@@ -199,6 +275,10 @@ func (s *Service) watchDelivery(ctx context.Context, t Todo) {
 				return
 			}
 			s.logf("task %s: delivery link %s not watched: %v", t.ID, l.URL, err)
+		}
+		if release != nil {
+			release()
+			release = nil
 		}
 	}
 }
