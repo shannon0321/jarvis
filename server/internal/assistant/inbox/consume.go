@@ -70,7 +70,7 @@ func (d *Domain) planItem(it *InboxItem, ev assistantwire.InboxEvent, now time.T
 	save := func(key string, w cooldown) {
 		if windows == nil {
 			windows = map[string]cooldown{}
-			for k, v := range it.Cooldowns {
+			for k, v := range it.cooldowns {
 				if v.Until.After(now) {
 					windows[k] = v
 				}
@@ -82,7 +82,7 @@ func (d *Domain) planItem(it *InboxItem, ev assistantwire.InboxEvent, now time.T
 		fields, _ := json.Marshal([5]string{rule, ev.Source, ev.AdapterID, ev.Sender, ev.Title})
 		key := managerstore.BrickDigest(string(fields))
 		for _, prior := range d.items {
-			if w := prior.Cooldowns[key]; w.Until.After(now) {
+			if w := prior.cooldowns[key]; w.Until.After(now) {
 				if prior == it && w.First != nil {
 					w.Folded = ev.Version
 					save(key, w)
@@ -102,13 +102,13 @@ func (d *Domain) planItem(it *InboxItem, ev assistantwire.InboxEvent, now time.T
 		if plan.Tier != "" {
 			ev.Tier = plan.Tier
 		}
-		it.Cooldowns = windows
+		it.cooldowns = windows
 	}
 	return plan
 }
 
 func deliveryEvent(it *InboxItem, version string) assistantwire.InboxEvent {
-	for _, w := range it.Cooldowns {
+	for _, w := range it.cooldowns {
 		if w.First != nil && w.First.Version == version && w.Folded == inboxVersion(it) {
 			return *w.First
 		}

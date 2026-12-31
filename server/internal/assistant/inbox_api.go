@@ -29,7 +29,9 @@ import (
 )
 
 func (s *Service) inboxRoutes() {
-	s.consumers.RulesChanged()
+	if s.lifecycleHooks.HasInboxRules() {
+		s.consumers.RulesChanged()
+	}
 	s.hookRules.OnChange(s.consumers.RulesChanged)
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)

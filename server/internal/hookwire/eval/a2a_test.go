@@ -306,7 +306,14 @@ func TestEveryEventAndMatchKeyOfTheSchemaIsKnown(t *testing.T) {
 		case reflect.String:
 			v.SetString("zzz")
 		case reflect.Slice:
-			v.Set(reflect.ValueOf([]string{"zzz"}))
+			value := "zzz"
+			switch field.Name {
+			case "Tiers":
+				value = "fyi"
+			case "TimeWindows":
+				value = "09:00-18:00"
+			}
+			v.Set(reflect.ValueOf([]string{value}))
 		default:
 			t.Fatalf("%s: a match key of a kind this test does not set", field.Name)
 		}

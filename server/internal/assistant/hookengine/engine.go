@@ -241,6 +241,11 @@ func (e *Engine) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
 	return e.evaluator.MatchObserve(in)
 }
 
+// HasInboxRules limits startup timezone and pause reads to managers with Inbox hooks.
+func (e *Engine) HasInboxRules() bool {
+	return e != nil && slices.ContainsFunc(e.evaluator.Snapshot(), func(r hookwire.RuleConfig) bool { return r.Event == hookwire.InboxReceived })
+}
+
 func (e *Engine) InboxObserveRules() []hookwire.RuleConfig {
 	if e == nil {
 		return nil

@@ -54,9 +54,6 @@ type InboxTranslation struct {
 }
 
 type InboxItem struct {
-	// Cooldowns pins matching alerts to the first arrival in each rule's window.
-	Cooldowns map[string]cooldown `json:"cooldowns,omitempty"`
-
 	ID          string     `json:"id"`
 	Source      string     `json:"source"` // lark | mail
 	Kind        string     `json:"kind"`
@@ -95,6 +92,7 @@ type InboxItem struct {
 	heldAtLoad string
 	// pendingReceive is what came in that no write has stored the consumers' plan of yet (consume.go).
 	pendingReceive *inboxArrival
+	cooldowns      map[string]cooldown // storage-only, including original messages hidden by repeats
 	// TodoForward is what became of the version bound_todo last sent to a bound open to-do (#12492, bound.go).
 	TodoForward *InboxTodoForward `json:"todo_forward,omitempty"`
 	// Mutes are what it can be muted by (listed only; mutes.go).
@@ -231,7 +229,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.SentOf, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
 	c.TriageRev, c.SettledOf, c.RuleOf, c.RepliedOf = 0, "", "", ""
 	c.ArrivedAt = time.Time{}
-	c.Meta, c.Group, c.Cooldowns = nil, nil, nil
+	c.Meta, c.Group = nil, nil
 	c.ChainSeq = 0
 	c.Status = it.status()
 	c.Now, c.TitleBy = it.nowKey(), ""

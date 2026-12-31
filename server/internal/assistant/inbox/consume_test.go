@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"reflect"
@@ -358,5 +359,29 @@ func TestRecentArrivals(t *testing.T) {
 	got, err := d.RecentArrivals(context.Background(), now.Add(-24*time.Hour))
 	if err != nil || len(got) != 1 || got["new"] != assistantwire.InboxItemVersion("new", "l1") {
 		t.Fatalf("%v %v", got, err)
+	}
+}
+
+func TestFoldedTextStaysInStorage(t *testing.T) {
+	t.Parallel()
+	first := assistantwire.InboxEvent{ItemID: "one", Version: "first", Text: "original message"}
+	it := InboxItem{ID: "one", Last: "repeat"}
+	it.cooldowns = map[string]cooldown{"alert": {First: &first, Folded: inboxVersion(&it)}}
+	raw, err := encodeInboxRow(&it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded InboxItem
+	if err := decodeInboxRow(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if ev := deliveryEvent(&decoded, "first"); ev.Text != first.Text {
+		t.Fatal("original alert lost")
+	}
+	for _, public := range []InboxItem{decoded, decoded.listed()} {
+		out, err := json.Marshal(public)
+		if err != nil || bytes.Contains(out, []byte(first.Text)) {
+			t.Fatal("private original leaked outside storage")
+		}
 	}
 }

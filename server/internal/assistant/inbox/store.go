@@ -110,19 +110,30 @@ func (d *Domain) loadInbox(ctx context.Context) bool {
 	return true
 }
 
+// The storage record alone carries gate state. It never goes into the
+// public item JSON, including exports and detailed views.
+type storedInboxRow struct {
+	*InboxItem
+	Cooldowns map[string]cooldown `json:"cooldowns,omitempty"`
+}
+
+func encodeInboxRow(it *InboxItem) ([]byte, error) {
+	return json.Marshal(storedInboxRow{InboxItem: it, Cooldowns: it.cooldowns})
+}
+
 // decodeInboxRow preserves task links and sent-reply markers from rows written with the old agent object.
 func decodeInboxRow(raw []byte, it *InboxItem) error {
-	type item InboxItem
 	row := struct {
-		*item
+		storedInboxRow
 		Agent struct {
 			TodoID string `json:"todo_id"`
 			SentOf string `json:"sent_of"`
 		} `json:"agent"`
-	}{item: (*item)(it)}
+	}{storedInboxRow: storedInboxRow{InboxItem: it}}
 	if err := json.Unmarshal(raw, &row); err != nil {
 		return err
 	}
+	it.cooldowns = row.Cooldowns
 	if it.TodoID == "" {
 		it.TodoID = row.Agent.TodoID
 	}
@@ -222,7 +233,7 @@ func (d *Domain) saveInboxPrepared(ctx context.Context, changed []*InboxItem, pr
 		if post {
 			row.arrived(now) // the staged post, never the previously committed row
 		}
-		raw, _ := json.Marshal(row)
+		raw, _ := encodeInboxRow(row)
 		r := managerstore.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
 		if a := row.pendingReceive; a.carries(row) {
 			r.Deliveries, planned[it] = a.deliveries, a

@@ -2,7 +2,6 @@ package inbox
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
@@ -36,14 +35,14 @@ func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, d
 		d.applyPlan(&it, plan, now)
 		deliveries, archivedByGate = plan.Deliveries, plan.Archive
 	}
-	raw, err = json.Marshal(&it)
+	raw, err = encodeInboxRow(&it)
 	return raw, it.DoneAt, deliveries, archivedByGate, err
 }
 
 // PublishExternal installs the row already committed by the ingestion transaction.
 func (d *Domain) PublishExternal(ctx context.Context, raw []byte) error {
 	var it InboxItem
-	if err := json.Unmarshal(raw, &it); err != nil {
+	if err := decodeInboxRow(raw, &it); err != nil {
 		return err
 	}
 	d.mu.Lock()
