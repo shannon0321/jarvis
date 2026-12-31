@@ -68,6 +68,21 @@ it.each(["nested scroll", "window resize", "visual viewport resize"])("repositio
   expect(panel.style.top).toBe(change === "visual viewport resize" ? "288px" : "320px");
 });
 
+it("keeps its last position when the anchor detaches before repositioning", () => {
+  const panel = picker();
+  expect([panel.style.left, panel.style.top]).toEqual(["40px", "380px"]);
+
+  act(() => {
+    window.dispatchEvent(new Event("resize"));
+    anchor.remove();
+    vi.mocked(anchor.getBoundingClientRect).mockReturnValue(new DOMRect());
+    vi.advanceTimersToNextFrame();
+  });
+
+  expect([panel.style.left, panel.style.top]).toEqual(["40px", "380px"]);
+  expect(close).not.toHaveBeenCalled();
+});
+
 it("draws the pressed choice with the pill's accent border", () => {
   const selected = picker().querySelector('button[aria-pressed="true"]')!;
   expect(selected.textContent).toBe("👍");

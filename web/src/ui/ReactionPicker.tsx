@@ -20,6 +20,7 @@ export function ReactionPicker({ anchor, value, onClose }: { anchor: HTMLElement
     const viewport = window.visualViewport;
     let frame = 0;
     const place = () => {
+      if (!anchor.isConnected) return;
       const rect = anchor.getBoundingClientRect();
       const at = placeMenu(rect, el.offsetHeight, {
         width: el.offsetWidth, side, align: rect.left > innerWidth / 2 ? "right" : "left",
