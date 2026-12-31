@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -198,6 +199,9 @@ func (w *liveWork) childTool(child string, u acp.SessionUpdate, now time.Time) (
 	before := w.seq
 	liveChanged := false
 	c := w.childStats[child]
+	if c != nil && !w.children[child] {
+		return false, false // A terminal child cannot rejoin the live set.
+	}
 	if c == nil {
 		sp, ok := w.childSpawns[child]
 		if !ok {
@@ -350,11 +354,6 @@ func (w *liveWork) bindSubagentOutput(spawn *subagentSpawn, u acp.SessionUpdate,
 // tool applies a tool call update and reports whether the session's work changed.
 func (w *liveWork) tool(u acp.SessionUpdate, now time.Time, owner *turnCursor) toolUpdateResult {
 	before := w.seq
-	// A subagent's calls show that it runs; its commands and tools are its own.
-	if child := childConversation(u.ToolCallID); child != "" {
-		changed, liveChanged := w.childTool(child, u, now)
-		return toolUpdateResult{changed: changed, liveChanged: liveChanged}
-	}
 	call := w.calls[u.ToolCallID]
 	if call == nil {
 		// A command that runs while the agent moves on was sent to the background.
@@ -508,7 +507,7 @@ func (w *liveWork) background(now time.Time, owner *turnCursor) bool {
 }
 
 // runsInFront reports that one of calls, a model step's that are not over, holds the agent: it is neither a timer nor
-// a command sent to the background. A subagent's call, which w does not keep, holds it too.
+// a command sent to the background.
 func (w *liveWork) runsInFront(calls map[string]bool) bool {
 	for id := range calls {
 		if call := w.calls[id]; call == nil || call.name != "schedule" && !call.background {
@@ -522,7 +521,7 @@ func (w *liveWork) runsInFront(calls map[string]bool) bool {
 // keeping the prompt open after the model's reply.
 func (r *Runtime) holdsPromptLocked(id string) bool {
 	w := r.liveLocked(id)
-	held := r.wakes[id] != nil
+	held := r.wakes[id] != nil || len(w.children) != 0
 	for _, call := range w.calls {
 		if call.status == acp.ToolCompleted || call.status == acp.ToolFailed {
 			continue
@@ -532,7 +531,7 @@ func (r *Runtime) holdsPromptLocked(id string) bool {
 		}
 		held = true
 	}
-	return held && len(w.children) == 0
+	return held
 }
 
 func (w *liveWork) command(id string, call *liveCall) proto.TaskFacet {
@@ -544,9 +543,25 @@ func (w *liveWork) command(id string, call *liveCall) proto.TaskFacet {
 	return proto.TaskFacet{ID: id, Kind: proto.TaskKindShell, Command: strings.Clone(textfmt.Clip(input.Command, 4096)), Title: strings.Clone(textfmt.Clip(input.Summary, 240))}
 }
 
-// settle applies a prompt's end: subagents it waited for are done, commands
-// it left running keep running as background tasks, and a cancelled prompt
-// stops both.
+// A native result covers only the children present at that ACP frame.
+func (w *liveWork) childIDs() []string { return slices.Sorted(maps.Keys(w.children)) }
+
+func (w *liveWork) endChildren(now time.Time, ids []string, cancelled bool) bool {
+	before := w.seq
+	status, relation := proto.SubagentStatusCompleted, proto.SubagentRelationResult
+	if cancelled {
+		status, relation = proto.SubagentStatusCancelled, proto.SubagentRelationCancel
+	}
+	for _, child := range ids {
+		if w.children[child] {
+			delete(w.children, child)
+			w.record(workEvent{item: proto.Item{TS: now}, child: &proto.SubagentFacet{ID: child, SessionID: "agy-" + child, Status: status, Relation: relation}})
+		}
+	}
+	return w.seq != before
+}
+
+// Ending a foreground step detaches commands. Only cancellation stops all work.
 func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 	before := w.seq
 	if cancelled {
@@ -568,6 +583,7 @@ func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 			w.endTimer(timer.ID, proto.TaskStatusCancelled, now)
 		}
 		clear(w.calls)
+		w.endChildren(now, w.childIDs(), true)
 	} else {
 		w.background(now, nil)
 		for id, call := range w.calls {
@@ -577,20 +593,6 @@ func (w *liveWork) settle(now time.Time, cancelled bool) bool {
 			}
 		}
 	}
-	for _, child := range slices.Sorted(func(yield func(string) bool) {
-		for id := range w.children {
-			if !yield(id) {
-				return
-			}
-		}
-	}) {
-		status, relation := proto.SubagentStatusCompleted, proto.SubagentRelationResult
-		if cancelled {
-			status, relation = proto.SubagentStatusCancelled, proto.SubagentRelationCancel
-		}
-		w.record(workEvent{item: proto.Item{TS: now}, child: &proto.SubagentFacet{ID: child, SessionID: "agy-" + child, Status: status, Relation: relation}})
-	}
-	clear(w.children)
 	clear(w.subagentCalls)
 	clear(w.childSpawns)
 	w.pendingSpawns = nil

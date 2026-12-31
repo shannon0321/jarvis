@@ -867,6 +867,12 @@ func (r *Runtime) turnRefused(id string, cursor *turnCursor) {
 	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool { return t.cursor == cursor })
 	s := r.sessions[id]
 	r.retireInputLocked(&s, cursor)
+	if n := r.natives[id]; n != nil && len(n.held.children) != 0 && !s.hasInput() {
+		if work := r.liveLocked(id); work.endChildren(time.Now().UTC(), n.held.children, false) {
+			r.applyWorkLocked(&s, work)
+		}
+		n.held = heldPrompt{}
+	}
 	if err := r.persistLocked(s); err != nil {
 		r.cfg.Logf("agy: save refused turn: %v", err)
 		r.sessions[id] = s

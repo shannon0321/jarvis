@@ -315,7 +315,9 @@ func (r *Runtime) startTurnLocked(id string, t *turn) {
 	}
 	// Only an applied input takes over a wake in progress. An unconsumed
 	// result still needs a model step, even if the prompt is answered.
-	t.n.held = nil
+	if t.n.held.cursor != t.cursor {
+		t.n.held = heldPrompt{}
+	}
 	if wake := r.wakes[id]; wake != nil && wake.n == t.n && wake.generation != awaitingPlanner {
 		t.calls, t.generation = wake.calls, wake.generation
 		for callID := range t.calls {
@@ -386,7 +388,7 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 	defer r.mu.Unlock()
 	if t.closed {
 		// A later chunk cannot make this frame the end of a reply that had not started.
-		return r.answeredWakeLocked(id, t, resp, err), nil
+		return r.heldPromptResultLocked(id, t, resp, err), nil
 	}
 	if err != nil {
 		return nil, err // promptAgain owns refusals until the send is decided
@@ -411,9 +413,21 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 		}
 	}
 	t.closed = true
-	current := r.sessions[id]
-	if finished && r.detachCommandsLocked(&current, t, time.Now().UTC()) {
-		r.sessions[id] = current
+	// A later wake can start children while finishTurn reads history.
+	// Apply this frame's terminal evidence before reading another frame.
+	if work := r.live[id]; work != nil && r.natives[id] == t.n {
+		before, now := work.seq, time.Now().UTC()
+		if finished {
+			work.background(now, t.cursor)
+		}
+		if r.activePromptLocked(id, t.n) == nil {
+			work.endChildren(now, work.childIDs(), resp.StopReason == acp.StopCancelled)
+		}
+		if work.seq != before {
+			current := r.sessions[id]
+			r.applyWorkLocked(&current, work)
+			r.sessions[id] = current
+		}
 	}
 	return func() { r.finishTurn(id, t, resp, nil) }, nil
 }
@@ -492,6 +506,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		return
 	}
 	u := note.Update
+	var child string
 	var block acp.ContentBlock
 	planner := false
 	switch u.Kind {
@@ -505,8 +520,9 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			return
 		}
 		planner = true
-	case acp.UpdateToolCall:
-		planner = childConversation(u.ToolCallID) == ""
+	case acp.UpdateToolCall, acp.UpdateToolCallUpdate:
+		child = childConversation(u.ToolCallID)
+		planner = u.Kind == acp.UpdateToolCall
 	}
 	var snapshot agy.ContextSnapshot
 	if u.Kind == acp.UpdateUsage && r.cfg.ContextHistory != nil {
@@ -530,23 +546,28 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		r.mu.Unlock()
 		return
 	}
-	if t != nil && !r.belongsToPromptLocked(id, t, u.ToolCallID) {
-		t = nil
-	}
-	var owner *turnCursor
-	if t != nil {
-		t.observed.Store(true)
-		owner = t.cursor
-	}
 	var res toolUpdateResult
-	if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
-		res = r.liveLocked(id).tool(u, now, owner)
+	if child != "" {
+		// Forwarded calls update only the child. They cannot split a reply or advance a wake.
+		t = nil
+		res.changed, res.liveChanged = r.liveLocked(id).childTool(child, u, now)
+	} else {
+		if t != nil && !r.belongsToPromptLocked(id, t, u.ToolCallID) {
+			t = nil
+		}
+		var owner *turnCursor
+		if t != nil {
+			t.observed.Store(true)
+			owner = t.cursor
+		}
+		if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
+			res = r.liveLocked(id).tool(u, now, owner)
+		}
+		// Only the next model step can consume a detached result.
+		prior := cmp.Or(t, r.wakes[id])
+		continuing := u.Kind == acp.UpdateAgentChunk && prior != nil && prior.open
+		t = r.wakeLocked(&current, n, t, res.wake, planner && !continuing)
 	}
-	// A detached completion does not split the reply already streaming.
-	// Only the next model step can consume that result.
-	prior := cmp.Or(t, r.wakes[id])
-	continuing := u.Kind == acp.UpdateAgentChunk && prior != nil && prior.open
-	t = r.wakeLocked(&current, n, t, res.wake, planner && !continuing)
 	if t != nil && t.quiet != nil && (planner || res.wake != nil && t.cursor == nil) {
 		t.quiet.Stop()
 		t.quiet = nil
@@ -623,7 +644,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 			r.applyWorkLocked(&current, r.live[id])
 			changed, live = res.changed, true
 		}
-		if child := childConversation(u.ToolCallID); child != "" || u.Name == "invoke_subagent" {
+		if child != "" || u.Name == "invoke_subagent" {
 			if current.ForkHistory != forkInvokedSubagents {
 				current.ForkHistory = forkInvokedSubagents
 				changed = true
@@ -740,16 +761,15 @@ func (r *Runtime) observeUsageLocked(current *row, t *turn, now time.Time) bool 
 	return false
 }
 
-// releaseTurn ends a turn whose reply is over while the CLI holds its prompt
-// open for a timer or a background command: what that starts later is a turn
-// of the CLI's own (wake.go). The prompt's own reply then finds the turn gone.
+// releaseTurn ends the foreground reply while the CLI holds its prompt for
+// background work. The native result still owns child completion.
 func (r *Runtime) releaseTurn(id string, t *turn) {
 	r.mu.Lock()
 	over := t.quiet != nil && !t.closed && r.holdsPromptLocked(id) && !r.hasPendingInteractionLocked(id)
 	t.quiet = nil
 	if over {
 		t.closed = true
-		t.n.held = t.cursor
+		t.n.held = heldPrompt{cursor: t.cursor}
 	}
 	r.mu.Unlock()
 	if over {
@@ -801,8 +821,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	}
 	retired := r.retireInputLocked(&current, t.cursor)
 	foregroundDone := before.ActiveTurn != current.ActiveTurn
-	// The ACP reader already detached this prompt's commands. Session-wide
-	// settlement must leave any other prompt or wake in control of its work.
+	// Other prompts and wakes still own their commands.
 	workChanged := false
 	settle := r.wakes[id] == nil && len(r.turns[id]) == 0
 	if settle {

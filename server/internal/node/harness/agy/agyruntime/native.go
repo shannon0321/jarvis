@@ -54,6 +54,13 @@ type ServerProfile struct {
 // without asking that a server started with want would ask about.
 func (p ServerProfile) grantsBeyond(want ServerProfile) bool { return p.Bypass && !want.Bypass }
 
+// The CLI can return a held prompt during a wake or before the next input
+// is applied. Only a distinct applied input takes over the work.
+type heldPrompt struct {
+	cursor   *turnCursor
+	children []string // completion deferred only until the next input is decided
+}
+
 // native is the protocol connection a session's turns run on.
 type native struct {
 	commands          []proto.SlashCommand // guarded by Runtime.mu
@@ -78,7 +85,7 @@ type native struct {
 	used idlereap.Stamp
 	// reaped: the reaper stopped it for idleness (idle.go). Under Runtime.mu.
 	reaped bool
-	held   *turnCursor // prompt the CLI still holds after its turn ended, under Runtime.mu
+	held   heldPrompt // under Runtime.mu
 
 	inputMu sync.Mutex // concurrent prompts update the same input annotations file
 	mu      sync.Mutex
@@ -457,7 +464,7 @@ func (r *Runtime) watchNative(n *native) {
 		if wake := r.wakes[n.id]; wake != nil && wake.n == n { // cut off in the work the CLI began on its own
 			after = r.endWakeLocked(n.id, true, unobservedTurn())
 		}
-		settled = r.settleServerWorkLocked(n.id)
+		settled = r.settleServerWorkLocked(n.id, true, nil)
 		cancels = r.cardCancelsLocked(n.id, func(proto.Interaction) bool { return true })
 	}
 	r.mu.Unlock()
@@ -471,20 +478,30 @@ func (r *Runtime) watchNative(n *native) {
 	}
 }
 
-func (r *Runtime) settleServerWorkLocked(id string) bool {
+func (r *Runtime) settleServerWorkLocked(id string, cancelled bool, failure *turnFailure) bool {
 	current, ok := r.sessions[id]
 	work := r.live[id]
 	if !ok || work == nil {
 		return false
 	}
 	now := time.Now().UTC()
-	if !work.settle(now, true) {
+	changed := false
+	if cancelled {
+		changed = work.settle(now, true)
+	} else {
+		changed = work.endChildren(now, work.childIDs(), false)
+	}
+	if changed {
+		r.applyWorkLocked(&current, work)
+	} else if failure == nil {
 		return false
 	}
-	r.applyWorkLocked(&current, work)
+	if failure != nil {
+		current.TurnErrorCode, current.TurnErrorKind, current.TurnError = failure.Code, failure.Kind, failure.Message
+	}
 	current.UpdatedAt = now
 	if err := r.persistLocked(current); err != nil {
-		r.cfg.Logf("agy: save work of an exited server: %v", err)
+		r.cfg.Logf("agy: save settled server work: %v", err)
 		r.sessions[id] = current
 	}
 	return true

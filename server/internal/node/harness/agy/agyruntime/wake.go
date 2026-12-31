@@ -66,11 +66,11 @@ func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result *liveCall, 
 func (r *Runtime) wakeDoneLocked(id string, w *turn) bool {
 	work := r.liveLocked(id)
 	return (w.generation == usageReported || w.open && w.generation != awaitingPlanner) &&
-		!work.runsInFront(w.calls) && len(work.children) == 0 && !r.hasPendingInteractionLocked(id)
+		!work.runsInFront(w.calls) && !r.hasPendingInteractionLocked(id)
 }
 
 // releaseWake ends a turn of the CLI's own that stayed quiet after the usage of its last model step, or after a
-// failure it reports as reply text: no call runs in front of the agent, no subagent works and no card is open.
+// failure it reports as reply text: no call runs in front of the agent and no card is open.
 func (r *Runtime) releaseWake(id string, t *turn) {
 	r.mu.Lock()
 	if r.wakes[id] != t || t.quiet == nil {
@@ -124,9 +124,7 @@ func (r *Runtime) silentWake(id string, t *turn) {
 	after()
 }
 
-// endWakeLocked ends the turn the CLI is at on its own: its subagents are done and the commands it left running go on
-// in the background, or both are stopped (cancelled), and the session is idle. failure: the model service failed it,
-// or its server ended under it, as finishTurn says of a prompt's turn. The result runs once r.mu is free.
+// Quiet ends the wake alone. Only a native terminal can retire its children.
 func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure) (after func()) {
 	t := r.wakes[id]
 	if t == nil {
@@ -135,10 +133,12 @@ func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure)
 	r.dropWakeLocked(id)
 	now := time.Now().UTC()
 	current := r.sessions[id]
-	if current.ActiveTurn == nil {
+	if cancelled || current.ActiveTurn == nil {
 		if work := r.liveLocked(id); work.settle(now, cancelled) {
 			r.applyWorkLocked(&current, work)
 		}
+	}
+	if current.ActiveTurn == nil {
 		if running(current) {
 			current.Status = proto.StatusIdle
 		}
@@ -169,11 +169,16 @@ func (r *Runtime) endWakeLocked(id string, cancelled bool, failure *turnFailure)
 	}
 }
 
-// answeredWakeLocked accepts only the answer of the prompt still held for
-// this work. A closed connection belongs to watchNative.
-func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse, err error) (after func()) {
-	w := r.wakes[id]
-	if w == nil || w.n != t.n || t.n.held != t.cursor || !r.wakeDoneLocked(id, w) {
+// A held prompt can outlive its foreground turn and any number of wakes.
+// Its native end retires the children unless a newer prompt owns them.
+func (r *Runtime) heldPromptResultLocked(id string, t *turn, resp acp.PromptResponse, err error) (after func()) {
+	if r.natives[id] != t.n || t.n.held.cursor != t.cursor {
+		return func() {}
+	}
+	cancelled := resp.StopReason == acp.StopCancelled
+	t.n.held = heldPrompt{}
+	if !cancelled && err == nil && r.activePromptLocked(id, t.n) != nil {
+		t.n.held.children = r.liveLocked(id).childIDs()
 		return func() {}
 	}
 	var failure *turnFailure
@@ -181,7 +186,18 @@ func (r *Runtime) answeredWakeLocked(id string, t *turn, resp acp.PromptResponse
 		f := classifyTurnFailure(firstDiagnosticLine(err.Error()), sanitizeDiagnosticLines(err.Error()))
 		failure = &f
 	}
-	return r.endWakeLocked(id, resp.StopReason == acp.StopCancelled, failure)
+	w := r.wakes[id]
+	if w != nil && (cancelled || failure != nil && w.generation != awaitingPlanner) {
+		return r.endWakeLocked(id, true, failure)
+	}
+	changed := r.settleServerWorkLocked(id, cancelled, failure)
+	if w != nil && r.wakeDoneLocked(id, w) {
+		return r.endWakeLocked(id, false, failure)
+	}
+	if changed {
+		return r.publish
+	}
+	return func() {}
 }
 
 func (s *row) showWake(wake *turn) {

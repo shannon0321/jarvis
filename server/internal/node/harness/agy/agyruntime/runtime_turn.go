@@ -205,7 +205,7 @@ func (r *Runtime) closeTurn(ctx context.Context, id string) error {
 func (r *Runtime) interrupt(id string) int {
 	r.mu.Lock()
 	input, s := r.pending[id], r.sessions[id]
-	if input != nil && input.cancel == nil || input == nil && !running(s) && len(r.turns[id]) == 0 && len(s.PendingInputs) == 0 {
+	if input != nil && input.cancel == nil || input == nil && !running(s) && len(r.turns[id]) == 0 && !s.hasInput() && !hasRuntimeWork(s) {
 		r.mu.Unlock()
 		return 0
 	}
@@ -232,11 +232,12 @@ func (r *Runtime) interrupt(id string) int {
 		s.Compaction = nil
 	}
 	r.stopped[id] = true
-	if r.wakes[id] != nil {
-		r.dropWakeLocked(id)
-		if work := r.liveLocked(id); len(r.turns[id]) == 0 && work.settle(at, true) { // no reply will settle it
-			r.applyWorkLocked(&s, work)
-		}
+	r.dropWakeLocked(id)
+	if n != nil {
+		n.held = heldPrompt{}
+	}
+	if work := r.live[id]; work != nil && work.settle(at, true) {
+		r.applyWorkLocked(&s, work)
 	}
 	r.sessions[id] = s
 	r.mu.Unlock()
