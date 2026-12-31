@@ -532,6 +532,15 @@ func (d *Store) ObserveConversationSource(ctx context.Context, machine, session,
 	if history == "" {
 		return errors.New("missing source generation")
 	}
+	var current string
+	err := d.QueryRow(ctx, `SELECT source_history FROM conversation_segments
+		WHERE machine_id=$1 AND session_id=$2`, machine, session).Scan(&current)
+	if errors.Is(err, db.ErrNoRows) || err == nil && current == history {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	return conversationTransaction(ctx, d, func(tx *db.Tx) error {
 		var id, rootMachine, rootSession, old, state string
 		err := tx.QueryRow(ctx, `SELECT id,logical_machine,logical_session,source_history,state FROM conversation_segments
@@ -558,6 +567,15 @@ func (d *Store) ConversationSegmentClosed(ctx context.Context, id string) error 
 }
 
 func (d *Store) ObserveConversationRevision(ctx context.Context, machine, session string, revision int64) error {
+	var current int64
+	err := d.QueryRow(ctx, `SELECT source_revision FROM conversation_segments
+		WHERE machine_id=$1 AND session_id=$2`, machine, session).Scan(&current)
+	if errors.Is(err, db.ErrNoRows) || err == nil && current == revision {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	return conversationTransaction(ctx, d, func(tx *db.Tx) error {
 		c, err := readLogicalConversation(ctx, tx, machine, session)
 		if err != nil || c == nil {

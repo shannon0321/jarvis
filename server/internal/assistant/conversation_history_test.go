@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // historyRuntime is a fake normalized runtime. No CLI or model process is started.
@@ -275,5 +279,228 @@ func TestMainReplyStopsAtGeneratedSupervision(t *testing.T) {
 		if len(page.Items) != 6 || page.Items[1].Text != answer || page.Items[2].Text != rt.items[2].Text {
 			t.Errorf("strict=%v: reply or following input crossed a turn boundary", strict)
 		}
+	}
+}
+
+func TestHistorySweepStopsReprobingQuietAndZeroRevConversations(t *testing.T) {
+	s, f, _, rt := historyFixture(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+
+	var reads atomic.Int32
+	f.answerNode(DeviceSessionItems, func(m string, raw json.RawMessage) (any, error) {
+		reads.Add(1)
+		return rt.page(m, raw)
+	})
+	old := now.Add(-2 * time.Hour)
+	quiet := proto.Session{SessionID: "side-chat", Assistant: true, Status: proto.StatusOffline, Archived: true, Rev: 100, UpdatedAt: old}
+	zeroRev := proto.Session{SessionID: "lead-chat", Assistant: true, Status: proto.StatusOffline, Rev: 0, UpdatedAt: old, LastText: "done"}
+	active := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusWorking, Rev: 100, UpdatedAt: now}
+	f.setSessions("server", quiet, zeroRev, active)
+
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	s.historySweep(ctx, st)
+	if reads.Load() == 0 {
+		t.Fatal("initial sweep did not sync conversations")
+	}
+
+	// Immediate repeat sweep must issue zero RPCs, including for rev=0 quiet rows.
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("immediate repeat sweep issued %d RPCs, want 0", got)
+	}
+
+	// After 31s, only the active working conversation re-probes (after_seq + BareSource).
+	now = now.Add(31 * time.Second)
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got != 2 {
+		t.Fatalf("31s sweep with 1 active + 2 quiet rows issued %d RPCs, want 2", got)
+	}
+
+	// Once the active conversation settles past historyActiveWindow, all three go quiet.
+	active.Status = proto.StatusIdle
+	active.UpdatedAt = now.Add(-historyActiveWindow - time.Second)
+	f.setSessions("server", quiet, zeroRev, active)
+	now = now.Add(time.Hour)
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("settled sweep after 1h issued %d RPCs, want 0", got)
+	}
+
+	// A revision advance on a quiet row or metadata change on a rev=0 row immediately syncs.
+	quiet.Rev = 101
+	zeroRev.LastText = "new reply"
+	f.setSessions("server", quiet, zeroRev, active)
+	reads.Store(0)
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got == 0 {
+		t.Fatal("updated quiet and rev=0 rows were not re-synced")
+	}
+
+	// A historySignal hint on an otherwise unchanged quiet row also forces a sync.
+	reads.Store(0)
+	s.historySignal("server", "side-chat")
+	s.historySweep(ctx, st)
+	if got := reads.Load(); got == 0 {
+		t.Fatal("historySignal did not wake sync for quiet row")
+	}
+}
+
+func TestHistorySyncSkipsRedundantFullItemUpgradesAndUnblocksLaterItems(t *testing.T) {
+	s, f, database, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	const machine, id = "server", "main-chat"
+
+	big1 := "tool-one-" + strings.Repeat("a", 5000)
+	big2 := "tool-two-" + strings.Repeat("b", 5000)
+	big3 := "tool-three-" + strings.Repeat("c", 5000)
+	fullItems := []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "run tools"},
+		{ID: "t1", Seq: 2, Role: "assistant", Kind: proto.KindToolResult, Text: big1},
+		{ID: "t2", Seq: 3, Role: "assistant", Kind: proto.KindToolResult, Text: big2},
+		{ID: "t3", Seq: 4, Role: "assistant", Kind: proto.KindToolResult, Text: big3},
+	}
+	setLight := func() {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		rt.items = make([]proto.Item, len(fullItems))
+		for i, it := range fullItems {
+			rt.items[i] = transcript.LightItem(it)
+		}
+	}
+	setLight()
+
+	var itemCalls []string
+	var callsMu sync.Mutex
+	f.answerNode("session.item", func(_ string, raw json.RawMessage) (any, error) {
+		var p historyParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		callsMu.Lock()
+		itemCalls = append(itemCalls, p.ItemID)
+		callsMu.Unlock()
+		for _, it := range fullItems {
+			if it.ID == p.ItemID {
+				return it, nil
+			}
+		}
+		return nil, errors.New("not found")
+	})
+
+	row := proto.Session{SessionID: id, Assistant: true, Status: proto.StatusWorking, Rev: 10}
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	// First sync upgrades the first two large items (per-page cap = 2).
+	if !slices.Equal(itemCalls, []string{"t1", "t2"}) {
+		t.Fatalf("first sync upgraded %v, want [t1 t2]", itemCalls)
+	}
+
+	// Second sync on the same exchange must skip already-complete t1/t2 and upgrade t3.
+	itemCalls = nil
+	row.Rev = 11
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(itemCalls, []string{"t3"}) {
+		t.Fatalf("second sync upgraded %v, want [t3]", itemCalls)
+	}
+
+	// Third sync on the same exchange must issue zero session.item calls.
+	itemCalls = nil
+	row.Rev = 12
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	if len(itemCalls) != 0 {
+		t.Fatalf("third sync issued redundant session.item calls: %v", itemCalls)
+	}
+
+	// Editing t1's full content invalidates the match and re-fetches t1.
+	fullItems[1].Text = "tool-one-edited-" + strings.Repeat("z", 5010)
+	setLight()
+	row.Rev = 13
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(itemCalls, []string{"t1"}) {
+		t.Fatalf("edited item sync upgraded %v, want [t1]", itemCalls)
+	}
+	stored, err := database.ConversationItem(ctx, machine, id, "h1", "t1")
+	if err != nil || stored == nil || !stored.Complete || stored.Item.Text != fullItems[1].Text {
+		t.Fatalf("edited t1 stored as complete=%v len=%d err=%v", stored != nil && stored.Complete, len(stored.Item.Text), err)
+	}
+}
+
+func BenchmarkHistorySweepIdle(b *testing.B) {
+	const count = 250
+	database := todoTestDB(b)
+	f := newFakeHub().withMachine()
+	s := withSettings(b, f, New(Options{Hub: f, Store: func() Store { return database }, Logf: func(string, ...any) {}}))
+	rt := &historyRuntime{history: "h1", items: []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "question"},
+		{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "answer"},
+	}}
+	var rpcs atomic.Int64
+	f.answerNode(DeviceSessionItems, func(m string, raw json.RawMessage) (any, error) {
+		rpcs.Add(1)
+		return rt.page(m, raw)
+	})
+	f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
+		rpcs.Add(1)
+		return map[string]any{"summary": "compaction"}, nil
+	})
+	old := time.Now().Add(-2 * time.Hour)
+	rows := make([]proto.Session, count)
+	for i := range count {
+		id := fmt.Sprintf("chat-%03d", i)
+		rev := int64(100 + i)
+		if i < 3 {
+			rev = 0
+		}
+		f.known[id] = true
+		rows[i] = proto.Session{
+			SessionID: id, Assistant: true, Status: proto.StatusOffline,
+			Rev: rev, UpdatedAt: old,
+		}
+	}
+	f.setSessions("server", rows...)
+	ctx := b.Context()
+	st := s.historyDB(ctx)
+	s.historySweep(ctx, st) // initial sync
+
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+	}{
+		{"immediate_tick", 0},
+		{"after_31s_idle", 31 * time.Second},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			rpcs.Store(0)
+			b.ResetTimer()
+			for range b.N {
+				if tc.age > 0 {
+					b.StopTimer()
+					past := time.Now().Add(-tc.age)
+					s.history.mu.Lock()
+					for k := range s.history.probed {
+						s.history.probed[k] = past
+					}
+					s.history.mu.Unlock()
+					b.StartTimer()
+				}
+				s.historySweep(ctx, st)
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(rpcs.Load())/float64(b.N), "rpcs/sweep")
+		})
 	}
 }

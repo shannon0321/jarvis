@@ -371,15 +371,32 @@ func (d *Domain) preparePage(ctx context.Context, machine, sid string, previous 
 		Revision: revision, FromSeq: from, ThroughSeq: through, Tail: tail, Items: page.Items}, nil
 }
 
+type itemLookupStore interface {
+	ConversationItem(context.Context, string, string, string, string) (*conversationlog.Item, error)
+}
+
+func storedItemCurrent(ctx context.Context, st itemLookupStore, page conversationlog.ConversationPage, it proto.Item) bool {
+	existing, err := st.ConversationItem(ctx, page.MachineID, page.SessionID, page.History, it.ID)
+	if err != nil || existing == nil || !existing.Complete || existing.Item.Seq != it.Seq || len(existing.Item.Text) != it.FullSize {
+		return false
+	}
+	return transcript.LightItem(existing.Item).Text == it.Text
+}
+
 func (d *Domain) storePage(ctx context.Context, st Store, page conversationlog.ConversationPage) error {
 	var items []proto.Item
 	upgradeCtx, cancelUpgrades := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelUpgrades()
+	lookup, _ := st.(itemLookupStore)
+	sameHistory := lookup != nil && page.ExpectedHistory != "" && page.ExpectedHistory == page.History
 	upgrades := 0
 	for i, it := range page.Items {
 		// Full source text below the storage limit is worth recovering; oversized
 		// output remains a reference and cannot turn a page into an unbounded fetch.
 		if it.FullSize > 0 && it.FullSize <= conversationlog.MaxItemBytes && upgrades < 2 && upgradeCtx.Err() == nil {
+			if sameHistory && storedItemCurrent(upgradeCtx, lookup, page, it) {
+				continue
+			}
 			upgrades++
 			var full proto.Item
 			if err := d.Read(upgradeCtx, page.MachineID, "session.item", map[string]any{"session_id": page.SessionID, "item_id": it.ID}, &full); err == nil && full.ID == it.ID && full.Seq == it.Seq {

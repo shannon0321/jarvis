@@ -1,6 +1,7 @@
 package managerstore
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -639,6 +640,67 @@ func TestLogicalConversationActiveRevisionIsAtomicAcrossConnections(t *testing.T
 	}
 	if got := read(); got != start+4 {
 		t.Fatalf("lost a concurrent update: %d", got)
+	}
+}
+
+func TestObserveConversationUnchangedSkipsWriteLock(t *testing.T) {
+	d, path := historyDB(t)
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "root-machine", "root-chat", "seg-1", "codex", "h1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ObserveConversationRevision(ctx, "root-machine", "root-chat", 42); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := openSets(ctx, path, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if _, err := d.Exec(ctx, "PRAGMA busy_timeout=0"); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the SQLite write lock in a separate connection: no-op observations must not block or return busy.
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- peer.Transaction(ctx, func(tx *db.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE logical_conversations SET revision=revision WHERE machine_id=$1 AND session_id=$2`, "root-machine", "root-chat"); err != nil {
+				return err
+			}
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	<-entered
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Errorf("writer tx: %v", err)
+		}
+	}()
+	// Standalone (non-logical) session and unchanged logical segment both return nil without acquiring the write lock.
+	for _, call := range []func(context.Context) error{
+		func(c context.Context) error {
+			return d.ObserveConversationSource(c, "root-machine", "standalone", "h-other")
+		},
+		func(c context.Context) error {
+			return d.ObserveConversationRevision(c, "root-machine", "standalone", 99)
+		},
+		func(c context.Context) error {
+			return d.ObserveConversationSource(c, "root-machine", "root-chat", "h1")
+		},
+		func(c context.Context) error {
+			return d.ObserveConversationRevision(c, "root-machine", "root-chat", 42)
+		},
+	} {
+		checkCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		err := call(checkCtx)
+		cancel()
+		if err != nil {
+			t.Fatalf("no-op observe blocked or failed under held write lock: %v", err)
+		}
 	}
 }
 
