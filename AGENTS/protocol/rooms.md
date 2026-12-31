@@ -384,12 +384,17 @@ logs the unresolved delivery and alerts the local owner unless muted.
 treating a lookup error as publication or polling on identical idle lists. See TestRoomSilentReturnDrainsMentionsAfterReload,
 TestRoomReplyFollowsInputAcrossPages and TestRoomIdleRecoveryStopsUntilEvidenceChanges.
 
-**Rule.** Keep a silent delivery pending while its own non-daemon background command can resume it.
-Match the wake to the launch by task ID within the admitted input. A changed transcript revision can
-complete the delivery even if the foreground end time stays unchanged.
-**Reject** settling on the foreground silent marker alone while that command runs, publishing an
-unrelated wake or waiting on a daemon. See TestRoomSilentBackgroundReplySurvivesIdleAndReload
+**Rule.** Keep a silent delivery pending while its own non-daemon background command runs.
+Count every command's completion, failure or cancellation even without a wake. Publish a resumed
+response only when every wake that contributed to it matches a command launched by this public input.
+**Reject** publishing a batch that includes private work, extending public ownership through a private
+response, or waiting on a finished command or daemon. See TestRoomSilentBackgroundReplySurvivesIdleAndReload
 and TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand.
+
+**Rule.** Arm the pending reply wait before reading. A changed idle observation, including a new
+transcript revision with the same foreground end time, consumes that wait and requests a fresh read.
+**Reject** letting the superseded read schedule a delay or exhaust retries for newer evidence.
+See TestRoomNewIdleRevisionWinsDuringFinalRetry.
 
 - **Tools** `room_read` looks up earlier lines. `room_send` posts directly. `room_confirm` asks the named
   people a question. Only they can answer it.

@@ -111,22 +111,24 @@ func (d *Domain) readReply(ctx context.Context, session, id string) (reply, erro
 	}
 }
 
-// A page can split a turn anywhere. Keep one outcome per wake and the
+// A page can split a turn anywhere. Keep one outcome per wake batch and the
 // task transitions needed to trace it back to the admitted input.
 type replyScan struct {
 	reply
 	outcome bool
+	inBatch bool
 	work    []replyTask
 }
 
 type replyTask struct {
-	id     string
-	launch bool
-	wake   *reply
+	id       string
+	launch   bool
+	wake     bool
+	response *reply // only on the last notice consumed by one planner response
 }
 
 // Only a non-daemon command launched by a tool can extend the public input.
-func (s *replyScan) command(it proto.Item) replyTask {
+func command(it proto.Item) replyTask {
 	if it.Facets == nil || it.Facets.Task == nil {
 		return replyTask{}
 	}
@@ -136,41 +138,38 @@ func (s *replyScan) command(it proto.Item) replyTask {
 	}
 	switch task.Status {
 	case proto.TaskStatusRunning:
-		if it.Kind == proto.KindToolUse || it.Kind == proto.KindToolResult {
+		if !it.Wake && (it.Kind == proto.KindToolUse || it.Kind == proto.KindToolResult) {
 			return replyTask{id: task.ID, launch: true}
 		}
-	case proto.TaskStatusCompleted, proto.TaskStatusFailed:
-		// A notice can arrive before the response that marks it as a wake.
-		// Until then it cannot settle an earlier silent reply by itself.
-		if it.Wake || s.outcome || it.Kind == proto.KindToolResult {
-			return replyTask{id: task.ID}
-		}
-	case proto.TaskStatusCancelled:
+	case proto.TaskStatusCompleted, proto.TaskStatusFailed, proto.TaskStatusCancelled:
 		return replyTask{id: task.ID}
 	}
 	return replyTask{}
 }
 
-// The transcript arrives newest first. Replay task ownership in launch
-// order so an unrelated wake cannot supply a reply or launch public work.
+// Replay in launch order. Every wake in a batch must belong to this input
+// before its response or any commands it launches can become public.
 func (s *replyScan) resume() {
 	running := make(map[string]bool)
-	public := true
+	public, owned := true, true
 	for i := len(s.work) - 1; i >= 0; i-- {
 		step := s.work[i]
-		if step.wake != nil {
-			public = running[step.id]
-			if public && !s.stopped {
-				s.reply = *step.wake
+		if step.launch {
+			if public {
+				running[step.id] = true
 			}
-		}
-		if !public {
 			continue
 		}
-		if step.launch {
-			running[step.id] = true
-		} else {
-			delete(running, step.id)
+		if step.wake {
+			owned = owned && running[step.id]
+		}
+		// Completion belongs to the command even during a private response.
+		delete(running, step.id)
+		if step.response != nil {
+			public, owned = owned, true
+			if public && !s.stopped {
+				s.reply = *step.response
+			}
 		}
 	}
 	s.pending = s.latest && len(running) > 0
@@ -193,12 +192,24 @@ func (s *replyScan) page(items []proto.Item, id string) bool {
 			*s = replyScan{reply: reply{awaiting: true}}
 			continue
 		}
-		step := s.command(it)
+		step := command(it)
 		if it.Wake {
-			step.wake = new(s.reply)
+			// Scanning backwards, all wakes up to the previous planner
+			// step contributed to the same response, even across pages.
+			step.wake = true
+			if !s.inBatch {
+				step.response = new(s.reply)
+				s.inBatch = true
+			}
 			s.work = append(s.work, step)
 			s.reply, s.outcome = reply{latest: s.latest, awaiting: true}, false
 			continue
+		}
+		if it.Role == "assistant" {
+			switch it.Kind {
+			case proto.KindText, "", proto.KindThinking, proto.KindToolUse:
+				s.inBatch = false
+			}
 		}
 		if step.id != "" {
 			s.work = append(s.work, step)

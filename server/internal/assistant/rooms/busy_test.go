@@ -282,6 +282,55 @@ func TestRoomIdleRecoveryStopsUntilEvidenceChanges(t *testing.T) {
 	}
 }
 
+func TestRoomNewIdleRevisionWinsDuringFinalRetry(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	session := row(t, bob, room).Session.SessionID
+	inventory := &roomInventory{row: proto.Session{SessionID: session, Status: proto.StatusIdle, Rev: 1}}
+	var reads, replies, alerts int
+	var agent *roomagent.Domain
+	agent = roomagent.New(roomagent.Dependencies{
+		Rooms: func() roomagent.Rooms { return bob.Domain }, Conversations: inventory,
+		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+			reads++
+			items := []proto.Item{{Role: "user", Kind: proto.KindText, Source: roomagent.RoomSource("chat", bob.Told[0].OnceID)}}
+			if inventory.row.Rev == 2 {
+				items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready"})
+			}
+			if reads == 5 {
+				// The last retry already read revision 1 when revision 2 arrived.
+				inventory.row.Rev = 2
+				agent.Listed([]proto.Session{inventory.row})
+			}
+			return items, false, nil
+		},
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) {
+			replies++
+			if text != "Ready" {
+				t.Errorf("unexpected reply %q", text)
+			}
+			return text, nil
+		},
+	})
+	bob.Configure = func(d *rooms.Dependencies) {
+		d.Unresolved = func(context.Context, string) { alerts++ }
+		d.Finish = func(ctx context.Context, session, room, line, answers string, _, posted bool) error {
+			return agent.Finish(ctx, session, room, line, answers, posted)
+		}
+	}
+	bob.Start()
+	bob.Told = nil
+	say(t, n, alice, bob, room, "@Kira first")
+	next := say(t, n, alice, bob, room, "@Kira next")
+	agent.Listed([]proto.Session{inventory.row})
+	for _, pause := range []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute} {
+		n.Advance(pause)
+	}
+	r, _, err := bob.Store.Room(t.Context(), room)
+	if err != nil || reads != 6 || replies != 1 || alerts != 0 || len(bob.Told) != 2 || r.Pending != next {
+		t.Fatalf("reads=%d replies=%d alerts=%d calls=%d pending=%q want %q err=%v", reads, replies, alerts, len(bob.Told), r.Pending, next, err)
+	}
+}
+
 type lookupFailure struct {
 	rooms.Store
 	err error

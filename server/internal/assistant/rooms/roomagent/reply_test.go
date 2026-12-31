@@ -246,19 +246,23 @@ func TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand(t *testing.T) {
 	const room, line = "room_x", "line_x"
 	id := rooms.DeliveryID(room, line, line)
 	input := proto.Item{Role: "user", Kind: proto.KindText, Source: RoomSource("chat", id)}
-	launch := proto.Item{Role: "assistant", Kind: proto.KindToolUse, Facets: &proto.ItemFacets{
-		Task: &proto.TaskFacet{ID: "job", Kind: proto.TaskKindShell, Status: proto.TaskStatusRunning}}}
-	daemon := launch
-	daemon.Facets = &proto.ItemFacets{Task: &proto.TaskFacet{ID: "server", Kind: proto.TaskKindShell, Status: proto.TaskStatusRunning, BackgroundKind: proto.BackgroundTaskKindDaemon}}
+	start := func(id string) proto.Item {
+		return proto.Item{Role: "assistant", Kind: proto.KindToolUse, Facets: &proto.ItemFacets{
+			Task: &proto.TaskFacet{ID: id, Kind: proto.TaskKindShell, Status: proto.TaskStatusRunning}}}
+	}
+	launch, second, daemon := start("job"), start("second"), start("server")
+	daemon.Facets.Task.BackgroundKind = proto.BackgroundTaskKindDaemon
 	wake := func(id string) proto.Item {
 		return proto.Item{Role: "system", Kind: proto.KindNotice, Wake: true, Facets: &proto.ItemFacets{
 			Task: &proto.TaskFacet{ID: id, Kind: proto.TaskKindShell, Status: proto.TaskStatusCompleted}}}
 	}
-	ended := wake("job")
-	ended.Wake = false
-	cancelled := wake("job")
-	cancelled.Wake = false
-	cancelled.Facets.Task.Status = proto.TaskStatusCancelled
+	end := func(status string) proto.Item {
+		item := wake("job")
+		item.Wake, item.Facets.Task.Status = false, status
+		return item
+	}
+	ended, failed, cancelled := end(proto.TaskStatusCompleted), end(proto.TaskStatusFailed), end(proto.TaskStatusCancelled)
+	unowned := proto.Item{Role: "system", Kind: proto.KindNotice, Wake: true}
 	silent := proto.Item{Role: "assistant", Kind: proto.KindText, Text: prompts.RoomSilent}
 	answer := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready"}
 	other := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Unrelated"}
@@ -269,8 +273,18 @@ func TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand(t *testing.T) {
 		want  string
 	}{
 		{"running", []proto.Item{input, launch, silent}, true, ""},
-		{"completion before planner", []proto.Item{input, launch, silent, ended}, true, ""},
+		{"completed without wake", []proto.Item{input, launch, silent, ended}, false, ""},
+		{"failed without wake", []proto.Item{input, launch, silent, failed}, false, ""},
+		{"one still running", []proto.Item{input, launch, second, silent, ended}, true, ""},
 		{"other wake", []proto.Item{input, launch, silent, wake("other"), other}, true, ""},
+		{"cancelled after other wake", []proto.Item{input, launch, silent, wake("other"), other, cancelled}, false, ""},
+		{"completed after other wake", []proto.Item{input, launch, silent, wake("other"), other, ended}, false, ""},
+		{"failed after other wake", []proto.Item{input, launch, silent, wake("other"), other, failed}, false, ""},
+		{"foreign first", []proto.Item{input, launch, silent, wake("other"), wake("job"), other}, false, ""},
+		{"foreign last", []proto.Item{input, launch, silent, wake("job"), wake("other"), other}, false, ""},
+		{"unknown in batch", []proto.Item{input, launch, silent, unowned, roomNotice(proto.NoticeCodeRetrying), wake("job"), other}, false, ""},
+		{"mixed launches private work", []proto.Item{input, launch, silent, wake("other"), wake("job"), second, silent, wake("second"), other}, false, ""},
+		{"both owned", []proto.Item{input, launch, second, silent, wake("second"), wake("job"), answer}, false, answer.Text},
 		{"own after other", []proto.Item{input, launch, silent, wake("other"), other, wake("job"), answer}, false, answer.Text},
 		{"own wake", []proto.Item{input, launch, silent, wake("job"), answer}, false, answer.Text},
 		{"cancelled", []proto.Item{input, launch, silent, cancelled}, false, ""},

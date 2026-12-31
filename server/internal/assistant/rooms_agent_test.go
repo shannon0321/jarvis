@@ -958,6 +958,24 @@ func TestRoomToolRejectsPromptFrames(t *testing.T) {
 }
 
 func TestRoomSilentBackgroundReplySurvivesIdleAndReload(t *testing.T) {
+	completed := func(task string) string {
+		return fmt.Sprintf("[Message] sender=%s priority=MESSAGE_PRIORITY_HIGH content=Task id %q finished with result:\nCommand exited with code 0.", task, task)
+	}
+	own := completed(bareConversation + "/task-2")
+	foreign := completed(bareConversation + "/task-9")
+	t.Run("owned", func(t *testing.T) {
+		checkRoomBackgroundReply(t, own, "The export passed.", true)
+	})
+	t.Run("mixed", func(t *testing.T) {
+		checkRoomBackgroundReply(t, foreign+"\n"+own, "Private result", false)
+	})
+	t.Run("no planner", func(t *testing.T) {
+		checkRoomBackgroundReply(t, own, "", false)
+	})
+}
+
+func checkRoomBackgroundReply(t *testing.T, notices, answer string, publish bool) {
+	t.Helper()
 	ctx := t.Context()
 	r := newRoomFixture(t)
 	session := r.open()
@@ -971,7 +989,6 @@ func TestRoomSilentBackgroundReplySurvivesIdleAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	const task = bareConversation + "/task-2"
-	const answer = "The export passed."
 	var log bytes.Buffer
 	logInput, _ := json.Marshal(input)
 	fmt.Fprintf(&log, `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":%s}`+"\n", logInput)
@@ -1009,11 +1026,27 @@ func TestRoomSilentBackgroundReplySurvivesIdleAndReload(t *testing.T) {
 	again.tick()
 	again.s.roomAgent.Listed([]proto.Session{before})
 	again.s.roomRuns.Wait()
-	fmt.Fprintln(&log, `{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","content":"[Message] sender=`+task+` priority=MESSAGE_PRIORITY_HIGH content=Task id \"`+task+`\" finished with result:\nCommand exited with code 0."}`)
-	fmt.Fprintln(&log, `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","content":"`+answer+`"}`)
+	message, _ := json.Marshal(notices)
+	fmt.Fprintf(&log, `{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","content":%s}`+"\n", message)
+	if answer != "" {
+		// A working planner still owns the turn even though its command has ended.
+		working := load(again)
+		working.Status = proto.StatusWorking
+		again.f.setSessions("server", working)
+		if err := again.s.roomAgent.Finish(ctx, session, testRoom, call, call, false); !errors.Is(err, rooms.ErrBusy) {
+			t.Fatalf("completion before planner: %v", err)
+		}
+		fmt.Fprintln(&log, `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","content":"`+answer+`"}`)
+	}
 	row := load(again)
 	again.s.roomAgent.Listed([]proto.Session{row})
 	again.s.roomRuns.Wait()
+	if !publish {
+		if room, _, err := again.st.Room(ctx, testRoom); err != nil || room.Pending != "" || len(again.said(testRoom)) != 0 {
+			t.Fatalf("silent settlement: pending=%q posts=%v err=%v", room.Pending, again.said(testRoom), err)
+		}
+		return
+	}
 	if got := again.said(testRoom); !slices.Equal(got, []string{answer}) {
 		t.Errorf("idle reconciliation: posts=%v", got)
 	}

@@ -527,6 +527,11 @@ func (d *Domain) turn(ctx context.Context, room string) {
 			busy = l.busy
 			waiting = busy != "" && last <= l.busyAt
 		}
+		// Arm the wait before any reply lookup. Idle or Free can now
+		// consume it while the store or transcript read is in flight.
+		if !waiting && r.Pending != "" {
+			l.busy = r.Session
+		}
 		l.busyAt = last
 	})
 	if waiting {
@@ -725,14 +730,13 @@ func (d *Domain) finishReply(ctx context.Context, st Store, r roomstore.Room, me
 			return err
 		}
 	}
-	d.with(r.ID, func(l *live) {
-		if busy == "" {
-			l.busy = r.Session
-		}
-		if posted && l.idle == nil {
-			l.binding = delivery{r.Session, id}
-		}
-	})
+	if posted {
+		d.with(r.ID, func(l *live) {
+			if l.idle == nil {
+				l.binding = delivery{r.Session, id}
+			}
+		})
+	}
 	if err := d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted); err != nil {
 		return err
 	}
@@ -856,6 +860,11 @@ func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) {
 	stopped := false
 	unresolved := r.Pending != ""
 	d.with(room, func(l *live) {
+		// A consumed wait already requests a fresh read. The old attempt
+		// cannot delay that read or spend its last retry.
+		if unresolved && l.busy == "" {
+			return
+		}
 		unresolved = unresolved || l.accepted != nil && l.accepted.call != ""
 		if !unresolved {
 			l.busy = ""
