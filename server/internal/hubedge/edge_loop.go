@@ -328,20 +328,43 @@ func validBinary(path string) error {
 // restoreSourceBinary restores the executable beside its Manager. Executing a
 // generation file directly would change the sibling directory on every respawn.
 func restoreSourceBinary(live, previous string, selected *binaryImage) error {
-	current, err := readBinaryImage(live)
-	if err != nil {
-		return err
-	}
-	old, err := readBinaryImage(previous)
-	if err != nil {
-		return err
-	}
-	if old.same(current) {
-		return nil // the executor already restored it after a lost reply
-	}
-	if !selected.same(current) {
+	if selected == nil {
 		return errors.New("source program changed during activation")
 	}
+	curStat, err := os.Stat(live)
+	if err != nil {
+		return err
+	}
+	oldStat, err := os.Stat(previous)
+	if err != nil {
+		return err
+	}
+	if sameFileMeta(oldStat, curStat) {
+		oldImg, err := readBinaryImage(previous)
+		if err != nil {
+			return err
+		}
+		curImg, err := readBinaryImage(live)
+		if err != nil {
+			return err
+		}
+		if oldImg.same(curImg) {
+			return nil // the executor already restored it after a lost reply
+		}
+	}
+	// Fast-reject without hashing when dev+ino+size+mtime already differ.
+	if !sameFileMeta(selected.info, curStat) {
+		return errors.New("source program changed during activation")
+	}
+	curImg, err := readBinaryImage(live)
+	if err != nil {
+		return err
+	}
+	if !selected.same(curImg) {
+		return errors.New("source program changed during activation")
+	}
+	// Stage the predecessor hardlink before the final microsecond stat so the
+	// check-to-rename window excludes directory creation, linking, and hashing.
 	dir, err := os.MkdirTemp(filepath.Dir(live), ".restore-")
 	if err != nil {
 		return err
@@ -350,6 +373,13 @@ func restoreSourceBinary(live, previous string, selected *binaryImage) error {
 	tmp := filepath.Join(dir, "hub")
 	if err := os.Link(previous, tmp); err != nil {
 		return err
+	}
+	finalStat, err := os.Stat(live)
+	if err != nil {
+		return err
+	}
+	if !sameFileMeta(selected.info, finalStat) {
+		return errors.New("source program changed during activation")
 	}
 	return os.Rename(tmp, live)
 }

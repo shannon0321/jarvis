@@ -45,11 +45,16 @@ func readBinaryImage(path string) (*binaryImage, error) {
 	return &binaryImage{info: info, digest: sum}, nil
 }
 
+func sameFileMeta(a, b os.FileInfo) bool {
+	return a != nil && b != nil &&
+		os.SameFile(a, b) &&
+		a.Size() == b.Size() &&
+		a.ModTime().Equal(b.ModTime())
+}
+
 func (b *binaryImage) same(other *binaryImage) bool {
 	return b != nil && other != nil &&
-		os.SameFile(b.info, other.info) &&
-		b.info.Size() == other.info.Size() &&
-		b.info.ModTime().Equal(other.info.ModTime()) &&
+		sameFileMeta(b.info, other.info) &&
 		b.digest == other.digest
 }
 
