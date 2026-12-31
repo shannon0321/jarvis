@@ -118,7 +118,7 @@ type storedInboxRow struct {
 }
 
 func encodeInboxRow(it *InboxItem) ([]byte, error) {
-	return json.Marshal(storedInboxRow{InboxItem: it, Cooldowns: it.cooldowns})
+	return json.Marshal(storedInboxRow{InboxItem: it, Cooldowns: it.Cooldowns})
 }
 
 // decodeInboxRow preserves task links and sent-reply markers from rows written with the old agent object.
@@ -133,7 +133,7 @@ func decodeInboxRow(raw []byte, it *InboxItem) error {
 	if err := json.Unmarshal(raw, &row); err != nil {
 		return err
 	}
-	it.cooldowns = row.Cooldowns
+	it.Cooldowns = row.Cooldowns
 	if it.TodoID == "" {
 		it.TodoID = row.Agent.TodoID
 	}

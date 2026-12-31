@@ -92,7 +92,7 @@ type InboxItem struct {
 	heldAtLoad string
 	// pendingReceive is what came in that no write has stored the consumers' plan of yet (consume.go).
 	pendingReceive *inboxArrival
-	cooldowns      map[string]cooldown // storage-only, including original messages hidden by repeats
+	Cooldowns      map[string]cooldown `json:"-"` // session-independent gate state, serialized only by encodeInboxRow
 	// TodoForward is what became of the version bound_todo last sent to a bound open to-do (#12492, bound.go).
 	TodoForward *InboxTodoForward `json:"todo_forward,omitempty"`
 	// Mutes are what it can be muted by (listed only; mutes.go).

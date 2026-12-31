@@ -3,7 +3,6 @@ package inbox
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"reflect"
 	"time"
 )
@@ -21,7 +20,7 @@ type inboxWrite struct {
 func itemState(it *InboxItem) []byte {
 	c := *it
 	c.ArrivedOf, c.ArrivedAt = "", time.Time{}
-	raw, _ := json.Marshal(&c)
+	raw, _ := encodeInboxRow(&c)
 	return raw
 }
 
@@ -50,7 +49,7 @@ func (b *inboxBook) restore(w *inboxWrite) {
 		return
 	}
 	var p InboxItem
-	if err := json.Unmarshal(w.prev, &p); err != nil {
+	if err := decodeInboxRow(w.prev, &p); err != nil {
 		return
 	}
 	cur := w.it

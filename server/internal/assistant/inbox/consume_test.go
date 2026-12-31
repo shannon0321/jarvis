@@ -366,7 +366,7 @@ func TestFoldedTextStaysInStorage(t *testing.T) {
 	t.Parallel()
 	first := assistantwire.InboxEvent{ItemID: "one", Version: "first", Text: "original message"}
 	it := InboxItem{ID: "one", Last: "repeat"}
-	it.cooldowns = map[string]cooldown{"alert": {First: &first, Folded: inboxVersion(&it)}}
+	it.Cooldowns = map[string]cooldown{"alert": {First: &first, Folded: inboxVersion(&it)}}
 	raw, err := encodeInboxRow(&it)
 	if err != nil {
 		t.Fatal(err)
