@@ -223,6 +223,22 @@ func (d *Domain) OnTurnEnded(ctx context.Context, machine, sessionID string) Cut
 	return d.automatic(ctx, machine, sessionID, true)
 }
 
+// The winning turn must keep its messages even if a new manager resumes the saved brief.
+func (d *Domain) deferSwitch(ctx context.Context, p PendingRollover) {
+	if p.Auto && !p.Deferred {
+		p.Deferred = true
+		if err := d.save(context.WithoutCancel(ctx), p); err != nil {
+			d.logf("assistant: rollover: defer %s: %v", p.ID, err)
+		}
+	}
+	d.mu.Lock()
+	if d.pending != nil && d.pending.ID == p.ID {
+		d.pending.CuttingOver = false
+		d.pending.Deferred = true
+	}
+	d.mu.Unlock()
+}
+
 // cutOver switches to the next segment. Its checkpoint is read now that the turn is over, so decisions and task changes
 // made during the closing turn are in it.
 func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome {
@@ -240,12 +256,7 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 		// An owner input or question may have won admission while collecting state.
 		// Reuse the brief on the next idle edge, without sending another prompt.
 		if busy(err) {
-			d.mu.Lock()
-			if d.pending != nil && d.pending.ID == p.ID {
-				d.pending.CuttingOver = false
-				d.pending.deferred = true
-			}
-			d.mu.Unlock()
+			d.deferSwitch(ctx, p)
 			return CutoverOutcome{}
 		}
 		// One more attempt at a later quiet boundary can recover a transient

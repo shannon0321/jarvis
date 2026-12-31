@@ -5,7 +5,6 @@ package hub
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -13,8 +12,13 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/harnesscaps"
+	"github.com/shannon0321/jarvis/server/internal/node/supervisioninput"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 type announcingMirror struct{ *mirrorDevices }
@@ -67,6 +71,22 @@ func TestMainHandoverReachesTheNewSegmentAcrossAnInstallation(t *testing.T) {
 			case "assistant.send":
 				text, _ := p["text"].(string)
 				c.mu.Lock()
+				source, _ := p["message_source"].(map[string]any)
+				kind, _ := source["kind"].(string)
+				mid, _ := p[assistantwire.SupervisionMidTurnParam].(bool)
+				ctx := supervisioninput.With(t.Context(), &proto.MessageSource{Kind: kind}, mid)
+				for i, row := range c.sessions {
+					if row.SessionID != session {
+						continue
+					}
+					if row.Status == proto.StatusWorking && supervisioninput.WaitsForIdle(ctx, harnesscaps.AssistantMidTurn(row.Agent)) {
+						c.mu.Unlock()
+						return &rpc.Error{Code: assistantwire.CodeConversationBusy}, true
+					}
+					if session == fresh {
+						c.sessions[i].Status = proto.StatusWorking // the first accepted turn stays busy
+					}
+				}
 				inputs = append(inputs, input{session, text, time.Now()})
 				c.mu.Unlock()
 			}
@@ -87,6 +107,11 @@ func TestMainHandoverReachesTheNewSegmentAcrossAnInstallation(t *testing.T) {
 			return out
 		}
 
+		endTurn := func(id string) {
+			alice.hub.asst().TurnEnded(t.Context(), assistantwire.SessionRef{MachineID: machine, SessionID: id})
+			synctest.Wait()
+		}
+
 		// Main hands out two tasks early in the evening.
 		var agents []string
 		alice.turn(main, func() {
@@ -98,7 +123,7 @@ func TestMainHandoverReachesTheNewSegmentAcrossAnInstallation(t *testing.T) {
 				agents = append(agents, n.reads(alice, task.prompt))
 			}
 		})
-		turnEnded(t, alice.hub, machine, main)
+		endTurn(main)
 		time.Sleep(10 * time.Minute)
 		synctest.Wait()
 
@@ -112,7 +137,7 @@ func TestMainHandoverReachesTheNewSegmentAcrossAnInstallation(t *testing.T) {
 		c.mu.Unlock()
 		before := len(to(main))
 		alice.turn(main, func() {})
-		turnEnded(t, alice.hub, machine, main)
+		endTurn(main)
 		asked := func() []input { return to(main)[before:] }
 		n.until("the brief is asked for", func() bool {
 			return slices.ContainsFunc(asked(), func(in input) bool { return strings.Contains(in.text, "private handoff") })
@@ -136,21 +161,21 @@ func TestMainHandoverReachesTheNewSegmentAcrossAnInstallation(t *testing.T) {
 		}
 		c.mu.Unlock()
 		alice.status(agents[1], proto.StatusIdle)
-		turnEnded(t, alice.hub, machine, agents[1])
+		endTurn(agents[1])
 		at(95 * time.Second)
+		// Count from the end of the brief, including the time the switch itself takes.
+		switched := time.Now()
 		alice.status(main, proto.StatusIdle)
-		turnEnded(t, alice.hub, machine, main)
+		endTurn(main)
 
-		var switched time.Time
 		n.until("the switch is recorded", func() bool {
 			conv, err := alice.db.LogicalConversation(context.Background(), machine, main)
 			if err != nil || conv == nil || conv.Switch == nil && conv.Epoch < 2 {
 				return false
 			}
-			switched = time.Now()
 			return true
 		})
-		time.Sleep(time.Minute)
+		at(10 * time.Minute)
 		synctest.Wait()
 
 		if got := asked(); len(got) != 1 {
@@ -162,17 +187,13 @@ func TestMainHandoverReachesTheNewSegmentAcrossAnInstallation(t *testing.T) {
 		for what, words := range map[string]string{"question": question, "finished task": finished} {
 			var got []time.Duration
 			for _, in := range to(fresh) {
-				text := in.text
-				if i := strings.Index(text, `checkpoint="`); i >= 0 {
-					text = text[i+strings.Index(text[i:], "</persona-context>"):]
-				}
-				if strings.Contains(text, words) {
-					got = append(got, in.at.Sub(switched).Round(100*time.Millisecond))
+				if strings.Contains(transcript.StripHiddenContext(in.text), words) {
+					got = append(got, in.at.Sub(switched))
 				}
 			}
-			if len(got) != 1 || got[0] > 5*time.Second {
-				raw, _ := json.Marshal(got)
-				t.Errorf("the %s reached the new segment %d time(s), after the switch by (ns) %s", what, len(got), raw)
+			t.Logf("%s deliveries to the successor after the brief: %v", what, got)
+			if len(got) != 1 || got[0] < 0 || got[0] > 5*time.Second {
+				t.Errorf("expected the %s once within five seconds, got %v", what, got)
 			}
 		}
 	})

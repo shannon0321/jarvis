@@ -72,7 +72,7 @@ func (s *Service) recoveryTasks(ctx context.Context, p ContextParams) ([]Todo, b
 		}
 		var reports any
 		if v := t.Supervision; v != nil {
-			reports = []any{v.Control.Inputs, v.Control.Reported}
+			reports = []any{v.Control.Inputs, v.Control.Reported, v.Progress, v.Escalation}
 		}
 		generation = append(generation, []any{reports, t.ID, t.DoneAt, t.UpdatedAt, changed, t.Supervision.SpecRevision(), rev, epoch, supervisorOf(t), todos[i].Agents, t.Holds})
 	}
@@ -97,16 +97,12 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 			if isWorker {
 				r.DoneWhen = v.DoneWhen
 			} else {
+				if v.Escalation != nil {
+					r.Questions = append(r.Questions, v.Escalation.Text)
+				}
 				for _, q := range t.WorkerQuestions() {
 					r.Questions = append(r.Questions, q.Text)
 				}
-				var latest todorecord.DoneReport
-				for _, done := range v.Control.Reported {
-					if done.At.After(latest.At) && !v.ReworkedAfter(done.At) {
-						latest = done
-					}
-				}
-				r.Report = latest.Text
 			}
 			r.OwnerWait = t.Holds.Owner || len(v.Control.Pauses()) > 0
 			for _, c := range managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria) {
@@ -116,10 +112,20 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 		if isWorker || len(r.CriterionStates) == 0 {
 			r.Notes = t.Notes
 		}
+		var latest todorecord.DoneReport
 		for _, a := range t.Agents {
 			if a.DismissedAt == nil { // with how it runs, so nobody has to look each one up
 				row, listed := s.agentSession(ctx, a.MachineID, a.SessionID)
+				if done, ok := t.FinishedBy(a.MachineID, a.SessionID, row); ok && done.At.After(latest.At) {
+					latest = done
+				}
 				r.Agents = append(r.Agents, continuity.Standing(a.MachineID, a.SessionID, isTodoSupervisorRow(t, a), row, listed))
+			}
+		}
+		if v := t.Supervision; !isWorker && v != nil {
+			r.Report = latest.Text
+			if p := v.Progress; p != nil && p.Kind == upReportProgress && p.At.After(latest.At) && !v.ReworkedAfter(p.At) {
+				r.Report = cmp.Or(p.Detail, p.Text)
 			}
 		}
 		state = append(state, prompts.RecoveryTodoEntry(r))

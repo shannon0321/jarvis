@@ -537,13 +537,17 @@ func TestBriefSurvivesManagerReplacementAndBusyTurnWithoutAnotherPrompt(t *testi
 		h.main.Status, h.main.Busy = proto.StatusIdle, true
 		h.main.ContextTokens = 1000
 		d.OnTurnEnded(t.Context(), "box", "main")
-		if len(h.checkpoints) != 0 {
-			t.Fatal("overtook a queued message")
+		if len(h.checkpoints) != 0 || d.HandingOver("main") {
+			t.Error("overtook a queued message or kept its hold")
 		}
 		h.main.Busy = false
 		h.cutoverErr = &rpc.Error{Code: assistantwire.CodeConversationBusy}
 		if out := d.OnTurnEnded(t.Context(), "box", "main"); out.Executed || d.State().Pending == nil {
 			t.Fatalf("lost brief to a racing admission: %+v", out)
+		}
+		d = New(deps)
+		if d.HandingOver("main") {
+			t.Error("restarting restored the hold of a deferred switch")
 		}
 		h.cutoverErr = nil
 		idle := proto.Session{SessionID: "main", Status: proto.StatusIdle}

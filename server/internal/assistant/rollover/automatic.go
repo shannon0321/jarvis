@@ -25,7 +25,7 @@ func (d *Domain) HandingOver(session string) bool {
 	defer d.mu.Unlock()
 	p := d.pending
 	return p != nil && p.PreviousSessionID == session &&
-		(p.CuttingOver || !p.deferred && p.RetryAt.IsZero() && d.now().Sub(p.RequestedAt) < handoverMost)
+		(p.CuttingOver || !p.Deferred && p.RetryAt.IsZero() && d.now().Sub(p.RequestedAt) < handoverMost)
 }
 
 func quiet(status string) bool { return status == proto.StatusIdle || status == proto.StatusDone }
@@ -92,7 +92,7 @@ func (d *Domain) observeEpochLocked(target SessionTarget) {
 }
 
 func (p *PendingRollover) ready(now time.Time) bool {
-	return !p.saving && !p.CuttingOver && !now.Before(p.RetryAt) && (p.deferred || p.Auto && (p.Expired || !p.Brief.Empty()))
+	return !p.saving && !p.CuttingOver && !now.Before(p.RetryAt) && (p.Deferred || p.Auto && (p.Expired || !p.Brief.Empty()))
 }
 
 func (d *Domain) automatic(ctx context.Context, machine, session string, countTurn bool) CutoverOutcome {
@@ -116,6 +116,13 @@ func (d *Domain) automatic(ctx context.Context, machine, session string, countTu
 		d.crossing = usage
 	}
 	if target.Busy || !quiet(target.Status) {
+		if p := d.pending; countTurn && p != nil && p.ready(now) && !p.Deferred {
+			p.CuttingOver = true
+			snap := *p
+			d.mu.Unlock()
+			d.deferSwitch(ctx, snap)
+			return CutoverOutcome{}
+		}
 		d.mu.Unlock()
 		return CutoverOutcome{}
 	}

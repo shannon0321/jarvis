@@ -56,6 +56,9 @@ func newNamedAssistantNode(t *testing.T, h *Hub, id, name string) *assistantNode
 		defer n.mu.Unlock()
 		if n.answer != nil {
 			if out, ok := n.answer(method, p); ok {
+				if err, refused := out.(*rpc.Error); refused {
+					return nil, err
+				}
 				return out, nil
 			}
 		}

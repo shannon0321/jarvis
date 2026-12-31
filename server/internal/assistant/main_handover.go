@@ -425,28 +425,26 @@ func (h rolloverHost) EmitEvent(ctx context.Context, ev rollover.RolloverEvent) 
 	if err == nil && h.s.conversationIDAvailable(ctx, ev.Conversation) == nil {
 		h.s.hub.Broadcast(ctx, Broadcast{Message: raw})
 	}
-	waiting := h.s.queuedFor(ev.ToSessionID) // before the drain takes it
-	h.s.drainRelays(ev.MachineID, []proto.Session{{SessionID: ev.ToSessionID, MachineID: ev.MachineID, Status: proto.StatusIdle, Assistant: true}})
 	if !ev.SegmentPending {
+		h.s.drainRelays(ev.MachineID, []proto.Session{{SessionID: ev.ToSessionID, MachineID: ev.MachineID, Status: proto.StatusIdle, Assistant: true}})
 		h.s.wakeUndelivered()
-	} else if waiting == 0 {
-		h.takeUpOwed(ctx, ev)
 	}
 }
 
-// takeUpOwed starts the next segment when the next move on an open to-do is Main's: with nothing queued for it, it
-// would wait until somebody wrote. The switch keeps the input as that segment's first.
-func (h rolloverHost) takeUpOwed(ctx context.Context, ev rollover.RolloverEvent) {
-	if !slices.ContainsFunc(h.s.mainBoardRows(ctx), func(r turnctx.BoardRow) bool { return r.Actor == assistantwire.TodoNextActorMain }) {
-		return
+// The active successor has no logical input. Prefer a deliverable relay to a wake.
+// The switch operation owns the first input even across a Manager replacement.
+func (s *Service) resumeMain(ctx context.Context, c *managerstore.LogicalConversation) error {
+	if s.drainRelays(c.MachineID, []proto.Session{{SessionID: c.SessionID, MachineID: c.MachineID, Status: proto.StatusIdle, Assistant: true}}) {
+		return nil
 	}
-	id := "resume-" + ev.RolloverID
-	if err := h.s.call(ctx, ev.MachineID, DeviceAssistantSend, map[string]any{
-		"session_id": ev.ToSessionID, "once_id": id, "text": prompts.RenderSessionRolloverResume(), "is_main": true, "interject_background": false, holdPushesParam: true,
+	if !slices.ContainsFunc(s.mainBoardRows(ctx), func(r turnctx.BoardRow) bool { return r.Actor == assistantwire.TodoNextActorMain }) {
+		return nil
+	}
+	id := "resume-" + c.Switch.OperationID
+	return s.call(ctx, c.MachineID, DeviceAssistantSend, map[string]any{
+		"session_id": c.SessionID, "once_id": id, "text": prompts.RenderSessionRolloverResume(), "is_main": true, "interject_background": false, holdPushesParam: true,
 		"message_source": &proto.MessageSource{Kind: proto.SourceSupervision, TurnID: id},
-	}, nil); err != nil {
-		h.s.logf("assistant: rollover: start the segment after %s: %v", ev.RolloverID, err)
-	}
+	}, nil)
 }
 
 // legacyContextPending keeps app-authored provenance from being assigned to injected handoff text.

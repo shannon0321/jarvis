@@ -123,6 +123,10 @@ func (a inboxReader) Sent(ctx context.Context, id string, sent assistantwire.Inb
 // inboxAgents sends Inbox items to conversations for their consumers.
 type inboxAgents struct{ s *Service }
 
+func (a inboxAgents) MainHandingOver(ctx context.Context) bool {
+	return a.s.rollover.HandingOver(a.s.settings(ctx).Main)
+}
+
 // Deliver sends an item where to says, with its Inbox source, once under the run's id: bound_todo's message to a
 // to-do's agent or its supervisor, else to the main conversation (the owner's "Send to Main", a retry or an observe
 // rule), the way a push's own delivery goes.

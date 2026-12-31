@@ -68,13 +68,16 @@ func (b *items) Event(_ context.Context, id string) (assistantwire.InboxEvent, b
 
 // agents answers each delivery as answer says (delivered when it is nil), waiting for hold first when it is set.
 type agents struct {
-	mu      sync.Mutex
-	sent    []AgentDeliveryRequest
-	answer  func() (string, bool, error)
-	hold    chan struct{}
-	started chan string
-	ctxErrs []error
+	handingOver bool
+	mu          sync.Mutex
+	sent        []AgentDeliveryRequest
+	answer      func() (string, bool, error)
+	hold        chan struct{}
+	started     chan string
+	ctxErrs     []error
 }
+
+func (a *agents) MainHandingOver(context.Context) bool { return a.handingOver }
 
 func (a *agents) Deliver(ctx context.Context, to AgentTarget, req AgentDeliveryRequest) (string, bool, error) {
 	a.mu.Lock()
@@ -159,6 +162,24 @@ func (r rig) send(t *testing.T, id string) assistantwire.InboxDeliverySummary {
 		t.Fatal(err)
 	}
 	return v
+}
+
+func TestOnlyOwnerInboxInputGoesThroughDuringHandover(t *testing.T) {
+	r := newRig(t, "owner", "auto")
+	r.send(t, "owner")
+	if _, err := r.db.AddInboxDelivery(t.Context(), row(assistantwire.InboxRuleDeliverToMain, "auto", assistantwire.InboxDeliveryPending, "")); err != nil {
+		t.Fatal(err)
+	}
+	r.agents.handingOver = true
+	r.run()
+	if r.row(t, "auto").Attempts != 0 || r.row(t, "owner").State != assistantwire.InboxDeliveryDelivered {
+		t.Fatal("the owner must go through while automatic delivery stays due")
+	}
+	r.agents.handingOver = false
+	r.run()
+	if r.row(t, "auto").State != assistantwire.InboxDeliveryDelivered || len(r.agents.requests()) != 2 {
+		t.Fatal("automatic input did not resume exactly once")
+	}
 }
 
 func TestSendToMainGoesOncePerVersion(t *testing.T) {

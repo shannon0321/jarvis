@@ -57,9 +57,6 @@ func (s *Service) lookForRelay(machine, to string, msg *relayMsg) bool {
 
 // tryDirectRelay carries an immediate try's start into the queue if the send ends in doubt.
 func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *relayMsg) error {
-	if !msg.Owner && s.rollover.HandingOver(to) {
-		return logicalRefusal(ctx, "busy") // every caller queues it
-	}
 	tried := time.Now().UTC()
 	err := s.deliverRelay(ctx, machine, to, *msg)
 	if relayInDoubt(err) {

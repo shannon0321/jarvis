@@ -46,7 +46,7 @@ type PendingRollover struct {
 	RetryAt           time.Time
 	saving            bool
 	sending           bool
-	deferred          bool
+	Deferred          bool `json:",omitempty"`
 	NativeIdentity    contextpolicy.NativeIdentity
 	ContextPercent    int
 	Epoch             int64

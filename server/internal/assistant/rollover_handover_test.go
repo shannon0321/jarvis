@@ -8,12 +8,17 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/node/supervisioninput"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // Main hands over while its workers report: the scripted computer runs turns, so it refuses what may not wait for one
@@ -96,8 +101,8 @@ func (h *handover) send(_ string, raw json.RawMessage) (any, error) {
 		return nil, busy
 	}
 	if p.Session == handoverMain {
-		supervision := p.Source != nil && p.Source.Kind == proto.SourceSupervision && !p.MidTurn
-		if h.working && (brief || supervision) {
+		input := supervisioninput.With(h.t.Context(), p.Source, p.MidTurn)
+		if h.working && supervisioninput.WaitsForIdle(input, true) {
 			return nil, busy
 		}
 		h.working = true
@@ -231,13 +236,7 @@ func (h *handover) inputs(session string) (out []handoverInput) {
 // arrived counts the inputs of session that bring words, leaving out what a handoff says of them.
 func (h *handover) arrived(session, words string) (n int, last time.Time) {
 	for _, in := range h.inputs(session) {
-		text := in.text
-		if i := strings.Index(text, `checkpoint="`); i >= 0 {
-			if j := strings.Index(text[i:], "</persona-context>"); j >= 0 {
-				text = text[i+j:]
-			}
-		}
-		if strings.Contains(text, words) {
+		if strings.Contains(transcript.StripHiddenContext(in.text), words) {
 			n, last = n+1, in.at
 		}
 	}
@@ -314,6 +313,8 @@ func TestHandoverStartsTheNewSegmentForAQuestionAlreadyHeard(t *testing.T) {
 		h.askBrief()
 		h.saveBrief()
 		h.wait(10 * time.Second)
+		// A rate-limited message cannot start the successor while the question waits.
+		h.s.queueRelay(handoverMain, relayMsg{Tool: "conversation_send", From: "side-chat", Text: "Later.", At: time.Now(), Due: time.Now().Add(time.Hour)})
 		switched := h.switches()
 		h.wait(20 * time.Second)
 		got := h.inputs("fresh")
@@ -324,7 +325,7 @@ func TestHandoverStartsTheNewSegmentForAQuestionAlreadyHeard(t *testing.T) {
 		if question < 0 || title < question {
 			t.Errorf("the handoff does not list the question first:\n%s", got[0].text)
 		}
-		if n, _ := h.arrived("fresh", "Open to-dos wait on your next move."); n != 1 {
+		if strings.Count(got[0].text, prompts.RenderSessionRolloverResume()) != 1 {
 			t.Errorf("the first input does not say why the segment started:\n%s", got[0].text)
 		}
 	})
@@ -334,10 +335,25 @@ func TestHandoverOwingNothingStartsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHandover(t)
 		h.askBrief()
+		due := time.Now()
+		held := func(id string) bool {
+			return h.s.runHold(nil, schedule.Task{SessionID: id}, due, time.Now()) > 0
+		}
+		if !held(handoverMain) || held("other") {
+			t.Error("only the scheduled input to Main must wait")
+		}
 		h.saveBrief()
 		h.wait(10 * time.Second)
+		h.turn(false)
+		ref := conditions.Ref{Machine: "server", Session: handoverMain}
+		if ready, err := (conditionHost{h.s}).WakeReady(t.Context(), ref, false); ready || err != conditions.ErrTargetBusy {
+			t.Errorf("a watch could start the outgoing session: %t, %v", ready, err)
+		}
 		h.switches()
 		h.wait(30 * time.Second)
+		if held(handoverMain) {
+			t.Error("the run stayed held after the switch")
+		}
 		if got := h.inputs("fresh"); len(got) != 0 {
 			t.Fatalf("a conversation that owes nothing was started: %s", got[0].text)
 		}

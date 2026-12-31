@@ -607,8 +607,14 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		return nil
 	}
 	input, err := st.ClaimConversationInput(ctx, c.MachineID, c.SessionID, c.Epoch)
-	if err != nil || input == nil {
+	if err != nil {
 		return err
+	}
+	if input == nil {
+		if automaticSwitch(c.Switch) && s.isMain(ctx, c.SessionID) {
+			return s.resumeMain(ctx, c)
+		}
+		return nil
 	}
 	// Until the input call is attempted, local validation/restore failures prove
 	// no message was sent. Do not strand that input as an ambiguous crash claim.

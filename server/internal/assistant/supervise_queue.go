@@ -159,6 +159,12 @@ func (s *Service) queuedDigestSignals(to string) []superviseSignal {
 	return s.queuedDigest(to, nil)
 }
 
+// During handoff all supervision waits for the same first turn, so a question and a review
+// travel in one digest. Otherwise only a question may enter an already running turn.
+func (b *relayBook) sameDigest(to string, review, queuedReview bool) bool {
+	return review == queuedReview || b.rollover.HandingOver(to)
+}
+
 // A merge targets one compatible relay. The pending notice lists both kinds.
 func (s *Service) queuedDigest(to string, review *bool) []superviseSignal {
 	// A pre-signals relay has no structured payload, so retain the legacy book's fallback without nesting the locks in
@@ -175,7 +181,7 @@ func (s *Service) queuedDigest(to string, review *bool) []superviseSignal {
 	}
 	var out []superviseSignal
 	for _, msg := range b.st.Queue[to] {
-		if msg.Tool != superviseTool || review != nil && msg.MainReview != *review {
+		if msg.Tool != superviseTool || review != nil && !b.sameDigest(to, *review, msg.MainReview) {
 			continue
 		}
 		list := legacy

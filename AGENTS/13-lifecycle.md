@@ -56,7 +56,10 @@ remain owner operations.
 
 **Rule.** While Main hands over, the relay queue holds what is not the owner's. It reads this from the rollover's own
 state (`rollover.Domain.HandingOver`), which ends when the next segment takes over, when the handoff fails or is put
-off, or after three minutes. **Reject** a separate hold flag, a release event or a ledger of owed messages.
+off, or after three minutes without a turn end. Keep automatic runs, watches and Inbox batches with their existing
+queues. A successor takes queued owner input first, then a ready relay or a wake for work it owes. Merge questions
+and reviews held for the same first turn. **Reject** a separate hold flag, a release event, a ledger of owed
+messages or a wake suppressed by a relay due later. See the [handover replay](../server/internal/hub/main_handover_installation_test.go).
 
 ### To-do lifecycle
 

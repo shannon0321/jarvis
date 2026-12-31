@@ -441,7 +441,7 @@ func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
 	previousPending := maps.Clone(b.st.SupervisePending)
 	q := slices.Clone(previousQueue[to])
 	for i := range q {
-		if q[i].MainReview != msg.MainReview {
+		if !b.sameDigest(to, msg.MainReview, q[i].MainReview) {
 			continue
 		}
 		// A withdrawn or doubtful head still owns the outcome of its original send. Let drainRelays check its durable

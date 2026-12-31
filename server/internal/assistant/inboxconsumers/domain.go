@@ -48,6 +48,7 @@ type Book interface {
 
 // Agents sends items to conversations.
 type Agents interface {
+	MainHandingOver(context.Context) bool
 	// Deliver sends req's item to to, once under req.RunID (the node keeps one run_id from going twice), and says
 	// where it went. uncertain: it may have arrived although err; a Refused err: nothing went and no retry would.
 	Deliver(ctx context.Context, to AgentTarget, req AgentDeliveryRequest) (ref string, uncertain bool, err error)

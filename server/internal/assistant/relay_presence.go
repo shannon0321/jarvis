@@ -250,6 +250,9 @@ func (s *Service) runHold(present map[string]time.Time, t schedule.Task, due, no
 	if t.ContinuesSource() {
 		id = t.SessionID
 	}
+	if s.rollover.HandingOver(id) {
+		return handoverLook
+	}
 	spoke, ok := present[id]
 	if !ok || id == "" {
 		return 0

@@ -222,7 +222,7 @@ type RecoveryTodo struct {
 	OwnerWait, Escalated bool
 	NextCheck            *time.Time
 	CheckNote            string
-	// For the main conversation: the workers' open questions, oldest first, and the latest done report.
+	// For the main conversation: the workers' open questions, oldest first, and the latest report.
 	Questions []string
 	Report    string
 }
@@ -234,7 +234,6 @@ const (
 	recoveryCriterionRunes  = 80
 	recoveryCriteria        = 4
 	recoveryAgents          = 4
-	recoveryReportRunes     = 600
 )
 
 type recoveryTodo struct {
@@ -256,9 +255,9 @@ func RecoveryTodoEntry(t RecoveryTodo) RecoveryEntry {
 		OwnerWait: t.OwnerWait, Escalated: t.Escalated,
 		CheckNote: line(t.CheckNote, recoveryBackgroundRunes)}
 	for _, q := range t.Questions {
-		d.Questions = append(d.Questions, line(q, recoveryReportRunes))
+		d.Questions = append(d.Questions, ContextBody(oneLine(q)))
 	}
-	d.Report = line(t.Report, recoveryReportRunes)
+	d.Report = ContextBody(oneLine(t.Report))
 	if t.NextCheck != nil {
 		d.Check = t.NextCheck.UTC().Format(time.RFC3339)
 	}

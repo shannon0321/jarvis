@@ -1384,6 +1384,9 @@ func (h conditionHost) Observed(ctx context.Context, w conditions.Watch, sample 
 }
 
 func (h conditionHost) WakeReady(ctx context.Context, ref conditions.Ref, early bool) (bool, error) {
+	if h.s.rollover.HandingOver(ref.Session) {
+		return false, conditions.ErrTargetBusy
+	}
 	// A session list can concern any computer. Avoid a remote lookup for an unchanged busy target.
 	if early {
 		if row, ok := h.s.nodeSession(ref.Machine, ref.Session); ok && working(row) {

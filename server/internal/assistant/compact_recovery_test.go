@@ -235,10 +235,14 @@ func TestCompactRecoverySaysWhomATaskWaitsFor(t *testing.T) {
 	recovery := func() string {
 		return s.Context(t.Context(), ContextParams{MachineID: "server", SessionID: "conv1", RecoveryID: "checkpoint", RecoveryOnly: true}).Recovery
 	}
+	s.noteProgress(t.Context(), todo.ID, TaskProgress{At: time.Now(), Kind: upReportProgress, Text: "The export is in progress."})
+	if got := recovery(); !strings.Contains(got, "last report: The export is in progress.") {
+		t.Error("the latest worker progress was lost")
+	}
 	reported := time.Now().UTC()
 	s.keepDoneReport(t.Context(), todoNow(s, todo.ID), worker.MachineID, worker.SessionID, todorecord.DoneReport{At: reported, Text: "The export is written."})
-	if got := recovery(); !strings.Contains(got, "done report: The export is written.") {
-		t.Fatalf("no done report:\n%s", got)
+	if got := recovery(); !strings.Contains(got, "last report: The export is written.") {
+		t.Fatalf("no last report:\n%s", got)
 	}
 	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
 		v.Reviews = append(v.Reviews, todorecord.TaskReview{At: reported.Add(time.Second), Verdict: reviewRework, Note: "Wrong file."})
@@ -246,7 +250,7 @@ func TestCompactRecoverySaysWhomATaskWaitsFor(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := recovery(); strings.Contains(got, "done report:") {
+	if got := recovery(); strings.Contains(got, "last report:") {
 		t.Fatalf("work sent back still reads as done:\n%s", got)
 	}
 }

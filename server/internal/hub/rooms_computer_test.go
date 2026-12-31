@@ -5,7 +5,6 @@ package hub
 // would.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -333,10 +332,10 @@ func (i *installation) tool(session, name string, args any) (string, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, handled, err := i.manager.svc.NodeRequest(context.Background(), i.node.m.cfg.ID, "mcp.call", raw)
+	res, err := nodeAsks(t.Context(), i.node.m, "mcp.call", raw)
 	out, ok := res.(proto.ToolResult)
-	if err != nil || !handled || !ok {
-		t.Fatalf("%s: %s: %v %v %T", i.name, name, handled, err, res)
+	if err != nil || !ok {
+		t.Fatalf("%s: %s: %v %T", i.name, name, err, res)
 	}
 	return textOf(out), out.IsError
 }

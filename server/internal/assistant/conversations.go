@@ -620,6 +620,10 @@ func (msg relayMsg) source() *proto.MessageSource {
 // deliverRelay sends one message into an assistant conversation and notes the hop it is working on. A quiet task's
 // notice (quiet.go) is its own text, and the work it starts is not a hop of any chain.
 func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg relayMsg) error {
+	// A handoff can start after queue selection. Direct and reserved sends share this boundary.
+	if !msg.Owner && s.rollover.HandingOver(to) {
+		return logicalRefusal(ctx, "busy")
+	}
 	text := relayDeliveryText(to, msg)
 	source, onceID := msg.source(), relayMsgID(to, msg)
 	if _, ok := s.roomAgent.RoomOf(to); ok {
@@ -1020,8 +1024,8 @@ func (s *Service) takeRelayHeadLocked(id string, msg relayMsg, replayOK bool) (r
 	return replay
 }
 
-// drainRelays retries queued deliveries, including native follow-ups to running conversations.
-func (s *Service) drainRelays(machine string, list []proto.Session) {
+// drainRelays retries queued deliveries, and reports whether a listed conversation has a send under way.
+func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 	blocking, main := s.blockingSessions(machine), s.settings(context.Background()).Main
 	nodes, ok := s.physicalDevices().(nodeAnnouncer)
 	announced := ok && nodes.NodeAnnounced(machine, nodeproto.SupervisionMidTurn)
@@ -1030,13 +1034,18 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 	b.mu.Lock()
 	if !s.relayLocked(context.Background()) || len(b.st.Queue) == 0 {
 		b.mu.Unlock()
-		return
+		return false
 	}
 	var due []string
+	active := false
 	held := map[string]time.Duration{}
 	now := time.Now()
 	for _, c := range list {
-		if len(b.st.Queue[c.SessionID]) > 0 && !c.Starting && !b.draining[c.SessionID] {
+		if b.draining[c.SessionID] {
+			active = true
+			continue
+		}
+		if len(b.st.Queue[c.SessionID]) > 0 && !c.Starting {
 			running := agentguard.RelayBusy(c) || blocking[c.SessionID]
 			steer := supervision.MidTurnOpen(c.SessionID == main, agentguard.TurnActive(c), c.Starting, blocking[c.SessionID], announced)
 			i, wait := b.pickLocked(c.SessionID, now, running, steer)
@@ -1215,6 +1224,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			}
 		}(id)
 	}
+	return active || len(due) > 0
 }
 
 // --- the tools (definitions in prompts/mcp/assistant) ---

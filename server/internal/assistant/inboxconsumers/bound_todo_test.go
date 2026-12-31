@@ -165,6 +165,8 @@ type boundAgents struct {
 	worker, supervisor func(AgentTarget) (string, bool, error)
 }
 
+func (*boundAgents) MainHandingOver(context.Context) bool { return false }
+
 func (a *boundAgents) Deliver(_ context.Context, to AgentTarget, req AgentDeliveryRequest) (string, bool, error) {
 	a.mu.Lock()
 	a.calls = append(a.calls, boundCall{to, req})
