@@ -56,7 +56,6 @@ type nativeItem struct {
 	Role    string                   `json:"role,omitempty"`
 	Kind    string                   `json:"kind,omitempty"`
 	Text    string                   `json:"text,omitempty"`
-	Source  json.RawMessage          `json:"source,omitempty"`
 	Receipt *proto.TranscriptReceipt `json:"receipt,omitempty"`
 	Extra   jsontext.Value           `json:",embed"`
 }
@@ -67,17 +66,11 @@ type NativePage struct {
 }
 
 func (p *NativePage) Project(ctx context.Context, r Receipts) bool {
-	changed, room := false, false
+	changed := false
+	room := isRoomDelivery(ctx)
 	var batch receiptBatch
 	for i := range p.Items {
 		it := &p.Items[i]
-		if it.Role == "user" && it.Kind == proto.KindText {
-			input := proto.Item{Role: it.Role, Kind: it.Kind, Text: it.Text}
-			if it.Source != nil {
-				_ = json.Unmarshal(it.Source, &input.Source)
-			}
-			room = transcript.IsRoomInput(input)
-		}
 		if projectText(it.Role, it.Kind, &it.Text, room) {
 			changed = true
 		}

@@ -27,6 +27,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
@@ -579,6 +580,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	var cfg Settings                     // names the main conversation; read with the first of the assistant's that has a reading
 	for i := range list {
 		list[i].MachineID, list[i].OwnerNeedsYou = machine, false
+		list[i].LastText = textfmt.LiveReply(list[i].LastText)
 		turnmodel.ApplyLegacyOverview(&list[i])
 		list[i].ProjectHistory()
 		list[i].ProjectChild()

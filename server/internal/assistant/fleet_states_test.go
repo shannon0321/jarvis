@@ -619,3 +619,14 @@ func TestDecorateInventoryPreservesNodeBlockedStatus(t *testing.T) {
 		t.Fatalf("node-validated working: got state=%s status=%s, want working", outWorking[0].State, outWorking[0].Status)
 	}
 }
+
+func TestOldRunnerPreviewStopsAtGeneratedInput(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	row := proto.Session{SessionID: "chat", LastText: "Sent.\nuser\n<USER_REQUEST>\nSupervision: private"}
+	for _, complete := range []bool{false, true} {
+		got := ft.s.decorateInventory("mac", []proto.Session{row}, complete)[0]
+		if got.LastText != "Sent." {
+			t.Errorf("complete=%v preview %q", complete, got.LastText)
+		}
+	}
+}

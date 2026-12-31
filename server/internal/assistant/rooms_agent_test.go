@@ -2545,3 +2545,27 @@ func TestRoomTrackReconcilesAnAnswerBeforeArming(t *testing.T) {
 		t.Fatalf("late tracking did not find answer: %v", err)
 	}
 }
+
+func TestRoomEchoOnlyReplyAcrossNativePages(t *testing.T) {
+	r := newRoomFixture(t)
+	session := r.open()
+	r.theirs(false, "@Friday what time?")
+	r.tick()
+	id := r.s.publicRoomTurn(session)
+	r.f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+		var p historyParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.Before == nil {
+			return map[string]any{"items": []proto.Item{{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "user\n<USER_REQUEST>private"}}, "has_more": true}, nil
+		}
+		return map[string]any{"items": []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Source: roomagent.RoomSource("Bob", id)}}}, nil
+	})
+	r.s.TurnEnded(t.Context(), SessionRef{MachineID: "server", SessionID: session})
+	r.s.roomRuns.Wait()
+	r.tick()
+	if row, _, err := r.st.Room(t.Context(), testRoom); err != nil || row.Pending != "" || len(r.said(testRoom)) != 0 {
+		t.Fatalf("silent reply left pending %q or posted a line: %v", row.Pending, err)
+	}
+}

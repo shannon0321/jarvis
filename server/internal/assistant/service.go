@@ -665,7 +665,7 @@ func (s *Service) newRoomAgent() *roomagent.Domain {
 			if before != 0 {
 				params["before_seq"] = before
 			}
-			err := s.call(ctx, s.conversationMachine(ctx, session, ""), DeviceSessionItems, params, &res)
+			err := s.call(history.ForRoomDelivery(ctx, session), s.conversationMachine(ctx, session, ""), DeviceSessionItems, params, &res)
 			return res.Items, res.More, err
 		},
 		Rebind: func(session, id string) {
