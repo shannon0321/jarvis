@@ -3,8 +3,10 @@
 package hubedge
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,10 +18,45 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/procs"
 )
 
+// binaryImage identifies an exact executable file generation across filesystem
+// inode reuse and coarse mtime ticks by capturing device/inode, size, mtime,
+// and SHA-256 content digest from a single open file descriptor.
+type binaryImage struct {
+	info   os.FileInfo
+	digest [sha256.Size]byte
+}
+
+func readBinaryImage(path string) (*binaryImage, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return &binaryImage{info: info, digest: sum}, nil
+}
+
+func (b *binaryImage) same(other *binaryImage) bool {
+	return b != nil && other != nil &&
+		os.SameFile(b.info, other.info) &&
+		b.info.Size() == other.info.Size() &&
+		b.info.ModTime().Equal(other.info.ModTime()) &&
+		b.digest == other.digest
+}
+
 // proc is one slot: a hub process the edge started.
 type proc struct {
 	name, binary string
-	image        os.FileInfo
+	image        *binaryImage
 	cmd          *exec.Cmd
 	out          *lineWriter
 	msgs         chan Msg // closed once the slot's pipe ends
@@ -77,7 +114,7 @@ func (e *edge) spawn(binary string, standby bool) (*proc, error) {
 		}
 		socks += port + "=" + path
 	}
-	image, err := os.Stat(binary)
+	image, err := readBinaryImage(binary)
 	if err != nil {
 		return nil, err
 	}

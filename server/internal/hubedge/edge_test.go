@@ -589,11 +589,12 @@ func TestSourceSwitchRequiresCurrentPredecessor(t *testing.T) {
 }
 
 func TestSourceRollbackCannotSkipQueuedCandidate(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "persona-hub")
+	root := t.TempDir()
+	path := filepath.Join(root, "persona-hub")
 	if err := os.WriteFile(path, []byte("A"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	image, err := os.Stat(path)
+	image, err := readBinaryImage(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,6 +608,25 @@ func TestSourceRollbackCannotSkipQueuedCandidate(t *testing.T) {
 	if err := e.switchTo(request); err == nil {
 		t.Fatal("superseding generation displaced")
 	}
+	// Replacing path with a different same-size generation (even with matching
+	// mtime and reused inode) must not match the previous image identity.
+	replacement := filepath.Join(root, "replacement")
+	if err := os.WriteFile(replacement, []byte("D"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, image.info.ModTime(), image.info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	current, err := readBinaryImage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.same(current) {
+		t.Fatal("different generation falsely matched previous binaryImage")
+	}
 }
 
 func TestSourceFailureRestoresCanonicalImageOnly(t *testing.T) {
@@ -617,20 +637,36 @@ func TestSourceFailureRestoresCanonicalImageOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	selected, err := os.Stat(current)
+	selected, err := readBinaryImage(current)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := restoreSourceBinary(current, previous, selected); err != nil {
 		t.Fatal(err)
 	}
-	old, _ := os.Stat(previous)
-	live, _ := os.Stat(current)
-	if !os.SameFile(old, live) {
+	old, err := readBinaryImage(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := readBinaryImage(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !old.same(live) {
 		t.Fatal("predecessor not restored beside manager")
 	}
+	// A repeat restore after previous is already in place succeeds idempotently.
+	if err := restoreSourceBinary(current, previous, selected); err != nil {
+		t.Fatalf("idempotent restore failed: %v", err)
+	}
+	// Replace current with a new same-size generation ("C") carrying the exact
+	// same mtime; even when the filesystem immediately reuses selected's freed
+	// inode (common on ext4), restoreSourceBinary must refuse to overwrite it.
 	other := filepath.Join(root, "other")
 	if err := os.WriteFile(other, []byte("C"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(other, selected.info.ModTime(), selected.info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(other, current); err != nil {
@@ -638,5 +674,9 @@ func TestSourceFailureRestoresCanonicalImageOnly(t *testing.T) {
 	}
 	if err := restoreSourceBinary(current, previous, selected); err == nil {
 		t.Fatal("overwrote a newer generation")
+	}
+	got, err := os.ReadFile(current)
+	if err != nil || string(got) != "C" {
+		t.Fatalf("newer generation content = %q, %v; want C", string(got), err)
 	}
 }

@@ -142,16 +142,16 @@ func (e *edge) switchTo(r switchReq) error {
 	if m.PID != 0 && (old == nil || m.PID != old.cmd.Process.Pid) {
 		return errors.New("serving slot changed before handover")
 	}
-	var selected os.FileInfo
+	var selected *binaryImage
 	if m.SourceFrom != "" {
 		var err error
-		selected, err = os.Stat(m.Binary)
+		selected, err = readBinaryImage(m.Binary)
 		if err != nil {
 			return err
 		}
 		restored := m.Kind == KindRollback && old.hello.Version == m.Version
-		if restored && old.binary == m.Binary && old.image != nil && os.SameFile(old.image, selected) {
-			// The queue barrier observed the actual canonical predecessor inode.
+		if restored && old.binary == m.Binary && old.image.same(selected) {
+			// The queue barrier observed the actual canonical predecessor image.
 			return nil
 		}
 		if !restored && old.hello.Version != m.SourceFrom {
@@ -327,19 +327,19 @@ func validBinary(path string) error {
 
 // restoreSourceBinary restores the executable beside its Manager. Executing a
 // generation file directly would change the sibling directory on every respawn.
-func restoreSourceBinary(live, previous string, selected os.FileInfo) error {
-	current, err := os.Stat(live)
+func restoreSourceBinary(live, previous string, selected *binaryImage) error {
+	current, err := readBinaryImage(live)
 	if err != nil {
 		return err
 	}
-	old, err := os.Stat(previous)
+	old, err := readBinaryImage(previous)
 	if err != nil {
 		return err
 	}
-	if os.SameFile(old, current) {
+	if old.same(current) {
 		return nil // the executor already restored it after a lost reply
 	}
-	if !os.SameFile(selected, current) {
+	if !selected.same(current) {
 		return errors.New("source program changed during activation")
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(live), ".restore-")
