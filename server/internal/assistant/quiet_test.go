@@ -89,6 +89,11 @@ func agentTurn(s *Service, f *fakeHub, status, text string, pending int) {
 	}
 }
 
+// taskWorking starts a new worker turn in tests that drive the task directly.
+func (s *Service) taskWorking(ctx context.Context, machine, session string) {
+	s.taskWorkingObserved(ctx, machine, session, time.Now(), true)
+}
+
 type failingSupervisionStore struct {
 	*managerstore.Store
 	onWrite func()

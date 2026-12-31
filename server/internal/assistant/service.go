@@ -1471,7 +1471,7 @@ func (s *Service) turnStartedObserved(ctx context.Context, r SessionRef, newTurn
 	})
 	s.recordSupervisionRuns(ctx, s.supervise.runs.Started(s.sessionKey(r.MachineID, r.SessionID), at)...)
 	s.quietTurnOver(r.MachineID, r.SessionID) // a turn with no output before this one is over (silent_turns.go)
-	s.taskWorking(ctx, r.MachineID, r.SessionID)
+	s.taskWorkingObserved(ctx, r.MachineID, r.SessionID, at, newTurn)
 	s.workStartedObserved(ctx, r.MachineID, r.SessionID, time.Now(), newTurn)
 	s.availTurnStarted(r.MachineID, r.SessionID, newTurn, time.Now())
 	s.recovery.TurnStarted(ctx, newTurn && s.isMain(ctx, r.SessionID))

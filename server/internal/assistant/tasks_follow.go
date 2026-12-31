@@ -96,14 +96,14 @@ func (s *Service) taskNeedsRecheck(ctx context.Context, t Todo) (waits, known bo
 	return tasks.NeedsOwner(s.taskAgentsReached(ctx, t))
 }
 
-// taskWorking: one of the task's agents started a turn. The agent of a task the hub closed meanwhile (judged done,
+// taskWorkingObserved: one of the task's agents started a turn. The agent of a task the hub closed meanwhile (judged done,
 // accepted) works on it again — sent more by agent_send, which resumes a closed one, or by the user: the task is open
 // again first, as a change asked for on its "Please verify" card reopens it (#3457), so this turn is followed
 // (interrupted or done receipt, judgment) and the task shows in progress, not done (#5892). An accepted task opens
 // again only for what its conversation sent (closedTurnReopens; once the node took that send, the send opened it
 // already, agentSendNote.sent); any other turn leaves it closed, and its end makes nothing of it either (settleTurn
 // follows open tasks only). A turn that starts while such a send is still out waits for its answer (closedTurnHeld).
-func (s *Service) taskWorking(ctx context.Context, mid, sid string) {
+func (s *Service) taskWorkingObserved(ctx context.Context, mid, sid string, at time.Time, newTurn bool) {
 	s.tasks.completionMu.Lock()
 	defer s.tasks.completionMu.Unlock()
 	t, ok := s.taskOf(ctx, mid, sid)
@@ -135,13 +135,13 @@ func (s *Service) taskWorking(ctx context.Context, mid, sid string) {
 		s.logf("task %s: reopened: its agent works again", t.ID)
 	}
 	if !isTodoSupervisorTurn(t, mid, sid) && !s.selfWoke(ctx, t, mid, sid) {
-		s.agentWorks(ctx, t, mid, sid, time.Now())
+		s.agentWorks(ctx, t, mid, sid, at, newTurn)
 	}
 }
 
 // agentWorks is what a turn that an Agent of open task t, not its supervisor, works on it since at does to it.
 // s.tasks.completionMu is held.
-func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at time.Time) {
+func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at time.Time, newTurn bool) {
 	s.tasks.awaiting.Clear(supervision.AwaitingKey{MachineID: mid, SessionID: sid})
 	s.supervise.mu.Lock()
 	if cur := s.supervise.workerFaults[t.ID]; cur == sid || cur != "" && !hasActiveBoundAgent(t, cur, s.canonical) {
@@ -149,14 +149,17 @@ func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at ti
 	}
 	s.supervise.mu.Unlock()
 	if t.Supervision != nil {
-		s.resumeReportedWorker(ctx, t.ID, mid, sid, at)
-		go s.retractWorkerStops(t.ID, mid, sid, time.Now())
+		// A first inventory or reconnect can still describe the reported turn.
+		if newTurn {
+			s.resumeReportedWorker(ctx, t.ID, mid, sid, at)
+		}
+		go s.retractWorkerStops(t.ID, mid, sid, at)
 	}
 	s.taskWorks(ctx, t, at)
 }
 
 // taskWorks is what follows a turn's start on open task t: the stretch of work began at at, and what was judged or
-// waited for before is moot. s.tasks.completionMu is held (taskWorking, or taskStartMissed for a start nobody heard).
+// waited for before is moot. s.tasks.completionMu is held (taskWorkingObserved, or taskStartMissed for a start nobody heard).
 func (s *Service) taskWorks(ctx context.Context, t Todo, at time.Time) {
 	s.tasks.mu.Lock()
 	s.tasks.working[t.ID] = at
@@ -184,7 +187,7 @@ const (
 	closedTurnHeld                    // a send that may reopen it is out: its answer decides (agentSendNote.sent)
 )
 
-// closedTurnReopens: what a new turn of agent mid/sid does to closed task t (taskWorking). One the hub's judge closed
+// closedTurnReopens: what a new turn of agent mid/sid does to closed task t (taskWorkingObserved). One the hub's judge closed
 // on its own opens again: that close is provisional (nobody accepted it, the judge may have been early), and more for
 // it comes as a turn of its agent (#5892). One its supervisor accepted (done_by review) is closed for good, whoever
 // started its agent: a turn for the agent's own timers, other conversations, messages from other sessions or the
@@ -988,7 +991,7 @@ func (s *Service) wakeIsWork(ctx context.Context, machine, sid string) bool {
 	if !ok || t.ID != w.Todo {
 		return false
 	}
-	s.agentWorks(ctx, t, machine, sid, w.Started)
+	s.agentWorks(ctx, t, machine, sid, w.Started, true)
 	return true
 }
 
