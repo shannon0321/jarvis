@@ -84,12 +84,13 @@ the host's reload back while it works.
 
 ## Generations
 
-A new build installed over the program gets a runner of each kind at once, beside the old ones (the service starts
-it within a second). Two generations of a kind hold that start back, the current one and one draining, so a third build
-waits for the draining one to end, but only for `runnergen.DrainBound` (an hour from when the next runner registered):
-a generation that drains longer is pinned and no longer holds it back (`runnergen.Admit`). The host keeps the time in the
-draining runner's record, so neither the end of that next runner nor another host starts the hour again. Its sessions
-still move at a quiet boundary. A runner that never registers, or ends within a minute of its start, is started again
+**Rule.** The service starts the verified installed build for each kind on its next pass unless that build
+already has a live runner. During overlapping upgrades, earlier generations finish their own turns.
+The host records when a generation begins draining and reports it as pinned after one hour, even across
+host replacements. **Reject** using drain age or the number of predecessors to delay an installed runner.
+The [upgrade replay](../../scripts/test/live_deploy_e2e.py) starts new turns before releasing the oldest ones.
+
+A runner that never registers, or ends within a minute of its start, is started again
 after 10 seconds and then after twice as long each time, up to 10 minutes: registering is the proof of a build, and
 until one does the older generation serves. The host (`node/runnergen`) then:
 
@@ -191,7 +192,7 @@ the stream is continuous and that the new generation takes over without interrup
   isolated home (with the flag, from a service definition older than `node --service`), with 200 idle sessions and
   runners on by default, while codex and claude turns stream: three generation swaps (the first with a long
   tool call out, the last while the first-but-one still drains) and a host SIGKILL. It checks the controller serves
-  each build within 10 s, at most two generations of a kind run, each session's epoch counts its moves, no frame is
+  each build within 10 s, the installed runner takes new sessions while two predecessors drain, each session's epoch counts its moves, no frame is
   lost, no tool call's attempt runs twice, nothing is left draining, and no old runner or CLI is left over.
 - `scripts/test/hub_overlap_e2e.py` switches a real hub between two builds that change no schema while a long download
   runs, then again with `PERSONA_HUB_OVERLAP=0` for contrast.

@@ -36,6 +36,9 @@ func SpecialistMode(agent, role string) string {
 
 func reusable(c proto.Session, t hookwire.AgentTargetConfig) bool {
 	mode := SpecialistMode(c.Agent, t.Role)
+	if mode == harnesspolicy.ModeReadOnly && c.RunnerStale {
+		return false
+	}
 	return c.SessionID != "" && c.Cwd == t.Cwd && (mode == proto.ModeDefault || c.PermissionMode == mode) && !c.Archived && !c.IsDeleted() && !c.Assistant && !c.IsSubagent && !c.OffLauncher && c.StartError == "" &&
 		c.Status != proto.StatusOffline && c.Status != proto.StatusInterrupted && c.Status != proto.StatusBlocked && c.PendingInteractions == 0 &&
 		c.PermissionMode != proto.ModeBypass && (c.Capabilities == nil || c.Capabilities.Send)

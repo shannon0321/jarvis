@@ -166,6 +166,18 @@ func TestUnattendedReadOnlyRequiresRunnerSupport(t *testing.T) {
 	}
 }
 
+func TestUnattendedStartWaitsForTheInstalledRunner(t *testing.T) {
+	h := &runtimeConn{runnerStale: true}
+	h.hello.Caps.UnattendedReadOnly = true
+	if err := h.checkReadOnlyStart(harnesspolicy.ModeReadOnly); rpcCode(err) != "draining" {
+		t.Fatalf("stale runner accepted an unattended start: %v", err)
+	}
+	h.runnerStale = false
+	if err := h.checkReadOnlyStart(harnesspolicy.ModeReadOnly); err != nil {
+		t.Fatalf("installed runner refused the same start: %v", err)
+	}
+}
+
 func TestUnattendedReadOnlySavedSessionRequiresRunnerSupport(t *testing.T) {
 	n, home := testNode(t)
 	n.runtimes = newRuntimeRegistry()

@@ -15,7 +15,12 @@ func readonlyStartUnsupported() error {
 
 // A resident can still be connected to the preceding runner during an upgrade.
 func (h *runtimeConn) checkReadOnlyStart(mode string) error {
-	caps := h.declaration().Caps
+	h.mu.Lock()
+	caps, stale := h.hello.Caps, h.runnerStale
+	h.mu.Unlock()
+	if mode == harnesspolicy.ModeReadOnly && stale {
+		return refusal("draining", i18n.T(i18n.Default, "rpc-errors.draining"), nil)
+	}
 	if mode == proto.ModePlan && !caps.Readonly || mode == harnesspolicy.ModeReadOnly && !caps.UnattendedReadOnly {
 		return readonlyStartUnsupported()
 	}

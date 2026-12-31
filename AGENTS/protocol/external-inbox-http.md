@@ -35,7 +35,8 @@ gets a fresh session. Only a question or block about an assigned item goes to Ma
 **Rule.** A dedicated Codex observer uses a read-only sandbox with approvals disabled, including when its
 model tier specifies full access. The worker role can still mark assigned items through Persona. Use
 `role: "read_only"` to withhold that tool as well.
-**Reject** reusing a session with interactive or writable shell access. The
+**Reject** reusing a session with interactive or writable shell access or a stale runner. A new assignment can
+start fresh. An uncertain delivery stays bound to its original session. The
 [native replay](../../server/internal/node/harness/codex/companion_store_test.go) checks start and resume.
 
 **Reject** treating sender-supplied identity or trust as authorization, giving a worker unrelated items,

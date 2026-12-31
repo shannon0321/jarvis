@@ -9,14 +9,14 @@ through turns gated by phase files, while four builds are installed over the pro
   2. the host is killed (SIGKILL) with a tool call in flight: its service starts it again, the call is asked again and
      reaches the manager marked prior; new sessions start on v2 while v1 drains; v1's turns end and move to v2;
   3. v2 -> v3 while v2 runs turns: idle sessions move to v3 at once, the working ones at their turns' end;
-  4. v3 -> v4 while v2 still drains: no third generation of a kind runs meanwhile; once v2 is done, v4 takes over.
+  4. v3 -> v4 while v2 still drains: new turns run on v4 immediately and v2 finishes the original turns.
 
 The node keeps 200 idle Claude sessions, which every swap moves on to the next runner: the host takes a new build in the
 middle of that and leaves the rest to the next one. With --one-process the service definition is one from before `node
 --service` (`node --attach`, started by systemd): the build runs as the service all the same.
 
 Each swap's controller serves the new build within 10 s, and its first list has every turn that runs on at work; every
-frame of every turn is served after its sessions' moves (epochs 3 and 2), each turn from one CLI process; no attempt runs
+frame of every turn is served after its sessions' moves (epochs 3 and 1), each turn from one CLI process; no attempt runs
 twice; nothing is left draining; no older runner or CLI of a finished turn is left (running or a zombie); the service and
 its host end on retire.
 Usage: live_deploy_e2e.py [--one-process] <personad built as fixture-v1> ... <fixture-v4>
@@ -243,7 +243,7 @@ def exercise(builds, one_process):
             found = {k: p for k, g, p in records() if g == gen and k in kinds}
             return found if len(found) == len(kinds) else None
 
-        def watch_generations():  # at most two generations of a kind run at once: the current and one draining
+        def watch_generations():
             while not done.wait(0.2):
                 try:
                     alive_now = records()
@@ -405,22 +405,26 @@ def exercise(builds, one_process):
             until("turns b were not shown draining on v2", lambda: on(b.values(), True), 20)
             assert runners(GENS[1], KINDS), "turns b left v2 mid-turn"
 
-            # Swap 3, v3 -> v4, with v2 still draining: no third generation of a stream kind runs meanwhile. v3's host is
-            # still moving the idle sessions, and does not finish that first.
+            # Only the overlapping upgrade needs a third generation. Hold b on v2 until a new
+            # conversation has actually produced output on v4, then move it directly to v4.
+            assert most["alive"] <= 2, ("unexpected generation before overlap", most["alive"])
             moving = sum(epochs([s], 2) for s in idle)
             install(3, b)
-            deadline = time.monotonic() + 3
-            while time.monotonic() < deadline:
-                gens = {(k, g) for k, g, _ in records() if k in KINDS}
-                assert not any((k, GENS[3]) in gens and (k, GENS[1]) in gens for k in KINDS), ("three generations", gens)
-                time.sleep(0.2)
+            until("v4 waited for v2 to drain", lambda: runners(GENS[3]), 10)
+            c = start("c")
+            until("new sessions started on a stale runner", lambda: on(c.values(), False), 10)
+            assert runners(GENS[1], KINDS), "turns b left v2 mid-turn"
+            at_work(b.values())
+            (root / "phase-c-1").touch()
+            (root / "phase-c-2").touch()
+            until("turns c did not finish", lambda: frames("c", 2), 30)
             (root / "phase-b-1").touch()
             (root / "phase-b-2").touch()
             until("turns b did not finish", lambda: frames("b", 2), 30)
-            until("every session did not end up on v4", lambda: epochs(a.values(), 3) and epochs(b.values(), 2), 60)
+            until("every session did not end up on v4", lambda: epochs(a.values(), 3) and epochs(b.values(), 1), 60)
             until("v4's runners did not take over", lambda: runners(GENS[3]), 30)
             until("an older runner was left", lambda: not any(g != GENS[3] for _, g, _ in records()), 90)
-            sessions = list(a.values()) + list(b.values())
+            sessions = list(a.values()) + list(b.values()) + list(c.values())
             until("a session was still shown draining", lambda: on(sessions, False), 20)
             got = rows()
             lost = [s for s in idle if s not in got or got[s].get("runner_stale")]
@@ -428,12 +432,14 @@ def exercise(builds, one_process):
             draining = sum(1 for s in sessions if got[s].get("runner_stale") and got[s].get("state") == "working")
             served("a", a)
             served("b", b)
+            served("c", c)
+            turn_pids("c")
             gone = turn_pids("a") | turn_pids("b") | {p for p in runner_pids if p not in set(runners(GENS[3]).values())}
             until("an old runner or a CLI of a finished turn was left (running or a zombie)",
                   lambda: not any(alive(p) for p in gone), 30)
             twice = {attempt: runs for attempt, runs in calls.runs.items() if runs > 1}
             assert not twice, ("an attempt ran twice", twice)
-            assert most["alive"] <= 2, ("generations of a kind alive at once", most["alive"])
+            assert most["alive"] <= 3, ("unexpected generation during overlap", most["alive"])
 
             serving = host()
             service.terminate()
@@ -444,7 +450,7 @@ def exercise(builds, one_process):
                               "default_runners": True, "max_generations_alive": most["alive"],
                               "definition": "one process" if one_process else "service",
                               "idle_sessions": IDLE, "idle_moved_before_last_swap": moving,
-                              "epochs": {"a": 3, "b": 2}, "turns": 2 * len(KINDS), "frames_per_turn": 3, "lost_frames": 0,
+                              "epochs": {"a": 3, "b": 1}, "turns": 3 * len(KINDS), "frames_per_turn": 3, "lost_frames": 0,
                               "tool_attempts": len(calls.runs), "attempts_run_twice": 0, "held_call_prior": True,
                               "long_call_through_swap": True, "draining_sessions": draining, "agy_adoptions": adopted(),
                               "left_over": 0}))
@@ -458,7 +464,7 @@ def exercise(builds, one_process):
             done.set()
             for m in managers:
                 m.close()
-            for name in ("phase-a-1", "phase-a-2", "phase-b-1", "phase-b-2"):
+            for name in ("phase-a-1", "phase-a-2", "phase-b-1", "phase-b-2", "phase-c-1", "phase-c-2"):
                 (root / name).touch()
             if service is not None and service.poll() is None:
                 service.terminate()

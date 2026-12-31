@@ -171,9 +171,8 @@ func rotateNodeAttachLog(path string, limit int64) error {
 }
 
 // ensureRunners starts, for each kind PERSONA_NODE_RUNNERS names, a runner (noderunner) of the build installed at exe
-// when none alive runs it: an older generation still alive drains to it (runnergen). Two generations of a kind hold the
-// start back (the current and one draining). A generation past runnergen.DrainBound stops holding it back
-// (runnergen.Admit). A runner that never registers, or ends soon after it did, is started
+// when none alive runs it. Earlier generations continue draining while it takes new sessions.
+// A runner that never registers, or ends soon after it did, is started
 // again at a growing pace (runnerStart) while the older generation keeps serving; another build starts at once. The
 // runner names its own generation. Leave an unchecked replacement for the next service pass.
 func ensureRunners(exe, dir string, checked os.FileInfo) {
@@ -187,13 +186,12 @@ func ensureRunners(exe, dir string, checked os.FileInfo) {
 	entries, _ := noderunner.List(dir)
 	lineup := runnergen.Lineup(entries, fp, time.Now())
 	for _, kind := range noderunner.Enabled() {
-		running, admitted := runnergen.Admit(lineup, kind, fp)
 		start := runnerStarts[kind]
 		if start == nil || start.build != fp {
 			start = newRunnerStart(fp)
 			runnerStarts[kind] = start
 		}
-		if !start.due(time.Now(), running) || !admitted {
+		if !start.due(time.Now(), runnergen.InstalledRunning(lineup, kind)) {
 			continue
 		}
 		output, err := os.OpenFile(filepath.Join(filepath.Dir(filepath.Dir(dir)), "node-attach.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)

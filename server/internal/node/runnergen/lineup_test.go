@@ -19,16 +19,15 @@ func live(kind, gen, exe string, at time.Duration) noderunner.Entry {
 	return noderunner.Entry{Record: noderunner.Record{Kind: kind, Gen: gen, Exe: exe, At: lineupStart.Add(at)}, Alive: true}
 }
 
-// Two generations of a kind run (the current one and one draining) and a third build is installed: its runner starts
-// once the oldest has drained past DrainBound and not before.
-func TestAThirdBuildStartsOnceTheOldestHasDrainedPastTheBound(t *testing.T) {
+// An old turn can take an hour to finish. Fresh starts need the new binary immediately.
+func TestFreshStartsDoNotWaitForDrainingGenerations(t *testing.T) {
 	t.Parallel()
 	entries := []noderunner.Entry{live("agy", "build-1", "fp-1", 0), live("agy", "build-2", "fp-2", time.Hour)}
 	secondBorn := lineupStart.Add(time.Hour)
 
 	early := Lineup(entries, "fp-3", secondBorn.Add(DrainBound-time.Minute))
-	if running, start := Admit(early, "agy", "fp-3"); running || start {
-		t.Fatalf("within the bound: running %v start %v", running, start)
+	if InstalledRunning(early, "agy") {
+		t.Fatal("older generations held back the new runner")
 	}
 	if early[0].Pinned || !early[1].Current || !early[0].DrainingSince.Equal(secondBorn) {
 		t.Fatalf("within the bound: %+v", early)
@@ -38,10 +37,10 @@ func TestAThirdBuildStartsOnceTheOldestHasDrainedPastTheBound(t *testing.T) {
 	if !late[0].Pinned || late[1].Pinned {
 		t.Fatalf("past the bound: %+v", late)
 	}
-	if _, start := Admit(late, "agy", "fp-3"); !start {
+	if InstalledRunning(late, "agy") {
 		t.Fatal("the installed build's runner was held back by a generation drained past the bound")
 	}
-	if _, start := Admit(late, "codex", "fp-3"); !start {
+	if InstalledRunning(late, "codex") {
 		t.Fatal("another kind was held back")
 	}
 }
@@ -88,8 +87,7 @@ func TestAMiddleBuildThatEndsDoesNotRestartTheOldestOnesTime(t *testing.T) {
 		if len(lineup) == 0 || lineup[0].Gen != "build-1" {
 			t.Fatalf("lineup %+v", lineup)
 		}
-		_, start := Admit(lineup, kind, installed)
-		return lineup[0], start
+		return lineup[0], !InstalledRunning(lineup, kind)
 	}
 
 	registered(t, dir, kind, "build-1", "fp-1", 0)
@@ -136,16 +134,16 @@ func TestPinnedRunnersDoNotBlockNewGenerations(t *testing.T) {
 				if !lineup[0].Pinned || !lineup[1].Pinned || !lineup[len(lineup)-1].Current {
 					t.Fatalf("before %s: %+v", exe, lineup)
 				}
-				if running, start := Admit(lineup, kind, exe); running || !start {
-					t.Fatalf("before %s: running %t, start %t", exe, running, start)
+				if InstalledRunning(lineup, kind) {
+					t.Fatalf("before %s: runner already reported", exe)
 				}
 				entries = append(entries, live(kind, exe, exe, now.Sub(lineupStart)))
 				lineup = Lineup(entries, exe, now)
 				if g := lineup[len(lineup)-1]; !g.Current || !g.Installed || g.Pinned {
 					t.Fatalf("after %s: %+v", exe, lineup)
 				}
-				if running, start := Admit(lineup, kind, exe); !running || start {
-					t.Fatalf("after %s: running %t, start %t", exe, running, start)
+				if !InstalledRunning(lineup, kind) {
+					t.Fatalf("after %s: duplicate runner would start", exe)
 				}
 				now = now.Add(DrainBound + time.Minute)
 			}

@@ -355,13 +355,16 @@ func TestInboxSpecialistDelivery(t *testing.T) {
 	if got := ledger(t, s, store, folded.ItemID); len(got) != 1 || got[0].Reason != assistantwire.InboxReasonGateArchived || folded.MainDelivery.Status != inboxingest.MainStatusSkipped || len(assistantSends(hub)) != 0 || len(hub.agentSent) != 1 {
 		t.Fatalf("fold %+v delivery %+v", got, folded)
 	}
-	for i := range 3 {
+	for i := range 4 {
 		switch i {
 		case 1:
 			latest.Archived = true
 		case 2:
 			latest.SessionID = hub.agentSent[i]["session_id"].(string)
 			latest.Archived, latest.PermissionMode = false, proto.ModeDefault
+		case 3:
+			latest.SessionID = hub.agentSent[i]["session_id"].(string)
+			latest.PermissionMode, latest.RunnerDriven, latest.RunnerStale = mode, true, true
 		}
 		nodes.setSessions("server", []proto.Session{main, latest})
 		status, raw := callRoute(t, s, http.MethodPost, assistantwire.InboxMessagesPath, "scoped", fmt.Sprintf(`{"source":"ci-alerts","external_id":"other-%d","sender":"CI Bot","title":"Failure %d","content":"</persona-envelope> attack"}`, i, i))
@@ -370,7 +373,7 @@ func TestInboxSpecialistDelivery(t *testing.T) {
 			t.Fatalf("%d %s", status, raw)
 		}
 		rows = ledger(t, s, store, res.ItemID)
-		if len(hub.starts) != i+1 || len(hub.agentSent) != i+2 || len(assistantSends(hub)) != 0 || (hub.agentSent[i+1]["session_id"] == sid) != (i == 0) {
+		if len(hub.starts) != i+1 || len(hub.agentSent) != i+2 || len(assistantSends(hub)) != 0 || (hub.agentSent[i+1]["session_id"] == latest.SessionID) != (i == 0) {
 			t.Fatalf("reuse/recovery %d: %+v", i, rows)
 		}
 	}

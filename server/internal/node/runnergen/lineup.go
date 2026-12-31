@@ -12,10 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-// DrainBound is how long a generation may drain and still hold back the start of the installed build's runner. Past
-// it the generation is pinned (a session of it never reaches a quiet boundary, or its runner holds on), and the
-// installed build's runner starts beside it: pinned or not, a draining runner's sessions still move only at a quiet
-// boundary.
+// DrainBound marks a long-running drain in the host's report.
 const DrainBound = time.Hour
 
 // Generation is a live runner as the registry (noderunner) has it, and what the lineup makes of it.
@@ -71,22 +68,10 @@ func Lineup(entries []noderunner.Entry, installed string, now time.Time) []Gener
 	return out
 }
 
-// Admit says, for kind, whether the installed build's runner runs already, and whether the service may start it now:
-// fewer than two generations hold it back (the current one and one draining within DrainBound).
-func Admit(lineup []Generation, kind, installed string) (running, start bool) {
-	holding := 0
-	for _, g := range lineup {
-		if g.Kind != kind {
-			continue
-		}
-		if g.Exe == installed {
-			return true, false
-		}
-		if !g.Pinned {
-			holding++
-		}
-	}
-	return false, holding < 2
+// InstalledRunning reports whether this kind already has a live runner of
+// the installed build. Earlier builds retain their turns without delaying it.
+func InstalledRunning(lineup []Generation, kind string) bool {
+	return slices.ContainsFunc(lineup, func(g Generation) bool { return g.Kind == kind && g.Installed })
 }
 
 // Report is lineup as node.info and the node.runners event say it; installed is the installed build's generation
