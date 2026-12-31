@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/androidmcp"
 	"github.com/shannon0321/jarvis/server/internal/node/clipshare"
+	nodeconditions "github.com/shannon0321/jarvis/server/internal/node/conditions"
 	"github.com/shannon0321/jarvis/server/internal/node/machdiag"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -273,5 +275,34 @@ func TestAndroidStatusRegistrationKeepsDisabledNodeIdle(t *testing.T) {
 	}
 	if answered && (err != nil || data != (proto.AndroidStatus{})) {
 		t.Fatalf("disabled status = %+v, err = %v", data, err)
+	}
+}
+
+func TestDeliveryLinkCapabilityMatchesConfiguredProbe(t *testing.T) {
+	t.Parallel()
+	if slices.Contains(nodeproto.Announced, nodeproto.ConditionDeliveryLink) || slices.Contains(nodeproto.Required, nodeproto.ConditionDeliveryLink) {
+		t.Fatal("optional delivery_link probe became a default or required capability")
+	}
+	absPath := filepath.Join(t.TempDir(), "delivery-link")
+	validEnv, err := json.Marshal(map[string][]string{nodeproto.DeliveryLinkCommand: {absPath}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		node *Node
+		want bool
+	}{
+		{"nil conditions", &Node{}, false},
+		{"unset env", &Node{conditions: nodeconditions.New(nodeconditions.Dependencies{Environment: func(string) string { return "" }})}, false},
+		{"other command only", &Node{conditions: nodeconditions.New(nodeconditions.Dependencies{Environment: func(string) string { return `{"other":["` + filepath.ToSlash(absPath) + `"]}` }})}, false},
+		{"relative path", &Node{conditions: nodeconditions.New(nodeconditions.Dependencies{Environment: func(string) string { return `{"delivery_link":["relative-bin"]}` }})}, false},
+		{"valid absolute path", &Node{conditions: nodeconditions.New(nodeconditions.Dependencies{Environment: func(string) string { return string(validEnv) }})}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := slices.Contains(tc.node.capabilities(), nodeproto.ConditionDeliveryLink); got != tc.want {
+				t.Fatalf("announced %s = %t, want %t", nodeproto.ConditionDeliveryLink, got, tc.want)
+			}
+		})
 	}
 }

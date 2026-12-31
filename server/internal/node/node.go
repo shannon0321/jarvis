@@ -2926,5 +2926,8 @@ func (n *Node) capabilities() []string {
 	if n.updater != nil && ResidentHandoverSupported {
 		capabilities = append(capabilities, nodeproto.NodeUpdateStage)
 	}
+	if n.conditions != nil && n.conditions.Configured(nodeproto.DeliveryLinkCommand) {
+		capabilities = append(capabilities, nodeproto.ConditionDeliveryLink)
+	}
 	return capabilities
 }

@@ -19,9 +19,18 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/conditioneval"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+type probeNotConfiguredError struct{}
+
+func (probeNotConfiguredError) Error() string { return "probe is not configured on this node" }
+
+func (probeNotConfiguredError) WireError() (string, json.RawMessage) {
+	return nodeproto.CodeProbeNotConfigured, nil
+}
 
 const sampleLimit = 128 << 10
 
@@ -85,11 +94,21 @@ func (d *Domain) Probe(ctx context.Context, p proto.ConditionProbe, file File) (
 	}
 }
 
-func (d *Domain) command(ctx context.Context, p proto.ConditionProbe) (proto.ConditionSample, error) {
-	argv := d.commands[p.Command]
-	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
-		return proto.ConditionSample{}, errors.New("probe is not configured on this node")
+// Configured reports whether name is backed by an absolute executable path in
+// PERSONA_WATCH_COMMANDS, matching the exact admission check command() enforces.
+func (d *Domain) Configured(name string) bool {
+	if d == nil {
+		return false
 	}
+	argv := d.commands[name]
+	return len(argv) > 0 && filepath.IsAbs(argv[0])
+}
+
+func (d *Domain) command(ctx context.Context, p proto.ConditionProbe) (proto.ConditionSample, error) {
+	if !d.Configured(p.Command) {
+		return proto.ConditionSample{}, probeNotConfiguredError{}
+	}
+	argv := d.commands[p.Command]
 	if len(p.Args) > maxArgs {
 		return proto.ConditionSample{}, errors.New("too many probe arguments")
 	}

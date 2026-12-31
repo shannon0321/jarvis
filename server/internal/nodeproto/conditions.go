@@ -6,4 +6,14 @@ const Conditions = "conditions_v1"
 // command. A node without it ignores them, so the manager sends them only to a node that announces it.
 const ConditionArgs = "condition_args_v1"
 
+// DeliveryLinkCommand is the PERSONA_WATCH_COMMANDS entry name for delivery pull/merge request probes.
+const DeliveryLinkCommand = "delivery_link"
+
+// ConditionDeliveryLink is announced dynamically by a node only when PERSONA_WATCH_COMMANDS defines a valid
+// absolute-path DeliveryLinkCommand. Kept out of Announced so unconfigured nodes never attract doomed probes.
+const ConditionDeliveryLink = "condition_delivery_link_v1"
+
+// CodeProbeNotConfigured is the RPC error code returned by condition.probe when a command is not configured on the node.
+const CodeProbeNotConfigured = "probe_not_configured"
+
 func init() { Announced = append(Announced, Conditions, ConditionArgs) }

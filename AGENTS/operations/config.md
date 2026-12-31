@@ -512,9 +512,10 @@ The command named `delivery_link`, configured on the assistant's computer, lets 
 requests an accepted to-do delivered. When a to-do is accepted, each of its delivery request links is probed once: the
 node runs the command with the link's kind, number and URL appended to its configured arguments, and the command prints
 one JSON object `{"artifact": {"state": "open", "review": "…", "checks": "…", "head": "…"}}` with `state` one of `open`,
-`merged` or `closed`. An open request gets a watch that lives until it is merged or closed, or for seven days, whatever
-becomes of the to-do; each new state it reports is told once to the conversation that dispatched the to-do. Without the
-command, or on a node that does not take per-watch arguments, nothing is watched.
+`merged` or `closed`. An open request gets a watch that lives until it is merged or closed, or for seven days, whatever becomes of the to-do; each new state it reports is told once to the
+conversation that dispatched the to-do. A node announces `condition_delivery_link_v1` only when `delivery_link` maps to
+an absolute executable path in `PERSONA_WATCH_COMMANDS`; without it, or on a node without per-watch arguments, nothing
+is probed or watched.
 
 Reserve a named resource with `lease_acquire` before accessing it. A waiting request lets the session end
 its turn and resumes it when granted or timed out. Shared holders can coexist. A queued exclusive request

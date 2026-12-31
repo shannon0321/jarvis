@@ -9,7 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 func TestCommandRequiresAnOwnerConfiguredNameAndEvaluatesAssertions(t *testing.T) {
@@ -102,5 +104,36 @@ func TestACommandTakesBoundedPerWatchArgumentsAfterItsConfiguredOnes(t *testing.
 	p.Args = []string{"issue", "8", "https://code.example.com/team/repo/issues/8"}
 	if _, err := d.Probe(t.Context(), p, nil); err != nil || len(got) != 5 || got[2] != "issue" || len(d.commands["delivery_link"]) != 2 {
 		t.Fatalf("argv %q, err %v", got, err)
+	}
+}
+
+func TestConfiguredAndProbeNotConfiguredCode(t *testing.T) {
+	t.Parallel()
+	var nilDomain *Domain
+	if nilDomain.Configured(nodeproto.DeliveryLinkCommand) {
+		t.Fatal("nil domain reported configured command")
+	}
+	absPath := filepath.Join(t.TempDir(), "link-state")
+	env, err := json.Marshal(map[string][]string{
+		nodeproto.DeliveryLinkCommand: {absPath, "--json"},
+		"relative":                    {"relative/cmd"},
+		"empty":                       {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(Dependencies{Environment: func(string) string { return string(env) }})
+	if !d.Configured(nodeproto.DeliveryLinkCommand) {
+		t.Fatal("valid absolute command reported unconfigured")
+	}
+	for _, name := range []string{"relative", "empty", "missing"} {
+		if d.Configured(name) {
+			t.Fatalf("%q reported configured", name)
+		}
+		_, err := d.Probe(t.Context(), proto.ConditionProbe{Kind: "command", Command: name}, nil)
+		coded := rpc.ErrorFrom(err)
+		if coded == nil || coded.Code != nodeproto.CodeProbeNotConfigured || coded.Message != "probe is not configured on this node" {
+			t.Fatalf("%q error = %v (coded=%+v), want %q", name, err, coded, nodeproto.CodeProbeNotConfigured)
+		}
 	}
 }

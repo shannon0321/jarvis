@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/repositorywire"
 )
@@ -18,7 +19,7 @@ import (
 const (
 	// ProbeCommand is the PERSONA_WATCH_COMMANDS name of the program that reads one link's state. It is run with the
 	// link's kind, number and canonical URL as its last three arguments and prints {"artifact": State}.
-	ProbeCommand = "delivery_link"
+	ProbeCommand = nodeproto.DeliveryLinkCommand
 	// Lifetime bounds a watch: a request still open a week after acceptance is left to the people working on it.
 	Lifetime = 7 * 24 * time.Hour
 	// probeOutput is where the program's output holds the link's State.

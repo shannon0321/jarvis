@@ -100,11 +100,13 @@ func (s *Service) todoRepositoryRows(ctx context.Context, id string) ([]reposito
 }
 
 // watchDelivery gives each delivery pull or merge request link accepted to-do t left open an observer whose lifetime
-// is the link's (artifactwatch), probed on the assistant's computer once its node takes per-watch probe arguments.
+// is the link's (artifactwatch), probed on the assistant's computer only when its node announces both per-watch
+// arguments and a configured delivery_link probe command.
 func (s *Service) watchDelivery(ctx context.Context, t Todo) {
 	cfg := s.settings(ctx)
 	machine := s.canonical(cfg.mainRouteMachine())
-	if s.conditions == nil || !(conditionHost{s}).Announced(machine, nodeproto.ConditionArgs) {
+	host := conditionHost{s}
+	if s.conditions == nil || !host.Announced(machine, nodeproto.ConditionArgs) || !host.Announced(machine, nodeproto.ConditionDeliveryLink) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)

@@ -63,25 +63,28 @@ func (w *watchStore) streams(t *testing.T) []conditions.Watch {
 	return out
 }
 
-// argsDevs are computers whose nodes take condition probes, with per-watch arguments when args is set.
+// argsDevs are computers whose nodes take condition probes, with per-watch arguments and/or delivery_link when set.
 type argsDevs struct {
 	*fleetDevs
-	args bool
+	args         bool
+	deliveryLink bool
 }
 
 func (d argsDevs) NodeAnnounced(_, capability string) bool {
-	return capability == nodeproto.Conditions || d.args && capability == nodeproto.ConditionArgs
+	return capability == nodeproto.Conditions ||
+		d.args && capability == nodeproto.ConditionArgs ||
+		d.deliveryLink && capability == nodeproto.ConditionDeliveryLink
 }
 
 // acceptedWithPull is a closed to-do whose delivery is the pull request watchedPull, on an assistant whose computer
 // answers the delivery_link probe with state (an error when state is "").
-func acceptedWithPull(t *testing.T, args bool, state *string) (*Service, *watchStore, Todo, *int) {
+func acceptedWithPull(t *testing.T, args, deliveryLink bool, state *string) (*Service, *watchStore, Todo, *int) {
 	t.Helper()
 	st := &watchStore{memRepoStore: newMemRepoStore()}
 	s, f := newQuietServiceOn(t, st)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	s.devs = argsDevs{newFleetDevs(), args}
+	s.devs = argsDevs{fleetDevs: newFleetDevs(), args: args, deliveryLink: deliveryLink}
 	probes := 0
 	f.answerNode(proto.MethodConditionProbe, func(device string, raw json.RawMessage) (any, error) {
 		var p proto.ConditionProbe
@@ -111,7 +114,7 @@ func acceptedWithPull(t *testing.T, args bool, state *string) (*Service, *watchS
 
 func TestAnAcceptedTodosOpenRequestIsWatchedPastItsClosureAndToldOncePerState(t *testing.T) {
 	state := `{"state":"open","review":"pending"}`
-	s, st, todo, probes := acceptedWithPull(t, true, &state)
+	s, st, todo, probes := acceptedWithPull(t, true, true, &state)
 	holdDigests(s) // inspect each queued update before the background dispatcher consumes it
 	ctx := context.Background()
 	s.watchDelivery(ctx, todo)
@@ -174,19 +177,22 @@ func TestAnAcceptedTodosOpenRequestIsWatchedPastItsClosureAndToldOncePerState(t 
 
 func TestAnAcceptedTodoWithoutTheCapabilityAProbeOrAnOpenRequestIsNotWatched(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		args  bool
-		state string
+		name         string
+		args         bool
+		deliveryLink bool
+		state        string
+		wantProbes   int
 	}{
-		{"node without per-watch arguments", false, `{"state":"open"}`},
-		{"no probe configured", true, ""},
-		{"request merged already", true, `{"state":"merged"}`},
+		{"node without per-watch arguments", false, true, `{"state":"open"}`, 0},
+		{"node without delivery_link capability", true, false, "", 0},
+		{"configured probe failed at runtime", true, true, "", 1},
+		{"request merged already", true, true, `{"state":"merged"}`, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, st, todo, probes := acceptedWithPull(t, c.args, &c.state)
+			s, st, todo, probes := acceptedWithPull(t, c.args, c.deliveryLink, &c.state)
 			s.watchDelivery(context.Background(), todo)
-			if got := st.streams(t); len(got) != 0 || !c.args && *probes != 0 {
-				t.Fatalf("watches %+v after %d probes", got, *probes)
+			if got := st.streams(t); len(got) != 0 || *probes != c.wantProbes {
+				t.Fatalf("watches=%+v probes=%d (want %d)", got, *probes, c.wantProbes)
 			}
 		})
 	}
