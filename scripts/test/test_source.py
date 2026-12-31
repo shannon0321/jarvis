@@ -853,7 +853,11 @@ class ResidentSourceUpdate(unittest.TestCase):
                 return dict(binary="persona-hub", version="old", pid=42, source_barrier=True)
             observed.append((request["child"], request["kind"], manager.read_text()))
 
-        with patch.object(source.update, "edge", edge), patch.object(self.executor.live, "before_service_reload") as admit:
+        admissions = []
+        def admit(generation, pending, deadline):
+            admissions.append(pending["admit_managers"])
+
+        with patch.object(source.update, "edge", edge), patch.object(self.executor.live, "before_service_reload", admit):
             for child in (False, True):
                 pending = dict(phase="verifying", changed=["hub", "manager"], child=child, rollback=False)
                 self.executor.switch(self.before, target, pending, time.monotonic() + 5)
@@ -861,7 +865,7 @@ class ResidentSourceUpdate(unittest.TestCase):
                 pending["phase"] = "reverting"
                 self.executor.switch(target, self.before, pending, time.monotonic() + 5)
                 self.assertEqual(manager.read_text(), "old")
-        self.assertEqual([call.args[2] for call in admit.call_args_list], ["old", "next"])
+        self.assertEqual(admissions, [["old"], ["next", "old"]])
         self.assertEqual(observed, [(False, "deploy", "old"), (False, "rollback", "next"),
                                     (True, "deploy", "next"), (True, "rollback", "old")])
 
@@ -898,6 +902,19 @@ class ResidentSourceUpdate(unittest.TestCase):
         self.assertNotIn("pending", state)
         self.assertEqual(state["active"], self.before)
         self.executor.verify(self.before, installed=True)
+
+    def test_refused_executable_restores_the_still_serving_manager(self):
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if path == "/api/v1/managers":
+                data["managers"][0].update(version="old", since="original")
+            if path.endswith("source_probe=1"):
+                data["source_admission"].update(version="old", since="original")
+            return data, headers
+
+        with patch.object(self.executor.live, "read", side_effect=read), self.assertRaisesRegex(TimeoutError, "probe would wait"):
+            self.executor.activate(self.after)
+        self.assert_restored()
 
     def test_rejected_candidate_restores_the_installed_roles(self):
         self.check["resident_handover"] = False

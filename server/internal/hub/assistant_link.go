@@ -643,7 +643,7 @@ func (h *Hub) assistantConnected(c *busConn) {
 	if c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res) != nil {
 		return
 	}
-	var expected string
+	var expected []string
 	if h.managedSlot() {
 		state, err := readSourceState(h.cfg.dir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -651,12 +651,12 @@ func (h *Hub) assistantConnected(c *busConn) {
 			return
 		}
 		if state.Pending != nil {
-			expected = state.Pending.Manager
+			expected = state.Pending.Managers
 		}
 	}
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
-	if h.bus.current[busAssistant] != c || expected != "" && c.presence.Version != expected {
+	if h.bus.current[busAssistant] != c || len(expected) != 0 && !slices.Contains(expected, c.presence.Version) {
 		return
 	}
 	a := &h.assistant

@@ -113,9 +113,10 @@ func normalizedOpParams(raw []byte) any {
 }
 
 type clientOpWriter struct {
-	header http.Header
-	status int
-	body   bytes.Buffer
+	header    http.Header
+	status    int
+	body      bytes.Buffer
+	reconnect bool // Manager refused admission before any dispatch
 }
 
 func (w *clientOpWriter) Header() http.Header { return w.header }
@@ -181,7 +182,7 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 	saved := clientOpResult{Status: capture.status, Body: capture.body.Bytes(), ContentType: capture.header.Get("Content-Type")}
 	result, _ = json.Marshal(saved)
 	var err error
-	if f, ok := h.store.(clientOpForgetter); ok && clientOpRetry(kind, saved.Body) {
+	if f, ok := h.store.(clientOpForgetter); ok && (capture.reconnect || clientOpRetry(kind, saved.Body)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err = f.ForgetClientOp(ctx, id)
 		cancel()
@@ -198,6 +199,10 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 	if err != nil {
 		writeErrorBody(w, http.StatusServiceUnavailable, map[string]any{"state": "unknown"})
 		return
+	}
+	if capture.reconnect {
+		// Only a released claim can be retried on the next connection.
+		panic(http.ErrAbortHandler)
 	}
 	for key, values := range capture.header {
 		w.Header()[key] = values

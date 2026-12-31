@@ -86,10 +86,10 @@ type sourceState struct {
 		Partial bool
 	}
 	Pending *struct {
-		Phase     string
-		Candidate struct{ Commit string }
-		Manager   string `json:"admit_manager"`
-		AdmitBy   int64  `json:"admit_by"`
+		Phase      string
+		Candidate  struct{ Commit string }
+		Managers   []string `json:"admit_managers"`
+		HandoverBy int64    `json:"handover_by"`
 	}
 }
 

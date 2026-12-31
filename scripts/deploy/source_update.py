@@ -354,16 +354,16 @@ class Live:
         if not isinstance(body, dict) or "error" in body:
             raise ValueError("invalid assistant response")
 
-    def before_service_reload(self, generation, pending, version, deadline):
+    def before_service_reload(self, generation, pending, deadline):
         # The service still owns admission. Prove its current connection before
         # replacing its watched executable, including on the reverse path.
         def rejoined():
             _, joined = self.roster(deadline)
-            if joined["version"] != version or child_manager(joined):
+            if joined["version"] not in pending["admit_managers"] or child_manager(joined):
                 raise RuntimeError("waiting for the serving Manager")
             if "hub" in pending["changed"] and joined["since"] == pending.get("rejoin_after"):
                 raise RuntimeError("waiting for a fresh Manager connection")
-            health, _ = self.admitted(generation, pending, version, joined["since"], deadline)
+            health, _ = self.admitted(generation, pending, joined["version"], joined["since"], deadline)
             if "source_admission" not in health:
                 # A rollback to an older Hub can only witness admission via
                 # the routed API, bracketed by the same authenticated join.
@@ -686,14 +686,16 @@ class Executor:
         # keep its current executable until the edge has moved the route.
         child = pending.get("child")
         order = ("manager", "hub") if child else ("hub", "manager")
-        if "hub" in changes:
-            expected = after["roles"].get("manager", after["roles"]["hub"])
+        if "hub" in changes or "manager" in changes:
+            target = after["roles"].get("manager", after["roles"]["hub"])["version"]
+            pending["admit_managers"] = [target]
             if not child and "manager" in changes:
-                prior = before["roles"]["manager"]
-                if digest(self.root / prior["path"]) == prior["file_sha256"]:
-                    expected = prior
-            pending["admit_manager"] = expected["version"]
-            pending["admit_by"] = int((time.time() + min(9, remaining(deadline))) * 1000)
+                # The watched file does not prove what the service runs. A
+                # rejected executable leaves the verified predecessor serving.
+                pending["admit_managers"] = [before["roles"]["manager"]["version"]]
+                if recovery:
+                    pending["admit_managers"].append(target)
+            pending["handover_by"] = int((time.time() + remaining(deadline)) * 1000)
             save(self.receipt, self.state)
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             temp = Path(work)
@@ -720,8 +722,8 @@ class Executor:
                             raise ValueError("web contents changed during exchange")
                     else:
                         if role == "manager" and not child:
-                            self.live.before_service_reload(after, pending, prior["version"], deadline)
-                            pending["admit_manager"] = record["version"]
+                            self.live.before_service_reload(after, pending, deadline)
+                            pending["admit_managers"] = [record["version"]]
                             save(self.receipt, self.state)
                         os.link(stored, temp / role)
                         os.replace(temp / role, live)

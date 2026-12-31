@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -29,7 +30,7 @@ func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(state), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(state, []byte(`{"epoch":7,"pending":{"phase":"verifying","admit_manager":"two"}}`), 0600); err != nil {
+		if err := os.WriteFile(state, []byte(`{"epoch":7,"pending":{"phase":"verifying","admit_managers":["two"]}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		h.startDevices(t.Context())
@@ -203,6 +204,65 @@ func TestManagerAdmissionRequiresAnUnsentRequestOrReloadRefusal(t *testing.T) {
 	} {
 		if managerNotAdmitted(devicewire.MethodCall, tc.err) != tc.want {
 			t.Errorf("unexpected retry decision for %v", tc.err)
+		}
+	}
+}
+
+func TestClaimedFirstInputSurvivesChildReservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "00000000-0000-4000-8000-000000000025"
+		h := newTestHub(t)
+		h.store = &clientOpsStore{ops: map[string]hubstore.ClientOp{}}
+		h.slot = &hubedge.Slot{Standby: true}
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		peer, manager := rpc.New("h", a), rpc.New("m", b)
+		h.bus.current = map[string]*busConn{busAssistant: {peer: peer, presence: busPresence{Deploy: "child"}}}
+		var attempts atomic.Int32
+		manager.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+			if attempts.Add(1) == 1 {
+				return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: "reloading"}
+			}
+			return assistantwire.HTTPResponse{Status: 200, Body: []byte(`{"started":true}`)}, nil
+		}
+		go peer.Serve(t.Context(), a)
+		go manager.Serve(t.Context(), b)
+		handler := h.withClientOp("assistant_start", func(w http.ResponseWriter, r *http.Request) { h.forwardSend(w, r, busAssistant) })
+		post := func() int {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", "/api/v1/assistant/conversations", strings.NewReader(`{"text":"first"}`))
+			r.Header.Set("X-Persona-Op-Id", id)
+			handler(w, r)
+			return w.Code
+		}
+		func() {
+			defer func() {
+				if got := recover(); got != http.ErrAbortHandler {
+					t.Fatalf("late child refusal: %v", got)
+				}
+			}()
+			post()
+		}()
+		for range 2 {
+			if status := post(); status != 200 {
+				t.Errorf("retry HTTP %d", status)
+			}
+		}
+		if attempts.Load() != 2 {
+			t.Errorf("manager received %d attempts, want one refusal and one start", attempts.Load())
+		}
+	})
+}
+
+func TestManagerAdmissionWindowStartsAfterDrain(t *testing.T) {
+	var state sourceState
+	if err := json.Unmarshal([]byte(`{"pending":{"handover_by":18000}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ drain, want int64 }{{1, 10}, {10, 18}, {17, 18}} {
+		if got := state.admissionDeadline(time.Unix(tc.drain, 0)); !got.Equal(time.Unix(tc.want, 0)) {
+			t.Errorf("drain %d: deadline %v", tc.drain, got)
 		}
 	}
 }

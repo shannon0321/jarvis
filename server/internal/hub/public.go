@@ -223,6 +223,15 @@ func newHubHTTPServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
+// admissionDeadline starts the admission window after the preceding slot
+// drained. The source transaction still bounds the whole handover.
+func (s sourceState) admissionDeadline(now time.Time) time.Time {
+	if p := s.Pending; p != nil && p.HandoverBy != 0 {
+		return now.Add(min(9*time.Second, time.UnixMilli(p.HandoverBy).Sub(now)))
+	}
+	return now.Add(devicesWarmGrace)
+}
+
 func (h *Hub) serveHTTP(ctx context.Context) error {
 	// Keep request contexts alive until a close frame has been sent. Cancelling a
 	// websocket Read context first closes the transport without a close handshake.
@@ -267,10 +276,7 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		until := time.Now().Add(devicesWarmGrace)
-		if p := state.Pending; p != nil && p.AdmitBy != 0 {
-			until = time.UnixMilli(p.AdmitBy)
-		}
+		until := state.admissionDeadline(time.Now())
 		h.bus.mu.Lock()
 		h.bus.holdManager(until)
 		h.bus.mu.Unlock()

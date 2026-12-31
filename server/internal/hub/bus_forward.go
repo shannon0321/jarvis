@@ -181,6 +181,11 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		case h.slot != nil && id == busAssistant && managerNotAdmitted(assistantwire.MethodHTTP, err):
 			// A reserved child leaves with its slot. Nothing reached the
 			// handler, so a fresh connection can cross the edge's hold.
+			if op, ok := w.(*clientOpWriter); ok {
+				op.reconnect = true
+				writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+				return
+			}
 			panic(http.ErrAbortHandler)
 		case errors.Is(err, errBusOffline):
 			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
