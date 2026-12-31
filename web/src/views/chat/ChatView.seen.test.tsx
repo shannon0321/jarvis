@@ -31,7 +31,6 @@ vi.mock("../../lib/store", async (importOriginal) => {
   return {
     ...store,
     getSession: () => captured.session,
-    markResultSeen: (row: Session, position?: ReadPosition) => captured.receipt(row.completed_at, position),
     useStore: <T,>(select: (s: ReturnType<typeof store.getState>) => T) => select({
       ...store.getState(), sessions: { hub: [captured.session] },
       assistant: captured.session.assistant ? { main: "c1", conversations: [captured.session] } as ReturnType<typeof store.getState>["assistant"] : null,
@@ -44,6 +43,10 @@ vi.mock("./result-seen", () => ({
     if (reads(captured.session)) captured.receipt(captured.session.completed_at, position);
     return () => captured.released.push(`${mid}/${sid}`);
   },
+}));
+vi.mock("../../ui/stream/motion", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../ui/stream/motion")>(),
+  scrollBehavior: () => "auto",
 }));
 vi.mock("../../lib/panel", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/panel")>(), usePanel: () => null }));
 vi.mock("../../lib/router", async (importOriginal) => ({
@@ -154,7 +157,7 @@ it.each(["visible", "hidden", "resumed"])("classifies replies delivered while %s
   expect(captured.receipt.mock.calls).toEqual(delivery === "visible" ? [[completedMain.completed_at, { seq: 9, history: "history-a" }]] : []);
 });
 
-it("preserves Main's unread boundary on automatic bottom placement and dismisses it explicitly", async () => {
+it("jumps to Main's unread boundary with one action and acknowledges it after scrolling back to the end", async () => {
   vi.useFakeTimers();
   visibleScroller();
   const originalAnimation = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
@@ -163,7 +166,9 @@ it("preserves Main's unread boundary on automatic bottom placement and dismisses
   const animate = vi.fn(() => ({ finished, cancel: vi.fn() }));
   Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
   const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return new DOMRect(0, this.hasAttribute("data-unread-divider") ? -100 : 0, 360, this.hasAttribute("data-chat-scroll") ? 400 : 20);
+    const scroll = this.closest<HTMLElement>("[data-chat-scroll]");
+    const top = this.hasAttribute("data-unread-divider") ? 400 - (scroll?.scrollTop ?? 0) : 0;
+    return new DOMRect(0, top, 360, this === scroll ? 400 : 20);
   });
   try {
     const completed = completedMain;
@@ -176,62 +181,52 @@ it("preserves Main's unread boundary on automatic bottom placement and dismisses
       { id: "next", seq: 10, role: "user", kind: "text", text: "Next" },
       { id: "second", seq: 11, role: "assistant", kind: "text", text: "Second reply", ts: "2026-01-02T03:04:04Z" },
     ];
-    await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+    await act(async () => main());
     await act(async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(300); });
-    await act(async () => { host.querySelector("[data-chat-scroll]")!.dispatchEvent(new Event("scroll")); });
+    const scroll = host.querySelector<HTMLElement>("[data-chat-scroll]")!;
+    Object.defineProperties(scroll, { scrollHeight: { value: 900 }, clientHeight: { value: 400 } });
+    const scrollTo = (top: number) => act(async () => {
+      scroll.scrollTop = top;
+      scroll.dispatchEvent(new Event("scroll"));
+    });
+    await scrollTo(500);
     expect(captured.views).toEqual([]);
     const divider = host.querySelector("[data-unread-divider]")!;
     expect(divider.closest("[data-segment]")?.textContent).toContain("Question");
-    expect(host.querySelector("[data-unread-jump]")?.textContent).toContain("2");
+    const pill = host.querySelector<HTMLButtonElement>("[data-unread-jump]")!;
+    const overlay = pill.closest(".pointer-events-none")!;
+    expect([...overlay.querySelectorAll("button")]).toEqual([pill]);
+    expect(overlay.className).not.toMatch(/bg-|from-|via-/);
+    expect(pill.textContent).toContain("2");
     captured.session = { ...completed, status: "working", state: "working" };
     transcript.items = [...transcript.items, { id: "live", seq: 12, role: "assistant", kind: "text", text: "More", ts: "2026-01-02T03:04:06Z" }];
-    await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+    await act(async () => main());
     expect(host.querySelector("[data-unread-divider]")).toBe(divider);
-    expect(host.querySelector("[data-unread-jump]")?.textContent).toContain("3");
+    expect(pill.textContent).toContain("3");
     expect(captured.views).toEqual([]);
 
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-unread-dismiss]")!.click());
-    expect(captured.receipt.mock.calls).toEqual([[completed.completed_at, { seq: 11, history: "history-a" }]]);
-    expect(host.querySelector("[data-unread-divider]")).toBeNull();
-    expect(host.querySelector("[inert] [data-unread-dismiss]")).toBeTruthy();
+    await act(async () => pill.click());
+    expect(divider.getBoundingClientRect().top).toBe(16);
+    await scrollTo(scroll.scrollTop);
+    expect(captured.receipt).not.toHaveBeenCalled();
+    expect(pill.hasAttribute("inert")).toBe(true);
     expect(animate).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ duration: 180 }));
-    transcript.items = [...transcript.items, { id: "more", seq: 13, role: "assistant", kind: "text", text: "Still writing", ts: "2026-01-02T03:04:07Z" }];
-    await act(async () => main());
     await act(async () => { finishExit(); await finished; });
     expect(host.querySelector("[data-unread-jump]")).toBeNull();
-    expect(host.querySelector("[data-unread-divider]")).toBeNull();
 
     captured.session = { ...completed, completed_at: "2026-01-02T03:04:08Z" };
     transcript.readCompletion = captured.session.completed_at;
     await act(async () => main());
-    expect(host.querySelector("[data-unread-divider]")).toBeNull();
-    expect(captured.receipt.mock.lastCall).toEqual([captured.session.completed_at, { seq: 13, history: "history-a" }]);
+    expect(captured.receipt).not.toHaveBeenCalled();
+    scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }));
+    await scrollTo(500);
+    expect(captured.receipt.mock.calls).toEqual([[captured.session.completed_at, { seq: 12, history: "history-a" }]]);
+    expect(host.querySelector("[data-unread-divider]")).toBe(divider);
   } finally {
     transcript.readCompletion = undefined;
     vi.useRealTimers();
     rect.mockRestore();
     if (originalAnimation) Object.defineProperty(Element.prototype, "animate", originalAnimation);
     else delete (Element.prototype as { animate?: unknown }).animate;
-  }
-});
-
-it("shows the unread pill without painting over the conversation", async () => {
-  vi.useFakeTimers();
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return new DOMRect(0, this.hasAttribute("data-unread-divider") ? -100 : 0, 360, this.hasAttribute("data-chat-scroll") ? 400 : 20);
-  });
-  try {
-    captured.session = completedMain;
-    transcript.readCompletion = completedMain.completed_at;
-    transcript.items = [
-      { id: "question", seq: 8, role: "user", kind: "text", text: "Question" },
-      { id: "first", seq: 9, role: "assistant", kind: "text", text: "Unread reply" },
-    ];
-    await act(async () => main());
-    await act(async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(300); });
-    const pill = host.querySelector("[data-unread-jump]")!;
-    expect(pill.parentElement?.parentElement?.className).not.toMatch(/bg-|from-|via-/);
-  } finally {
-    vi.useRealTimers();
   }
 });

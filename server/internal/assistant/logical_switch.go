@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -280,7 +281,9 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 		p.snapshot.FromSegment, p.snapshot.ToSegment = a.ID, p.OperationID
 	}
 	if err = st.BeginConversationSwitch(ctx, machine, id, managerstore.ConversationSwitch{Snapshot: p.snapshot, OperationID: p.OperationID, ExpectedEpoch: p.ExpectedEpoch, SourceSegment: a.ID, Request: request, InitialHandoff: p.handoff}); err != nil {
-		if errors.Is(err, managerstore.ErrConversationSwitchBusy) {
+		if errors.Is(err, managerstore.ErrConversationSwitchBusy) ||
+			errors.Is(err, managerstore.ErrConversationWorkPending) ||
+			errors.Is(err, managerstore.ErrConversationLockBusy) {
 			return nil, logicalRefusal(ctx, "busy")
 		}
 		return nil, err
@@ -397,7 +400,10 @@ func (s *Service) dispatchLogical(ctx context.Context, st logicalSwitchStore, ke
 				err = s.advanceLogicalConversation(run, st, c)
 			}
 			cancel()
-			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, managerstore.ErrConversationEpoch) {
+			// A held local fence leaves the work for the next wake or sweep.
+			// A SQLite failure still carries its cause for reconciliation logs.
+			if err != nil && err != managerstore.ErrConversationLockBusy &&
+				!errors.Is(err, context.Canceled) && !errors.Is(err, managerstore.ErrConversationEpoch) {
 				s.logf("assistant: segment operation awaits reconciliation: %v", err)
 			}
 			s.logical.mu.Lock()
@@ -604,7 +610,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		// Card creation/approval is fenced by this durable unfinished operation.
 		for _, ix := range s.pendingInteractions() {
 			if ix.MachineID == c.MachineID && ix.SessionID == c.SessionID {
-				return logicalRefusal(ctx, "busy")
+				return fmt.Errorf("%w: activation blocked by a pending interaction", managerstore.ErrConversationSwitchBusy)
 			}
 		}
 		if source, ok := c.Active(); ok {

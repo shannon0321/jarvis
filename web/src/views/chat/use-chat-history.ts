@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { compareCompletion, isSupervisorSession, unreadCompletion, unseen } from "../../lib/seen-outbox";
+import { isSupervisorSession, unreadCompletion, unseen } from "../../lib/seen-outbox";
 import { timeMs } from "../../lib/times";
 import { exchangeSteps } from "../../lib/turn-segments";
 import { useUnreadBoundary, useUnreadPages, useUnreadRange, type UnreadStart } from "./UnreadBoundary";
 import type { TimelineRow } from "./use-chat-rows";
 import { peekJump } from "../../lib/forward";
-import { listenSession, markResultSeen } from "../../lib/store";
+import { listenSession } from "../../lib/store";
 import { freshWords } from "../../lib/transcript-items";
 import { usePageVisible } from "../../lib/use-page-visible";
 import type { Item, Session } from "../../lib/types";
@@ -93,9 +93,6 @@ export function useChatResultSeen(mid: string, sid: string, session: Session | u
   const completion = session?.completed_at;
   const resultVersion = completion ?? session?.updated_at;
   const scope = JSON.stringify([tr.history, tr.replaceEpoch]);
-  const [dismissed, setDismissed] = useState<{ scope: string; version?: string; through: number }>();
-  const localRead = dismissed?.scope === scope ? dismissed : undefined;
-  const dismissedHere = Boolean(localRead && localRead.version === resultVersion);
   const ready = Boolean(session && !tr.hasLater && tr.firstRead && tr.authoritative && !tr.error);
   const hasUnread = Boolean(session && !isSupervisorSession(session) && (unseen(session) || unreadCompletion(session)));
   const read = (session?.last_read_history ?? "") === (tr.history ?? "") ? session?.last_read_seq : undefined;
@@ -107,9 +104,8 @@ export function useChatResultSeen(mid: string, sid: string, session: Session | u
   const replies = useMemo(() => displayedReplies(rows), [rows]);
   const tail = tr.items.at(-1);
   const newest = ready && replies ? replies.at(-1)?.item.seq ?? (hasUnread && tr.hasMore ? tail?.seq : 0) : undefined;
-  const range = useUnreadRange(scope, newest, Math.max(read ?? 0, localRead?.through ?? 0),
-    hasUnread, () => onScreen() && isFollowing());
-  const open = hasUnread && !dismissedHere && range.after !== undefined;
+  const range = useUnreadRange(scope, newest, read ?? 0, hasUnread, () => onScreen() && isFollowing());
+  const open = hasUnread && range.after !== undefined;
   const seen = timeMs(session?.seen_at);
   const { start, before } = useMemo<{ start?: UnreadStart; before?: number }>(() => {
     if (!ready || !open || !replies || range.after === undefined) return {};
@@ -127,22 +123,11 @@ export function useChatResultSeen(mid: string, sid: string, session: Session | u
   }, [tr.pinUnread, open]);
   const resume = useUnreadPages(open, before, tr.loadingEarlier, tr.loadEarlier);
 
-  const position = (item?: Item) => item ? { seq: item.fold?.through_seq ?? item.seq, history: tr.history } : undefined;
-  const dismiss = () => {
-    if (!session) return;
-    const completedTail = completion && (working || tr.readCompletion !== completion)
-      ? tr.items.findLast((item) => item.ts && compareCompletion(item.ts, completion) <= 0)
-      : tail;
-    const receipt = position(completedTail);
-    setDismissed({ scope, version: resultVersion,
-      through: Math.max(receipt?.seq ?? 0, onScreen() && isFollowing() ? newest ?? 0 : 0) });
-    if (!working || completion) markResultSeen(session, receipt);
-  };
-  const unread = useUnreadBoundary(scroller, start, (marker) => scroll.landRow(marker, -16), dismiss, resume);
+  const unread = useUnreadBoundary(scroller, start, (marker) => scroll.landRow(marker, -16), resume);
   const seq = rows && tail ? tail.fold?.through_seq ?? tail.seq : undefined;
   const canReadResult = ready && visible && !!tail && (!rows || range.observed)
     && before === undefined && !working && (!completion || tr.readCompletion === completion)
-    && !dismissedHere && !away && unread.canRead;
+    && !away && unread.canRead;
   useEffect(() => {
     if (!canReadResult) return;
     return viewSession(mid, sid, (row) => {

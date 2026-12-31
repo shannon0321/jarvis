@@ -115,7 +115,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const unread = useUnreadBoundary(scroller, start, (marker) => {
     atEnd.current = false;
     marker.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-  }, () => { if (newest !== undefined) markSeen(room, newest); }, resume);
+  }, resume);
   const boundary = unread.anchor?.id;
   const rows = useMemo(() => {
     const cards = needs.map((need): Block => ({

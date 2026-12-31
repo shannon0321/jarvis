@@ -418,7 +418,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			}
 		}
 	}
-	if errors.Is(err, managerstore.ErrConversationEpoch) || errors.Is(err, managerstore.ErrConversationSwitchBusy) {
+	if errors.Is(err, managerstore.ErrConversationEpoch) || errors.Is(err, managerstore.ErrConversationLockBusy) {
 		return nil, true, logicalRefusal(ctx, "busy")
 	}
 	if err != nil {

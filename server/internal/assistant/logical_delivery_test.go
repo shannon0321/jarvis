@@ -4,13 +4,98 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestLogicalInputReconciliationRetriesWhileTheSendHoldsTheFence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const machine, session, client = "server", "main-chat", "owner"
+		var warnings []string
+		f := newFakeHub().withMachine()
+		d := todoTestDB(t)
+		s := New(Options{Hub: f, Store: func() Store { return d }, Logf: func(format string, args ...any) {
+			if strings.Contains(format, "segment operation awaits reconciliation") {
+				warnings = append(warnings, fmt.Sprintf(format, args...))
+			}
+		}})
+		ctx := t.Context()
+		if err := d.AdoptConversation(ctx, machine, session, "root", "codex", "h1"); err != nil {
+			t.Fatal(err)
+		}
+		sends := 0
+		f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+			sends++
+			// Native application can be recorded before the RPC returns and
+			// releases WithConversationEpoch's read fence.
+			if err := d.ObserveConversationInput(ctx, machine, session, client, 1, true); err != nil {
+				return nil, err
+			}
+			s.logicalSweep(ctx)
+			synctest.Wait()
+			row, err := d.ConversationUnresolvedInput(ctx, machine, session)
+			if err != nil || row == nil || !row.Applied || row.ClientMsgID != client {
+				t.Errorf("input lost while the fence was held: %+v, %v", row, err)
+			}
+			return map[string]bool{"ok": true, "queued": true}, nil
+		})
+		body := json.RawMessage(`{"session_id":"main-chat","client_msg_id":"owner","text":"hello"}`)
+		if _, handled, err := s.logicalCall(ctx, machine, DeviceAssistantSend, body); err != nil || !handled {
+			t.Fatalf("send: handled=%t, err=%v", handled, err)
+		}
+		s.logicalSweep(ctx)
+		synctest.Wait()
+		state, err := d.ConversationInputState(ctx, machine, session, client)
+		t.Logf("reconciliation warnings=%d, physical sends=%d, final input=%s", len(warnings), sends, state)
+		if err != nil || state != "accepted" || sends != 1 {
+			t.Errorf("receipt did not settle exactly once: %v", err)
+		}
+		if len(warnings) != 0 {
+			t.Errorf("ordinary input application logged a reconciliation warning: %q", warnings)
+		}
+	})
+}
+
+func TestLogicalReconciliationReportsAnUnfinishedSwitch(t *testing.T) {
+	s, _, d, c := logicalPair(t, "codex")
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		var warnings []string
+		s.logf = func(format string, args ...any) {
+			if strings.Contains(format, "segment operation awaits reconciliation") {
+				warnings = append(warnings, fmt.Sprintf(format, args...))
+			}
+		}
+		s.fleet.mu.Lock()
+		s.ixMapLocked()["approval"] = &pending{ix: proto.Interaction{
+			ID: "approval", MachineID: c.MachineID, SessionID: c.SessionID,
+		}}
+		s.fleet.mu.Unlock()
+
+		next := managerstore.ConversationSwitch{
+			OperationID: "next", ExpectedEpoch: c.Epoch, SourceSegment: "one", Request: json.RawMessage(`{}`),
+		}
+		if err := d.BeginConversationSwitch(ctx, c.MachineID, c.SessionID, next); !errors.Is(err, managerstore.ErrConversationSwitchBusy) {
+			t.Errorf("competing switch was not refused as unfinished: %v", err)
+		}
+		s.logicalSweep(ctx)
+		synctest.Wait()
+		saved, err := d.LogicalConversation(ctx, c.MachineID, c.SessionID)
+		if err != nil || saved == nil || saved.Switch == nil || saved.Switch.OperationID != c.Switch.OperationID || saved.Switch.Phase != "prepared" || saved.Epoch != c.Epoch {
+			t.Fatalf("blocked operation lost its fence: %+v, %v", saved, err)
+		}
+		t.Logf("reconciliation warnings=%d, switch phase=%s, epoch=%d", len(warnings), saved.Switch.Phase, saved.Epoch)
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "conversation switch is unfinished") {
+			t.Errorf("missing unfinished switch diagnostic: %q", warnings)
+		}
+	})
+}
 
 func TestReservedInputSurvivesManagerInterruption(t *testing.T) {
 	s, f, d, c := logicalPair(t, "codex")

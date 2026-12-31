@@ -6,16 +6,19 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/db"
+	"fmt"
 	"slices"
 
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 var (
-	ErrConversationEpoch      = errors.New("conversation activation changed")
-	ErrConversationSwitchBusy = errors.New("conversation switch is unfinished")
+	ErrConversationEpoch       = errors.New("conversation activation changed")
+	ErrConversationLockBusy    = errors.New("conversation lock is contended")
+	ErrConversationSwitchBusy  = errors.New("conversation switch is unfinished")
+	ErrConversationWorkPending = errors.New("conversation has pending input or interactions")
 )
 
 type ConversationSwitch struct {
@@ -330,13 +333,13 @@ func (d *Store) BeginConversationSwitch(ctx context.Context, machine, session st
 				return err
 			}
 			if pending {
-				return ErrConversationSwitchBusy
+				return ErrConversationWorkPending
 			}
 			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM conversation_interaction_routes r JOIN interactions i ON i.id=r.interaction_id WHERE r.logical_machine=$1 AND r.logical_session=$2 AND i.status='pending')`, machine, session).Scan(&pending); err != nil {
 				return err
 			}
 			if pending {
-				return ErrConversationSwitchBusy
+				return ErrConversationWorkPending
 			}
 			var active string
 			if err = tx.QueryRow(ctx, `SELECT id FROM conversation_segments WHERE logical_machine=$1 AND logical_session=$2 AND state='active'`, machine, session).Scan(&active); err != nil {
@@ -885,7 +888,7 @@ func (d *Store) FinishConversationInteraction(ctx context.Context, id string) er
 func conversationTransaction(ctx context.Context, d *Store, fn func(*db.Tx) error) error {
 	err := d.Transaction(ctx, fn)
 	if db.IsBusy(err) {
-		return ErrConversationSwitchBusy
+		return fmt.Errorf("%w: %w", ErrConversationLockBusy, err)
 	}
 	return err
 }
