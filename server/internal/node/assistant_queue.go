@@ -20,11 +20,13 @@ func (p *assistantProc) commandLifecycle(id, state string) bool {
 		return false
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	changed := p.queue.Observe(id, state)
+	changed, applied := p.queue.Observe(id, state)
 	if state == "started" && !p.busy {
-		p.busy, p.lastActive = true, time.Now()
-		return true
+		p.busy, p.lastActive, changed = true, time.Now(), true
+	}
+	p.mu.Unlock()
+	if applied != nil {
+		applied(false)
 	}
 	return changed
 }

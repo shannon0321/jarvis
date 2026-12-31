@@ -20,6 +20,7 @@ type Input struct {
 
 // Book owns the manager's input and observation watermarks. A zero Book is ready to use.
 type Book struct {
+	answers  map[answerKey]Answer
 	mu       sync.Mutex
 	seq      uint64
 	inputs   map[Ref]Input
@@ -216,3 +217,33 @@ func bound[V any](m map[Ref]V, at func(V) time.Time) {
 }
 
 // snapshot is the maps as documents. Under the mutex.
+
+// Answer links an ordinary worker's queued supervisor reply to its native
+// message. The caller rechecks the current question when the receipt arrives.
+type Answer struct {
+	Action Action
+	Text   string
+}
+
+type answerKey struct {
+	target Ref
+	client string
+}
+
+func (b *Book) OfferAnswer(a Action, client, text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.answers == nil {
+		b.answers = map[answerKey]Answer{}
+	}
+	b.answers[answerKey{a.Target, client}] = Answer{a, text}
+}
+
+func (b *Book) TakeAnswer(target Ref, client string) (Answer, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := answerKey{target, client}
+	a, ok := b.answers[key]
+	delete(b.answers, key)
+	return a, ok
+}

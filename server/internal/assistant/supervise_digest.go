@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/conversation"
 	"github.com/shannon0321/jarvis/server/internal/assistant/criteria"
 	"github.com/shannon0321/jarvis/server/internal/assistant/digestfmt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/membership"
@@ -304,7 +305,7 @@ func (r *digestRun) Queued(to string, list []superviseSignal) []superviseSignal 
 }
 
 // Send projects a structured digest onto the existing relay protocol and commits delivery.
-func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.SuperviseEntry, kept []superviseSignal, now time.Time, replace bool) bool {
+func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.SuperviseEntry, kept []superviseSignal, now time.Time, replace bool) supervision.DigestResult {
 	s, here := r.s, r.settings
 	b := &s.supervise
 	msg := relayMsg{From: superviseTool, FromTitle: "督办", Tool: superviseTool, At: now.UTC()}
@@ -314,16 +315,29 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 	var ok, queue bool
 	if !replace {
 		c, ok = s.session(ctx, targetMachine, to)
-		queue = !ok || c.Starting || !msg.nativeFollowUp() && (s.relayBusy(targetMachine, c) || s.relayWaits(to, msg))
+		queue = !ok || c.Starting || s.relayBusy(targetMachine, c) || s.relayWaits(to, msg)
+		// Persist the complete envelope and its stable delivery ID before
+		// even an idle logical conversation can take the batch.
+		if !queue {
+			if st, ok := s.store().(logicalSwitchStore); ok {
+				root, err := st.LogicalConversation(ctx, targetMachine, to)
+				queue = err != nil || root != nil
+			}
+		}
 		if !queue && !s.addCheckCounts(ctx, entries, kept) {
 			r.Restore(kept)
-			return false
+			return supervision.DigestFailed
 		}
 	}
 	msg.Text = s.renderQueuedDigest(ctx, to, entries, &msg)
+	// Bind the source envelope before dispatch. Only the physical offer
+	// carries RunTargets. Session reads cannot start a supervision run.
+	if batch := supervision.DeliveryID(s.deliveryContext(ctx, to, kept)); batch != "" {
+		msg.OnceID = conversation.RelayID(to, superviseTool, superviseTool, "", time.Time{}, batch)
+	}
 	if replace {
 		if !s.replaceQueuedSupervise(to, msg) {
-			return false
+			return supervision.DigestFailed
 		}
 		b.mu.Lock()
 		b.SetQueuedLocked(to, kept)
@@ -332,7 +346,7 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 		if msg.MidTurn || msg.MainReview {
 			s.drainAfter(targetMachine, to, 0)
 		}
-		return true
+		return supervision.DigestQueued
 	}
 	if to != here.Main {
 		s.logf("supervise: %d signal(s) to conversation %s", len(entries), short(to))
@@ -341,7 +355,7 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 	}
 	if queue {
 		if !s.queueDigest(to, msg, kept) {
-			return false
+			return supervision.DigestFailed
 		}
 		s.publish(ctx)
 		if ok && msg.MidTurn {
@@ -349,25 +363,25 @@ func (r *digestRun) Send(ctx context.Context, to string, entries []prompts.Super
 		} else {
 			s.drainReady(targetMachine, c, ok)
 		}
-		return true
+		return supervision.DigestQueued
 	}
 	if err := s.tryDirectRelay(ctx, targetMachine, to, &msg); err != nil {
 		if s.refusedDirect(ctx, targetMachine, to, msg, err) {
-			// Retire this delivery while keeping the task available for review.
-			return true
+			// A permanent refusal retains review responsibility.
+			return supervision.DigestRefused
 		}
 		s.logf("supervise: %v; queued", err)
 		if s.queueDigest(to, msg, kept) {
 			s.drainAfter(targetMachine, to, relayRetryGap)
-			return true
+			return supervision.DigestQueued
 		}
-		return false
+		return supervision.DigestFailed
 	}
 	s.supervise.seenRules.Confirm(msg.reviewReceipt)
 	b.mu.Lock()
 	b.SetQueuedLocked(to, nil)
 	b.mu.Unlock()
-	return true
+	return supervision.DigestDelivered
 }
 
 func sentUp(list []superviseSignal) bool {
@@ -446,7 +460,7 @@ func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
 		}
 		// A withdrawn or doubtful head still owns the outcome of its original send. Let drainRelays check its durable
 		// doubt and remove it before a replacement can replay any of the same signals under a new message id (#5732).
-		if q[i].Tool == superviseTool && (q[i].Withdrawn || !q[i].DoubtedAt.IsZero()) {
+		if q[i].Tool == superviseTool && (q[i].Withdrawn || !q[i].DoubtedAt.IsZero() || !q[i].TriedAt.IsZero()) {
 			return false
 		}
 		if q[i].Tool == superviseTool && !q[i].Withdrawn && q[i].DoubtedAt.IsZero() && (i > 0 || !b.draining[to]) {

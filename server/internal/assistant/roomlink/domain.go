@@ -93,11 +93,13 @@ func (d *Domain) Call(ctx context.Context, to To, in assistantwire.RoomSync) (as
 		if answered {
 			return out, err
 		}
+		// A host ending its long poll on disconnect can race the client's
+		// cancellation with an empty response. Neither warrants another call.
+		if cause := ctx.Err(); cause != nil {
+			return none, refuse(assistantwire.CodeRoomUnreachable, cause)
+		}
 		failed = append(failed, fmt.Errorf("%s: %w", address, err))
 		guarded = guarded && errors.Is(err, egressguard.ErrRefused)
-		if ctx.Err() != nil {
-			break
-		}
 	}
 	err = errors.Join(failed...)
 	if guarded {

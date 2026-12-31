@@ -2,6 +2,7 @@ package supervision
 
 import (
 	"context"
+	"errors"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -63,8 +64,21 @@ func (d DeviceDriver) ApplyModel(ctx context.Context, id string, spec assistantw
 	return d.BindNative(ctx, id)
 }
 
+var ErrAwaitingApplication = errors.New("supervisor input awaits native application")
+
 func (d DeviceDriver) Deliver(ctx context.Context, method string, params map[string]any) error {
-	return d.Call(ctx, method, params, nil)
+	var result struct {
+		Queued bool               `json:"queued"`
+		Held   bool               `json:"held_for_interaction"`
+		Input  proto.InputReceipt `json:"input_receipt"`
+	}
+	if err := d.Call(ctx, method, params, &result); err != nil {
+		return err
+	}
+	if result.Queued || result.Held || result.Input.State != "" && result.Input.State != proto.InputVisible {
+		return ErrAwaitingApplication
+	}
+	return nil
 }
 
 func (d DeviceDriver) InspectReceipt(ctx context.Context, id, message string) (proto.SessionEchoState, error) {
@@ -95,7 +109,7 @@ func Redeliver(ctx context.Context, d AgentDriver, method string, params map[str
 // Only the Node's atomic send-unseen path can retry a proven missing message.
 func DeliverWithReceipt(ctx context.Context, d AgentDriver, method string, params map[string]any) error {
 	err := d.Deliver(ctx, method, params)
-	if err == nil || method != assistantwire.DeviceSessionSendOnce && method != assistantwire.DeviceSessionSend {
+	if err == nil || errors.Is(err, ErrAwaitingApplication) || method != assistantwire.DeviceSessionSendOnce && method != assistantwire.DeviceSessionSend {
 		return err
 	}
 	session, _ := params["session_id"].(string)

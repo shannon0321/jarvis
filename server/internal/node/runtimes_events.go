@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/herdr"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -18,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/hookengine"
+	"github.com/shannon0321/jarvis/server/internal/node/segmentjournal"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -131,6 +133,11 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 			}
 		})
 		n.deltaMu.Unlock()
+	case assistantwire.SegmentInputOutcome:
+		var outcome assistantwire.InputOutcome
+		if json.Unmarshal(params, &outcome) == nil && outcome.Dispatch != "" && outcome.Client != "" && n.runtimes.owns(h, outcome.Session) {
+			n.segmentOutcome(segmentjournal.Operation{Session: outcome.Session, Client: outcome.Client, Dispatch: outcome.Dispatch}, outcome.Cancelled)
+		}
 	case proto.EventTurnStarted, proto.EventTurnEnded:
 		n.flushRuntimeText(about.SessionID)
 		if n.peer != nil && n.streamText.Load() && n.runtimes.owns(h, about.SessionID) {

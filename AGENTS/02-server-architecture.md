@@ -85,6 +85,7 @@ one stable package. The root supplies capabilities through interfaces defined by
 | `node/harness`, `node/gates`, `node/computeruse` | Native driver behavior, approvals and grants, desktop interactions |
 | `node/machine`, `node/files` | Machine observations and worktrees, path policy and mutations |
 | `node/assistantrt`, `node/sessions` | Headless lifecycle, queue and recovery, session state, history and watches |
+| `node/segmentjournal` | Node admission grants and physical receipts for the Manager's logical dispatcher |
 
 The fast gate (`scripts/ci/root_package_growth.py`) holds every package to 80 production files and 15,000 lines.
 A package already above either ceiling at the integration base adds no production file; only `proto` may add a

@@ -625,7 +625,11 @@ func TestMainReviewWakesSupervisorOnceAfterOpenTurn(t *testing.T) {
 			handoff := superviseSignal{Todo: root.ID, Kind: sigAccepted, Key: pieceChangeKey(todoNow(s, piece.ID))}
 			s.supervise.mu.Lock()
 			pending := s.supervise.HasPending(handoff.id(), handoff.Key)
+			waiting := s.supervise.Pending[supervision.ReceiptSlot(handoff.id(), handoff.Key)].Delivery
 			s.supervise.mu.Unlock()
+			if tc.nodeQueues && (waiting == nil || !waiting.AwaitingApplication || waiting.ID == "" || !waiting.Since.IsZero()) {
+				t.Fatalf("native queue lost its receipt identity or reported an outage: %+v", waiting)
+			}
 			if (len(open.Queued) == 1) != tc.nodeQueues || pending == tc.nodeQueues {
 				t.Fatalf("open turn: node queued %d, outbox pending %v", len(open.Queued), pending)
 			}
@@ -656,5 +660,34 @@ func reservePiece(s *Service, ids ...string) {
 	defer e.Close()
 	for _, id := range ids {
 		e.Item(id).Priority = "high"
+	}
+}
+
+func TestQueuedWorkerQuestionKeepsItsReceiptWhenAnotherArrives(t *testing.T) {
+	t.Parallel()
+	a := superviseSignal{Todo: "task", Session: "worker", Kind: sigWorkerInput, Report: upReportQuestion, Key: "a", Detail: "First question"}
+	b := a
+	b.Key, b.Detail = "b", "Second question"
+	var q supervision.Queue[superviseSignal]
+	q.Init()
+	pending := map[string]superviseSignal{a.id(): a}
+	save := func(apply func(map[string]superviseSignal)) { apply(pending) }
+	a.Delivery = &supervision.Delivery{To: "leader", ID: "first", Tries: 1, AwaitingApplication: true}
+	q.RestoreDigestLocked([]superviseSignal{a}, save)
+	if !q.AdmitLocked(nil, b, false, save) {
+		t.Fatal("follow-up was not admitted")
+	}
+	if len(pending) != 2 || !q.HasPending(b.id(), b.Key) || pending[b.id()].Delivery != nil || pending[b.id()].Detail != b.Detail {
+		t.Fatalf("follow-up inherited the prior question: %+v", pending)
+	}
+	if waiting := pending[a.id()].Delivery; waiting == nil || !waiting.AwaitingApplication || waiting.ID != "first" {
+		t.Fatalf("lost first receipt: %+v", pending)
+	}
+	if q.AdmitLocked(nil, superviseSignal{Todo: "task", Session: "worker", Kind: sigWorkerInput, Report: upReportQuestion, Key: "a"}, false, save) {
+		t.Fatal("waiting question re-admitted")
+	}
+	supervision.AckQueuedPending(pending, []superviseSignal{a})
+	if len(pending) != 1 || pending[b.id()].Key != b.Key {
+		t.Fatalf("first receipt retired follow-up: %+v", pending)
 	}
 }

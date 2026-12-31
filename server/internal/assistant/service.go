@@ -483,6 +483,8 @@ func New(o Options) *Service {
 	s.rows = s.newRowSync()
 	s.supervisionFlow = s.newSupervisionDomain()
 	s.rollover = s.newRolloverDomain()
+	s.logical.wake = s.wakeLogical
+	s.logical.send = s.sendReservedInput
 	s.relays.rollover = s.rollover
 	s.conversation = s.newConversationDomain()
 	s.continuity, s.told = s.newContinuity()
@@ -1073,7 +1075,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		}
 	}
 	var runDelivered func(bool) supervision.RunUpdate
-	if targets := supervision.RunTargets(ctx); len(targets) > 0 {
+	if targets := supervision.RunTargets(ctx); len(targets) > 0 && (sessionSend || method == DeviceAssistantSend) {
 		fields, _ := params.(map[string]any)
 		sid, _ := fields["session_id"].(string)
 		runDelivered = s.supervise.runs.OfferTurn(s.sessionKey(device, sid), targets, supervision.DeliveryReceipts(ctx), supervision.MidTurn(ctx), time.Now())
@@ -1083,15 +1085,25 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if turnIn != nil && session != "" {
 		s.turnMoved(session, func() { noted = s.turnCtx.Delivered(session, *turnIn) })
 	}
+	action, hasAction := ownerfence.ActionOf(ctx)
+	answer, sending := ctx.Value(agentSendTextKey{}).(string)
+	fields, _ := params.(map[string]any)
+	client, _ := fields["client_msg_id"].(string)
+	workerReply := hasAction && sending && method == DeviceSessionSend && client != ""
+	if workerReply {
+		s.ownerInputs.OfferAnswer(action, client, answer)
+	}
 	res, err := s.callDevice(cctx, p)
+	delivered := err == nil
 	if sessionSend || method == DeviceAssistantSend {
-		preempt.TraceSend(s.logf, params, err == nil)
+		var reply agentSendReply
+		_ = json.Unmarshal(res, &reply)
+		delivered = delivered && !reply.Queued && reply.delivered()
+		preempt.TraceSend(s.logf, params, delivered)
 	}
 	mayHaveDelivered := err == nil || sendUnknown(err)
 	if admitted && cause.Trust == hookwire.TrustOwner && mayHaveDelivered {
-		var reply agentSendReply
-		_ = json.Unmarshal(res, &reply)
-		admitted = err == nil && !reply.Queued && reply.delivered()
+		admitted = delivered
 	}
 	if admitted {
 		s.settleCausalInput(context.WithoutCancel(ctx), device, session, input, mayHaveDelivered)
@@ -1100,7 +1112,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		s.turnMoved(session, func() { s.turnCtx.Refused(session, turnIn.ID) })
 	}
 	if runDelivered != nil {
-		if u := runDelivered(err == nil); len(u.Targets) > 0 {
+		if u := runDelivered(delivered); len(u.Targets) > 0 {
 			s.recordSupervisionRuns(context.WithoutCancel(ctx), u)
 		}
 	}
@@ -1114,8 +1126,14 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	if err == nil && method != DeviceSessionGet && method != "session.unwatch" {
 		err = afterNodeWrite(method, s.conversationParamsAvailable(ctx, device, params))
 	}
-	if err == nil {
-		s.supervisedWriteDelivered(ctx, device, method, params)
+	applyWrite := delivered
+	if workerReply && (delivered || !mayHaveDelivered) {
+		_, applyWrite = s.ownerInputs.TakeAnswer(action.Target, client)
+	}
+	if err == nil && delivered {
+		if applyWrite {
+			s.supervisedWriteDelivered(ctx, device, method, params)
+		}
 		round.Sent(&s.preempt, res, time.Now())
 		if session == "" {
 			s.turnDelivered(params, res, turnIn)

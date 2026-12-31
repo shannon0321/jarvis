@@ -19,6 +19,80 @@ const (
 	relayClockSlack = conversation.RelayClockSlack
 )
 
+type queuedRelayKey struct{}
+
+// A withdrawn digest can no longer start a turn, even when an earlier
+// unadmitted send left its logical position waiting for idle.
+func (s *Service) relayStillPending(ctx context.Context, to, id string) (bool, error) {
+	b := &s.relays
+	b.mu.Lock()
+	if !s.relayLocked(ctx) {
+		b.mu.Unlock()
+		return false, errors.New("cannot load supervision relay")
+	}
+	var source relayMsg
+	for _, m := range b.st.Queue[to] {
+		if relayMsgID(to, m) == id {
+			source = m
+			break
+		}
+	}
+	b.mu.Unlock()
+	if source.Tool == "" || source.Withdrawn {
+		return false, nil
+	}
+	list, structured := decodeDigestSignals(source.Signals)
+	if !structured {
+		return true, nil
+	}
+	here, web := s.settings(ctx), s.webBase(ctx)
+	for _, g := range list {
+		_, live, retry := s.digestEntryWithDeferral(ctx, g, web, false)
+		if retry {
+			return false, errLogicalPending
+		}
+		if !live || s.recheckDigestTo(ctx, here, g) != to {
+			// Withdraw this occurrence and let the existing source regather
+			// the rest after the cancelled input settles.
+			s.supervise.dedupMu.Lock()
+			s.retractSuperviseSignalLocked(g)
+			s.supervise.dedupMu.Unlock()
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+var errLogicalPending = errors.New("logical delivery awaits a receipt")
+
+// The source relay retains its effects until the ordered input settles. A
+// transcript search cannot supersede a logical delivery record.
+func (s *Service) logicalRelayState(ctx context.Context, machine, to string, msg relayMsg) (string, error) {
+	st, ok := s.store().(logicalSwitchStore)
+	if !ok {
+		return "", nil
+	}
+	return st.ConversationInputState(ctx, machine, to, "segment-once:"+relayMsgID(to, msg))
+}
+
+// A settlement may race the return of the original relay admission. The
+// draining writer checks once more on release, under the same relay lock.
+func (s *Service) logicalRelaySettled(ctx context.Context, machine, to, id string) {
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(ctx) || b.draining[to] {
+		return
+	}
+	for _, msg := range b.st.Queue[to] {
+		if "segment-once:"+relayMsgID(to, msg) == id || msg.TriedAt.IsZero() {
+			delete(b.stuck, to)
+			s.drainAfterLocked(machine, to, 0)
+			return
+		}
+	}
+}
+
 func relayMsgID(to string, msg relayMsg) string {
 	if msg.OnceID != "" {
 		return msg.OnceID
@@ -59,7 +133,9 @@ func (s *Service) lookForRelay(machine, to string, msg *relayMsg) bool {
 func (s *Service) tryDirectRelay(ctx context.Context, machine, to string, msg *relayMsg) error {
 	tried := time.Now().UTC()
 	err := s.deliverRelay(ctx, machine, to, *msg)
-	if relayInDoubt(err) {
+	if errors.Is(err, errLogicalPending) {
+		msg.TriedAt = tried
+	} else if relayInDoubt(err) {
 		msg.TriedAt = tried
 		if msg.Tool == superviseTool {
 			if s.lookForRelay(machine, to, msg) {
@@ -105,9 +181,12 @@ func (q *queuedRelayDelivery) ReserveAttempt(triedAt time.Time) (bool, error) {
 }
 
 func (q *queuedRelayDelivery) SendAttempt(ctx context.Context) (inDoubt bool, err error) {
+	if q.current.Tool == superviseTool {
+		ctx = context.WithValue(ctx, queuedRelayKey{}, relayMsgID(q.to, q.current))
+	}
 	err = q.s.deliverRelay(ctx, q.machine, q.to, q.current)
 	inDoubt = relayInDoubt(err)
-	if !inDoubt {
+	if !inDoubt && !errors.Is(err, errLogicalPending) {
 		q.current = q.previous // a refusal adds no doubt; keep any earlier try's mark
 	}
 	return inDoubt, err

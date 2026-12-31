@@ -11,6 +11,7 @@ import (
 // turnCursor separates a newly admitted turn from the conversation's
 // exported history. Its fields are stored in the session inventory.
 type turnCursor struct {
+	DispatchID     string    `json:"dispatch_id,omitempty"`
 	SentAt         time.Time `json:"sent_at"`
 	Before         int64     `json:"before"`
 	ClientMessage  string    `json:"client_msg_id,omitempty"`

@@ -918,6 +918,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	interject = interject && recovery == nil && !fresh && p.interjects()
 	midTurn := recovery == nil && !fresh && p.midTurn()
 	input := assistantrt.ClaudeInput(turnPrefix, text, images, selected, midTurn, interject)
+	if op, ok := segmentOperation(ctx); ok && hasInput {
+		// The write only enters the CLI queue. Its command lifecycle names
+		// the exact write that reached a turn, even after a reconnect.
+		input.Outcome = func(cancelled bool) { n.segmentOutcome(op, cancelled) }
+		markSendQueued(ctx)
+	}
 	delivery := &claudeAssistantDelivery{
 		node: n, process: p, timing: timing, id: id, cwd: cwd, launcher: launcher,
 		execution: execution, recovery: recovery, resume: resume,

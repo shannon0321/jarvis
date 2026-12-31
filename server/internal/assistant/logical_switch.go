@@ -12,14 +12,17 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
+	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/harnesswire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -39,10 +42,15 @@ type logicalSwitchRequest struct {
 	PermissionMode string `json:"permission_mode,omitempty"`
 }
 type logicalInput struct {
-	RoomFiles *rooms.FileRef       `json:"room_files,omitempty"`
-	Method    string               `json:"method"`
-	Params    map[string]any       `json:"params"`
-	Transport *devicewire.NodeCall `json:"transport,omitempty"`
+	Relay     string                                   `json:"relay,omitempty"`
+	Action    *ownerfence.Action                       `json:"action,omitempty"`
+	Answer    string                                   `json:"answer,omitempty"`
+	Targets   supervision.Targets                      `json:"targets,omitempty"`
+	Receipts  map[string][]supervision.DeliveryReceipt `json:"receipts,omitempty"`
+	RoomFiles *rooms.FileRef                           `json:"room_files,omitempty"`
+	Method    string                                   `json:"method"`
+	Params    map[string]any                           `json:"params"`
+	Transport *devicewire.NodeCall                     `json:"transport,omitempty"`
 }
 type segmentTarget struct {
 	Registered bool   `json:"registered"`
@@ -278,7 +286,9 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 		return nil, err
 	}
 	s.logicalChanged()
-	s.historyWake()
+	if p.handoff == nil {
+		s.logical.wake(machine, id)
+	}
 	return map[string]any{"operation_id": p.OperationID, "phase": "preparing", "epoch": c.Epoch}, nil
 }
 
@@ -341,27 +351,7 @@ func (s *Service) logicalSweep(ctx context.Context) {
 		if c.Switch == nil && !pending && !closing {
 			continue
 		}
-		key := [2]string{c.MachineID, c.SessionID}
-		s.logical.mu.Lock()
-		if s.logical.running == nil {
-			s.logical.running = map[[2]string]bool{}
-		}
-		busy := s.logical.running[key]
-		if !busy {
-			s.logical.running[key] = true
-		}
-		s.logical.mu.Unlock()
-		if busy {
-			continue
-		}
-		go func(c managerstore.LogicalConversation) {
-			defer func() { s.logical.mu.Lock(); delete(s.logical.running, key); s.logical.mu.Unlock() }()
-			run, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
-			if err := s.advanceLogicalConversation(run, st, &c); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, managerstore.ErrConversationEpoch) {
-				s.logf("assistant: segment operation awaits reconciliation: %v", err)
-			}
-		}(c)
+		s.dispatchLogical(ctx, st, [2]string{c.MachineID, c.SessionID})
 	}
 	closures, err := st.ConversationClosures(ctx)
 	if err != nil {
@@ -375,6 +365,51 @@ func (s *Service) logicalSweep(ctx context.Context) {
 			_ = st.ConversationClosureDone(ctx, key[0], key[1])
 		}
 	}
+}
+
+// wakeLogical bypasses history synchronization and its debounce. Each root
+// has one worker, with a pending wake retained across the end of a pass.
+func (s *Service) wakeLogical(machine, session string) {
+	if run := s.running.Load(); run != nil {
+		if st, ok := s.store().(logicalSwitchStore); ok {
+			s.dispatchLogical(*run, st, [2]string{machine, session})
+		}
+	}
+}
+
+func (s *Service) dispatchLogical(ctx context.Context, st logicalSwitchStore, key [2]string) {
+	s.logical.mu.Lock()
+	if s.logical.running == nil {
+		s.logical.running = map[[2]string]bool{}
+	}
+	if _, busy := s.logical.running[key]; busy {
+		s.logical.running[key] = true
+		s.logical.mu.Unlock()
+		return
+	}
+	s.logical.running[key] = false
+	s.logical.mu.Unlock()
+	go func() {
+		for {
+			run, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			c, err := st.LogicalConversation(run, key[0], key[1])
+			if err == nil && c != nil && !c.Deleted {
+				err = s.advanceLogicalConversation(run, st, c)
+			}
+			cancel()
+			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, managerstore.ErrConversationEpoch) {
+				s.logf("assistant: segment operation awaits reconciliation: %v", err)
+			}
+			s.logical.mu.Lock()
+			if !s.logical.running[key] || ctx.Err() != nil {
+				delete(s.logical.running, key)
+				s.logical.mu.Unlock()
+				return
+			}
+			s.logical.running[key] = false
+			s.logical.mu.Unlock()
+		}
+	}()
 }
 
 func (s *Service) rejectPreparation(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, reason string, cause error) error {
@@ -424,7 +459,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		} else if mode != "" {
 			p.PermissionMode = mode
 		}
-		handoff, claimed, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
+		handoff, dispatch, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
 		if err != nil {
 			return err
 		}
@@ -443,7 +478,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		}
 		method := "assistant.segment.receipt"
 		params := map[string]any{"operation_id": logicalNodeOperation(c, op.OperationID), "launcher": p.Launcher, "model": p.Model, "effort": p.Effort, "permission_mode": p.PermissionMode, "is_main": c.SessionID == s.settings(ctx).Main}
-		if !claimed {
+		if dispatch == "" {
 			putMainCompactWindow(s.settings(ctx), params)
 			if err := s.logicalContextParams(ctx, p, params); err != nil {
 				return s.rejectPreparation(ctx, st, c, err.Error(), err)
@@ -453,14 +488,15 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			if err != nil && !(automaticSwitch(op) && preparedNotesConflict(cwd, err)) {
 				return s.rejectPreparation(ctx, st, c, "preparation unavailable", err)
 			}
-			// Claim only the irreversible start. A restart during directory
-			// preparation cannot leave us waiting on a nonexistent node receipt.
+			// A reservation can be resumed until a dispatch wins below.
 			won, err := st.ClaimConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
 			if err != nil || !won {
 				return err
 			}
 			method = "assistant.segment.prepare"
 			params["cwd"] = cwd
+		} else if dispatch != "legacy" {
+			params["dispatch_id"] = dispatch
 		}
 		var raw json.RawMessage
 		err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *managerstore.LogicalConversation) error {
@@ -480,20 +516,33 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 					return err
 				}
 			}
+			if dispatch == "" {
+				dispatch, err = s.reserveSegmentDispatch(ctx, p.MachineID, "assistant.segment.receipt", map[string]any{"operation_id": params["operation_id"]})
+				if err != nil {
+					return err
+				}
+				won, err := st.DispatchConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, dispatch)
+				if err != nil || !won {
+					return err
+				}
+				if dispatch != "legacy" {
+					params["dispatch_id"] = dispatch
+				}
+			}
 			raw, err = s.logicalPhysical(ctx, p.MachineID, method, params)
 			if err != nil {
 				return err
 			}
-			var receipt struct {
-				SessionID string `json:"session_id"`
-				Prepared  bool   `json:"prepared"`
-			}
+			var receipt assistantwire.SegmentReceipt
 			if json.Unmarshal(raw, &receipt) == nil && receipt.Prepared && receipt.SessionID != "" {
 				return st.RecordConversationPreparedCandidate(ctx, managerstore.ConversationPreparedCandidate{MachineID: p.MachineID, SessionID: receipt.SessionID, LogicalMachine: c.MachineID, LogicalSession: c.SessionID, OperationID: op.OperationID})
 			}
 			return nil
 		})
 		if err != nil {
+			if method == "assistant.segment.receipt" || dispatch == "" {
+				return err
+			}
 			if logicalNotTaken(err) {
 				return s.rejectPreparation(ctx, st, c, "preparation refused", nil)
 			}
@@ -501,11 +550,24 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			s.logicalChanged()
 			return err
 		}
-		var reply struct {
-			SessionID string `json:"session_id"`
-			Prepared  bool   `json:"prepared"`
+		var reply assistantwire.SegmentReceipt
+		if len(raw) == 0 {
+			return nil
 		}
-		if json.Unmarshal(raw, &reply) != nil || !reply.Prepared || reply.SessionID == "" {
+		if err := json.Unmarshal(raw, &reply); err != nil {
+			return err
+		}
+		if reply.Undispatched {
+			if err := st.ReleaseConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, dispatch); err != nil {
+				return err
+			}
+			s.logical.wake(c.MachineID, c.SessionID)
+			return nil
+		}
+		if reply.Refused {
+			return s.rejectPreparation(ctx, st, c, "preparation refused", nil)
+		}
+		if !reply.Prepared || reply.SessionID == "" {
 			return nil
 		}
 		source, ok := c.Active()
@@ -564,6 +626,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 			return err
 		}
 		s.logicalRebind(ctx, c)
+		s.wakeUndelivered()
 	}
 	if c == nil {
 		return nil
@@ -571,7 +634,26 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 	return s.drainLogicalInput(ctx, st, c)
 }
 
-func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) (retErr error) {
+// Only an advertised peer can issue a dispatch grant. Legacy claims retain
+// positive-only reconciliation, including claims written before this protocol.
+func (s *Service) reserveSegmentDispatch(ctx context.Context, machine, method string, params map[string]any) (string, error) {
+	nodes, ok := s.physicalDevices().(nodeAnnouncer)
+	if !ok || !nodes.NodeAnnounced(machine, nodeproto.SegmentDispatch) {
+		return "legacy", nil
+	}
+	params["reserve_dispatch"] = true
+	raw, err := s.logicalPhysical(ctx, machine, method, params)
+	if err != nil {
+		return "", err
+	}
+	var grant assistantwire.SegmentReceipt
+	if json.Unmarshal(raw, &grant) != nil || grant.DispatchID == "" {
+		return "", errors.New("node did not grant segment dispatch")
+	}
+	return grant.DispatchID, nil
+}
+
+func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) error {
 	a, ok := c.Active()
 	if !ok {
 		return nil
@@ -586,24 +668,54 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			return err
 		}
 	}
-	unresolved, err := st.ConversationUnresolvedInput(ctx, c.MachineID, c.SessionID)
+	input, err := st.ConversationUnresolvedInput(ctx, c.MachineID, c.SessionID)
 	if err != nil {
 		return err
 	}
-	if unresolved != nil {
-		// A positive receipt proves delivery. An absent receipt never proves refusal.
-		raw, err := s.logicalPhysical(ctx, a.MachineID, "assistant.segment.input", map[string]any{"session_id": a.SessionID, "client_msg_id": unresolved.ClientMsgID})
-		var receipt struct {
-			Accepted bool `json:"accepted"`
+	if input != nil && input.DispatchID != "" {
+		if input.Applied {
+			return s.applyLogicalInput(ctx, st, c, *input, handoff)
 		}
-		if err != nil || json.Unmarshal(raw, &receipt) != nil || !receipt.Accepted {
+		params := map[string]any{"session_id": a.SessionID, "client_msg_id": input.ClientMsgID}
+		if input.DispatchID != "legacy" {
+			params["dispatch_id"] = input.DispatchID
+		}
+		raw, err := s.logicalPhysical(ctx, a.MachineID, "assistant.segment.input", params)
+		if err != nil {
+			// A failed receipt lookup cannot affect the outcome. Older nodes
+			// can also prove application with the exact linked native input.
+			if input.DispatchID == "legacy" && s.legacyInputReceipt(ctx, a.MachineID, a.SessionID, input.ClientMsgID) {
+				return s.applyLogicalInput(ctx, st, c, *input, handoff)
+			}
 			return nil
 		}
-		return s.settleLogicalInput(ctx, st, c, unresolved.ClientMsgID, "accepted", handoff)
+		var receipt assistantwire.SegmentReceipt
+		if err := json.Unmarshal(raw, &receipt); err != nil {
+			return err
+		}
+		switch {
+		case receipt.Cancelled:
+			return s.settleLogicalInput(ctx, st, c, *input, "cancelled", handoff)
+		case receipt.Undispatched || receipt.Refused && harnesswire.SendRefusalOf(receipt.Code) != harnesswire.FailSend:
+			err = st.RequeueConversationInput(ctx, c.MachineID, c.SessionID, *input, "")
+			if err == nil && receipt.Undispatched {
+				s.logical.wake(c.MachineID, c.SessionID)
+			}
+			return err
+		case receipt.Refused:
+			return s.settleLogicalInput(ctx, st, c, *input, "rejected", handoff)
+		case receipt.Applied || input.DispatchID == "legacy" && receipt.Accepted && s.legacyInputReceipt(ctx, a.MachineID, a.SessionID, input.ClientMsgID):
+			return s.applyLogicalInput(ctx, st, c, *input, handoff)
+		case receipt.Accepted && !input.Accepted:
+			return st.ObserveConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, false)
+		}
+		return nil
 	}
-	input, err := st.ClaimConversationInput(ctx, c.MachineID, c.SessionID, c.Epoch)
-	if err != nil {
-		return err
+	if input == nil {
+		input, err = st.ClaimConversationInput(ctx, c.MachineID, c.SessionID, c.Epoch)
+		if err != nil {
+			return err
+		}
 	}
 	if input == nil {
 		if automaticSwitch(c.Switch) && s.isMain(ctx, c.SessionID) {
@@ -611,6 +723,14 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		}
 		return nil
 	}
+	return s.sendReservedInput(ctx, st, c, input, handoff, nil)
+}
+
+// sendReservedInput is the only physical send for a recorded input. An idle
+// caller can take the head synchronously and receive the original node reply.
+func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, input *managerstore.ConversationInput, handoff mainHandoff, inline *json.RawMessage) (retErr error) {
+	a, _ := c.Active()
+	var err error
 	// Until the input call is attempted, local validation/restore failures prove
 	// no message was sent. Do not strand that input as an ambiguous crash claim.
 	dispatched := false
@@ -621,10 +741,10 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		operation := ""
-		if c.Switch != nil {
+		if c.Switch != nil && !errors.Is(retErr, apierr.ErrOffline) && !errors.Is(retErr, context.Canceled) && !errors.Is(retErr, context.DeadlineExceeded) {
 			operation = c.Switch.OperationID
 		}
-		if err := st.RequeueConversationInput(cleanup, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, operation); err != nil {
+		if err := st.RequeueConversationInput(cleanup, c.MachineID, c.SessionID, *input, operation); err != nil {
 			retErr = errors.Join(retErr, err)
 			return
 		}
@@ -640,10 +760,12 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		return err
 	}
 	if queued.Transport != nil {
+		queued.Transport.Hold = nil
+		queued.Transport.InteractionHold = nil
 		ctx = context.WithValue(ctx, logicalTransportKey{}, *queued.Transport)
 	}
 	delete(queued.Params, "supervision_instructions") // An older manager may have queued this for an older node.
-	if a.Ordinal > 1 {
+	if a.Ordinal > 1 && inline == nil {
 		// Execution choices were resolved against the source when this input was
 		// queued. Only its content/provenance travels; the activated target owns
 		// launcher/model/permission and process-specific configuration.
@@ -660,7 +782,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		text, _ := queued.Params["text"].(string)
 		item := proto.Item{Role: "user", Kind: proto.KindText, Text: text, ClientMsgID: input.ClientMsgID}
 		if in := prompts.TranscriptInjection(item); in != nil && in.State == "task_end" {
-			if err := st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, "", "accepted"); err != nil {
+			if err := st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, *input, "", "accepted"); err != nil {
 				return err
 			}
 			s.historyWake()
@@ -672,52 +794,150 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		text, _ := queued.Params["text"].(string)
 		queued.Params["text"] = handoff.RenderSegment(string(s.lang(ctx)), text)
 	}
+	if c.Epoch > 1 {
+		if _, err := s.logicalPhysical(ctx, a.MachineID, "assistant.segment.restore", map[string]any{"session_id": a.SessionID}); err != nil {
+			return err
+		}
+	}
+	physical := cloneLogicalParams(queued.Params, a)
+	if err := s.attachRoomFiles(ctx, a.MachineID, physical, queued.RoomFiles); err != nil {
+		return err
+	}
+	dispatch, err := s.reserveSegmentDispatch(ctx, a.MachineID, "assistant.segment.input", map[string]any{"session_id": a.SessionID, "client_msg_id": input.ClientMsgID})
+	if err != nil {
+		// A grant cannot start a turn. Keep the same reservation and
+		// active target when the admission service is unavailable.
+		return nil
+	}
+	if queued.Relay != "" {
+		live, err := s.relayStillPending(ctx, c.SessionID, queued.Relay)
+		if err != nil {
+			return nil
+		}
+		if !live {
+			return s.settleLogicalInput(ctx, st, c, *input, "cancelled", handoff)
+		}
+	}
 	var sendErr error
+	var response json.RawMessage
 	err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		active, ok := current.Active()
 		if !ok || active.ID != a.ID {
 			return managerstore.ErrConversationEpoch
 		}
-		if current.Epoch > 1 {
-			if _, err := s.logicalPhysical(ctx, a.MachineID, "assistant.segment.restore", map[string]any{"session_id": a.SessionID}); err != nil {
-				return err
-			}
-		}
-		physical := cloneLogicalParams(queued.Params, a)
-		if err := s.attachRoomFiles(ctx, a.MachineID, physical, queued.RoomFiles); err != nil {
+		won, err := st.DispatchConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, dispatch)
+		if err != nil || !won {
 			return err
 		}
 		dispatched = true
-		_, sendErr = s.logicalPhysical(ctx, a.MachineID, queued.Method, physical)
+		input.DispatchID = dispatch
+		if dispatch != "legacy" {
+			physical["dispatch_id"] = dispatch
+		}
+		var finish func(bool) supervision.RunUpdate
+		if inline == nil && len(queued.Targets) > 0 {
+			mid, _ := physical[assistantwire.SupervisionMidTurnParam].(bool)
+			finish = s.supervise.runs.OfferTurn(s.sessionKey(c.MachineID, c.SessionID), queued.Targets, queued.Receipts, mid, time.Now())
+		}
+		send := func(params map[string]any) (json.RawMessage, error) {
+			return s.logicalPhysical(devicewire.WithLogicalInput(ctx), a.MachineID, queued.Method, params)
+		}
+		if inline != nil {
+			text, _ := physical["text"].(string)
+			once, _ := physical["once_id"].(string)
+			if original, authored := prompts.BeforePersonaAuthorship(text); dispatch == "legacy" && authored && once != "" && input.ClientMsgID == "segment-once:"+once && !prompts.KeepsRelayClientID(original) {
+				delete(physical, "client_msg_id")
+			}
+			var handled bool
+			response, handled, sendErr = s.sendLegacyInput(ctx, c.MachineID, c.SessionID, queued.Method, physical, send)
+			if !handled {
+				response, sendErr = send(physical)
+			}
+			*inline = response
+		} else {
+			response, sendErr = send(physical)
+		}
+		if finish != nil {
+			_, applied := assistantwire.SegmentInputResult(response)
+			if u := finish(sendErr == nil && applied); len(u.Targets) > 0 {
+				s.recordSupervisionRuns(context.WithoutCancel(ctx), u)
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	if !dispatched {
+		return nil
+	}
 	outcome := "accepted"
-	if sendErr != nil {
+	if sendErr == nil {
+		accepted, applied := assistantwire.SegmentInputResult(response)
+		if accepted {
+			if err := st.ObserveConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, applied); err != nil {
+				return err
+			}
+			if !applied {
+				if inline != nil {
+					*inline = nil
+				}
+				return nil
+			}
+		} else {
+			if inline != nil {
+				*inline = nil
+			}
+			outcome = "in_doubt"
+		}
+	} else {
 		outcome = "in_doubt"
 		if logicalNotTaken(sendErr) {
 			// Concurrent admissions can both see an empty queue. A busy
 			// successor took nothing, so keep the claim in order for idle.
-			if code, _ := relayErrCode(sendErr); harnesswire.SendRefusalOf(code) == harnesswire.HoldSend {
-				return st.RequeueConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, "")
+			if code, _ := relayErrCode(sendErr); harnesswire.SendRefusalOf(code) != harnesswire.FailSend || errors.Is(sendErr, apierr.ErrOffline) || code == "held_ahead" {
+				return st.RequeueConversationInput(ctx, c.MachineID, c.SessionID, *input, "")
 			}
 			outcome = "rejected"
 		}
 	}
-	if err := s.settleLogicalInput(ctx, st, c, input.ClientMsgID, outcome, handoff); err != nil {
+	if inline == nil && outcome == "accepted" {
+		s.logicalAnswerApplied(ctx, c, queued)
+	}
+	if err := s.settleLogicalInput(ctx, st, c, *input, outcome, handoff); err != nil {
 		return err
 	}
 	return sendErr
 }
 
-func (s *Service) settleLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, id, outcome string, handoff mainHandoff) error {
+// Recover the effects of an applied input even if neither its original
+// caller nor its turn offer survived to observe the receipt.
+func (s *Service) applyLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, input managerstore.ConversationInput, handoff mainHandoff) error {
+	var q logicalInput
+	if err := json.Unmarshal(input.Payload, &q); err != nil {
+		return err
+	}
+	s.logicalAnswerApplied(ctx, c, q)
+	return s.settleLogicalInput(ctx, st, c, input, "accepted", handoff)
+}
+
+func (s *Service) logicalAnswerApplied(ctx context.Context, c *managerstore.LogicalConversation, q logicalInput) {
+	if q.Action == nil {
+		return
+	}
+	ctx = ownerfence.WithAction(ctx, *q.Action)
+	if q.Answer != "" {
+		ctx = withAgentSend(ctx, q.Answer)
+	}
+	s.supervisedWriteDelivered(ctx, c.MachineID, q.Method, q.Params)
+}
+
+func (s *Service) settleLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, input managerstore.ConversationInput, outcome string, handoff mainHandoff) error {
 	operation := ""
-	if c.Switch != nil {
+	if c.Switch != nil && outcome != "cancelled" {
 		operation = c.Switch.OperationID
 	}
-	if err := st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, id, c.Epoch, operation, outcome); err != nil {
+	if err := st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, input, operation, outcome); err != nil {
 		return err
 	}
 	s.logicalChanged()
@@ -732,7 +952,10 @@ func (s *Service) settleLogicalInput(ctx context.Context, st logicalSwitchStore,
 		}
 		s.logicalRebind(ctx, next)
 	}
-	s.historyWake()
+	if outcome != "in_doubt" {
+		s.logical.wake(c.MachineID, c.SessionID)
+		s.logicalRelaySettled(ctx, c.MachineID, c.SessionID, input.ClientMsgID)
+	}
 	return nil
 }
 

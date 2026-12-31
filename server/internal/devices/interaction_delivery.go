@@ -59,7 +59,7 @@ func (d *Devices) interactionDelivery(ctx context.Context, m *Machine, p devicew
 				hold: true, call: heldEnvelope{NodeCall: p, Interaction: true}})
 		}
 	}
-	return d.inputGate.Deliver(ctx, p, draining, func(id string) bool { return d.hasInteraction(m, id) },
+	return d.inputGate.Deliver(ctx, p, draining || devicewire.LogicalInput(ctx), func(id string) bool { return d.hasInteraction(m, id) },
 		inputdelivery.Queue{Behind: bind(d.holdBehind), Hold: bind(d.hold)}, func() (json.RawMessage, error) { return send(ctx) })
 }
 

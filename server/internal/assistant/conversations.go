@@ -32,6 +32,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // The assistant manages its own conversations (the user's ask on 2026-11-01):
@@ -658,11 +659,16 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 	var signals []superviseSignal
 	if msg.Tool == superviseTool {
 		signals, _ = decodeDigestSignals(msg.Signals)
-		targets := s.runTargets(signals, to)
+		ctx = s.deliveryContext(ctx, to, signals)
+		for _, list := range supervision.DeliveryReceipts(ctx) {
+			for i := range list {
+				list[i].DeliveryID = onceID
+			}
+		}
+		targets := supervision.RunTargets(ctx)
 		if !midTurn {
 			s.holdPushes(ctx, to, targets.HoldIDs()...)
 		}
-		ctx = supervision.WithRunTargets(ctx, targets)
 	}
 	if msg.InboxRun != "" {
 		cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: msg.InboxRun, Trust: hookwire.TrustInternal})
@@ -680,7 +686,19 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 			s.logf("supervise: dispatch_attempt task=%s signal=%s age_ms=%d queued=%t", g.Todo, g.Kind, time.Since(g.At).Milliseconds(), !msg.QueuedAt.IsZero())
 		}
 	}
-	err = s.call(ctx, machine, DeviceAssistantSend, params, nil)
+	var reply agentSendReply
+	err = s.call(ctx, machine, DeviceAssistantSend, params, &reply)
+	if err != nil || reply.Queued || !reply.delivered() {
+		state, readErr := s.logicalRelayState(context.WithoutCancel(ctx), machine, to, msg)
+		switch {
+		case state == "accepted":
+			err = nil
+		case readErr != nil || state != "" && state != "rejected":
+			return errLogicalPending
+		case err == nil:
+			return &rpc.Error{Code: assistantwire.CodeDeliveryUnknown}
+		}
+	}
 	if err != nil {
 		if msg.Tool == superviseTool && !midTurn && !relayInDoubt(err) { // in doubt, drainRelays lets go once it knows it did not go in
 			s.releasePushes(ctx, to)
@@ -1049,7 +1067,20 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			running := agentguard.RelayBusy(c) || blocking[c.SessionID]
 			steer := supervision.MidTurnOpen(c.SessionID == main, agentguard.TurnActive(c), c.Starting, blocking[c.SessionID], announced)
 			i, wait := b.pickLocked(c.SessionID, now, running, steer)
-			if last, stuck := b.stuck[c.SessionID]; stuck && i >= 0 && b.st.Queue[c.SessionID][i] == last {
+			// A terminal logical receipt can retire the exact source envelope
+			// during a running turn. It never authorizes another send.
+			confirmed := false
+			for pos, msg := range b.st.Queue[c.SessionID] {
+				if msg.TriedAt.IsZero() {
+					continue
+				}
+				state, err := s.logicalRelayState(context.Background(), machine, c.SessionID, msg)
+				if err == nil && (state == "accepted" || state == "rejected" || state == "cancelled") {
+					i, confirmed = pos, true
+					break
+				}
+			}
+			if last, stuck := b.stuck[c.SessionID]; !confirmed && stuck && i >= 0 && b.st.Queue[c.SessionID][i] == last {
 				// Only the message it failed to take is left to go: tried again after a gap, not on every list.
 				if gap := relayRetryGap - now.Sub(b.failedAt[c.SessionID]); gap > 0 {
 					held[c.SessionID] = gap
@@ -1109,13 +1140,34 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			var err error
 			var retry time.Duration
 			landed := false
-			if !stale && !keep && !msg.TriedAt.IsZero() {
+			logical := false
+			if !msg.TriedAt.IsZero() {
+				state, readErr := s.logicalRelayState(ctx, machine, id, msg)
+				logical = readErr != nil || state != ""
+				if logical {
+					landed = state == "accepted"
+					keep = !landed && state != "rejected" && state != "cancelled"
+					if state == "cancelled" {
+						stale = true
+					}
+					if landed {
+						s.relayDelivered(ctx, id, msg)
+						if msg.nativeFollowUp() {
+							go s.releaseAsksForInput(id, true)
+						}
+					}
+					if state == "rejected" && !stale {
+						err = logicalRefusal(ctx, "unavailable")
+					}
+				}
+			}
+			if !logical && !stale && !keep && !msg.TriedAt.IsZero() {
 				landed = s.lookForRelay(machine, id, &msg)
 				if !landed && msg.Looks < relayLookLimit {
 					keep, retry = true, relayLookGap
 				}
 			}
-			if !stale && !keep && !landed && msg.Tool == superviseTool {
+			if err == nil && !stale && !keep && !landed && msg.Tool == superviseTool {
 				var checked relayMsg
 				checked, stale, keep = s.recheckQueuedDigest(ctx, id, original)
 				if !stale && !keep {
@@ -1123,18 +1175,28 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 				}
 			}
 			midTurn := steered[id] && msg.MidTurn
-			if !stale && !keep && !landed {
+			if err == nil && !stale && !keep && !landed {
 				msg, retry, err = s.tryQueuedRelay(supervision.WithMidTurn(ctx, midTurn), machine, id, &original)
-				keep = retry > 0
+				keep = retry > 0 || errors.Is(err, errLogicalPending)
 			}
-			if midTurn && err != nil && relayFailureOf(err) == relayFailedBusy { // its agent takes nothing mid-turn: after the turn
+			if midTurn && err != nil && !errors.Is(err, errLogicalPending) && relayFailureOf(err) == relayFailedBusy { // its agent takes nothing mid-turn: after the turn
 				msg.MidTurn, keep = false, true
 			}
 			// Withdrawing the text does not erase an earlier send's outcome. If its in-doubt line has since landed, the
 			// original mixed digest already carried every remaining signal, so none of them may be replayed (#5732).
-			landed = landed || msg.Withdrawn && s.relayLanded(machine, id, msg)
-			if landed && msg.Tool == askAnswerTool {
+			landed = landed || !logical && msg.Withdrawn && s.relayLanded(machine, id, msg)
+			if !logical && landed && msg.Tool == askAnswerTool {
 				s.noteExpiredAnswerDelivery(ctx, msg)
+			}
+			if msg.Tool == superviseTool && (landed || !stale && !keep && err == nil) {
+				if list, ok := decodeDigestSignals(msg.Signals); ok {
+					s.supervise.dedupMu.Lock()
+					supervision.ConfirmQueuedDigest(ctx, s.supervisionFlow, id, list, &digestRun{s: s})
+					s.supervise.dedupMu.Unlock()
+					if landed {
+						s.consumeDueChecks(ctx, list)
+					}
+				}
 			}
 			cancel()
 			// What the failure says (relayFailureOf): refused for good, it leaves the queue once unless its kind keeps it
@@ -1149,7 +1211,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 					stays, then = s.relayRefused(machine, id, msg, err)
 				}
 			}
-			leaves := stale || refused && !stays || !keep && (err == nil || failure == relayFailedGone && !msg.awaitsMain())
+			leaves := stale && !keep || refused && !stays || !keep && (err == nil || failure == relayFailedGone && !msg.awaitsMain())
 			b.mu.Lock()
 			delete(b.draining, id)
 			// An inline answer may have committed while this send was in flight. Apply its result to the loaded queue.
@@ -1189,6 +1251,12 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 				b.stuck[id] = msg // the next drain takes another one first (pickLocked)
 			}
 			switch {
+			case errors.Is(err, errLogicalPending):
+				if state, _ := s.logicalRelayState(context.Background(), machine, id, msg); state == "accepted" || state == "rejected" || state == "cancelled" {
+					s.drainAfterLocked(machine, id, 0)
+				}
+			case logical && keep:
+				// The dispatcher wakes this relay when it has proof.
 			case retry > 0:
 				s.drainAfterLocked(machine, id, retry)
 			case msg.nativeFollowUp() && taken && len(b.st.Queue[id]) > 0:
@@ -1199,6 +1267,13 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			b.mu.Unlock()
 			if len(replay) > 0 {
 				s.restoreDigest(replay)
+			}
+			if taken && msg.Tool == superviseTool && stale && !msg.Withdrawn {
+				// A now-moot stop is covered by the task decision that made
+				// it obsolete. It cannot be recovered as a fresh stop.
+				if retired, ok := decodeDigestSignals(msg.Signals); ok && !logical {
+					s.turnsTold(context.Background(), retired)
+				}
 			}
 			if taken && msg.Tool == superviseTool {
 				s.supervise.forgetQueued(id, signals) // it is no longer waiting there, told or withdrawn
@@ -1215,7 +1290,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			if then != nil {
 				then(context.Background())
 			}
-			if stale || refused && !stays {
+			if stale && !keep || refused && !stays {
 				if list, err := s.sessions(context.Background(), machine); err == nil {
 					s.drainRelays(machine, list) // a message queued behind the stale or refused one is due as well
 				}

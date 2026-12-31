@@ -56,6 +56,9 @@ var (
 
 // relayFailureOf classifies err, the failure of a relay send (not nil).
 func relayFailureOf(err error) relayFailure {
+	if errors.Is(err, errLogicalPending) {
+		return relayFailedBusy
+	}
 	if relayInDoubt(err) {
 		return relayFailedInDoubt
 	}

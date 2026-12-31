@@ -236,10 +236,15 @@ func (b *Queue[S]) ToldRecipient(to string, now time.Time) {
 	b.Told = KeepLatest(b.Told, to, now)
 }
 
-// HasPending reports whether the precise occurrence is still gathered. The state lock is held.
+// HasPending reports whether this exact occurrence still needs a send.
 func (b *Queue[S]) HasPending(id, key string) bool {
-	return b.Pending[id].SignalValue().Key == key
+	g, ok := b.Pending[id]
+	return ok && g.SignalValue().Key == key
 }
+
+// ReceiptSlot identifies one occurrence already queued natively. New work
+// may coalesce in the send slot without replacing the receipt it still owes.
+func ReceiptSlot(id, key string) string { return stableID("receipt_", id, key) }
 
 // UndeliveredLocked is the signal about todo that has waited longest for a supervisor Agent that could not be told.
 func (b *Queue[S]) UndeliveredLocked(todo string) (oldest S, ok bool) {

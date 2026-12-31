@@ -2,6 +2,7 @@ package supervision
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -55,5 +56,18 @@ func TestDriverFirstDeliveryReconcilesNativeReceipt(t *testing.T) {
 				t.Fatalf("delivery attempted %v, want %v", methods, want)
 			}
 		})
+	}
+}
+
+func TestSupervisorNativeQueueDoesNotRetireTheDelivery(t *testing.T) {
+	t.Parallel()
+	driver := DeviceDriver{Call: func(_ context.Context, method string, _, out any) error {
+		if method != assistantwire.DeviceSessionSend {
+			t.Fatalf("unexpected repeat: %s", method)
+		}
+		return json.Unmarshal([]byte(`{"ok":true,"queued":true}`), out)
+	}}
+	if err := DeliverWithReceipt(t.Context(), driver, assistantwire.DeviceSessionSend, map[string]any{"session_id": "lead", "client_msg_id": "notice"}); !errors.Is(err, ErrAwaitingApplication) {
+		t.Fatalf("queued supervisor receipt: %v", err)
 	}
 }

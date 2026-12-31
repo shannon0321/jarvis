@@ -325,7 +325,13 @@ func (d *Store) BeginConversationSwitch(ctx context.Context, machine, session st
 			if unfinished {
 				return ErrConversationSwitchBusy
 			}
-			var pending bool
+			pending, err := conversationInputPending(ctx, tx, machine, session)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return ErrConversationSwitchBusy
+			}
 			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM conversation_interaction_routes r JOIN interactions i ON i.id=r.interaction_id WHERE r.logical_machine=$1 AND r.logical_session=$2 AND i.status='pending')`, machine, session).Scan(&pending); err != nil {
 				return err
 			}
@@ -582,11 +588,14 @@ type ConversationInput struct {
 	Epoch       int64
 	Payload     json.RawMessage
 	State       string
+	DispatchID  string
+	Accepted    bool
+	Applied     bool
 }
 
 // Enqueue is idempotent by the original client message ID, not its text.
 func (d *Store) EnqueueConversationInput(ctx context.Context, machine, session, id string, epoch int64, payload json.RawMessage) error {
-	if id == "" || len(id) > 512 || len(payload) > 1048576 || !json.Valid(payload) {
+	if id == "" || len(id) > 512 || len(payload) > proto.MessageBodyLimit || !json.Valid(payload) {
 		return errors.New("invalid conversation input")
 	}
 	digest := sha256.Sum256(payload)
@@ -632,9 +641,15 @@ func (d *Store) ConversationInputReceipt(ctx context.Context, machine, session, 
 	return state, nil
 }
 
-// Claim exactly one queue head. A sending/in-doubt head fences later input until
-// reconciled: process restarts cannot blindly repeat an ambiguous model turn.
+// ClaimConversationInput reserves the head. A reservation survives restart and
+// can only be used by the winner of the dispatch compare-and-swap.
 func (d *Store) ClaimConversationInput(ctx context.Context, machine, session string, epoch int64) (*ConversationInput, error) {
+	return d.ReserveConversationInput(ctx, machine, session, epoch, "")
+}
+
+// ReserveConversationInput permits a synchronous caller to take only its own
+// head. A concurrent admission can never borrow another caller's reply.
+func (d *Store) ReserveConversationInput(ctx context.Context, machine, session string, epoch int64, id string) (*ConversationInput, error) {
 	var out *ConversationInput
 	err := conversationTransaction(ctx, d, func(tx *db.Tx) error {
 		var current int64
@@ -662,10 +677,10 @@ func (d *Store) ClaimConversationInput(ctx context.Context, machine, session str
 		if err != nil {
 			return err
 		}
-		if row.State != "queued" {
+		if row.State != "queued" || id != "" && row.ClientMsgID != id {
 			return nil
 		}
-		if _, err = tx.Exec(ctx, `UPDATE conversation_inputs SET state='sending',epoch=$4 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`, machine, session, row.ClientMsgID, epoch); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE conversation_inputs SET state='sending',dispatch_id='',epoch=$4 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`, machine, session, row.ClientMsgID, epoch); err != nil {
 			return err
 		}
 		row.Payload = json.RawMessage(raw)
@@ -678,9 +693,9 @@ func (d *Store) ClaimConversationInput(ctx context.Context, machine, session str
 }
 
 // RequeueConversationInput requires proof the node took nothing. An operation
-// rolls back preparation. A sending row left by a crash remains ambiguous and
-// must use a positive runtime receipt instead. The epoch fences stale cleanup.
-func (d *Store) RequeueConversationInput(ctx context.Context, machine, session, id string, epoch int64, operation string) error {
+// rolls back preparation. An unresolved first input retains the activated segment.
+func (d *Store) RequeueConversationInput(ctx context.Context, machine, session string, input ConversationInput, operation string) error {
+	id, epoch := input.ClientMsgID, input.Epoch
 	return conversationTransaction(ctx, d, func(tx *db.Tx) error {
 		var current int64
 		if err := tx.QueryRow(ctx, `SELECT epoch FROM logical_conversations WHERE machine_id=$1 AND session_id=$2 AND deleted_at IS NULL`, machine, session).Scan(&current); err != nil {
@@ -689,12 +704,15 @@ func (d *Store) RequeueConversationInput(ctx context.Context, machine, session, 
 		if current != epoch {
 			return ErrConversationEpoch
 		}
-		tag, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state='queued' WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$4 AND state='sending'`, machine, session, id, epoch)
+		tag, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state='queued',dispatch_id=NULL,accepted_at=NULL WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$4 AND state IN ('sending','in_doubt') AND applied_at IS NULL AND coalesce(dispatch_id,'legacy')=$5`, machine, session, id, epoch, input.DispatchID)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
 			return ErrConversationEpoch
+		}
+		if _, err = tx.Exec(ctx, `UPDATE conversation_switches SET phase='active' WHERE logical_machine=$1 AND logical_session=$2 AND expected_epoch=$3-1 AND phase='in_doubt'`, machine, session, epoch); err != nil {
+			return err
 		}
 		if operation != "" {
 			return resolveConversationSwitchTx(ctx, tx, machine, session, operation, "rejected", "input refused before dispatch")
@@ -706,8 +724,9 @@ func (d *Store) RequeueConversationInput(ctx context.Context, machine, session, 
 // ResolveConversationDelivery commits the physical input receipt and its first-
 // turn switch outcome together. No second manager can release the next queued
 // input on a rejected target between these two state transitions.
-func (d *Store) ResolveConversationDelivery(ctx context.Context, machine, session, id string, epoch int64, operation, outcome string) error {
-	if outcome != "accepted" && outcome != "rejected" && outcome != "in_doubt" {
+func (d *Store) ResolveConversationDelivery(ctx context.Context, machine, session string, input ConversationInput, operation, outcome string) error {
+	id, epoch := input.ClientMsgID, input.Epoch
+	if outcome != "accepted" && outcome != "rejected" && outcome != "in_doubt" && outcome != "cancelled" {
 		return errors.New("invalid input outcome")
 	}
 	return d.withConversationWrite(machine, session, func() error {
@@ -719,7 +738,11 @@ func (d *Store) ResolveConversationDelivery(ctx context.Context, machine, sessio
 			if current != epoch {
 				return ErrConversationEpoch
 			}
-			tag, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state=$4 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$5 AND state IN ('sending','in_doubt')`, machine, session, id, outcome, epoch)
+			tag, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state=$4,
+				accepted_at=CASE WHEN $4='accepted' THEN coalesce(accepted_at,persona_now()) ELSE accepted_at END,
+				applied_at=CASE WHEN $4='accepted' THEN coalesce(applied_at,persona_now()) ELSE applied_at END
+				WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$5 AND state IN ('sending','in_doubt')
+				AND coalesce(dispatch_id,'legacy')=$6 AND ($4='accepted' OR applied_at IS NULL)`, machine, session, id, outcome, epoch, input.DispatchID)
 			if err != nil {
 				return err
 			}
@@ -729,29 +752,29 @@ func (d *Store) ResolveConversationDelivery(ctx context.Context, machine, sessio
 				if err := tx.QueryRow(ctx, `SELECT state,epoch FROM conversation_inputs WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`, machine, session, id).Scan(&state, &inputEpoch); err != nil {
 					return err
 				}
-				if state != outcome || inputEpoch != epoch {
+				if state != outcome || inputEpoch != epoch || outcome == "in_doubt" {
 					return ErrConversationEpoch
 				}
+				return nil
 			}
-			if operation != "" {
+			if outcome == "cancelled" {
+				// A cancelled first input neither consumes the handoff nor
+				// rolls back the target. The next real input still needs it.
+				_, err = tx.Exec(ctx, `UPDATE conversation_switches SET phase='active' WHERE logical_machine=$1 AND logical_session=$2 AND expected_epoch=$3-1 AND phase='in_doubt'`, machine, session, epoch)
+				if err != nil {
+					return err
+				}
+			} else if operation != "" {
 				if err := resolveConversationSwitchTx(ctx, tx, machine, session, operation, outcome, ""); err != nil {
 					return err
 				}
 			}
 			// A rejected first input can have been requeued by rollback above. Keep
 			// that payload; only terminal states may discard content/provenance.
-			_, err = tx.Exec(ctx, `UPDATE conversation_inputs SET payload=X'7B7D' WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND state IN ('accepted','rejected')`, machine, session, id)
+			_, err = tx.Exec(ctx, `UPDATE conversation_inputs SET payload=X'7B7D' WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND state IN ('accepted','rejected','cancelled')`, machine, session, id)
 			return err
 		})
 	})
-}
-
-func (d *Store) ResolveConversationInput(ctx context.Context, machine, session, id, state string) error {
-	if state != "accepted" && state != "rejected" && state != "in_doubt" {
-		return errors.New("invalid input outcome")
-	}
-	_, err := d.Exec(ctx, `UPDATE conversation_inputs SET state=$4,payload=CASE WHEN $4='accepted' THEN X'7B7D' ELSE payload END WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND state IN ('sending','in_doubt')`, machine, session, id, state)
-	return err
 }
 
 type ConversationInteractionRoute struct {
@@ -800,20 +823,20 @@ func (d *Store) PutConversationHandoff(ctx context.Context, machine, session, op
 	return err
 }
 
-func (d *Store) ConversationPreparation(ctx context.Context, machine, session, operation string) (json.RawMessage, bool, error) {
+func (d *Store) ConversationPreparation(ctx context.Context, machine, session, operation string) (json.RawMessage, string, error) {
 	var raw []byte
-	var claimed bool
-	err := d.QueryRow(ctx, `SELECT handoff,start_claimed FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&raw, &claimed)
-	return json.RawMessage(raw), claimed, err
+	var dispatch string
+	err := d.QueryRow(ctx, `SELECT handoff,CASE WHEN start_claimed THEN coalesce(dispatch_id,'legacy') ELSE '' END FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&raw, &dispatch)
+	return json.RawMessage(raw), dispatch, err
 }
 func (d *Store) ClaimConversationPreparation(ctx context.Context, machine, session, operation string) (bool, error) {
-	tag, err := d.Exec(ctx, `UPDATE conversation_switches SET start_claimed=true,updated_at=persona_now() WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3 AND phase='preparing' AND handoff IS NOT NULL AND NOT start_claimed`, machine, session, operation)
+	tag, err := d.Exec(ctx, `UPDATE conversation_switches SET start_claimed=true,dispatch_id='',updated_at=persona_now() WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3 AND phase='preparing' AND handoff IS NOT NULL AND (NOT start_claimed OR dispatch_id='')`, machine, session, operation)
 	return tag.RowsAffected() == 1, err
 }
 func (d *Store) ConversationUnresolvedInput(ctx context.Context, machine, session string) (*ConversationInput, error) {
 	var row ConversationInput
 	var raw []byte
-	err := d.QueryRow(ctx, `SELECT client_msg_id,position,epoch,payload,state FROM conversation_inputs WHERE logical_machine=$1 AND logical_session=$2 AND state IN ('sending','in_doubt') ORDER BY position LIMIT 1`, machine, session).Scan(&row.ClientMsgID, &row.Position, &row.Epoch, &raw, &row.State)
+	err := d.QueryRow(ctx, `SELECT client_msg_id,position,epoch,payload,state,coalesce(dispatch_id,'legacy'),accepted_at IS NOT NULL,applied_at IS NOT NULL FROM conversation_inputs WHERE logical_machine=$1 AND logical_session=$2 AND state IN ('sending','in_doubt') ORDER BY position LIMIT 1`, machine, session).Scan(&row.ClientMsgID, &row.Position, &row.Epoch, &raw, &row.State, &row.DispatchID, &row.Accepted, &row.Applied)
 	if errors.Is(err, db.ErrNoRows) {
 		return nil, nil
 	}

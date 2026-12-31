@@ -335,7 +335,7 @@ func (a channelDomainHost) SendOwnerMessage(ctx context.Context, id string, gene
 // sendOnce sends a message to a conversation under the hub's once-only guard (session.send_once): a message id the
 // chat app delivers again is not sent twice.
 func (s *Service) sendOnce(ctx context.Context, machine string, params map[string]any) error {
-	return s.call(ctx, machine, DeviceSessionSendOnce, params, nil)
+	return s.deliverNamed(ctx, machine, params, func() error { return s.call(ctx, machine, DeviceSessionSendOnce, params, nil) })
 }
 
 // lastSeq is the conversation's last line now (0 when it has none yet).

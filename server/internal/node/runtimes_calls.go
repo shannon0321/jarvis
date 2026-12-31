@@ -491,6 +491,11 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					}
 				}
 				sendCaps := destination.declaration().Caps
+				op, granted := segmentOperation(ctx)
+				awaitNative := granted && sendCaps.SegmentOutcomes
+				if awaitNative {
+					input["dispatch_id"] = op.Dispatch
+				}
 				if sendCaps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}
@@ -515,7 +520,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					return err
 				}
 				receipt := harnesswire.ReadSendReceipt(out)
-				result.queued, result.sent = receipt.Queued, receipt.Sent
+				result.queued, result.sent = receipt.Queued || awaitNative, receipt.Sent && !awaitNative
 				if recoveryID != "" {
 					n.prefixObserver().Recovery(destinationID, recoveryID, len(sendText)-len(text))
 					n.recoverySettled(destinationID, recoveryID)

@@ -59,16 +59,21 @@ remain owner operations.
 
 ### Main handover
 
-**Rule.** While Main hands over, the relay queue holds what is not the owner's. It reads this from the rollover's own
-state (`rollover.Domain.HandingOver`) until the switch owns admission, the handoff fails or is put off, or three
-minutes pass without a turn end. Keep automatic runs, watches and Inbox batches with their existing queues.
-A successor takes queued owner input first, then a ready relay or a wake for work it owes. Merge questions
-and reviews held for the same first turn. A pending input holds later digests. Preserve the identity, order and
-payload of an admitted input when the node confirms it was too busy to take it.
-**Reject** a separate hold flag, release event, ledger of owed messages or wake suppressed by a later relay.
-Reject treating a busy refusal as a terminal receipt or retrying an uncertain send. See the
-[handover replay](../server/internal/hub/main_handover_installation_test.go) and
-[admission race](../server/internal/assistant/rollover_handover_test.go).
+**Rule.** While Main prepares a brief, hold automatic work at its source and merge ready questions and reviews.
+Use `rollover.Domain.HandingOver` until cutover, failure, deferral or three minutes without a turn end.
+Automatic runs, watches and Inbox batches keep their existing source queues.
+Once the switch owns admission, the Manager's ordered logical input record owns delivery. Activation wakes that
+dispatcher immediately. Serve queued owner input first, then a ready relay or the wake for work Main owes.
+A relay retains its effects until the recorded input is applied. Queue transfer and native acceptance do not
+confirm a supervision run or retire the occurrence.
+
+A reserved head can resume before dispatch. Persist the Node grant before the physical call. Dispatch and
+cancellation contend for that same grant. A fenced, undispatched attempt or a proven busy refusal keeps its
+position and payload. A lost reply requires receipt reconciliation on the active segment. A peer without
+grants can still confirm delivery, but a missing receipt proves nothing.
+**Reject** independent delivery decisions, replay on timeout or missing evidence, and releasing the next
+input before the head settles. See the [installation replay](../server/internal/hub/main_handover_installation_test.go)
+and [interruption tests](../server/internal/assistant/logical_delivery_test.go).
 
 ### To-do lifecycle
 

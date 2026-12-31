@@ -817,6 +817,10 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 			defer release()
 		}
 	}
+	switch method {
+	case "assistant.segment.prepare", "assistant.send", "session.send":
+		return n.handleSegmentDispatch(ctx, method, params)
+	}
 	return n.handleMethod(ctx, method, params)
 }
 

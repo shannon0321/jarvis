@@ -247,6 +247,15 @@ func (r *Runtime) interrupt(id string) int {
 		at = s.InterruptedAt.Add(time.Nanosecond)
 	}
 	cancelled := len(s.PendingInputs)
+	var withdrawn []*turnCursor
+	for _, cursor := range append(slices.Clone(s.PendingInputs), s.ActiveTurn) {
+		if cursor == nil || cursor.DispatchID == "" || cursor == s.ActiveTurn && s.ActiveApplied {
+			continue
+		}
+		if !slices.ContainsFunc(r.turns[id], func(t *turn) bool { return t.cursor == cursor && t.started }) {
+			withdrawn = append(withdrawn, cursor)
+		}
+	}
 	s.TurnInterrupted = s.TurnInterrupted || running(s)
 	s.clearForeground()
 	s.UpdatedAt, s.InterruptedAt = at, at
@@ -265,6 +274,9 @@ func (r *Runtime) interrupt(id string) int {
 	}
 	r.sessions[id] = s
 	r.mu.Unlock()
+	for _, cursor := range withdrawn {
+		r.inputOutcome(id, cursor, true)
+	}
 	r.closeInteractions(id)
 	go func() {
 		defer r.finishTurnRPC(id, stop)
@@ -351,5 +363,11 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 func (r *Runtime) startPhase(id, phase string) {
 	if r.peer != nil {
 		_ = r.peer.Notify(proto.EventStartPhase, proto.StartPhaseEvent{SessionID: id, Phase: phase})
+	}
+}
+
+func (r *Runtime) inputOutcome(id string, c *turnCursor, cancelled bool) {
+	if c.DispatchID != "" && r.peer != nil {
+		_ = r.peer.Notify(assistantwire.SegmentInputOutcome, assistantwire.InputOutcome{Session: id, Client: c.ClientMessage, Dispatch: c.DispatchID, Cancelled: cancelled})
 	}
 }

@@ -800,7 +800,10 @@ func (s *Service) returnToOutbox(signals []superviseSignal, ref string, now, at 
 		waits := supervision.DeliveryTo(supervision.Signal(g), ref, now)
 		// Refusing a handoff until the native turn ends is not a delivery outage.
 		// Preserve its message ID and start the stall clock on a real failure.
-		if g.Kind == sigAccepted && refusedWith(cause, assistantwire.CodeConversationBusy) {
+		if errors.Is(cause, supervision.ErrAwaitingApplication) {
+			waits.AwaitingApplication = true
+		}
+		if waits.AwaitingApplication || g.Kind == sigAccepted && refusedWith(cause, assistantwire.CodeConversationBusy) {
 			waits.Since = time.Time{}
 		} else if waits.Since.IsZero() {
 			waits.Since = now
@@ -817,7 +820,10 @@ func (s *Service) nameMessage(ctx context.Context, lead TodoAgent, signals []sup
 	id, named := supervision.DeliveryID(s.supervisorRunContext(ctx, lead, signals)), slices.Clone(signals)
 	for i, g := range named {
 		d := supervision.DeliveryTo(supervision.Signal(g), leaderRef(lead.MachineID, lead.SessionID), now)
-		d.ID, d.Tries, d.Next = id, d.Tries+1, time.Time{}
+		d.ID, d.Next = id, time.Time{}
+		if !d.AwaitingApplication {
+			d.Tries++
+		}
 		named[i].Delivery, named[i].NotBefore = &d, time.Time{}
 	}
 	return named, s.saveSupervisePending(func(pending map[string]superviseSignal) {
@@ -896,7 +902,16 @@ func (s *Service) sendToLeader(ctx context.Context, lead TodoAgent, text string,
 	if len(signals) > 0 && signals[0].Delivery != nil && signals[0].Delivery.Tries > 1 {
 		send = supervision.Redeliver
 	}
-	return send(ctx, s.sessionDriver(lead.MachineID), DeviceSessionSend, params)
+	return s.deliverNamed(ctx, lead.MachineID, params, func() error {
+		driver := s.sessionDriver(lead.MachineID)
+		if len(signals) > 0 && signals[0].Delivery != nil && signals[0].Delivery.AwaitingApplication {
+			if state, err := driver.InspectReceipt(ctx, lead.SessionID, supervision.DeliveryID(ctx)); err == nil && state == proto.EchoSeen {
+				return nil
+			}
+			return supervision.ErrAwaitingApplication
+		}
+		return send(ctx, driver, DeviceSessionSend, params)
+	})
 }
 
 // supervisorTold records the confirmed message that carried signals, rendered as entries, to lead; dedupMu is held.
@@ -917,7 +932,10 @@ func (s *Service) supervisorTold(ctx context.Context, lead TodoAgent, entries []
 }
 
 func (s *Service) supervisorRunContext(ctx context.Context, lead TodoAgent, signals []superviseSignal) context.Context {
-	binding := leaderRef(lead.MachineID, lead.SessionID)
+	return s.deliveryContext(ctx, leaderRef(lead.MachineID, lead.SessionID), signals)
+}
+
+func (s *Service) deliveryContext(ctx context.Context, binding string, signals []superviseSignal) context.Context {
 	receipts := make(map[string][]supervision.DeliveryReceipt)
 	for _, signal := range signals {
 		if task, ok := s.todoNow(signal.Todo); ok {

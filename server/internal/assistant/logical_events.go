@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -200,6 +201,27 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		s.logicalEmit(c.MachineID, event, page)
 		return false
 	}
+	// Only an exact native boundary or a linked echo on the active segment
+	// may complete an input that the adapter had queued.
+	if event == proto.EventTurnStarted || event == "session.echo" {
+		var r struct {
+			Client string `json:"client_msg_id"`
+			Turn   uint32 `json:"turn"`
+			Line   string `json:"line"`
+		}
+		if json.Unmarshal(raw, &r) == nil && r.Client != "" && (event == proto.EventTurnStarted && r.Turn != 0 || event == "session.echo" && r.Line != "") {
+			if queue, ok := st.(logicalSwitchStore); ok {
+				if err := queue.ObserveConversationInput(ctx, c.MachineID, c.SessionID, r.Client, c.Epoch, true); err != nil {
+					s.logf("assistant: record applied segment input: %v", err)
+				} else {
+					if event == proto.EventTurnStarted {
+						s.restoreLogicalRun(ctx, queue, c, r.Client)
+					}
+					s.logical.wake(c.MachineID, c.SessionID)
+				}
+			}
+		}
+	}
 	p.SessionID = c.SessionID
 	if p.MachineID != nil {
 		p.MachineID = &c.MachineID
@@ -263,5 +285,31 @@ func (s *Service) logicalRebind(ctx context.Context, c *managerstore.LogicalConv
 		if list, known := s.devs.Sessions(c.MachineID); known {
 			s.setSessions(c.MachineID, list)
 		}
+	}
+}
+
+// A run belongs only to a matching native start. A late receipt alone cannot
+// attach its review permissions to an unrelated running or future turn.
+func (s *Service) restoreLogicalRun(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, client string) {
+	key := s.sessionKey(c.MachineID, c.SessionID)
+	if s.supervise.runs.NativeApplied(key, client) {
+		return
+	}
+	input, err := st.ConversationUnresolvedInput(ctx, c.MachineID, c.SessionID)
+	if err != nil || input == nil || input.ClientMsgID != client || !input.Applied {
+		return
+	}
+	var q logicalInput
+	if json.Unmarshal(input.Payload, &q) != nil || len(q.Targets) == 0 {
+		return
+	}
+	delivery := supervision.DeliveryID(supervision.WithDelivery(ctx, q.Receipts))
+	if delivery == "" || client != delivery && client != "segment-once:"+delivery {
+		return
+	}
+	finish := s.supervise.runs.OfferTurn(key, q.Targets, q.Receipts, false, time.Now())
+	s.supervise.runs.NativeApplied(key, client)
+	if u := finish(true); len(u.Targets) > 0 {
+		s.recordSupervisionRuns(ctx, u)
 	}
 }

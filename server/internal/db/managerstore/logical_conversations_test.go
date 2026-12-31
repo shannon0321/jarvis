@@ -167,13 +167,13 @@ func TestLogicalConversationQueueRetainsInputIdentityAndInDoubtFence(t *testing.
 	if row, err := restarted.ClaimConversationInput(ctx, "root-machine", "root-chat", 2); err != nil || row != nil {
 		t.Fatalf("restart repeated a sending turn %+v %v", row, err)
 	}
-	if err := d.ResolveConversationInput(ctx, "root-machine", "root-chat", "input-one", "in_doubt"); err != nil {
+	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", *row, op.OperationID, "in_doubt"); err != nil {
 		t.Fatal(err)
 	}
 	if row, err := restarted.ClaimConversationInput(ctx, "root-machine", "root-chat", 2); err != nil || row != nil {
 		t.Fatalf("in-doubt head was overtaken %+v %v", row, err)
 	}
-	if err := d.ResolveConversationInput(ctx, "root-machine", "root-chat", "input-one", "accepted"); err != nil {
+	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", *row, op.OperationID, "accepted"); err != nil {
 		t.Fatal(err)
 	}
 	row, err = d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2)
@@ -400,20 +400,20 @@ func TestLogicalConversationPreDispatchCleanupIsEpochFenced(t *testing.T) {
 	if err != nil || first == nil {
 		t.Fatalf("claim: %+v %v", first, err)
 	}
-	if err := d.RequeueConversationInput(ctx, "root-machine", "root-chat", first.ClientMsgID, 1, ""); !errors.Is(err, ErrConversationEpoch) {
+	if err := d.RequeueConversationInput(ctx, "root-machine", "root-chat", ConversationInput{ClientMsgID: first.ClientMsgID, Epoch: 1}, ""); !errors.Is(err, ErrConversationEpoch) {
 		t.Fatalf("stale cleanup: %v", err)
 	}
 	if row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2); err != nil || row != nil {
 		t.Fatalf("stale cleanup repeated input: %+v %v", row, err)
 	}
 	// A failed rollback must not expose a requeued head between transactions.
-	if err := d.RequeueConversationInput(ctx, "root-machine", "root-chat", first.ClientMsgID, 2, "missing-operation"); err == nil {
+	if err := d.RequeueConversationInput(ctx, "root-machine", "root-chat", *first, "missing-operation"); err == nil {
 		t.Fatal("unknown rollback committed cleanup")
 	}
 	if row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2); err != nil || row != nil {
 		t.Fatalf("failed rollback exposed unsent head: %+v %v", row, err)
 	}
-	if err := d.RequeueConversationInput(ctx, "root-machine", "root-chat", first.ClientMsgID, 2, ""); err != nil {
+	if err := d.RequeueConversationInput(ctx, "root-machine", "root-chat", *first, ""); err != nil {
 		t.Fatal(err)
 	}
 	if row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2); err != nil || row == nil || row.ClientMsgID != first.ClientMsgID || row.Position != first.Position {
@@ -443,7 +443,7 @@ func TestLogicalDeliveryFailureCannotReleaseNextInputBeforeRollback(t *testing.T
 		WHEN NEW.phase='rejected' BEGIN SELECT RAISE(ABORT,'fake switch write failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", first.ClientMsgID, 2, op.OperationID, "rejected"); err == nil {
+	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", *first, op.OperationID, "rejected"); err == nil {
 		t.Fatal("fake switch failure was hidden")
 	}
 	pending, err := d.ConversationUnresolvedInput(ctx, "root-machine", "root-chat")
@@ -456,7 +456,7 @@ func TestLogicalDeliveryFailureCannotReleaseNextInputBeforeRollback(t *testing.T
 	if _, err := d.Exec(ctx, `DROP TRIGGER reject_test_switch_outcome`); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", first.ClientMsgID, 2, op.OperationID, "rejected"); err != nil {
+	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", *first, op.OperationID, "rejected"); err != nil {
 		t.Fatal(err)
 	}
 	c, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
@@ -467,7 +467,7 @@ func TestLogicalDeliveryFailureCannotReleaseNextInputBeforeRollback(t *testing.T
 	if err != nil || row == nil || row.ClientMsgID != first.ClientMsgID {
 		t.Fatalf("first unsent message lost its queue position: %+v %v", row, err)
 	}
-	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", first.ClientMsgID, 2, "", "accepted"); !errors.Is(err, ErrConversationEpoch) {
+	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", *first, "", "accepted"); !errors.Is(err, ErrConversationEpoch) {
 		t.Fatalf("stale receipt changed recovered input: %v", err)
 	}
 }
@@ -537,14 +537,15 @@ func TestAcceptedInputKeepsOnlyDigestAndCannotReplayAfterPayloadCleanup(t *testi
 	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, 1); err != nil {
 		t.Fatal(err)
 	}
-	if row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2); err != nil || row == nil {
+	row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2)
+	if err != nil || row == nil {
 		t.Fatalf("claim: %+v %v", row, err)
 	}
 	var before []byte
 	if err := d.QueryRow(ctx, `SELECT handoff FROM conversation_switches WHERE operation_id=$1`, op.OperationID).Scan(&before); err != nil || len(before) == 0 {
 		t.Fatalf("fixture has no handoff to clean: %q %v", before, err)
 	}
-	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", "receipt", 2, op.OperationID, "accepted"); err != nil {
+	if err := d.ResolveConversationDelivery(ctx, "root-machine", "root-chat", *row, op.OperationID, "accepted"); err != nil {
 		t.Fatal(err)
 	}
 	var raw, hash []byte
@@ -605,5 +606,43 @@ func TestLogicalConversationActiveRevisionIsAtomicAcrossConnections(t *testing.T
 	}
 	if got := read(); got != start+4 {
 		t.Fatalf("lost a concurrent update: %d", got)
+	}
+}
+
+func TestStaleGrantCannotReleaseASecondDispatch(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	op := prepareLogicalSwitch(t, d)
+	const machine, session = "root-machine", "root-chat"
+	if err := d.EnqueueConversationInput(ctx, machine, session, "input", 1, json.RawMessage(`{"text":"content"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ActivateConversationSegment(ctx, machine, session, op.OperationID, 1); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(grant string) ConversationInput {
+		row, err := d.ClaimConversationInput(ctx, machine, session, 2)
+		if err != nil || row == nil {
+			t.Fatalf("claim: %v %v", row, err)
+		}
+		if won, err := d.DispatchConversationInput(ctx, machine, session, row.ClientMsgID, 2, grant); err != nil || !won {
+			t.Fatalf("dispatch: %v %v", won, err)
+		}
+		row.DispatchID = grant
+		return *row
+	}
+	first := claim("first")
+	if err := d.RequeueConversationInput(ctx, machine, session, first, ""); err != nil {
+		t.Fatal(err)
+	}
+	next := claim("next")
+	if err := d.RequeueConversationInput(ctx, machine, session, first, ""); !errors.Is(err, ErrConversationEpoch) {
+		t.Fatalf("late refusal: %v", err)
+	}
+	if err := d.ResolveConversationDelivery(ctx, machine, session, first, op.OperationID, "accepted"); !errors.Is(err, ErrConversationEpoch) {
+		t.Fatalf("late receipt: %v", err)
+	}
+	if err := d.ResolveConversationDelivery(ctx, machine, session, next, op.OperationID, "accepted"); err != nil {
+		t.Fatal(err)
 	}
 }

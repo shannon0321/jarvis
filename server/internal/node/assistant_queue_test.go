@@ -278,3 +278,48 @@ func TestAssistantSendNow(t *testing.T) {
 		t.Fatalf("codex = %v", err)
 	}
 }
+
+func TestAssistantQueueConfirmsOnlyItsStartedInput(t *testing.T) {
+	n, p, f := queueTestProc(t)
+	applied := 0
+	input := assistantrt.Input{Text: "question", Content: []map[string]any{{"type": "text", "text": "question"}}, Outcome: func(cancelled bool) {
+		if cancelled {
+			t.Error("unexpected cancellation")
+		}
+		applied++
+	}}
+	if err := p.writeInput(input); err != nil {
+		t.Fatal(err)
+	}
+	id := f.userLines()[0].id
+	lifecycle(n, p, id, "queued")
+	lifecycle(n, p, "other", "started")
+	if applied != 0 {
+		t.Fatal("queue or foreign command applied input")
+	}
+	lifecycle(n, p, id, "started")
+	lifecycle(n, p, id, "completed")
+	if applied != 1 {
+		t.Fatalf("applications=%d", applied)
+	}
+}
+
+func TestAssistantQueueOwnerCancellationCompletesTheGrant(t *testing.T) {
+	n, p, f := queueTestProc(t)
+	cancelled := 0
+	in := assistantrt.Input{Text: "queued", Content: []map[string]any{{"type": "text", "text": "queued"}}, Outcome: func(drop bool) {
+		if drop {
+			cancelled++
+		}
+	}}
+	if err := p.writeInput(in); err != nil {
+		t.Fatal(err)
+	}
+	lifecycle(n, p, f.userLines()[0].id, "queued")
+	if _, err := p.queue.Edit(t.Context(), nil, assistantQueueTransport{node: n, process: p}); err != nil {
+		t.Fatal(err)
+	}
+	if cancelled != 1 {
+		t.Fatalf("cancellations=%d", cancelled)
+	}
+}

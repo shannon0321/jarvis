@@ -78,6 +78,7 @@ type runtimeHello struct {
 		Steer            bool `json:"steer"`
 		SessionCatalog   bool `json:"session_catalog"`
 		PriorityInput    bool `json:"priority_input"`
+		SegmentOutcomes  bool `json:"segment_outcomes"`
 		ChildSessionRefs bool `json:"child_session_refs"`
 		Interrupt        bool `json:"interrupt"`
 		InterruptQueue   bool `json:"interrupt_queue"`

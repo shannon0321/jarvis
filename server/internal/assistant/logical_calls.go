@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
+	"github.com/shannon0321/jarvis/server/internal/assistant/ownerfence"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
@@ -170,6 +171,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	if json.Unmarshal(raw, &p) != nil {
 		return nil, false, nil
 	}
+	delete(p, "dispatch_id")
 	delete(p, "supervision_instructions") // Older nodes still interpret this retired field.
 	id, _ := p["session_id"].(string)
 	files := roomFiles(ctx, method)
@@ -180,7 +182,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	if fork && s.isMain(ctx, id) {
 		return nil, true, &rpc.Error{Code: "fork_unsupported"}
 	}
-	st, ok := s.store().(logicalConversationStore)
+	st, ok := s.store().(logicalSwitchStore)
 	var c *managerstore.LogicalConversation
 	var err error
 	if ok && id != "" {
@@ -258,6 +260,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		s.logical.mu.Unlock()
 	}
 	var out any
+	var inline *managerstore.ConversationInput
+
 	err = st.WithConversationEpoch(ctx, machine, id, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		active, ok = current.Active()
 		if !ok {
@@ -268,13 +272,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			return logicalRefusal(ctx, "busy")
 		}
 		if logicalSendMethod(method) {
-			pending := false
-			if queue, ok := s.store().(logicalSwitchStore); ok {
-				var err error
-				pending, err = queue.ConversationInputPending(ctx, machine, id)
-				if err != nil {
-					return err
-				}
+			pending, err := st.ConversationInputPending(ctx, machine, id)
+			if err != nil {
+				return err
 			}
 			client, _ := p["client_msg_id"].(string)
 			synthetic := client == ""
@@ -319,26 +319,34 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				if e != nil {
 					return e
 				}
-				if seen != "" || needsQueue {
-					if seen == "" {
-						// The first outstanding input owns the successor's next turn.
-						// Leave later digests with their relay until it has a receipt.
-						if pending && len(supervision.RunTargets(ctx)) != 0 {
-							return logicalRefusal(ctx, "busy")
-						}
-						if e = st.EnqueueConversationInput(ctx, machine, id, client, current.Epoch, body); e != nil {
-							return e
+				if seen == "rejected" || seen == "cancelled" {
+					return logicalRefusal(ctx, "unavailable")
+				}
+				if seen == "" {
+					if pending && len(supervision.RunTargets(ctx)) != 0 {
+						return logicalRefusal(ctx, "busy")
+					}
+					if !needsQueue {
+						if err := s.checkSegmentLauncher(ctx, active, p); err != nil {
+							return err
 						}
 					}
-					out = map[string]any{"ok": true, "queued": seen != "accepted" && seen != "rejected", "duplicate": seen != "", "session_id": id, "client_msg_id": client}
-					s.historyWake()
-					return e
+					if err := st.EnqueueConversationInput(ctx, machine, id, client, current.Epoch, body); err != nil {
+						return err
+					}
+					if !needsQueue {
+						inline, e = st.ReserveConversationInput(ctx, machine, id, current.Epoch, client)
+						if e != nil {
+							return e
+						}
+						if inline != nil {
+							return nil
+						}
+					}
+					s.logical.wake(machine, id)
 				}
-				// A direct decision or system wake keeps its native once_id.
-				// Relayed card answers already use a synthesized client receipt.
-				if synthetic && authored && !prompts.KeepsRelayClientID(original) {
-					delete(p, "client_msg_id")
-				}
+				out = map[string]any{"ok": true, "queued": seen != "accepted", "duplicate": seen != "", "session_id": id, "client_msg_id": client}
+				return nil
 			}
 		}
 		if logicalSendMethod(method) && current.Epoch > 1 {
@@ -346,13 +354,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				return err
 			}
 		}
-		if launcher, _ := p["launcher"].(string); launcher != "" && launcher != active.Launcher && (logicalSendMethod(method) || method == "session.modes") {
-			target, err := s.logicalTarget(ctx, active.MachineID, launcher)
-			if err != nil {
+		if method == "session.modes" || logicalSendMethod(method) {
+			if err := s.checkSegmentLauncher(ctx, active, p); err != nil {
 				return err
-			}
-			if target.Engine != active.Engine {
-				return logicalRefusal(ctx, "explicit_switch_required")
 			}
 		}
 		physical := cloneLogicalParams(p, active)
@@ -403,6 +407,17 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		}
 		return e
 	})
+	if err == nil && inline != nil {
+		var reply json.RawMessage
+		err = s.logical.send(ctx, st, c, inline, mainHandoff{}, &reply)
+		if err == nil {
+			if len(reply) == 0 {
+				out = map[string]any{"ok": true, "queued": true, "session_id": id, "client_msg_id": inline.ClientMsgID}
+			} else {
+				out, err = history.ControlResult(reply, assistantwire.SessionRef{MachineID: machine, SessionID: id})
+			}
+		}
+	}
 	if errors.Is(err, managerstore.ErrConversationEpoch) || errors.Is(err, managerstore.ErrConversationSwitchBusy) {
 		return nil, true, logicalRefusal(ctx, "busy")
 	}
@@ -416,12 +431,67 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	return encoded, true, err
 }
 
+func (s *Service) checkSegmentLauncher(ctx context.Context, active conversationlog.Segment, p map[string]any) error {
+	launcher, _ := p["launcher"].(string)
+	if launcher == "" || launcher == active.Launcher {
+		return nil
+	}
+	target, err := s.logicalTarget(ctx, active.MachineID, launcher)
+	if err != nil {
+		return err
+	}
+	if target.Engine != active.Engine {
+		return logicalRefusal(ctx, "explicit_switch_required")
+	}
+	return nil
+}
+
+// deliverNamed returns the authoritative result even when a send-once
+// transport returns an empty envelope. Pending source jobs retain their ID.
+func (s *Service) deliverNamed(ctx context.Context, machine string, p map[string]any, send func() error) error {
+	st, ok := s.store().(logicalSwitchStore)
+	session, _ := p["session_id"].(string)
+	id, _ := p["client_msg_id"].(string)
+	if !ok || id == "" || session == "" {
+		return send()
+	}
+	read := func() (bool, error) {
+		state, err := st.ConversationInputState(ctx, machine, session, id)
+		if err != nil {
+			return true, err
+		}
+		switch state {
+		case "":
+			return false, nil
+		case "accepted":
+			return true, nil
+		case "rejected", "cancelled":
+			return true, logicalRefusal(ctx, "unavailable")
+		default:
+			return true, errLogicalPending
+		}
+	}
+	if known, err := read(); known {
+		return err
+	}
+	err := send()
+	if known, receiptErr := read(); known {
+		return receiptErr
+	}
+	return err
+}
+
 // Automatic role context is resolved again at delivery and must not change a
 // client's idempotency identity or leave another copy in the durable queue.
 func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (json.RawMessage, error) {
 	params := maps.Clone(p)
 	delete(params, "supervision_instructions")
-	queued := logicalInput{Method: method, Params: params, RoomFiles: roomFiles(ctx, method)}
+	queued := logicalInput{Method: method, Params: params, RoomFiles: roomFiles(ctx, method), Targets: supervision.RunTargets(ctx), Receipts: supervision.DeliveryReceipts(ctx)}
+	queued.Relay, _ = ctx.Value(queuedRelayKey{}).(string)
+	if action, ok := ownerfence.ActionOf(ctx); ok {
+		queued.Action = &action
+		queued.Answer, _ = ctx.Value(agentSendTextKey{}).(string)
+	}
 	if original, ok := ctx.Value(logicalTransportKey{}).(devicewire.NodeCall); ok {
 		original.Params, original.Fallback = nil, nil
 		original.Request = ""

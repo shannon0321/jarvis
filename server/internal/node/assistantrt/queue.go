@@ -30,6 +30,7 @@ import (
 // Input is one user message written to claude: its id, what the user wrote and the message's content
 // (one-off context, any images, the words) to write it again.
 type Input struct {
+	Outcome func(cancelled bool) `json:"-"`
 	id      string
 	Text    string
 	Images  []proto.Image
@@ -72,24 +73,25 @@ func (q *InputQueue) Write(in Input, id string, now time.Time, write func([]byte
 
 // Observe applies a command_lifecycle line: queued marks the message as waiting, any later state forgets
 // it. It returns whether the visible queue changed.
-func (q *InputQueue) Observe(id, state string) bool {
-	if id == "" {
-		return false
-	}
+func (q *InputQueue) Observe(id, state string) (bool, func(cancelled bool)) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.lifecycle = true
-	was := false
-	if i := slices.IndexFunc(q.written, func(w Input) bool { return w.id == id }); i >= 0 {
-		if state == "queued" {
-			changed := !q.written[i].queued
-			q.written[i].queued = true
-			return changed
+	for i, w := range q.written {
+		if w.id != id {
+			continue
 		}
-		was = q.written[i].queued
+		if state == "queued" {
+			q.written[i].queued = true
+			return !w.queued, nil
+		}
 		q.written = slices.Delete(q.written, i, i+1)
+		if state == "started" || state == "completed" {
+			return w.queued, w.Outcome
+		}
+		return w.queued, nil
 	}
-	return was
+	return false, nil
 }
 
 // queued snapshots the acknowledged waiting messages in their original order.
@@ -186,6 +188,11 @@ func (q *InputQueue) Edit(ctx context.Context, keep []int, transport QueueTransp
 			return answer, err
 		}
 		cancelled[i] = ok
+		// A move rewrites the same input and keeps its receipt. Only an
+		// explicit deletion with positive cancellation is terminal.
+		if ok && !seen[i] && queue[i].Outcome != nil {
+			queue[i].Outcome(true)
+		}
 		if !ok && !seen[i] {
 			taken = true
 		}

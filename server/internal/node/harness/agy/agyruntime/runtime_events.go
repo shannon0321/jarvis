@@ -329,6 +329,7 @@ func (r *Runtime) startTurnLocked(id string, t *turn) {
 		r.dropWakeLocked(id)
 	}
 	t.started = true
+	r.inputOutcome(id, t.cursor, false)
 	seq := t.seq()
 	_ = r.peer.Notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: id, Turn: seq, InputSeq: seq, ClientMessageID: t.cursor.ClientMessage})
 	// A buffered segment can have ended before the transcript exposed this input.

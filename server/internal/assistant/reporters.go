@@ -346,7 +346,7 @@ func (s *Service) dropQueuedSupervisionMatchingAtomic(conversation string, ids m
 				}
 			}
 		}
-		if i == 0 && r.draining[conversation] || m.Withdrawn || !m.DoubtedAt.IsZero() {
+		if i == 0 && r.draining[conversation] || m.Withdrawn || !m.DoubtedAt.IsZero() || !m.TriedAt.IsZero() {
 			// A retained head keeps its original text only for the send already in flight. Once any selected signal is
 			// removed, that text is stale for every later try. Keep the other structured signals with the withdrawn head;
 			// drainRelays checks any durable doubt, then replays them only if the original did not land (#5732).

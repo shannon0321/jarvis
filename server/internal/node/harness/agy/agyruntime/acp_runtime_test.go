@@ -646,7 +646,7 @@ func TestInterruptCancelsTheConversationAndSettlesAtOnce(t *testing.T) {
 		prompt := f.prompted(t, agent, id, "hello", "", 0)
 		f.r.mu.Lock()
 		row := f.r.sessions[id]
-		row.PendingInputs = []*turnCursor{{ClientMessage: "waiting"}}
+		row.PendingInputs = []*turnCursor{{ClientMessage: "waiting", DispatchID: "waiting-grant"}}
 		f.r.sessions[id] = row
 		f.r.mu.Unlock()
 		raw, err := runtimeCall(t, f.r, "session.interrupt", id, map[string]any{"cancel_queued": true})
@@ -670,6 +670,9 @@ func TestInterruptCancelsTheConversationAndSettlesAtOnce(t *testing.T) {
 		agent.chunk(t, acp.UpdateAgentChunk, "Already in flight")
 		agent.reply(t, prompt.ID, map[string]any{"stopReason": "cancelled"})
 		synctest.Wait()
+		if outcomes := f.host.of(assistantwire.SegmentInputOutcome); len(outcomes) != 1 || !decode[assistantwire.InputOutcome](t, outcomes[0]).Cancelled {
+			t.Fatalf("missing cancellation: %+v", outcomes)
+		}
 		if s := f.session(id); s.Status != proto.StatusIdle || s.TurnErrorCode != "" || s.Facets != nil && s.Facets.TurnPhase != "" {
 			t.Fatalf("settled status=%q error=%q facets=%+v", s.Status, s.TurnErrorCode, s.Facets)
 		}
@@ -1871,5 +1874,42 @@ func TestArchivedAgentAcceptsInputAfterNativeRestore(t *testing.T) {
 		}
 		agent.reply(t, prompt.ID, map[string]any{"stopReason": acp.StopEndTurn})
 		synctest.Wait()
+	})
+}
+
+func TestSegmentGrantWaitsForNativeStartAfterIdleAcceptance(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, agent := f.started(t, nil)
+		type response struct {
+			body any
+			err  error
+		}
+		sent := make(chan response, 1)
+		go func() {
+			out, err := runtimeCall(t, f.r, "session.send", id, map[string]any{"text": "hello", "client_msg_id": "owner", "dispatch_id": "grant"})
+			sent <- response{out, err}
+		}()
+		frame := agent.expect(t, acp.MethodSessionPrompt)
+		reply := <-sent
+		raw, _ := json.Marshal(reply.body)
+		var ack struct{ Accepted, Queued bool }
+		if reply.err != nil || json.Unmarshal(raw, &ack) != nil || !ack.Accepted || !ack.Queued || len(f.host.of(assistantwire.SegmentInputOutcome)) != 0 {
+			t.Fatalf("early application: %s %v", raw, reply.err)
+		}
+		f.writeStep(t, 0, "USER_INPUT")
+		agent.chunk(t, acp.UpdateAgentChunk, "Ready")
+		agent.reply(t, frame.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		events := f.host.of(assistantwire.SegmentInputOutcome)
+		if len(events) != 1 {
+			t.Fatalf("native outcomes: %s", events)
+		}
+		outcome := decode[assistantwire.InputOutcome](t, events[0])
+		if outcome.Cancelled || outcome.Dispatch != "grant" || outcome.Client != "owner" {
+			t.Fatalf("unexpected outcome %+v", outcome)
+		}
 	})
 }

@@ -9,8 +9,10 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/node/segmentjournal"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 type segmentStarts struct {
@@ -48,6 +50,75 @@ func (n *Node) segmentReceipt(operation string) (string, bool) {
 	}
 	return "", false
 }
+
+type segmentApplicationKey struct{}
+
+// A dispatched attempt owns one physical call. Only its durable grant can
+// cross this boundary, including after a connection or process replacement.
+func (n *Node) handleSegmentDispatch(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	var op segmentjournal.Operation
+	if err := json.Unmarshal(raw, &op); err != nil {
+		return nil, err
+	}
+	if op.Dispatch == "" {
+		return n.handleMethod(ctx, method, raw)
+	}
+	if (method == "assistant.segment.prepare") != (op.Start != "") {
+		return nil, errors.New("invalid segment dispatch")
+	}
+	won, err := op.Begin(n.dir)
+	if err != nil {
+		return nil, err
+	}
+	if !won {
+		receipt, err := op.Reconcile(n.dir)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case receipt.Prepared:
+			return receipt, nil
+		case receipt.Accepted:
+			return map[string]any{"ok": true, "session_id": op.Session, "queued": !receipt.Applied}, nil
+		case receipt.Cancelled:
+			return nil, refusal("input_cancelled", "", nil)
+		case receipt.Refused:
+			return nil, refusal(receipt.Code, "", nil)
+		case receipt.Undispatched:
+			return nil, refusal(assistantwire.CodeConversationBusy, "", nil)
+		}
+		return nil, &rpc.Error{Code: assistantwire.CodeDeliveryUnknown}
+	}
+	if op.Start == "" {
+		ctx = context.WithValue(ctx, segmentApplicationKey{}, op)
+	}
+	var queued bool
+	result, callErr := n.handleMethod(withSendQueued(ctx, &queued), method, raw)
+	var receipt assistantwire.SegmentReceipt
+	if callErr != nil {
+		var wire *rpc.Error
+		if errors.As(callErr, &wire) && deliveredOf(wire) == deliveredNone {
+			receipt.Refused, receipt.Code = true, wire.Code
+		}
+	} else if op.Start != "" {
+		data, _ := json.Marshal(result)
+		if err := json.Unmarshal(data, &receipt); err != nil {
+			return nil, err
+		}
+	} else {
+		reply, _ := result.(map[string]any)
+		if queued && reply != nil {
+			reply["queued"] = true
+		}
+		data, _ := json.Marshal(result)
+		receipt.Accepted, receipt.Applied = assistantwire.SegmentInputResult(data)
+	}
+	if err := op.Finish(n.dir, receipt); err != nil {
+		return nil, err
+	}
+	return result, callErr
+}
+
 func (n *Node) assistantSegment(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	var p map[string]any
 	if json.Unmarshal(raw, &p) != nil {
@@ -89,19 +160,42 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 		n.state.Update(id, func(st *sessions.Record) bool { st.SegmentRetired = retired; return true })
 		return map[string]bool{"ok": true}, nil
 	}
+	if method == "assistant.segment.input" || method == "assistant.segment.receipt" {
+		var op segmentjournal.Operation
+		if err := json.Unmarshal(raw, &op); err != nil {
+			return nil, err
+		}
+		if op.Reserve {
+			return op.Grant(n.dir)
+		}
+		if op.Dispatch != "" {
+			receipt, err := op.Reconcile(n.dir)
+			if err != nil || receipt.Cancelled || receipt.Refused || receipt.Undispatched || receipt.Applied || receipt.Prepared {
+				return receipt, err
+			}
+			if method == "assistant.segment.input" {
+				if n.sessionEchoStatus(ctx, op.Session, op.Client).State == proto.EchoSeen {
+					receipt.Accepted, receipt.Applied = true, true
+				}
+			} else if id, ok := n.segmentReceipt(op.Start); ok {
+				receipt.SessionID, receipt.Prepared = id, true
+			}
+			return receipt, nil
+		}
+	}
 	if method == "assistant.segment.input" {
 		id, _ := p["session_id"].(string)
 		client, _ := p["client_msg_id"].(string)
 		accepted := false
 		n.echoes.mu.Lock()
 		for _, r := range n.echoes.recs[id] {
-			if r.ClientMsgID == client && r.Accepted {
+			if r.ClientMsgID == client && r.Line != "" {
 				accepted = true
 				break
 			}
 		}
 		n.echoes.mu.Unlock()
-		return map[string]bool{"accepted": accepted}, nil
+		return map[string]bool{"accepted": accepted, "applied": accepted}, nil
 	}
 	operation, _ := p["operation_id"].(string)
 	launcher, _ := p["launcher"].(string)
@@ -173,6 +267,7 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 		delete(p, key)
 	}
 	delete(p, "operation_id")
+	delete(p, "dispatch_id")
 	data, _ := json.Marshal(p)
 	result, err := n.handleMethod(ctx, "assistant.send", data)
 	if err != nil {
@@ -189,4 +284,14 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 	state.SegmentOperation = operation
 	n.state.Put(reply.SessionID, state)
 	return map[string]any{"session_id": reply.SessionID, "prepared": true}, nil
+}
+
+func (n *Node) segmentOutcome(op segmentjournal.Operation, cancelled bool) {
+	if err := op.Native(n.dir, cancelled); err != nil {
+		n.logger.Printf("segment input receipt: %v", err)
+	}
+}
+func segmentOperation(ctx context.Context) (segmentjournal.Operation, bool) {
+	op, ok := ctx.Value(segmentApplicationKey{}).(segmentjournal.Operation)
+	return op, ok
 }

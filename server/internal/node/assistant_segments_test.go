@@ -168,3 +168,60 @@ func TestSegmentCheckKeepsRuntimeIdentitySeparateWithoutStartingItsCLI(t *testin
 		t.Fatal("checking execution identity started or sent a turn")
 	}
 }
+
+func TestSegmentAdmissionFencesLateDispatch(t *testing.T) {
+	n, _ := testNode(t)
+	n.dir = t.TempDir()
+	p := map[string]any{"session_id": "side-chat", "client_msg_id": "owner", "reserve_dispatch": true}
+	raw, err := nodeCall(t, n, "assistant.segment.input", p)
+	var grant struct {
+		Token string `json:"dispatch_id"`
+	}
+	if err != nil || json.Unmarshal(raw, &grant) != nil || grant.Token == "" {
+		t.Fatalf("admission: %s %v", raw, err)
+	}
+	delete(p, "reserve_dispatch")
+	p["dispatch_id"] = grant.Token
+	raw, err = nodeCall(t, n, "assistant.segment.input", p)
+	if err != nil || !strings.Contains(string(raw), `"undispatched":true`) {
+		t.Fatalf("fence: %s %v", raw, err)
+	}
+	p["text"] = "late"
+	if _, err = nodeCall(t, n, "assistant.send", p); err == nil {
+		t.Fatal("late dispatch crossed the receipt fence")
+	}
+}
+
+func TestSegmentAdmissionRetainsStartAfterLostReply(t *testing.T) {
+	n, _ := testNode(t)
+	n.dir = t.TempDir()
+	// The start completed before the manager received the result. Only the
+	// admission journal is available to the replacement connection below.
+	n.state.Put("fresh", sessions.Record{SegmentOperation: "start"})
+	p := map[string]any{"operation_id": "start", "reserve_dispatch": true}
+	raw, err := nodeCall(t, n, "assistant.segment.receipt", p)
+	var grant struct {
+		Dispatch string `json:"dispatch_id"`
+	}
+	if err != nil || json.Unmarshal(raw, &grant) != nil || grant.Dispatch == "" {
+		t.Fatalf("grant: %s %v", raw, err)
+	}
+	delete(p, "reserve_dispatch")
+	p["dispatch_id"] = grant.Dispatch
+	raw, err = nodeCall(t, n, "assistant.segment.prepare", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, _ := testNode(t)
+	recovered.dir = n.dir
+	for _, method := range []string{"assistant.segment.receipt", "assistant.segment.prepare"} {
+		got, err := nodeCall(t, recovered, method, p)
+		var receipt struct {
+			Session  string `json:"session_id"`
+			Prepared bool
+		}
+		if err != nil || json.Unmarshal(got, &receipt) != nil || !receipt.Prepared || receipt.Session == "" || !strings.Contains(string(raw), receipt.Session) {
+			t.Fatalf("recovery: %s %v, original %s", got, err, raw)
+		}
+	}
+}

@@ -192,8 +192,8 @@ func (b *RunBook) OfferTurn(key string, targets Targets, receipts map[string][]D
 	return func(accepted bool) RunUpdate {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		d.accepted = accepted
-		if !accepted && !d.applied && b.sessions[key] == s {
+		d.accepted = accepted || d.applied
+		if !d.accepted && b.sessions[key] == s {
 			s.waiting = slices.DeleteFunc(s.waiting, func(item *runDelivery) bool { return item == d })
 			s.running = slices.DeleteFunc(s.running, func(item *runDelivery) bool { return item == d })
 			if len(s.waiting)+len(s.running) == 0 {
@@ -274,21 +274,23 @@ func (b *RunBook) AppliedReceipts(key, todo string) []DeliveryReceipt {
 }
 
 // NativeApplied records the exact identity echoed on the native turn boundary.
-func (b *RunBook) NativeApplied(key, message string) {
+func (b *RunBook) NativeApplied(key, message string) (found bool) {
 	if message == "" {
-		return
+		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if s := b.sessions[key]; s != nil {
 		for _, set := range [][]*runDelivery{s.waiting, s.running} {
 			for _, d := range set {
-				if d.deliveryID == message {
+				if d.deliveryID == message || d.deliveryID != "" && "segment-once:"+d.deliveryID == message {
 					d.applied = true
+					found = true
 				}
 			}
 		}
 	}
+	return found
 }
 
 // NoteEffect records effect, made at at on to-do todo by the supervisor in session, on each running supervision run

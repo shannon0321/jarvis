@@ -131,6 +131,11 @@ func TestAgentInputWaitsForOwnerQuestionAndDrainsInOrder(t *testing.T) {
 		return listed
 	})
 	ctx := context.Background()
+	body := json.RawMessage(`{"session_id":"s1","client_msg_id":"logical","text":"Wait for the card"}`)
+	var pendingErr *rpc.Error
+	if _, err := d.CallNode(devicewire.WithLogicalInput(ctx), "mac", "session.send", body); !errors.As(err, &pendingErr) || pendingErr.Code != proto.CodeInteractionPending {
+		t.Fatalf("logical dispatch needs a pending refusal, got %v", err)
+	}
 	want := []string{"agent-send-first", queued, confirmed, "supervisor-third"}
 	for _, id := range want {
 		params, err := json.Marshal(map[string]string{"session_id": "s1", "client_msg_id": id, "text": "Example input"})

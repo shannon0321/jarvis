@@ -146,7 +146,8 @@ func (s *Service) replayTurnSignal(todo string, expected taskTurn) {
 	}
 	queued := superviseSignal{Todo: todo, Kind: sig.Kind, Key: sig.Key, Machine: sig.Machine}
 	s.supervise.mu.Lock()
-	pending := s.supervise.HasPending(queued.id(), sig.Key)
+	// Recovery respects both unsent work and a native receipt still owed.
+	pending := s.supervise.HasPending(queued.id(), sig.Key) || s.supervise.HasPending(supervision.ReceiptSlot(queued.id(), sig.Key), sig.Key)
 	s.supervise.mu.Unlock()
 	if pending {
 		return
@@ -572,7 +573,7 @@ func (s *Service) turnSignalled(g superviseSignal) (told bool) {
 }
 
 // turnsTold keeps on the ledger that the turn signals in list need no telling any more: a supervision message carried
-// them (sent, or queued where a restart keeps it), said the same within the deduplication window, or they no longer
+// them, said the same within the deduplication window, or they no longer
 // hold. A manager started again does not tell them a second time; until then it tells them from the ledger. An ordinary
 // receipt does not load an untouched ledger; recovery loads it through its ordinary read path.
 func (s *Service) turnsTold(ctx context.Context, list []superviseSignal) {

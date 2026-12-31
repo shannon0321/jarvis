@@ -50,12 +50,22 @@ func (s *Service) nodeEvent(machine, event string, params json.RawMessage) bool 
 		return false // the hub gets the list as the apps do (fleet.sessions)
 	case "sessions.revs":
 		s.syncPlanInteractions(machine)
+	case "session.echo":
+		var echo struct {
+			Session string `json:"session_id"`
+			Client  string `json:"client_msg_id"`
+			Line    string `json:"line"`
+		}
+		if json.Unmarshal(params, &echo) == nil && echo.Line != "" {
+			s.workerAnswerApplied(machine, echo.Session, echo.Client)
+		}
 	case proto.EventTurnStarted, proto.EventTurnEnded:
 		var p proto.TurnBoundary
 		if json.Unmarshal(params, &p) != nil || p.SessionID == "" || p.Turn == 0 {
 			break
 		}
 		if event == proto.EventTurnStarted {
+			s.workerAnswerApplied(machine, p.SessionID, p.ClientMessageID)
 			s.supervise.runs.NativeApplied(s.sessionKey(machine, p.SessionID), p.ClientMessageID)
 		}
 		s.inOrder(func() {

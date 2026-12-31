@@ -115,7 +115,11 @@ func (g superviseSignal) urgent() bool  { return g.descriptor().Urgent }
 
 // A newer signal replaces the previous signal for this task, kind and, when it names one, member.
 func (g superviseSignal) id() string {
-	return membership.SignalID(g.taskID(), g.Kind, g.Session, g.Members)
+	id := membership.SignalID(g.taskID(), g.Kind, g.Session, g.Members)
+	if g.Delivery != nil && g.Delivery.AwaitingApplication {
+		return supervision.ReceiptSlot(id, g.Key)
+	}
+	return id
 }
 
 func (g superviseSignal) taskID() string {

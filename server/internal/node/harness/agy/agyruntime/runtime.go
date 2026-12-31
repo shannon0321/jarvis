@@ -110,6 +110,7 @@ type Runtime struct {
 
 type parameters struct {
 	OwnershipEpoch *int64               `json:"ownership_epoch"`
+	DispatchID     string               `json:"dispatch_id"`
 	Skills         []proto.RuntimeSkill `json:"selected_skills"`
 
 	ContextBinding *proto.LaunchBinding `json:"context_binding"`
@@ -218,7 +219,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	closed := make(chan error, 1)
 	go func() { closed <- peer.Serve(ctx, conn) }()
 	caps := map[string]any{
-		"start": true, "send": true, "interrupt": true, "interrupt_queue": true, "assistant": true, "rename": true, "close": true, "priority_input": r.bridge.AcceptsPriorityInput(),
+		"start": true, "send": true, "segment_outcomes": true, "interrupt": true, "interrupt_queue": true, "assistant": true, "rename": true, "close": true, "priority_input": r.bridge.AcceptsPriorityInput(),
 		"fork": true, "archive": true, "readonly": true, "modes": true, "model": true, "models": true, "send_model_settings": true,
 		"history": true, "check": true, "session_catalog": true, "tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{
 			SeparateFirstInput: true, NativeCatalog: true, PrivateCache: true, ModelReadback: true, ResumeExisting: true,
@@ -867,7 +868,7 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 		beforeStep = max(beforeStep, seen)
 	}
 	sentAt := time.Now().UTC()
-	cursor := &turnCursor{PermissionMode: s.PermissionMode, SentAt: sentAt, Before: beforeStep, ClientMessage: p.MessageID, Priority: p.Priority,
+	cursor := &turnCursor{DispatchID: p.DispatchID, PermissionMode: s.PermissionMode, SentAt: sentAt, Before: beforeStep, ClientMessage: p.MessageID, Priority: p.Priority,
 		AfterInterrupt: !s.InterruptedAt.IsZero() && s.UpdatedAt == s.InterruptedAt || s.ActiveTurn != nil && s.ActiveTurn.AfterInterrupt}
 	if r.pending[s.SessionID] != flight || ctx.Err() != nil {
 		r.mu.Unlock()
@@ -1014,9 +1015,8 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 			return nil, err
 		}
 		r.mu.Lock()
-		queued := p.MessageID != "" && slices.ContainsFunc(r.sessions[s.SessionID].PendingInputs, func(c *turnCursor) bool {
-			return c.ClientMessage == p.MessageID
-		})
+		current := r.sessions[s.SessionID]
+		queued := p.MessageID != "" && (current.ActiveTurn != nil && current.ActiveTurn.ClientMessage == p.MessageID && !current.ActiveApplied || slices.ContainsFunc(current.PendingInputs, func(c *turnCursor) bool { return c.ClientMessage == p.MessageID }))
 		r.mu.Unlock()
 		if queued {
 			return map[string]any{"accepted": true, "queued": true}, nil

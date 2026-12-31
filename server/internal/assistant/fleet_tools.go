@@ -1431,6 +1431,9 @@ func (h conditionHost) WakeReady(ctx context.Context, ref conditions.Ref, early 
 func (h conditionHost) Wake(ctx context.Context, w conditions.Watch) error {
 	ref := w.Owner
 	err := h.s.sendOnce(ctx, ref.Machine, sendParamsWithInputID(ref.Session, conditions.WakeMessage(w), cmp.Or(w.WakeID, w.ID)))
+	if errors.Is(err, errLogicalPending) {
+		return conditions.ErrTargetBusy
+	}
 	if refusedWith(err, proto.CodeAgentStopped) || refusedWith(err, assistantwire.CodeSendInDoubt) {
 		// It ended, or it may have the wake already: no later try goes through. Its to-do is supervised on from here.
 		h.s.logf("conditions: wake for %s not sent: %v", w.ID, err)

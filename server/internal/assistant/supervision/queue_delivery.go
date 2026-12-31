@@ -15,6 +15,16 @@ const (
 	DigestAbsorbed
 )
 
+// DigestResult distinguishes durable transfer to a relay from delivery.
+type DigestResult uint8
+
+const (
+	DigestFailed DigestResult = iota
+	DigestQueued
+	DigestRefused
+	DigestDelivered
+)
+
 // ConversationDeliveryEffects are the task and relay transactions for delivering one digest.
 type ConversationDeliveryEffects[S QueuedSignal[S]] interface {
 	PrepareDelivery(string, []S)
@@ -25,11 +35,11 @@ type ConversationDeliveryEffects[S QueuedSignal[S]] interface {
 	RecordTold(context.Context, string, []S, []S)
 	Durable([]S) bool
 	Queued(string, []S) []S
-	Send(context.Context, string, []prompts.SuperviseEntry, []S, time.Time, bool) bool
+	Send(context.Context, string, []prompts.SuperviseEntry, []S, time.Time, bool) DigestResult
 }
 
 // DeliverConversationDigest selects actionable entries, reserves their fingerprints, and confirms receipts
-// only after the same occurrences are delivered or admitted to the durable relay queue.
+// only after application. The return value reports admission for recipient spacing.
 func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain, to string, list []S, now time.Time, effects ConversationDeliveryEffects[S]) bool {
 	if len(list) == 0 {
 		return false
@@ -58,7 +68,6 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 	}
 	if len(entries) == 0 {
 		effects.Retire(ctx, holds, DigestOutboxAck) // already covered by the deduplication history
-		effects.RecordTold(ctx, to, holds, holds)
 		return false
 	}
 	delivered := kept
@@ -66,13 +75,21 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 	for _, g := range kept {
 		recordRenderedKey(ackKeys, g)
 	}
-	accepted := false
+	result := DigestFailed
 	defer func() {
-		if !accepted {
+		if result == DigestFailed {
 			rollback()
 			return
 		}
+		if result == DigestQueued {
+			return
+		}
 		effects.Retire(ctx, holds, DigestOutboxAck)
+		if result == DigestRefused {
+			// The refusal notification ended this attempt. No run was
+			// started and the task still needs its review.
+			return
+		}
 		d.ConfirmDigest(ctx, effects.LedgerSignals(delivered), ackKeys)
 		effects.RecordTold(ctx, to, kept, holds)
 	}()
@@ -95,13 +112,26 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 			}
 		}
 		// A partial render cannot replace the queued delivery or confirm omitted occurrences.
-		if len(allEntries) == len(all) && effects.Send(ctx, to, allEntries, all, now, true) {
-			delivered, accepted = all, true
-			return true
+		if len(allEntries) == len(all) {
+			result = effects.Send(ctx, to, allEntries, all, now, true)
+			if result != DigestFailed {
+				delivered = all
+				return true
+			}
 		}
 	}
-	accepted = effects.Send(ctx, to, entries, kept, now, false)
-	return accepted
+	result = effects.Send(ctx, to, entries, kept, now, false)
+	return result != DigestFailed
+}
+
+// ConfirmQueuedDigest applies only the exact occurrences carried by the relay.
+func ConfirmQueuedDigest[S QueuedSignal[S]](ctx context.Context, d *Domain, to string, list []S, effects ConversationDeliveryEffects[S]) {
+	keys := map[[2]string]string{}
+	for _, g := range list {
+		recordRenderedKey(keys, g)
+	}
+	d.ConfirmDigest(ctx, effects.LedgerSignals(list), keys)
+	effects.RecordTold(ctx, to, list, list)
 }
 
 func withRenderedCards[S QueuedSignal[S]](g S, e prompts.SuperviseEntry) S {

@@ -11,6 +11,13 @@ import (
 func (b *Queue[S]) AdmitLocked(old *S, g S, closed bool, update func(func(map[string]S))) bool {
 	id := g.QueueID()
 	next := g.SignalValue()
+	receipt := ReceiptSlot(id, next.Key)
+	if _, ok := b.Pending[receipt]; ok {
+		return false
+	}
+	if _, ok := b.InFlight[receipt]; ok {
+		return false
+	}
 	cur, pending := b.Pending[id]
 	current := cur.SignalValue()
 	if closed || b.Sent[id] == next.Key || next.Kind == MainCloseout && current.Key == next.Key || pending && current.Epoch > next.Epoch {
@@ -34,7 +41,7 @@ func (b *Queue[S]) AdmitLocked(old *S, g S, closed bool, update func(func(map[st
 	if d := current.Delivery; pending && d != nil { // its supervisor still cannot be told, whatever is new
 		waits := *d
 		if current.Key != next.Key {
-			waits.ID, waits.Tries = "", 0 // another event is another message
+			waits.ID, waits.Tries, waits.AwaitingApplication = "", 0, false // another event is another message
 		}
 		if next.Delivery = &waits; waits.Next.After(next.NotBefore) {
 			next.NotBefore = waits.Next
@@ -149,6 +156,16 @@ func (b *Queue[S]) RestoreDigestLocked(list []S, update func(func(map[string]S))
 	}
 	update(func(pending map[string]S) {
 		for _, g := range list {
+			signal := g.SignalValue()
+			if d := signal.Delivery; d != nil && d.AwaitingApplication {
+				// Transfer the exact send to its receipt slot in one durable
+				// update. An intervening occurrence retains its own send.
+				signal.Delivery = nil
+				send := g.WithSignal(signal).QueueID()
+				if prior, ok := pending[send]; ok && prior.SignalValue().Key == signal.Key {
+					delete(pending, send)
+				}
+			}
 			pending[g.QueueID()] = b.Pending[g.QueueID()]
 		}
 	})

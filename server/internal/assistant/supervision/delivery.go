@@ -43,11 +43,12 @@ func Receipt(signal Signal, binding string, revision int) DeliveryReceipt {
 // carries before the first send, so every retry, after a restart too, goes under the same ID whatever changed on the
 // to-do meanwhile, and the Agent's computer can tell the message it has from a new one.
 type Delivery struct {
-	ID    string    `json:"id,omitempty"` // "" while nothing was sent: it waits behind another message to To
-	To    string    `json:"to"`
-	Since time.Time `json:"since"` // when delivery first failed, zero while waiting for an active turn
-	Tries int       `json:"tries,omitempty"`
-	Next  time.Time `json:"next,omitzero"` // when To may be tried again
+	AwaitingApplication bool      `json:"awaiting_application,omitempty"`
+	ID                  string    `json:"id,omitempty"` // "" while nothing was sent: it waits behind another message to To
+	To                  string    `json:"to"`
+	Since               time.Time `json:"since"` // when delivery first failed, zero while waiting for an active turn
+	Tries               int       `json:"tries,omitempty"`
+	Next                time.Time `json:"next,omitzero"` // when To may be tried again
 }
 
 // DeliveryTo is the delivery to supervisor Agent to that signal waits in, a new one from now when it has none.

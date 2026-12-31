@@ -39,9 +39,9 @@ func (*digestOutbox) LedgerSignals(list []testQueuedSignal) []DeliverySignal {
 func (*digestOutbox) RecordTold(context.Context, string, []testQueuedSignal, []testQueuedSignal) {}
 func (*digestOutbox) Durable([]testQueuedSignal) bool                                            { return true }
 func (*digestOutbox) Queued(string, []testQueuedSignal) []testQueuedSignal                       { return nil }
-func (b *digestOutbox) Send(_ context.Context, _ string, _ []prompts.SuperviseEntry, list []testQueuedSignal, _ time.Time, _ bool) bool {
+func (b *digestOutbox) Send(_ context.Context, _ string, _ []prompts.SuperviseEntry, list []testQueuedSignal, _ time.Time, _ bool) DigestResult {
 	b.sent = list
-	return true
+	return DigestDelivered
 }
 
 func TestDigestRetrySurvivesOutboxRestore(t *testing.T) {
@@ -88,5 +88,37 @@ func TestDigestAckCannotRetireAnotherEventWithTheSameKey(t *testing.T) {
 	AckQueuedPending(pending, []testQueuedSignal{prev})
 	if pending[g.QueueID()].EventID != g.EventID {
 		t.Fatal("another occurrence was acknowledged")
+	}
+}
+
+type waitingDigest struct {
+	digestOutbox
+	told []testQueuedSignal
+}
+
+func (b *waitingDigest) Send(_ context.Context, _ string, _ []prompts.SuperviseEntry, list []testQueuedSignal, _ time.Time, _ bool) DigestResult {
+	b.sent = list
+	return DigestQueued
+}
+
+func (b *waitingDigest) RecordTold(_ context.Context, _ string, list, _ []testQueuedSignal) {
+	b.told = append(b.told, list...)
+}
+
+func TestQueuedDigestConfirmsOnlyTheAppliedOccurrence(t *testing.T) {
+	t.Parallel()
+	ledger := &digestLedgerFixture{}
+	d := New(Dependencies{Ledger: ledger, Logf: t.Logf})
+	b := &waitingDigest{}
+	g := testQueuedSignal{Todo: "ready", Kind: "todo_ready", Key: "a"}
+	key, _ := FingerprintKey(Signal(g))
+	list := []testQueuedSignal{g}
+	DeliverConversationDigest(t.Context(), d, "main", list, time.Unix(1, 0), b)
+	if len(b.told) != 0 || ledger.fingerprints[key].Key != "a" {
+		t.Fatalf("queued message already acknowledged: %v %+v", b.told, ledger.fingerprints)
+	}
+	ConfirmQueuedDigest(t.Context(), d, "main", b.sent, b)
+	if len(b.told) != 1 || b.told[0].Key != "a" || ledger.fingerprints[key].Key != "" {
+		t.Fatalf("receipt not applied: %+v %+v", b.told, ledger.fingerprints)
 	}
 }

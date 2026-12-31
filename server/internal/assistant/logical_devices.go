@@ -32,18 +32,23 @@ type logicalConversationStore interface {
 	EnqueueConversationInput(context.Context, string, string, string, int64, json.RawMessage) error
 	ConversationInputReceipt(context.Context, string, string, string, json.RawMessage) (string, error)
 	ClaimConversationInput(context.Context, string, string, int64) (*managerstore.ConversationInput, error)
-	ResolveConversationInput(context.Context, string, string, string, string) error
 }
 
 type logicalSwitchStore interface {
-	ResolveConversationDelivery(context.Context, string, string, string, int64, string, string) error
-	RequeueConversationInput(context.Context, string, string, string, int64, string) error
+	ReserveConversationInput(context.Context, string, string, int64, string) (*managerstore.ConversationInput, error)
+	ResolveConversationDelivery(context.Context, string, string, managerstore.ConversationInput, string, string) error
+	RequeueConversationInput(context.Context, string, string, managerstore.ConversationInput, string) error
 	RecordConversationPreparedCandidate(context.Context, managerstore.ConversationPreparedCandidate) error
 	ConversationPreparedCandidates(context.Context) ([]managerstore.ConversationPreparedCandidate, error)
 	ConversationPreparedCandidateDone(context.Context, string, string) error
 	logicalConversationStore
 	PutConversationHandoff(context.Context, string, string, string, json.RawMessage) error
-	ConversationPreparation(context.Context, string, string, string) (json.RawMessage, bool, error)
+	ConversationPreparation(context.Context, string, string, string) (json.RawMessage, string, error)
+	DispatchConversationPreparation(context.Context, string, string, string, string) (bool, error)
+	ReleaseConversationPreparation(context.Context, string, string, string, string) error
+	DispatchConversationInput(context.Context, string, string, string, int64, string) (bool, error)
+	ObserveConversationInput(context.Context, string, string, string, int64, bool) error
+	ConversationInputState(context.Context, string, string, string) (string, error)
 	ClaimConversationPreparation(context.Context, string, string, string) (bool, error)
 	ConversationUnresolvedInput(context.Context, string, string) (*managerstore.ConversationInput, error)
 	ConversationInputPending(context.Context, string, string) (bool, error)
@@ -58,6 +63,8 @@ type logicalSourceKey struct{}
 type logicalHistoryOnlyKey struct{}
 
 type logicalDeviceState struct {
+	wake    func(string, string)
+	send    func(context.Context, logicalSwitchStore, *managerstore.LogicalConversation, *managerstore.ConversationInput, mainHandoff, *json.RawMessage) error
 	mu      sync.Mutex
 	cache   logicalindex.Cache
 	running map[[2]string]bool

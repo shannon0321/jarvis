@@ -299,3 +299,17 @@ func (s *Service) answerWorkerInput(ctx context.Context, t Todo, a ownerfence.Ac
 		s.supervisorDecisions(ctx, t.ID, reply)
 	}
 }
+
+func (s *Service) workerAnswerApplied(machine, session, client string) {
+	if client == "" {
+		return
+	}
+	answer, ok := s.ownerInputs.TakeAnswer(s.ownerInputRef(machine, session), client)
+	if !ok {
+		return
+	}
+	s.inOrder(func() {
+		ctx := withAgentSend(ownerfence.WithAction(context.Background(), answer.Action), answer.Text)
+		s.supervisedWriteDelivered(ctx, machine, DeviceSessionSend, map[string]any{"session_id": session, "text": answer.Text})
+	})
+}

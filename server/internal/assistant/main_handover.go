@@ -426,7 +426,9 @@ func (h rolloverHost) EmitEvent(ctx context.Context, ev rollover.RolloverEvent) 
 	if err == nil && h.s.conversationIDAvailable(ctx, ev.Conversation) == nil {
 		h.s.hub.Broadcast(ctx, Broadcast{Message: raw})
 	}
-	if !ev.SegmentPending {
+	if ev.SegmentPending {
+		h.s.logical.wake(ev.MachineID, ev.ToSessionID)
+	} else {
 		h.s.drainRelays(ev.MachineID, []proto.Session{{SessionID: ev.ToSessionID, MachineID: ev.MachineID, Status: proto.StatusIdle, Assistant: true}})
 		h.s.wakeUndelivered()
 	}

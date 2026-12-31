@@ -219,6 +219,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	row, hasRow := h.row(id)
 	wait := runtimeSendWait(row)
 	h.mu.Lock()
+	outcomes := h.hello.Caps.SegmentOutcomes
 	priority := h.hello.Caps.PriorityInput && interject && !supervisioninput.Is(ctx) && !runtimeCold(row)
 	h.mu.Unlock()
 	// The runtime's native echo carries the original client message ID to reconcile delivery.
@@ -228,6 +229,12 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		WaitForIdle: supervisioninput.WaitsForIdle(ctx, harnesscaps.AssistantMidTurn(h.agent())),
 	}
 	params := input.Arguments()
+	if op, ok := segmentOperation(ctx); ok && outcomes {
+		// Idle acceptance can precede discovery just as steering can. A
+		// turn boundary or a native cancellation settles the exact grant.
+		params["dispatch_id"] = op.Dispatch
+		markSendQueued(ctx)
+	}
 	sessiontools.SetRuntimeRole(params, "assistant", h.toolPreparation())
 	compactCommand := command && harness.CommandWord(text) == "/compact"
 	var beforeSend *proto.Session
