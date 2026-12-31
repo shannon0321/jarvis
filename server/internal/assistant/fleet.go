@@ -150,8 +150,8 @@ type fleetStore interface {
 	Interactions(ctx context.Context, machine, session string, limit int) ([]managerstore.InteractionRecord, error)
 	AllowAlways(ctx context.Context, session, tool string, keys []string) error
 	AlwaysAllowed(ctx context.Context, session string, keys []string) (bool, error)
-	MarkSeen(ctx context.Context, machine, session string, at time.Time) error
-	SeenTimes(ctx context.Context) (map[[2]string]time.Time, error)
+	MarkSeen(ctx context.Context, machine, session string, view managerstore.SessionView) error
+	SeenTimes(ctx context.Context) (map[[2]string]managerstore.SessionView, error)
 }
 
 func (s *Service) fleetStore() fleetStore {
@@ -232,12 +232,12 @@ func (g guardedStore) AlwaysAllowed(ctx context.Context, session string, keys []
 	return g.st.AlwaysAllowed(ctx, session, keys)
 }
 
-func (g guardedStore) MarkSeen(ctx context.Context, machine, session string, at time.Time) (err error) {
+func (g guardedStore) MarkSeen(ctx context.Context, machine, session string, view managerstore.SessionView) (err error) {
 	defer guard(&err)
-	return g.st.MarkSeen(ctx, machine, session, at)
+	return g.st.MarkSeen(ctx, machine, session, view)
 }
 
-func (g guardedStore) SeenTimes(ctx context.Context) (out map[[2]string]time.Time, err error) {
+func (g guardedStore) SeenTimes(ctx context.Context) (out map[[2]string]managerstore.SessionView, err error) {
 	defer guard(&err)
 	return g.st.SeenTimes(ctx)
 }

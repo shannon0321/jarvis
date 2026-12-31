@@ -57,6 +57,8 @@ export interface SessionSummaryStateWire {
   state?: string;
   state_since?: string;
   seen_at?: string;
+  last_read_seq?: number;
+  last_read_history?: string;
   completed_at?: string;
   rev?: number;
   todo?: SessionTodoRefWire;
@@ -118,6 +120,8 @@ export const SESSION_SUMMARY_STATE_KEYS = [
   "goal",
   "hidden_by_directory",
   "is_subagent",
+  "last_read_history",
+  "last_read_seq",
   "loop",
   "model_pick",
   "owner_needs_you",

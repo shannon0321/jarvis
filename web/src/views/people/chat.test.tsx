@@ -992,6 +992,38 @@ describe("what stands beside the chat", () => {
 });
 
 describe("what the owner has read", () => {
+  it("keeps a room's unread boundary above the viewport until the reader jumps and returns", async () => {
+    let top = -90;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this.hasAttribute("data-unread-divider") ? top : 0, 360, this.hasAttribute("data-room-scroll") ? 400 : 20);
+    });
+    const jump = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jump;
+    try {
+      lines = [said(1, BOB, "Already read"), said(2, ME, "Mine"), said(3, ME, "First", { assistant: true }), said(4, BOB, "Second")];
+      await show(open({ unread: 2, last_read_seq: 1 }));
+      expect(sent("PATCH", `/rooms/${ID}`)).toEqual([]);
+      const divider = host.querySelector("[data-unread-divider]")!;
+      expect(divider.nextElementSibling?.getAttribute("data-line")).toBe("line_3");
+      await press(host.querySelector("[data-unread-jump]"));
+      expect(jump).toHaveBeenCalledOnce();
+      const scroll = host.querySelector("[data-room-scroll]")!;
+      Object.defineProperties(scroll, { scrollHeight: { value: 900 }, clientHeight: { value: 400 } });
+      top = 20;
+      await act(async () => { scroll.dispatchEvent(new Event("scroll")); });
+      expect(host.querySelector("[data-unread-jump]")).toBeNull();
+      expect(sent("PATCH", `/rooms/${ID}`)).toEqual([]);
+      top = -90;
+      scroll.scrollTop = 500;
+      await act(async () => { scroll.dispatchEvent(new Event("scroll")); });
+      expect(sent("PATCH", `/rooms/${ID}`).map((c) => c.body)).toEqual([{ seen: 4 }]);
+    } finally {
+      rect.mockRestore();
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
   it("acknowledges the tail only after the phone uncovers the mounted chat", async () => {
     host.setAttribute("inert", "");
     lines = [said(24, BOB, "First")];

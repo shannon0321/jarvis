@@ -43,6 +43,7 @@ describe("session row updates", () => {
     } satisfies Partial<Session>;
     const previous = { ...populated, ...chatDetail };
 
+    expect(populated).toMatchObject({ last_read_seq: 7, last_read_history: "history-a" });
     expect(populated.session_id).toBe(cleared.session_id);
     expect(isSessionSummary(cleared)).toBe(true);
     expect(sessionFromSummary(previous, cleared)).toEqual({ ...cleared, ...chatDetail });

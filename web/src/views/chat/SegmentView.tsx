@@ -281,6 +281,7 @@ const Words = memo(function Words({ item, streaming, wasStreamed, mid, sid, late
 
 export const SegmentView = memo(function SegmentView({
   seg,
+  unread,
   live,
   mid,
   sid,
@@ -294,6 +295,7 @@ export const SegmentView = memo(function SegmentView({
   isMain,
 }: {
   seg: Segment;
+  unread?: import("./UnreadBoundary").UnreadMarker;
   live: boolean;
   mid: string;
   sid: string;
@@ -464,9 +466,11 @@ export const SegmentView = memo(function SegmentView({
         estimate={exchangeRowHeight}
         kind="work"
         gap={14}
+        pin={unread && (streamKeys.items.get(unread.id) ?? unread.id)}
         target={soughtNode && exchangeRowId(soughtNode)}
         whole={live}
-        draw={drawRow}
+        draw={(row) => row.kind === "step" && row.step.id === unread?.id
+          ? <><div className="mb-2">{unread.divider}</div>{drawRow(row)}</> : drawRow(row)}
       />}
       {liveRow}
       {sourced && <TurnSources key="turn-sources" openKey={`${scope}sources:${seg.id}`} steps={own} />}

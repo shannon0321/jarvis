@@ -11,8 +11,8 @@ import (
 )
 
 type Views interface {
-	MarkSeen(context.Context, string, string, time.Time) error
-	SeenTimes(context.Context) (map[[2]string]time.Time, error)
+	MarkSeen(context.Context, string, string, managerstore.SessionView) error
+	SeenTimes(context.Context) (map[[2]string]managerstore.SessionView, error)
 }
 
 type Completions interface {
@@ -34,7 +34,7 @@ type Book struct {
 
 	mu        sync.Mutex
 	loaded    bool
-	seen      map[[2]string]time.Time
+	seen      map[[2]string]managerstore.SessionView
 	completed map[[2]string]*time.Time // Immutable watermarks shared by projected rows.
 	native    map[[2]string]nativeTurn
 }
@@ -45,7 +45,7 @@ type nativeTurn struct {
 }
 
 func New(deps Dependencies) *Book {
-	return &Book{deps: deps, seen: map[[2]string]time.Time{}, completed: map[[2]string]*time.Time{}, native: map[[2]string]nativeTurn{}}
+	return &Book{deps: deps, seen: map[[2]string]managerstore.SessionView{}, completed: map[[2]string]*time.Time{}, native: map[[2]string]nativeTurn{}}
 }
 
 func (b *Book) Loaded() bool {
@@ -88,9 +88,9 @@ func (b *Book) Load(ctx context.Context) bool {
 	if b.loaded {
 		return false
 	}
-	for key, at := range seen {
-		if at.After(b.seen[key]) {
-			b.seen[key] = at
+	for key, view := range seen {
+		if view.SeenAt.After(b.seen[key].SeenAt) {
+			b.seen[key] = view
 		}
 	}
 	for key, entry := range completed {
@@ -98,8 +98,8 @@ func (b *Book) Load(ctx context.Context) bool {
 			at := entry.CompletedAt
 			b.completed[key] = &at
 		}
-		if entry.SeenAt.After(b.seen[key]) {
-			b.seen[key] = entry.SeenAt
+		if entry.SeenAt.After(b.seen[key].SeenAt) {
+			b.seen[key] = entry.SessionView
 		}
 	}
 	b.loaded = true
@@ -191,25 +191,24 @@ func (b *Book) persist(key [2]string, completion *time.Time) bool {
 
 // Mark acknowledges one observed completion. A delayed receipt cannot mark a newer turn as read.
 // Clients that omit the watermark use the legacy wall-clock receipt.
-func (b *Book) Mark(ctx context.Context, machine, session string, completedAt, now time.Time) bool {
+func (b *Book) Mark(ctx context.Context, machine, session string, completedAt time.Time, view managerstore.SessionView) bool {
 	key := [2]string{machine, session}
-	at := now
 	b.mu.Lock()
 	if !completedAt.IsZero() {
 		if current := b.completed[key]; current == nil || !completedAt.Equal(*current) {
 			b.mu.Unlock()
 			return false
 		}
-		at = completedAt
+		view.SeenAt = completedAt
 	}
-	if !at.After(b.seen[key]) {
+	if !view.SeenAt.After(b.seen[key].SeenAt) {
 		b.mu.Unlock()
 		return false
 	}
-	b.seen[key] = at
+	b.seen[key] = view
 	b.mu.Unlock()
 	if st := b.deps.Views(); st != nil {
-		if err := st.MarkSeen(context.WithoutCancel(ctx), machine, session, at); err != nil {
+		if err := st.MarkSeen(context.WithoutCancel(ctx), machine, session, view); err != nil {
 			b.deps.Logf("mark seen: %v", err)
 		}
 	}
@@ -219,7 +218,7 @@ func (b *Book) Mark(ctx context.Context, machine, session string, completedAt, n
 func (b *Book) SeenAt(machine, session string) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.seen[[2]string{machine, session}]
+	return b.seen[[2]string{machine, session}].SeenAt
 }
 
 // Decorate attaches watermarks to an owned copy of the inventory.
@@ -228,6 +227,8 @@ func (b *Book) Decorate(machine string, list []proto.Session) {
 	defer b.mu.Unlock()
 	for i := range list {
 		key := [2]string{machine, list[i].SessionID}
-		list[i].SeenAt, list[i].CompletedAt = b.seen[key], b.completed[key]
+		view := b.seen[key]
+		list[i].SeenAt, list[i].CompletedAt = view.SeenAt, b.completed[key]
+		list[i].LastReadSeq, list[i].LastReadHistory = view.Seq, view.History
 	}
 }

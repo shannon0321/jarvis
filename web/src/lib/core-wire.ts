@@ -981,6 +981,8 @@ export interface SessionWire {
   hidden_by_directory?: boolean;
   host?: string;
   is_subagent?: boolean;
+  last_read_history?: string;
+  last_read_seq?: number;
   last_text?: string;
   launcher?: string;
   loop?: LoopInfoWire;

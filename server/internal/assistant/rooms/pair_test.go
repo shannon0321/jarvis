@@ -261,8 +261,13 @@ func TestLinesBothWays(t *testing.T) {
 	if status, _, _ := alice.Route(http.MethodPatch, "/api/v1/rooms/"+room, assistantwire.RoomPatch{Seen: &seq}); status != http.StatusOK {
 		t.Fatal(status)
 	}
-	if a := row(t, alice, room); a.Unread != 0 {
-		t.Fatalf("read: %d", a.Unread)
+	a := row(t, alice, room)
+	raw, _ := json.Marshal(a)
+	var cursor struct {
+		Seq int64 `json:"last_read_seq"`
+	}
+	if json.Unmarshal(raw, &cursor) != nil || a.Unread != 0 || cursor.Seq != seq {
+		t.Fatalf("read: %d, cursor: %d", a.Unread, cursor.Seq)
 	}
 	// A muted room tells the owner nothing.
 	muted := true

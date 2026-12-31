@@ -2,12 +2,17 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -50,11 +55,11 @@ func TestForegroundCompletionIsUnreadAcrossSessionSources(t *testing.T) {
 		if row.State != proto.StateUnread || row.CompletedAt == nil {
 			t.Fatalf("reloaded %s lost unread completion", row.SessionID)
 		}
-		reloaded.markSessionSeen(ctx, "mac", row.SessionID, row.CompletedAt.Add(-time.Microsecond))
+		reloaded.markSessionSeen(ctx, "mac", row.SessionID, row.CompletedAt.Add(-time.Microsecond), managerstore.SessionView{})
 		if !reloaded.sessionReads.SeenAt("mac", row.SessionID).Equal(row.SeenAt) {
 			t.Errorf("stale receipt advanced %s", row.SessionID)
 		}
-		reloaded.markSessionSeen(ctx, "mac", row.SessionID, *row.CompletedAt)
+		reloaded.markSessionSeen(ctx, "mac", row.SessionID, *row.CompletedAt, managerstore.SessionView{})
 		if got := ft.stateOf("mac", row.SessionID); got != proto.StateIdle {
 			t.Errorf("seen %s = %s, want idle", row.SessionID, got)
 		}
@@ -70,7 +75,7 @@ type flakySeenMem struct {
 	calls int
 }
 
-func (m *flakySeenMem) SeenTimes(ctx context.Context) (map[[2]string]time.Time, error) {
+func (m *flakySeenMem) SeenTimes(ctx context.Context) (map[[2]string]managerstore.SessionView, error) {
 	m.mu.Lock()
 	m.calls++
 	fail := m.fails > 0
@@ -96,7 +101,7 @@ func newFlakySeenTest(t *testing.T) (*fleetTest, *flakySeenMem, time.Time) {
 	t.Helper()
 	ft := newFleetTest(t)
 	seen := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
-	ft.st.seen[[2]string{"mac", "s1"}] = seen
+	ft.st.seen[[2]string{"mac", "s1"}] = managerstore.SessionView{SeenAt: seen}
 	st := &flakySeenMem{fleetMem: ft.st, fails: 1}
 	ft.s = New(Options{Hub: ft.f, Store: func() Store { return st }, Logf: t.Logf, Devices: ft.d})
 	ft.d.setSessions("mac", []proto.Session{{SessionID: "s1", Status: proto.StatusDone, UpdatedAt: seen.Add(-time.Minute)}})
@@ -146,10 +151,10 @@ func TestSeenTimesRetryKeepsMarkedMeanwhile(t *testing.T) {
 	ft, _, seen := newFlakySeenTest(t)
 	ft.s.FleetUp(context.Background())
 	newer := time.Now().UTC()
-	ft.s.sessionReads.Mark(context.Background(), "mac", "s2", time.Time{}, newer)
-	ft.s.sessionReads.Mark(context.Background(), "mac", "s1", time.Time{}, newer)
+	ft.s.sessionReads.Mark(context.Background(), "mac", "s2", time.Time{}, managerstore.SessionView{SeenAt: newer})
+	ft.s.sessionReads.Mark(context.Background(), "mac", "s1", time.Time{}, managerstore.SessionView{SeenAt: newer})
 	delete(ft.st.seen, [2]string{"mac", "s2"})
-	ft.st.seen[[2]string{"mac", "s1"}] = seen
+	ft.st.seen[[2]string{"mac", "s1"}] = managerstore.SessionView{SeenAt: seen}
 
 	ft.s.retrySeen(context.Background())
 	if got := ft.s.sessionReads.SeenAt("mac", "s1"); !got.Equal(newer) || got.Equal(seen) {
@@ -180,7 +185,7 @@ type noSeenMem struct {
 	calls int
 }
 
-func (m *noSeenMem) SeenTimes(context.Context) (map[[2]string]time.Time, error) {
+func (m *noSeenMem) SeenTimes(context.Context) (map[[2]string]managerstore.SessionView, error) {
 	m.calls++
 	return nil, errNoTable
 }
@@ -200,5 +205,36 @@ func TestSeenToldToTheRuntimesNode(t *testing.T) {
 	waitFor(t, "the node told", func() bool { return len(ft.d.callsTo("mac", deviceSessionSeen)) == 1 })
 	if got := string(ft.d.callsTo("mac", deviceSessionSeen)[0]); got != `{"session_id":"paseo-1"}` {
 		t.Fatalf("told %s", got)
+	}
+}
+
+func TestSeenReceiptPreservesMessagePositionAcrossCompletions(t *testing.T) {
+	ft := newFleetTest(t)
+	row := proto.Session{SessionID: "chat", Status: proto.StatusWorking, Assistant: true}
+	ft.sessions("mac", row)
+	row.Status = proto.StatusIdle
+	ft.sessions("mac", row)
+	first := ft.lastList("mac")[0].CompletedAt
+	post := func(seq string) {
+		path := "/api/v1/sessions/mac/chat/seen?completed_at=" + url.QueryEscape(first.Format(time.RFC3339Nano)) + "&last_read_seq=" + seq + "&history=history-a"
+		w := httptest.NewRecorder()
+		ft.s.fleetHandler(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	post("7")
+	ft.s.sessionReads.Complete("mac", "chat", first.Add(time.Second))
+	post("99")
+	restarted := New(Options{Hub: ft.f, Store: func() Store { return ft.st }, Logf: testLogf(t), Devices: ft.d})
+	restarted.sessionReads.Load(t.Context())
+	next := restarted.decoratedUnarchived("mac")[0]
+	raw, err := json.Marshal(next)
+	var wire struct {
+		Seq     int64  `json:"last_read_seq"`
+		History string `json:"last_read_history"`
+	}
+	if err != nil || json.Unmarshal(raw, &wire) != nil || wire.Seq != 7 || wire.History != "history-a" || next.State != proto.StateUnread {
+		t.Fatalf("reopened state=%s cursor=%+v err=%v", next.State, wire, err)
 	}
 }

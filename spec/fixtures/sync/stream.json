@@ -72,6 +72,7 @@
     "desktops",
     "desktops_link",
     "sessions_delta",
+    "session_read_cursor",
     "connectors",
     "channels",
     "conversation_origin",

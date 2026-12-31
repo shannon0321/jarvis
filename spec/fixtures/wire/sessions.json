@@ -931,6 +931,8 @@
           "background_working": true,
           "seen_at": "2026-01-02T03:04:04.999999Z",
           "completed_at": "2026-01-02T03:04:05Z",
+          "last_read_seq": 7,
+          "last_read_history": "history-a",
           "state_since": "0001-01-01T00:00:00Z",
           "updated_at": "2026-01-02T03:04:05Z",
           "pending_interactions": 0,
@@ -946,6 +948,8 @@
       "fields": {
         "/sessions/0/background_working": true,
         "/sessions/0/completed_at": "2026-01-02T03:04:05Z",
+        "/sessions/0/last_read_history": "history-a",
+        "/sessions/0/last_read_seq": 7,
         "/sessions/0/seen_at": "2026-01-02T03:04:04.999999Z",
         "/sessions/0/state": "unread",
         "/sessions/0/status": "idle"
@@ -1195,6 +1199,8 @@
           "awaiting_first_message": true,
           "seen_at": "2026-01-02T03:04:05Z",
           "completed_at": "2026-01-02T03:04:05Z",
+          "last_read_seq": 7,
+          "last_read_history": "history-a",
           "state_since": "2026-01-02T03:04:05Z",
           "loop": {
             "kind": "wakeup",

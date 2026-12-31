@@ -246,7 +246,15 @@ List order (the same for all three groupings): Needs you → Unread → Awaiting
 - Seen in the web app: viewing the finished transcript at the bottom of a visible chat, **Mark as Seen**, or **Mark All as Seen**.
   The manager records a foreground completion in `completed_at` when the session finishes, even when the node reports `idle` and detached work continues.
   The web app acknowledges it with `POST /api/v1/sessions/{mid}/{sid}/seen?completed_at=<watermark>`. For older rows it sends WS `{"type":"seen"}`
-  (with a POST fallback after 5 seconds). The manager stores the cursor in Postgres `session_views`.
+  (with a POST fallback after 5 seconds). With `session_read_cursor`, a Main or Assistant chat includes
+  `last_read_seq` and the transcript `history` in the POST query. The Manager stores the position with
+  `seen_at` in SQLite `session_views` and returns `last_read_seq` and `last_read_history` on the session.
+  Use the sequence only within that history. Older receipts and bulk actions have only a timestamp.
+- **Rule.** Show the first unread reply after the cursor, paging back until the boundary is covered.
+  Acknowledge a visible, completed transcript once the owner has seen the divider and reached the end,
+  or explicitly marked it read. **Reject** treating automatic placement at the end as seeing earlier
+  replies, or letting a partial page advance the cursor. See `ChatView.seen.test.tsx`.
+
   WS messages have no acknowledgment and are silently dropped on a half-open connection, so the web app keeps reads the hub hasn't recorded yet in `SeenOutbox`: it counts as recorded only when a list from the hub has this session's
   `seen_at` later than the mark. Meanwhile it still shows as Seen and is resent on reconnect; it stops waiting if the session does another turn, starts working or needs you, disappears from the list,
   or still isn't recorded after 10 minutes.

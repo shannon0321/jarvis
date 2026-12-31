@@ -454,7 +454,7 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 	out := proto.Session{
 		Manager: s.Manager, MachineID: s.MachineID, SessionID: s.SessionID,
 		Title: rowText(s.Title, 256), Cwd: s.Cwd, WorkspaceCwd: s.WorkspaceCwd, RepoRoot: s.RepoRoot, Worktree: s.Worktree, Branch: s.Branch,
-		Status: s.Status, State: s.State, UpdatedAt: s.UpdatedAt, StateSince: s.StateSince, SeenAt: s.SeenAt, CompletedAt: s.CompletedAt,
+		Status: s.Status, State: s.State, UpdatedAt: s.UpdatedAt, StateSince: s.StateSince, SeenAt: s.SeenAt, CompletedAt: s.CompletedAt, LastReadSeq: s.LastReadSeq, LastReadHistory: s.LastReadHistory,
 		LastText: rowText(textfmt.TranscriptPreview(s.LastText), 180), Activity: rowText(s.Activity, 120), ActivityAt: s.ActivityAt,
 		AwaitsReply: s.AwaitsReply, OwnerNeedsYou: s.OwnerNeedsYou, BackgroundWorking: s.BackgroundWorking, BackgroundWaiting: s.BackgroundWaiting,
 		Agent: s.Agent, AgentLabel: s.AgentLabel, AgentName: s.AgentName, AgentSurface: s.AgentSurface,

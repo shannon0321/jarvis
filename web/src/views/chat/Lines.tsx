@@ -31,6 +31,7 @@ import { lazyPage } from "../../lib/lazy-page";
 export const RefusalNotice = lazyPage(() => import("./RefusalNotice").then((m) => m.RefusalNotice));
 
 export interface LineProps {
+  unread?: import("./UnreadBoundary").UnreadMarker;
   line: ChatLine;
   mid: string;
   sid: string;
@@ -85,6 +86,7 @@ function LineBody(props: LineProps): ReactElement {
       return (
         <SegmentView
           seg={line.seg}
+          unread={props.unread}
           trace={trace}
           live={line.live}
           mid={mid}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionread"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -32,13 +33,13 @@ func (s *Service) retrySeen(ctx context.Context) {
 }
 
 func (s *Service) markSeen(ctx context.Context, machine, session string) {
-	s.markSessionSeen(ctx, machine, session, time.Time{})
+	s.markSessionSeen(ctx, machine, session, time.Time{}, managerstore.SessionView{})
 }
 
-func (s *Service) markSessionSeen(ctx context.Context, machine, session string, completedAt time.Time) {
-	now := time.Now().UTC()
-	if s.sessionReads.Mark(ctx, machine, session, completedAt, now) {
-		s.SessionSeen(ctx, SessionSeen{MachineID: machine, SessionID: session, At: now})
+func (s *Service) markSessionSeen(ctx context.Context, machine, session string, completedAt time.Time, view managerstore.SessionView) {
+	view.SeenAt = time.Now().UTC()
+	if s.sessionReads.Mark(ctx, machine, session, completedAt, view) {
+		s.SessionSeen(ctx, SessionSeen{MachineID: machine, SessionID: session, At: view.SeenAt})
 		s.publishSessions(machine)
 		s.seenToRuntime(machine, session)
 	}

@@ -515,10 +515,10 @@ func TestSessionViews(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	_, _ = d.Exec(ctx, `DELETE FROM session_views`)
 	t1 := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
-	_ = d.MarkSeen(ctx, "server", "s", t1)
-	_ = d.MarkSeen(ctx, "server", "s", t1.Add(-time.Hour)) // older view never moves it back
+	_ = d.MarkSeen(ctx, "server", "s", SessionView{SeenAt: t1, Seq: 27, History: "a"})
+	_ = d.MarkSeen(ctx, "server", "s", SessionView{SeenAt: t1.Add(-time.Hour), Seq: 44}) // older view never moves it back
 	got, err := d.SeenTimes(ctx)
-	if err != nil || !got[[2]string{"server", "s"}].Equal(t1) {
+	if err != nil || got[[2]string{"server", "s"}] != (SessionView{SeenAt: t1, Seq: 27, History: "a"}) {
 		t.Fatalf("seen = %v, %v", got, err)
 	}
 }
@@ -531,7 +531,7 @@ func TestSessionCompletionKeepsItsIndependentReadCursor(t *testing.T) {
 	if err := d.RecordSessionCompletion(ctx, key[0], key[1], first); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.MarkSeen(ctx, key[0], key[1], first); err != nil {
+	if err := d.MarkSeen(ctx, key[0], key[1], SessionView{SeenAt: first, Seq: 21, History: "b"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, at := range []time.Time{second, first} {
@@ -540,7 +540,7 @@ func TestSessionCompletionKeepsItsIndependentReadCursor(t *testing.T) {
 		}
 	}
 	got, err := d.SessionCompletions(ctx)
-	if err != nil || !got[key].SeenAt.Equal(first) || !got[key].CompletedAt.Equal(second) {
+	if err != nil || got[key].Seq != 21 || got[key].History != "b" || !got[key].SeenAt.Equal(first) || !got[key].CompletedAt.Equal(second) {
 		t.Fatalf("completion = %+v, %v", got[key], err)
 	}
 }

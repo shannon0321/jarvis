@@ -29,6 +29,7 @@ export type Block = { id: string; ts?: string } & (
 );
 
 export type Row =
+  | { kind: "unread"; key: string }
   | { kind: "event"; key: string; line: TalkLine }
   | { kind: "goal"; key: string; task: RoomTaskSummary }
   /** A line somebody said, or a task's card. */
@@ -80,7 +81,7 @@ function fold(rows: Row[], group: boolean): Row[] {
   const goesOn = (row: Row) => chatter(row) || group && row.kind === "said" && Boolean(row.card);
   const out: Row[] = [];
   for (let i = 0; i < rows.length;) {
-    if (!chatter(rows[i])) { out.push(rows[i++]); continue; }
+    if (rows[i - 1]?.kind === "unread" || !chatter(rows[i])) { out.push(rows[i++]); continue; }
     let end = i, last = i, said = 0;
     const speakers = new Set<string>();
     for (; end < rows.length && goesOn(rows[end]); end++) {
@@ -112,7 +113,7 @@ function joined(rows: Row[]): Row[] {
 
 /** The chat's rows: the lines of the room, and the owner's private ones where their time puts them. `older`: the room has lines
  *  before these, so what came before the first of them waits with them. */
-export function timeline(lines: readonly TalkLine[], blocks: readonly Block[], me: string, older: boolean, group = false): Row[] {
+export function timeline(lines: readonly TalkLine[], blocks: readonly Block[], me: string, older: boolean, group = false, unread?: string): Row[] {
   const from = older && lines.length ? Date.parse(lines[0].at) : -Infinity;
   const at = (block: Block) => Date.parse(block.ts ?? "") || Infinity;
   const waiting = blocks.filter((block) => at(block) >= from || block.kind === "question" || block.kind === "unsent").sort((a, b) => at(a) - at(b));
@@ -127,6 +128,8 @@ export function timeline(lines: readonly TalkLine[], blocks: readonly Block[], m
     const row = rowOf(line, me);
     if (!row) continue;
     for (; next < waiting.length && at(waiting[next]) <= Date.parse(line.at); next++) place(waiting[next]);
+    // Break both the speaker run and the private group before the first unread line.
+    if (line.id === unread) rows.push({ kind: "unread", key: `unread:${line.id}` });
     if (row.kind === "kept") place(row);
     else rows.push(row);
   }

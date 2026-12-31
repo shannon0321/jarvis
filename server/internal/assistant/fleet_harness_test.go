@@ -332,7 +332,7 @@ type fleetMem struct {
 	res         map[string]*proto.Resolution
 	recs        []managerstore.InteractionRecord
 	always      map[string]map[string]bool // session → keys
-	seen        map[[2]string]time.Time
+	seen        map[[2]string]managerstore.SessionView
 	completions map[[2]string]time.Time
 	// insertGate, when set before the cards come, holds each interaction write until it is closed (a slow database).
 	insertGate chan struct{}
@@ -340,7 +340,7 @@ type fleetMem struct {
 
 func newFleetMem() *fleetMem {
 	return &fleetMem{status: map[string]string{}, res: map[string]*proto.Resolution{}, always: map[string]map[string]bool{},
-		seen: map[[2]string]time.Time{}, completions: map[[2]string]time.Time{}}
+		seen: map[[2]string]managerstore.SessionView{}, completions: map[[2]string]time.Time{}}
 }
 
 func (m *fleetMem) InsertInteraction(ctx context.Context, ix proto.Interaction) error {
@@ -477,17 +477,17 @@ func (m *fleetMem) AlwaysAllowed(_ context.Context, session string, keys []strin
 	return len(keys) > 0, nil
 }
 
-func (m *fleetMem) MarkSeen(_ context.Context, machine, session string, at time.Time) error {
+func (m *fleetMem) MarkSeen(_ context.Context, machine, session string, view managerstore.SessionView) error {
 	m.fmu.Lock()
 	defer m.fmu.Unlock()
-	m.seen[[2]string{machine, session}] = at
+	m.seen[[2]string{machine, session}] = view
 	return nil
 }
 
-func (m *fleetMem) SeenTimes(context.Context) (map[[2]string]time.Time, error) {
+func (m *fleetMem) SeenTimes(context.Context) (map[[2]string]managerstore.SessionView, error) {
 	m.fmu.Lock()
 	defer m.fmu.Unlock()
-	out := map[[2]string]time.Time{}
+	out := map[[2]string]managerstore.SessionView{}
 	for k, v := range m.seen {
 		out[k] = v
 	}
@@ -508,7 +508,7 @@ func (m *fleetMem) SessionCompletions(context.Context) (map[[2]string]managersto
 	defer m.fmu.Unlock()
 	out := make(map[[2]string]managerstore.SessionCompletion, len(m.completions))
 	for key, at := range m.completions {
-		out[key] = managerstore.SessionCompletion{CompletedAt: at, SeenAt: m.seen[key]}
+		out[key] = managerstore.SessionCompletion{CompletedAt: at, SessionView: m.seen[key]}
 	}
 	return out, nil
 }

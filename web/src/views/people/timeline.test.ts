@@ -168,3 +168,10 @@ describe("the chat's rows", () => {
     expect(rows[0].kind === "said" && rows[0].card?.state).toBe("done");
   });
 });
+
+it("keeps the first unread assistant message separate from the neighboring folds", () => {
+  const lines = Array.from({ length: 11 }, (_, i) => bot(i, BOB));
+  const rows = timeline(lines, [], ME, false, false, lines[5].id);
+  expect(rows.map((r) => r.kind)).toEqual(["fold", "said", "unread", "said", "fold", "said"]);
+  expect(rows[3]).toMatchObject({ key: lines[5].id, joins: false });
+});

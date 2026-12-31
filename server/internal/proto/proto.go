@@ -16,6 +16,7 @@ const (
 const FeatureDirectUserSend = "direct_user_send"
 
 var Features = []string{
+	"session_read_cursor",      // The session seen receipt accepts a transcript position.
 	nodeproto.PersonaContracts, // bidirectional pre-cutover runtime identities
 	"look_uploads",             // POST /api/v1/looks/uploads, DELETE /api/v1/looks/uploads/{id}: avatars made from an uploaded image
 	"locale",                   // Accept-Language, client_hello.locale and a device's locale pick the language of text for people (AGENTS/protocol/i18n.md)

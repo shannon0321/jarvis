@@ -179,6 +179,18 @@ describe("viewing a chat marks it seen", () => {
   });
 
   const completion = "2026-01-01T00:01:00.120001Z";
+  it("keeps the sequence and generation with the observed completion across reconnects", () => {
+    const row = unread({ completed_at: completion });
+    const socket = online([row]);
+    const hello = { type: "hello", features: ["sessions_delta", "session_read_cursor"], event_stream: "e", event_seq: 1 };
+    socket.push(hello);
+    markResultSeen(row, { seq: 7, history: "history-a" });
+    expect(shown()).toBe("idle");
+    socket.push(hello);
+    const path = `/sessions/mac/s1/seen?completed_at=${encodeURIComponent(completion)}&last_read_seq=7&history=history-a`;
+    expect(seenPosts().map(([url]) => url)).toEqual([path, path]);
+  });
+
   const completed = () => unread({ status: "idle", seen_at: "2026-01-01T00:01:00.12Z", completed_at: completion });
   const working = () => unread({ status: "working", state: "working" });
   const finish = (s: Socket, row = completed()) => s.push({ type: "sessions", machine_id: "mac", sessions: [row] });

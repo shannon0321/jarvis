@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
@@ -74,8 +76,9 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 			apierr.Write(w, http.StatusNotFound, errors.New("unknown machine"))
 			return
 		}
+		q := r.URL.Query()
 		var completedAt time.Time
-		if value := r.URL.Query().Get("completed_at"); value != "" {
+		if value := q.Get("completed_at"); value != "" {
 			at, err := time.Parse(time.RFC3339Nano, value)
 			if err != nil {
 				apierr.Write(w, http.StatusBadRequest, err)
@@ -83,7 +86,16 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 			}
 			completedAt = at
 		}
-		s.markSessionSeen(r.Context(), m.ID, r.PathValue("sid"), completedAt)
+		var view managerstore.SessionView
+		if value := q.Get("last_read_seq"); value != "" {
+			seq, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || seq <= 0 {
+				apierr.Write(w, http.StatusBadRequest, errors.New("invalid last_read_seq"))
+				return
+			}
+			view.Seq, view.History = seq, q.Get("history")
+		}
+		s.markSessionSeen(r.Context(), m.ID, r.PathValue("sid"), completedAt, view)
 		apierr.WriteJSON(w, map[string]any{"ok": true})
 	})
 	// A logical row's held message is kept under one of its physical segments, where the devices' route cannot look.

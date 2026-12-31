@@ -68,7 +68,8 @@ function useFirstWords(scroller: RefObject<HTMLElement | null>, partial: boolean
   return { code, waits };
 }
 
-export function ChatTimeline({ mid, sid, main, partial, scroll, actions, search, jumpInDock, children }: {
+export function ChatTimeline({ mid, sid, main, partial, scroll, actions, search, jumpInDock, unreadPill, children }: {
+  unreadPill?: React.ReactNode;
   mid: string;
   sid: string;
   /** A part of what it shows is still being read. */
@@ -119,6 +120,7 @@ export function ChatTimeline({ mid, sid, main, partial, scroll, actions, search,
         </Suspense>
       )}
       <JumpPill open={away && !jumpInDock && !landing} label={jumpLabel(newSince)} onClick={toEnd} />
+      {!landing && !picked && !open && !waits && unreadPill}
       <ReturnPill open={picked && !open} onClick={backToOrigin} />
     </div>
   );
@@ -192,7 +194,8 @@ export function ChatTimelineStart({ session, isMain, starting, opening, waitsFir
 }
 
 export function ChatTimelineRows({ mid, sid, role, session, tr, earlier, projection, ctx,
-  recovery, recap, failed, canRetry, latestTime, compactStarted }: {
+  recovery, recap, failed, canRetry, latestTime, compactStarted, unread }: {
+  unread?: ReturnType<typeof import("./UnreadBoundary").useUnreadBoundary>;
   mid: string;
   sid: string;
   role: ConversationRole;
@@ -234,6 +237,7 @@ export function ChatTimelineRows({ mid, sid, role, session, tr, earlier, project
       : line.id === bannerError?.id ? null : (
         <ChatLineView
           line={line}
+          unread={unread?.anchor?.row === row.id && unread.divider ? { id: unread.anchor.id, divider: unread.divider } : undefined}
           mid={mid}
           sid={sid}
           preview={previewFor(line)}
@@ -269,6 +273,7 @@ export function ChatTimelineRows({ mid, sid, role, session, tr, earlier, project
             key={sessionKey}
             scope={sessionKey}
             rows={transcriptRows}
+            pin={unread?.anchor?.row}
             idOf={transcriptRowId}
             estimate={transcriptRowHeight}
             kind="lines"

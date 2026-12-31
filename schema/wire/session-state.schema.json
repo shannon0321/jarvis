@@ -62,6 +62,8 @@
         "state": { "type": "string" },
         "state_since": { "type": "string", "format": "date-time" },
         "seen_at": { "type": "string", "format": "date-time" },
+        "last_read_seq": { "type": "integer" },
+        "last_read_history": { "type": "string" },
         "completed_at": { "type": "string", "format": "date-time" },
         "rev": { "type": "integer" },
         "todo": { "$ref": "#/$defs/SessionTodoRefWire" },

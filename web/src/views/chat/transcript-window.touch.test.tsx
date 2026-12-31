@@ -116,3 +116,15 @@ it("writes both corrections when the chat and an open stretch of work in it each
   act(() => { vi.advanceTimersByTime(400); });
   expect(scroller.scrollTop).toBe(2_550 + 60 + 30);
 });
+
+it("keeps the unread row measurable beyond overscan without moving the tail or mounting its neighbors", () => {
+  scroller.scrollTop = 4_000;
+  act(() => root.render(
+    <TranscriptViewport.Provider value={{ scroller, register: () => () => {} }}>
+      <TranscriptWindow scope="chat" rows={rows("row", 60)} pin="row-2" idOf={(r) => r.id} estimate={() => 100} gap={0} kind="lines" draw={(r) => <p>{r.id}</p>} />
+    </TranscriptViewport.Provider>,
+  ));
+  expect(seen("row-2")).toBe(-3_800);
+  expect(row("row-3")).toBeNull();
+  expect(seen("row-40")).toBe(0);
+});

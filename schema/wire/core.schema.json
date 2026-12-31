@@ -3139,6 +3139,12 @@
         "is_subagent": {
           "type": "boolean"
         },
+        "last_read_history": {
+          "type": "string"
+        },
+        "last_read_seq": {
+          "type": "integer"
+        },
         "last_text": {
           "type": "string"
         },

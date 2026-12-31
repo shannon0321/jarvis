@@ -24,7 +24,7 @@ describe("a room row", () => {
     for (const name of ["room_row_invited", "room_row_comparing", "room_row_open", "room_row_closed", "room_row_group"]) expect(decodeRoomRow(sample(name)), name).toBe(sample(name));
     // a field a newer version adds passes; a state it adds is kept
     expect(decodeRoomRow({ ...OPEN, state: "paused", later: 1 })?.state).toBe("paused");
-    expect(decodeRoomRow(OPEN)).toMatchObject({ attachments: true, default_permission_mode: "default", permission_mode: "bypassPermissions" });
+    expect(decodeRoomRow(OPEN)).toMatchObject({ last_read_seq: 5, attachments: true, default_permission_mode: "default", permission_mode: "bypassPermissions" });
     expect(decodeRoomRow(OPEN)?.people.map((p) => p.human_mention)).toEqual(["@Alice", "@Bob"]);
     expect(decodeRoomRow({ ...OPEN, people: [{ ...OPEN.people[0], human_mention: 42 }, OPEN.people[1]] })).toBeUndefined();
     expect(decodeRoomRow({ ...OPEN, permission_mode: false })).toBeUndefined();

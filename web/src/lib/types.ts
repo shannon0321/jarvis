@@ -944,6 +944,7 @@ export interface RoomRow {
   at: string;
   /** Lines of others after what I have seen. */
   unread: number;
+  last_read_seq?: number;
   /** What an assistant is at: thinking, checking, writing, asking. */
   now?: { side: string; doing: string; answers?: string }[];
   away_since?: string;

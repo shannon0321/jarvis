@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -107,7 +108,7 @@ func TestReplyReminderAfterTheSwitchAndANewTurn(t *testing.T) {
 	q := proto.Session{SessionID: "s1", Title: "修登录", Cwd: "/code/app", Status: proto.StatusDone, UpdatedAt: ended, AsksRead: true}
 	ft.sessions("mac", q)
 	ctx := context.Background()
-	ft.s.sessionReads.Mark(ctx, "mac", "s1", time.Time{}, now.Add(-time.Hour))
+	ft.s.sessionReads.Mark(ctx, "mac", "s1", time.Time{}, managerstore.SessionView{SeenAt: now.Add(-time.Hour)})
 	ft.s.replyTick(now.Add(-59*time.Minute), replyAfter) // primes
 	ft.s.replyOff()
 	ft.s.replyTick(now.Add(-20*time.Minute), replyAfter) // on again: primes again

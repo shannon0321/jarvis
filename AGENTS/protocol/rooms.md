@@ -50,6 +50,11 @@ itself:
 
 Rooms are rows of kind `room`. Without both names (`room_names`) nobody makes or takes an invitation.
 
+The owner row includes `last_read_seq` from the room's existing `seen_seq`. The `unread` count covers
+numbered `said` and `ask` lines after it, including the owner's assistant and excluding the owner's own
+messages. The same [read boundary](agent-states.md#seen) applies. The client acknowledges the newest
+eligible number with `PATCH` and `seen`. Neither the position nor the count goes to peers.
+
 ## Attachments
 
 **Rule.** Offer uploads on an open room row with `attachments: true`. Send JSON to the upload

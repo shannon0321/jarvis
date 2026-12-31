@@ -1,8 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { unreadCompletion, unseen } from "../../lib/seen-outbox";
+import { timeMs } from "../../lib/times";
+import { exchangeSteps } from "../../lib/turn-segments";
+import { useUnreadBoundary, useUnreadPages, type UnreadStart } from "./UnreadBoundary";
+import type { TimelineRow } from "./use-chat-rows";
 import { peekJump } from "../../lib/forward";
 import { listenSession } from "../../lib/store";
 import { freshWords } from "../../lib/transcript-items";
-import type { Session } from "../../lib/types";
+import type { Item, Session } from "../../lib/types";
 import { addFreshWords, resetFreshWords } from "./fresh-words";
 import { viewSession } from "./result-seen";
 import { publishTranscript, unpublishTranscript } from "./transcript-share";
@@ -70,20 +75,50 @@ export function useChatHistory(mid: string, sid: string, tr: Transcript, options
   return { earlier, scroll, revealedSeq, trNow, historyWindow };
 }
 
-export function useChatResultSeen(mid: string, sid: string, session: Session | undefined,
-  tr: Pick<Transcript, "hasLater" | "firstRead" | "items" | "error" | "readCompletion">,
-  scroll: Pick<ReturnType<typeof useChatScroll>, "away" | "isFollowing" | "scroller">, visible: boolean, working: boolean) {
+/** Count displayed replies, excluding the owner's inputs, background rounds and work steps.
+ * Timestamp-only receipts predate transcript cursors and are still written by bulk mark-as-seen. */
+function unreadReplies(session: Session, tr: Pick<Transcript, "history" | "items" | "hasMore">, rows: TimelineRow[]) {
+  const seq = (session.last_read_history ?? "") === (tr.history ?? "") ? session.last_read_seq : undefined;
+  const seen = timeMs(session.seen_at);
+  const newer = (item: Item) => seq !== undefined ? item.seq > seq : !item.ts || timeMs(item.ts) > seen;
+  const first = tr.items[0];
+  if (tr.hasMore && first && (seq !== undefined ? first.seq > seq + 1 : newer(first))) return { before: first.seq };
+  let start: UnreadStart | undefined;
+  for (const row of rows) {
+    if (!("line" in row) || row.line.kind !== "segment") continue;
+    for (const step of exchangeSteps(row.line.seg)) {
+      if (step.kind !== "text" || !step.item.text?.trim() || !newer(step.item)) continue;
+      if (!start) start = { row: row.id, id: step.id, count: 0 };
+      start.count++;
+    }
+  }
+  return { start };
+}
+
+export function useChatResultSeen(mid: string, sid: string, session: Session | undefined, tr: Transcript,
+  scroll: Pick<ReturnType<typeof useChatScroll>, "away" | "isFollowing" | "scroller" | "landRow">,
+  visible: boolean, working: boolean, rows?: TimelineRow[]) {
   const { away, isFollowing, scroller } = scroll;
   const completion = session?.completed_at;
   const resultVersion = completion ?? session?.updated_at;
-  const canReadResult = visible && !away && !tr.hasLater && tr.firstRead && tr.items.length > 0 && !tr.error && !working
-    && (!completion || tr.readCompletion === completion);
+  const ready = visible && !tr.hasLater && tr.firstRead && tr.authoritative && !tr.error && tr.items.length > 0;
+  const { start, before } = useMemo<{ start?: UnreadStart; before?: number }>(() => {
+    if (!rows || !session || !ready || !(unseen(session) || unreadCompletion(session))) return {};
+    return unreadReplies(session, tr, rows);
+  }, [rows, session, ready, tr.items, tr.hasMore, tr.history]);
+  const resume = useUnreadPages(before, tr.loadingEarlier, tr.loadEarlier);
+  const unread = useUnreadBoundary(scroller, start, (marker) => scroll.landRow(marker, -16), resume);
+  const tail = tr.items.at(-1);
+  const seq = rows && tail ? tail.fold?.through_seq ?? tail.seq : undefined;
+  const canReadResult = ready && before === undefined && !working && (!completion || tr.readCompletion === completion)
+    && (unread.dismissed || (!away && unread.canRead));
   useEffect(() => {
     if (!canReadResult) return;
     return viewSession(mid, sid, (row) => {
       const el = scroller.current;
-      return isFollowing() && Boolean(el?.getClientRects().length)
+      return (unread.dismissed || isFollowing()) && Boolean(el?.getClientRects().length) && !el?.closest("[inert]")
         && (row.completed_at ?? row.updated_at) === resultVersion;
-    });
-  }, [mid, sid, resultVersion, canReadResult, isFollowing, scroller]);
+    }, seq ? { seq, history: tr.history } : undefined);
+  }, [mid, sid, resultVersion, canReadResult, unread.dismissed, isFollowing, scroller, seq, tr.history]);
+  return unread;
 }

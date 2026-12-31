@@ -20,7 +20,7 @@ const rowFields = {
   assistant: boolean, deleted: boolean, archived: boolean, hidden_by_directory: boolean,
   started_by_persona: boolean, folded_under: string, folded_side: string, parent_agent_id: string,
   workspace_cwd: string, launcher: string, agent: string,
-  updated_at: string, seen_at: string, completed_at: string, rev: sequence, pending_interactions: number,
+  updated_at: string, seen_at: string, last_read_seq: sequence, last_read_history: string, completed_at: string, rev: sequence, pending_interactions: number,
   queued: strings, tags: strings, aliases: strings, efforts: strings, channels: strings,
   todo: (v: unknown) => record(v) && id(v.id) && string(v.title),
   completed_todo: (v: unknown) => record(v) && id(v.id) && string(v.title),

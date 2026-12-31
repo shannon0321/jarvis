@@ -1,4 +1,8 @@
 {
+  "unread_divider": "New messages",
+  "unread_jump": "{count} unread",
+  "more_unread": "Load earlier messages",
+  "mark_read": "Mark as read",
   "resize_label": "Resize conversation",
   "row_unavailable": "This message or action couldn’t be displayed.",
   "start_phase_spawned": "Process started",

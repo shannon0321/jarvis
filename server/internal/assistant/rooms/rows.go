@@ -128,7 +128,7 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map
 	if err != nil {
 		return row, next, err
 	}
-	row.Unread, row.At = unread, r.Created
+	row.Unread, row.At, row.LastReadSeq = unread, r.Created, r.Seen
 	if !last.IsZero() {
 		row.At = last
 	}

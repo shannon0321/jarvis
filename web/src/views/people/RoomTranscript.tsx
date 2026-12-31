@@ -1,7 +1,7 @@
 // The lines of a shared chat without its box, for the chat's page and for the quick look beside another page. It reads them
 // itself, with the owner's private conversation about the chat merged in by time, fills the height it is given, scrolls, and
 // marks what is on screen as read.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { useAway } from "../../lib/decision-echo";
 import { clock } from "../../lib/format";
@@ -21,6 +21,7 @@ import { Icon } from "../../ui/icons";
 import { ScrollFade } from "../../ui/ScrollFade";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
+import { useUnreadBoundary, useUnreadPages } from "../chat/UnreadBoundary";
 import { eventWords, Fold, Note, PrivateBox, Said } from "./ChatRows";
 import { setRoomReply } from "./drafts";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
@@ -81,23 +82,35 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && need.action.kind !== "room_question" && !awayFromTray(need.action)));
   const blocks = own?.blocks ?? NO_BLOCKS;
   const group = isGroup(room);
+  // Only numbered public messages and questions count. The owner's assistant is another sender.
+  const incoming = useMemo(() => talk.lines.filter((line) =>
+    (line.kind === "said" || line.kind === "ask") && (line.side !== room.me || line.assistant)
+    && line.seq && line.seq > (room.last_read_seq ?? 0)), [talk.lines, room.me, room.last_read_seq]);
+  const newest = incoming.at(-1)?.seq;
+  const before = talk.current && talk.more && incoming.length < room.unread ? talk.lines[0]?.seq : undefined;
+  const resume = useUnreadPages(before, talk.loadingOlder, talk.older);
+  const first = room.last_read_seq !== undefined && room.unread && before === undefined ? incoming[0]?.id : undefined;
+  const start = useMemo(() => first ? { id: first, row: first, count: room.unread } : undefined, [first, room.unread]);
+  const unread = useUnreadBoundary(scroller, start, (marker) => {
+    atEnd.current = false;
+    marker.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+  }, resume);
+  const boundary = unread.anchor?.id;
   const rows = useMemo(() => {
     const cards = needs.map((need): Block => ({
       kind: "question", id: `question:${need.action.id}`, need: need.key, ts: need.at ? new Date(need.at).toISOString() : undefined,
     }));
-    return timeline(talk.lines, [...blocks, ...cards], room.me, talk.more, group);
-  }, [talk.lines, blocks, needs, room.me, talk.more, group]);
+    return timeline(talk.lines, [...blocks, ...cards], room.me, talk.more, group, boundary);
+  }, [talk.lines, blocks, needs, room.me, talk.more, group, boundary]);
   const latestQuestions = rows.findLast((row) => row.kind === "private" && row.blocks.some((block) => block.kind === "question"));
 
-  // Only the owner's own lines are excluded. Their assistant also sends unread messages.
-  const newest = useMemo(() => talk.lines.reduce((seq, line) => (line.side !== room.me || line.assistant) && line.seq ? Math.max(seq, line.seq) : seq, 0), [talk.lines, room.me]);
   const visible = usePageVisible();
   const onEnd = useCallback(() => {
-    if (visible && talk.current && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room, newest);
-  }, [visible, talk.current, newest, room]);
+    if (visible && talk.current && before === undefined && unread.canRead && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room, newest);
+  }, [visible, talk.current, before, unread.canRead, newest, room]);
   const { onScroll, atEnd } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
   // The shell can uncover a mounted conversation without changing the room.
-  useEffect(() => { if (atEnd.current) onEnd(); });
+  useEffect(() => { if (atEnd.current || unread.dismissed) onEnd(); });
 
   // A page of public turns can contain no private messages. Page by transcript coverage.
   const oldest = talk.lines[0]?.at, oldestOwn = own?.oldest;
@@ -196,6 +209,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
 
   const draw = (row: Row) => {
     switch (row.kind) {
+      case "unread": return <Fragment key={row.key}>{unread.divider}</Fragment>;
       case "event": {
         const what = row.line.body.what;
         return <Note key={row.key} at={what === "connected" || what === "started" ? row.line.at : undefined}>{eventWords(room, row.line)}{room.paused === row.line.id && <RoomAnswer room={room.id} line={row.line.id} resume />}</Note>;
@@ -248,6 +262,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
               {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
             </div>
           </div>
+          {unread.pill}
           <ScrollFade surface={narrow ? "canvas" : "page"} />
         </div>
       </ChatContext.Provider>

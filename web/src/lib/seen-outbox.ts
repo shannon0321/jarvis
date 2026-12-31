@@ -26,7 +26,10 @@ const SEEN_SAME_TURN_MS = 2_000;
  *  in two seconds, a group's counts once in 1.5 s): well past both. */
 export const SEEN_SETTLE_MS = 15_000;
 
+export interface ReadPosition { seq: number; history?: string }
+
 export interface SeenMark {
+  position?: ReadPosition;
   /** The hub's `seen_at` and the agent's `updated_at` when it was marked (ms). */
   seenBefore: number;
   updatedBefore: number;
@@ -55,6 +58,9 @@ function compareCompletion(a?: string, b?: string): number {
   return timeMs(a) - timeMs(b) || Number(fraction(a)) - Number(fraction(b));
 }
 
+/** The preceding completed turn can still be unread while another is streaming. */
+export const unreadCompletion = (s: Session) => !!s.completed_at && compareCompletion(s.seen_at, s.completed_at) < 0;
+
 /** Its last turn ended after anybody last looked at it, by the hub's own Unread rule (agentState in
  *  server/internal/assistant/fleet.go): its host says the turn ended and nobody looked there (`done`), and the hub's
  *  `seen_at` is the zero time or earlier than `updated_at` by more than the hub's slack. A row without `seen_at` (a hub
@@ -62,7 +68,7 @@ function compareCompletion(a?: string, b?: string): number {
 export function turnUnseen(s: Session): boolean {
   const status = turnStatus(s);
   if (s.completed_at) {
-    return (status === "idle" || status === "done") && compareCompletion(s.seen_at, s.completed_at) < 0;
+    return (status === "idle" || status === "done") && unreadCompletion(s);
   }
   if (status !== "done" || s.seen_at === undefined) return false;
   const seen = timeMs(s.seen_at);

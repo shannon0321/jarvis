@@ -1,7 +1,7 @@
-import { api, enc, sessionPath } from "./api";
+import { api, sessionPath } from "./api";
 import { ReadRetry, retryableRead } from "./read-retry";
 import { runtimeIdentity } from "./runtime-list";
-import { dueMarks, newMark, nextDue, seenCopy, settleMark, unansweredMarks, type SeenMark } from "./seen-outbox";
+import { dueMarks, newMark, nextDue, seenCopy, settleMark, unansweredMarks, type ReadPosition, type SeenMark } from "./seen-outbox";
 import { sessionFromPatch } from "./session-entity";
 import { writeSessionRows } from "./store-sessions";
 import { isOpen, send } from "./store-socket";
@@ -37,13 +37,14 @@ export function markSeen(list: Session[]) {
   scheduleSeenCheck();
 }
 /** The user saw this finished turn. Hold the same turn seen here while the receipt reaches the manager. */
-export function markResultSeen(s: Session) {
+export function markResultSeen(s: Session, position?: ReadPosition) {
   const id = runtimeIdentity(s);
   const now = Date.now(), previous = state.seen[id];
   // A child listed only under its parent can advance without going through the main session list.
   if (previous && settleMark(s, previous, now)) return;
   const pending = newMark(s, now);
   if (!pending) return;
+  if (position && state.features.includes("session_read_cursor")) pending.position = position;
   // A paged list can move on before the transcript does. Reconcile before publishing or sending a receipt.
   const summary = state.sessionSummaries.find((row) => runtimeIdentity(row) === id);
   const mark = summary ? settleMark(summary, pending, now) : pending;
@@ -57,13 +58,18 @@ const seenRetry = new ReadRetry();
 /** Watermarked receipts use HTTP. Legacy rows use the socket when open, with HTTP as a fallback. */
 function deliverSeen(mid: string, sid: string, mark: SeenMark, overHTTP = false): SeenMark {
   const at = Date.now();
-  if (!mark.completedAt && !overHTTP && isOpen()) {
+  if (!mark.completedAt && !mark.position && !overHTTP && isOpen()) {
     send({ type: "seen", machine_id: mid, session_id: sid });
     return { ...mark, sentAt: at, route: "socket", answered: false };
   }
   const id = runtimeIdentity({ machine_id: mid, session_id: sid } as Session);
-  const query = mark.completedAt ? `?completed_at=${enc(mark.completedAt)}` : "";
-  void api(`${sessionPath(mid, sid)}/seen${query}`, { method: "POST" }).then(
+  const query = new URLSearchParams();
+  if (mark.completedAt) query.set("completed_at", mark.completedAt);
+  if (mark.position) {
+    query.set("last_read_seq", String(mark.position.seq));
+    if (mark.position.history) query.set("history", mark.position.history);
+  }
+  void api(`${sessionPath(mid, sid)}/seen${query.size ? `?${query}` : ""}`, { method: "POST" }).then(
     () => {
       const m = state.seen[id];
       if (m && m.sentAt === at) set({ seen: { ...state.seen, [id]: { ...m, answered: true } } });

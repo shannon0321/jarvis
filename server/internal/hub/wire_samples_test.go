@@ -803,11 +803,11 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 			"/sessions/1/model_pick/launcher": "work", "/sessions/1/model_pick/effort": "high", "/sessions/1/launcher": nil},
 		"server/internal/hub/sessions_list.go: runtimeSummary", "AGENTS/protocol/protocol.md: Summary rows")
 	completed := proto.Session{MachineID: "m1", SessionID: "complete", Status: proto.StatusIdle, State: proto.StateUnread,
-		CompletedAt: &now, SeenAt: now.Add(-time.Microsecond), UpdatedAt: now, BackgroundWorking: true}
+		CompletedAt: &now, LastReadSeq: 7, LastReadHistory: "history-a", SeenAt: now.Add(-time.Microsecond), UpdatedAt: now, BackgroundWorking: true}
 	add("sessions", "sessions_completed_unread", "The summary retains the foreground completion and its read cursor.", "sessions",
 		httpJSON(map[string]any{"sessions": []runtimeRowSummary{runtimeSummary(completed)}}),
 		map[string]any{"/sessions/0/status": "idle", "/sessions/0/state": "unread", "/sessions/0/completed_at": now.Format(time.RFC3339Nano),
-			"/sessions/0/seen_at": completed.SeenAt.Format(time.RFC3339Nano), "/sessions/0/background_working": true},
+			"/sessions/0/last_read_seq": 7, "/sessions/0/last_read_history": "history-a", "/sessions/0/seen_at": completed.SeenAt.Format(time.RFC3339Nano), "/sessions/0/background_working": true},
 		"server/internal/hub/sessions_list.go: runtimeSummary", "AGENTS/protocol/agent-states.md: Seen")
 	wireSessionSummaryState(add, httpJSON, now)
 	wireSessionSummaryOwnership(add, httpJSON, now)
@@ -1256,6 +1256,7 @@ func wireSessionSummaryOwnership(add wireAdder, httpJSON func(any) json.RawMessa
 	base := proto.Session{MachineID: "m1", SessionID: "s_ownership", Title: "Review", Status: proto.StatusIdle, UpdatedAt: now}
 	active := base
 	active.State, active.StateSince, active.SeenAt, active.CompletedAt = proto.StateWorking, now, now, &now
+	active.LastReadSeq, active.LastReadHistory = 7, "history-a"
 	active.Activity, active.ActivityAt = "Reading the change", &now
 	active.Rev, active.PendingInteractions, active.Assistant = 10, 1, true
 	active.OwnerNeedsYou, active.Quiet, active.AwaitsReply, active.Archived = true, true, true, true
@@ -1840,11 +1841,11 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 	people[0].HumanMention, people[1].HumanMention = "@Alice", "@Bob"
 	add("rooms", "room_row_open", "An open chat: unread lines, an assistant at work, the other side unreachable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, TasksReady: true, ActiveTasks: 1, State: assistantwire.RoomStateOpen, Me: alice, Host: bob, People: people, Agreed: []string{alice, bob},
-			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2,
+			Session: &assistantwire.SessionRef{MachineID: "m_example", SessionID: "s_example"}, Rev: 9, At: at, Unread: 2, LastReadSeq: 5,
 			PermissionMode: proto.ModeBypass, DefaultPermissionMode: proto.ModeDefault,
 			Attachments: true, Calls: true, Prompts: []assistantwire.RoomPrompt{{Line: "line_000000000000000000000007", Text: "Go ahead?", At: at}}, Paused: "line_000000000000000000000008",
 			Now: []assistantwire.RoomNow{{Side: bob, Doing: assistantwire.RoomChecking, Answers: "line_000000000000000000000006"}}, AwaySince: &at, Muted: true, Groups: true}),
-		map[string]any{"/tasks_ready": true, "/active_tasks": 1, "/host": bob, "/attachments": true, "/people/0/human_mention": "@Alice", "/people/1/human_mention": "@Bob", "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
+		map[string]any{"/tasks_ready": true, "/active_tasks": 1, "/host": bob, "/attachments": true, "/people/0/human_mention": "@Alice", "/people/1/human_mention": "@Bob", "/permission_mode": proto.ModeBypass, "/default_permission_mode": proto.ModeDefault, "/session/machine_id": "m_example", "/unread": 2, "/last_read_seq": 5, "/now/0/doing": "checking", "/muted": true, "/groups": true}, types)
 	people[0].HumanMention, people[1].HumanMention = "", ""
 	add("rooms", "room_row_closed", "A chat the other side ended stays readable.", "room_row",
 		httpJSON(assistantwire.RoomRow{ID: room, State: assistantwire.RoomStateClosed, Me: alice, Host: alice, People: people, ClosedBy: "them", Rev: 11, At: at}),

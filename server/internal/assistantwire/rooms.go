@@ -468,16 +468,17 @@ type RoomRow struct {
 	Words  []string     `json:"words,omitempty"`  // while comparing
 	Agreed []string     `json:"agreed,omitempty"` // the sides whose owner said that the words are the same
 	// ClosedBy is "me" or "them".
-	ClosedBy  string      `json:"closed_by,omitempty"`
-	ExpiresAt *time.Time  `json:"expires_at,omitempty"` // while invited
-	Session   *SessionRef `json:"session,omitempty"`    // my assistant's conversation for this chat, once it is there
-	Rev       int64       `json:"rev"`                  // the lines read differently when it grew
-	At        time.Time   `json:"at"`                   // the last line, else when it opened
-	Unread    int         `json:"unread"`               // lines of others after what I have seen
-	Now       []RoomNow   `json:"now,omitempty"`
-	AwaySince *time.Time  `json:"away_since,omitempty"` // the other side cannot be reached
-	Muted     bool        `json:"muted,omitempty"`
-	Groups    bool        `json:"groups,omitempty"` // a chat of two: the other side's version knows groups
+	ClosedBy    string      `json:"closed_by,omitempty"`
+	ExpiresAt   *time.Time  `json:"expires_at,omitempty"` // while invited
+	Session     *SessionRef `json:"session,omitempty"`    // my assistant's conversation for this chat, once it is there
+	Rev         int64       `json:"rev"`                  // the lines read differently when it grew
+	At          time.Time   `json:"at"`                   // the last line, else when it opened
+	LastReadSeq int64       `json:"last_read_seq"`
+	Unread      int         `json:"unread"` // lines of others after what I have seen
+	Now         []RoomNow   `json:"now,omitempty"`
+	AwaySince   *time.Time  `json:"away_since,omitempty"` // the other side cannot be reached
+	Muted       bool        `json:"muted,omitempty"`
+	Groups      bool        `json:"groups,omitempty"` // a chat of two: the other side's version knows groups
 }
 
 // RoomPerson is one side as a page shows it. Both photos are content hashes read at RoomPhotoRoute.

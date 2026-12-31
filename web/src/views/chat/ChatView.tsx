@@ -92,7 +92,6 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
     isMain, embedded, landAt, engines: isMain ? undefined : session?.engine_history, pending, outbox, interactionCount: interactions.length,
   });
   const { earlier, scroll } = history;
-  useChatResultSeen(mid, sid, session, tr, scroll, chatVisible, working);
 
   const gate = useReadinessGate(isMain);
   const stopped = !recovering && composerSlot(session, { assistant: isMain, offline: Boolean(offlineLine) }) === "stopped";
@@ -106,6 +105,8 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
   const projection = useChatRows({
     mid, sid, role, session, tr, earlier, turn, outgoing, inputs: messages.inputs,
   });
+  const unread = useChatResultSeen(mid, sid, session, tr, scroll, chatVisible, working,
+    isMain || role === "assistant" || role === "persona" ? projection.rows : undefined);
   const search = useChatSearchControls(mid, sid, { tr, history, projection, landAt, fine });
   const handedOn = useStore((s) => !isMain && !away && session?.todo ? ["processing", "main"].includes(workerSupervision(session, s.todos, s.interactions, s.assistant?.main)?.state ?? "") : false);
   const { ctx, jump } = useChatRowLinks({
@@ -186,7 +187,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
             <ViewLayer bare={!switchable && !shellHere} on={chatVisible} from="start">
               <ChatTimeline
                 mid={mid} sid={sid} main={isMain && !embedded} partial={projection.partial} scroll={scroll} actions={actions} search={search}
-                jumpInDock={progress.jumpInDock}
+                jumpInDock={progress.jumpInDock} unreadPill={unread.pill}
               >
                 <ChatTimelineStart
                   session={session} isMain={isMain} starting={starting} opening={opening}
@@ -196,7 +197,7 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
                 />
                 <ChatTimelineRows
                   mid={mid} sid={sid} role={role} session={session} tr={tr} earlier={earlier}
-                  projection={projection} ctx={ctx} recovery={recovery} recap={recap}
+                  projection={projection} unread={unread} ctx={ctx} recovery={recovery} recap={recap}
                   failed={placed.before} canRetry={!refusedNoRow}
                   latestTime={turn.latestTime} compactStarted={progress.compactStarted}
                 />

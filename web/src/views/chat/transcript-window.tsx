@@ -36,6 +36,8 @@ interface Props<T> {
   draw: (row: T, index: number, windowed: boolean) => ReactNode;
   gap: number;
   kind: "lines" | "work";
+  /** A landmark that must remain measurable even outside the overscan range. */
+  pin?: string;
   target?: string;
   /** Draws every row, however many: an exchange still being written grows at its end, where a window lags a frame behind.
    *  Once this goes, the rows on screen stay the same elements and the rest leave the page. */
@@ -86,7 +88,7 @@ function scrollToWithoutNoOp(
 }
 
 /** Both levels share the chat's scroller. A measured size stays associated with the row after it unmounts. */
-export function TranscriptWindow<T>({ scope, rows, idOf, estimate, draw, gap, kind, target, whole }: Props<T>) {
+export function TranscriptWindow<T>({ scope, rows, idOf, estimate, draw, gap, kind, pin, target, whole }: Props<T>) {
   const viewport = useContext(TranscriptViewport);
   const depth = useContext(WindowDepth);
   const box = useRef<HTMLDivElement>(null);
@@ -141,6 +143,7 @@ export function TranscriptWindow<T>({ scope, rows, idOf, estimate, draw, gap, ki
     return size;
   }, [heights]);
   const indexes = useMemo(() => enabled ? new Map(rows.map((row, i) => [idOf(row), i])) : undefined, [enabled, rows, idOf]);
+  const pinIndex = pin === undefined ? undefined : indexes?.get(pin);
   const focusIndex = focused === undefined ? undefined : indexes?.get(focused);
   const virtual = useVirtualizer({
     count: enabled ? rows.length : 0,
@@ -158,6 +161,7 @@ export function TranscriptWindow<T>({ scope, rows, idOf, estimate, draw, gap, ki
     overscan: kind === "lines" ? 5 : 3,
     rangeExtractor: (range) => {
       const visible = defaultRangeExtractor(range);
+      if (pinIndex !== undefined && !visible.includes(pinIndex)) visible.push(pinIndex);
       if (focusIndex !== undefined && !visible.includes(focusIndex)) visible.push(focusIndex);
       return visible.sort((a, b) => a - b);
     },

@@ -405,9 +405,11 @@ type Session struct {
 	// conversation's manager holds until its turn ends; the apps
 	// show them but take back, delete, move and send now only the others (#4342). A uint16 here sits in the padding
 	// before SeenAt, so a Session stays the size the allocation budgets measured.
-	QueuedRelayed uint16     `json:"queued_relayed,omitempty"`
-	SeenAt        time.Time  `json:"seen_at,omitempty"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"` // Manager's watermark for the last observed foreground completion.
+	QueuedRelayed   uint16     `json:"queued_relayed,omitempty"`
+	SeenAt          time.Time  `json:"seen_at,omitempty"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"` // Manager's watermark for the last observed foreground completion.
+	LastReadSeq     int64      `json:"last_read_seq,omitempty"`
+	LastReadHistory string     `json:"last_read_history,omitempty"`
 	// StateSince is when the agent entered its current state, as the hub saw it (the hub restarting resets it):
 	// lists sort "Working" by it, since updated_at moves on every step.
 	StateSince time.Time `json:"state_since,omitempty"`

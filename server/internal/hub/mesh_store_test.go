@@ -21,7 +21,7 @@ type meshStore struct {
 	applyFails int // ApplyRevokedTokens fails this many times more
 	devices    map[string]hubstore.Device
 	ixs        map[string]*managerstore.InteractionRecord
-	seen       map[[2]string]time.Time
+	seen       map[[2]string]managerstore.SessionView
 	nodeSess   map[string]map[string]managerstore.NodeSession
 	peers      map[string]hubstore.Peer
 	codes      map[string]time.Time // hash -> expiry
@@ -32,7 +32,7 @@ type meshStore struct {
 
 func newMeshStore() *meshStore {
 	return &meshStore{settings: map[string][]byte{}, tokens: map[string]hubstore.DeviceToken{}, revoked: map[string]bool{},
-		devices: map[string]hubstore.Device{}, ixs: map[string]*managerstore.InteractionRecord{}, seen: map[[2]string]time.Time{},
+		devices: map[string]hubstore.Device{}, ixs: map[string]*managerstore.InteractionRecord{}, seen: map[[2]string]managerstore.SessionView{},
 		nodeSess: map[string]map[string]managerstore.NodeSession{}, peers: map[string]hubstore.Peer{}, codes: map[string]time.Time{}, usedCodes: map[string]bool{}}
 }
 
@@ -158,17 +158,17 @@ func (s *meshStore) NodeSessions(_ context.Context, machine string) (map[string]
 	return out, nil
 }
 
-func (s *meshStore) MarkSeen(_ context.Context, machine, session string, at time.Time) error {
+func (s *meshStore) MarkSeen(_ context.Context, machine, session string, view managerstore.SessionView) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.seen[[2]string{machine, session}] = at
+	s.seen[[2]string{machine, session}] = view
 	return nil
 }
 
-func (s *meshStore) SeenTimes(context.Context) (map[[2]string]time.Time, error) {
+func (s *meshStore) SeenTimes(context.Context) (map[[2]string]managerstore.SessionView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := map[[2]string]time.Time{}
+	out := map[[2]string]managerstore.SessionView{}
 	for k, v := range s.seen {
 		out[k] = v
 	}

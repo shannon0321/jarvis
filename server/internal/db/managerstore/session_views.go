@@ -8,9 +8,16 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+// SessionView binds the read position to the same receipt as the foreground watermark.
+type SessionView struct {
+	SeenAt  time.Time
+	Seq     int64
+	History string
+}
+
 type SessionCompletion struct {
 	CompletedAt time.Time
-	SeenAt      time.Time
+	SessionView
 }
 
 const advanceCompletion = `INSERT INTO session_views (machine_id, session_id, seen_at, completed_at)
@@ -54,7 +61,7 @@ func (d *Store) MarkTerminalPublished(ctx context.Context, machine, session stri
 
 // SessionCompletions includes the corresponding cursor even if it predates the recent-views window.
 func (d *Store) SessionCompletions(ctx context.Context) (map[[2]string]SessionCompletion, error) {
-	rows, err := d.Query(ctx, `SELECT machine_id, session_id, completed_at, seen_at
+	rows, err := d.Query(ctx, `SELECT machine_id, session_id, completed_at, seen_at, last_read_seq, last_read_history
 		FROM session_views WHERE completed_at IS NOT NULL`)
 	if err != nil {
 		return nil, err
@@ -64,7 +71,7 @@ func (d *Store) SessionCompletions(ctx context.Context) (map[[2]string]SessionCo
 	for rows.Next() {
 		var m, s string
 		var v SessionCompletion
-		if err := rows.Scan(&m, &s, &v.CompletedAt, &v.SeenAt); err != nil {
+		if err := rows.Scan(&m, &s, &v.CompletedAt, &v.SeenAt, &v.Seq, &v.History); err != nil {
 			return nil, err
 		}
 		out[[2]string{m, s}] = v
@@ -74,31 +81,34 @@ func (d *Store) SessionCompletions(ctx context.Context) (map[[2]string]SessionCo
 
 // ---- session views ----
 
-// MarkSeen records that the user looked at a session now.
-func (d *Store) MarkSeen(ctx context.Context, machine, session string, at time.Time) error {
-	_, err := d.Exec(ctx, `INSERT INTO session_views (machine_id, session_id, seen_at) VALUES ($1, $2, $3)
-		ON CONFLICT (machine_id, session_id) DO UPDATE SET seen_at = max(coalesce(session_views.seen_at, $3), $3)`, machine, session, at)
+// MarkSeen replaces the whole receipt only when newer, including after out-of-order writes.
+func (d *Store) MarkSeen(ctx context.Context, machine, session string, view SessionView) error {
+	_, err := d.Exec(ctx, `INSERT INTO session_views (machine_id, session_id, seen_at, last_read_seq, last_read_history)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (machine_id, session_id) DO UPDATE SET seen_at = excluded.seen_at,
+			last_read_seq = excluded.last_read_seq, last_read_history = excluded.last_read_history
+		WHERE excluded.seen_at > session_views.seen_at`, machine, session, view.SeenAt, view.Seq, view.History)
 	return err
 }
 
 // seenTimesSQL reads the recent views through session_views_seen; the table keeps every session ever viewed.
-const seenTimesSQL = `SELECT machine_id, session_id, seen_at FROM session_views WHERE seen_at > persona_shift(persona_now(), -2.592e+06)`
+const seenTimesSQL = `SELECT machine_id, session_id, seen_at, last_read_seq, last_read_history FROM session_views WHERE seen_at > persona_shift(persona_now(), -2.592e+06)`
 
 // SeenTimes returns when each session was last looked at (last 30 days).
-func (d *Store) SeenTimes(ctx context.Context) (map[[2]string]time.Time, error) {
+func (d *Store) SeenTimes(ctx context.Context) (map[[2]string]SessionView, error) {
 	rows, err := d.Query(ctx, seenTimesSQL)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[[2]string]time.Time{}
+	out := map[[2]string]SessionView{}
 	for rows.Next() {
 		var m, s string
-		var t time.Time
-		if err := rows.Scan(&m, &s, &t); err != nil {
+		var v SessionView
+		if err := rows.Scan(&m, &s, &v.SeenAt, &v.Seq, &v.History); err != nil {
 			return nil, err
 		}
-		out[[2]string{m, s}] = t
+		out[[2]string{m, s}] = v
 	}
 	return out, rows.Err()
 }

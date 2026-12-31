@@ -29,6 +29,8 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
       const held = anchors.current.find(({ row }) => row.isConnected);
       if (!held) return;
       const shift = held.row.getBoundingClientRect().bottom + el.scrollTop - held.bottom;
+      // Even an unchanged scrollTop cancels the browser's smooth jump on a render.
+      if (!shift) return;
       el.scrollTop += shift;
       for (const anchor of anchors.current) anchor.bottom += shift;
     }
