@@ -53,7 +53,7 @@ export type SeenMarks = Readonly<Record<string, SeenMark>>;
 const expired = (m: SeenMark, now: number) => now - m.markedAt > SEEN_KEEP_MS || (m.recordedAt !== undefined && now - m.recordedAt > SEEN_SETTLE_MS);
 
 /** Retain the manager's microsecond ordering when both times fall in one browser millisecond. */
-export function compareCompletion(a?: string, b?: string): number {
+function compareCompletion(a?: string, b?: string): number {
   const fraction = (at?: string) => (at?.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
   return timeMs(a) - timeMs(b) || Number(fraction(a)) - Number(fraction(b));
 }

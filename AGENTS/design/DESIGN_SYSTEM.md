@@ -368,7 +368,7 @@ a new screen reuses the one beside it.
 
 - **Rule.** In Main, Assistant conversations and shared rooms, place a neutral hairline and label above
   the first unread message. When it is above the viewport, the count jumps back to that line in one
-  press. The check marks the thread read. **Reject** covering the header or composer, counting work
+  press. Seeing that line and returning to the end marks the thread read. **Reject** covering the header or composer, counting work
   steps, or clearing the boundary on entry. See `views/chat/UnreadBoundary.tsx`.
 
 - On desktop, the resize grips sit in the side margins, leaving 14 px beside the text for selection. Hover or keyboard focus
