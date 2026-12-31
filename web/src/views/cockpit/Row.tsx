@@ -1,6 +1,7 @@
 // One row for everything the right column lists, in the list of all and inside a goal: the mark of what it is, its name, what its
 // end has to say, and under a task that has begun a second line for whoever has it now, or a goal's parts (BatonLine.tsx).
 import type { MouseEvent, ReactNode } from "react";
+import { hanLang } from "../../lib/fonts";
 import { t } from "../../i18n";
 import { setWhole, useCockpit } from "../../lib/cockpit";
 import { litBy, useIsLit } from "../../lib/lit";
@@ -42,7 +43,7 @@ export function Row({ mark, title, tip, end, badge, branch, onOpen, onAsk, ids, 
       <button type="button" data-rail-stop data-rail-task={task} aria-current={current || undefined} title={[title, tip].filter(Boolean).join("\n")} onClick={onOpen} {...ids && litBy(ids, "rail")} className="ck-open"
         style={roomy ? { gridTemplateColumns: "16px minmax(calc(var(--spacing) * 24), 1fr) auto" } : undefined}>
         {mark}
-        <span data-flip-title className="ck-title">{title}</span>
+        <span lang={hanLang(title)} data-flip-title className="ck-title">{title}</span>
         {/* as wide as its column: left to its words it would lie over the name */}
         <span className={cx("ck-end", warn && "text-attention")} style={roomy ? { width: "100%" } : undefined}>{end}</span>
       </button>

@@ -350,16 +350,16 @@
   --sidebar-fold-close: 170ms;
   --sidebar-fold-open-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --sidebar-fold-close-ease: cubic-bezier(0.22, 1, 0.36, 1);
-
-  --font-sans: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Anthropic Serif", "Iowan Old Style", "New York", Charter, "Source Serif 4", Georgia, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-serif, serif;
-  --font-mono: "JetBrains Mono", "SF Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 
-/* @theme inline expands utility families to literals; resolve the runtime preference for these utilities too. */
-.font-sans { font-family: var(--font-sans); }
-.font-serif { font-family: var(--font-serif); }
-.font-mono { font-family: var(--font-mono); }
+/* Keep Latin faces first. The same Simplified Chinese faces cover prose, labels and code. */
+@theme {
+  --font-cjk: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei";
+  --font-sans: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, var(--font-cjk), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Anthropic Serif", "Iowan Old Style", "New York", Charter, "Source Serif 4", Georgia, var(--font-cjk), ui-serif, serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, var(--font-cjk), monospace;
+  --font-inline-code: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", var(--font-cjk), monospace;
+}
 
 body {
   background: var(--page);
@@ -586,8 +586,8 @@ button:disabled { cursor: default; }
 /* Assistant prose (react-markdown): reading first, no bubble. */
 .prose-j { font-size: 14px; line-height: 1.7; color: var(--ink); overflow-wrap: anywhere; }
 [data-answer] .prose-j { font-family: var(--font-serif); line-height: 1.72; letter-spacing: -.003em; }
-/* Chinese has no serif face in the stack, so a serif would set only its Latin letters and digits apart. */
-[data-answer] .prose-j:lang(zh),
+/* The interface language selects the Latin face independently of Han shaping within a message. */
+:root:lang(zh) [data-answer] .prose-j,
 [data-answer] .prose-j.prose-compact,
 [data-answer] .chat-source-body .prose-j { font-family: var(--font-sans); letter-spacing: normal; }
 .prose-j > :first-child { margin-top: 0; }
@@ -606,11 +606,8 @@ button:disabled { cursor: default; }
 .prose-j blockquote > div > :first-child { margin-top: 0; }
 .prose-j blockquote > div > :last-child { margin-bottom: 0; }
 .prose-j hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
-/* Inline code's face (#9477): the system's monospaced one, then the body's CJK faces before the generic one, which would
-   draw Chinese in a serif (NSimSun on Windows; Linux falls back to Noto CJK on its own). The monospaced faces come first:
-   a CJK face has proportional Latin letters. Its ink is a step quieter than --ink, a long way from --ink-2 (iOS
-   Theme.Reply.codeInk; theme-contrast.test.ts keeps it readable). */
-.prose-j code { font-family: var(--font-inline-code, ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "PingFang SC", "Microsoft YaHei", monospace); font-size: .94em; color: color-mix(in srgb, var(--ink) 55%, var(--ink-2)); }
+/* Inline code uses the system mono and quieter ink. */
+.prose-j code { font-family: var(--font-inline-code); font-size: .94em; color: color-mix(in srgb, var(--ink) 55%, var(--ink-2)); }
 .prose-j pre { margin: .75em 0; background: var(--inset); border-radius: var(--radius-control); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); box-shadow: none; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
 .prose-j pre code { font-family: var(--font-mono); font-size: inherit; }
 /* A code block with its title bar (#2984, CodeBar): the box is the wrap's, the pre sits in it. */

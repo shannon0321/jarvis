@@ -1,6 +1,7 @@
 // Unified neutral card shell (CardFrame) and single-line settled gray bar (StreamSettledBar).
 // Kept separate from StreamCard's heavier AgentLinkCard so eager chat frames stay minimal on first paint.
 import { type CSSProperties, type FocusEventHandler, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
+import { hanLang } from "../lib/fonts";
 import { t } from "../i18n";
 import { clock } from "../lib/format";
 import { cx, Spinner } from "./atoms";
@@ -103,7 +104,7 @@ export function CardFrame({
             <div className="min-w-0 flex-1">
               {identity}
               {title && (
-                <div ref={titleRef} data-card-frame-title className="text-meta font-medium leading-snug whitespace-pre-wrap break-words text-ink [overflow-wrap:anywhere]">
+                <div ref={titleRef} lang={hanLang(title)} data-card-frame-title className="text-meta font-medium leading-snug whitespace-pre-wrap break-words text-ink [overflow-wrap:anywhere]">
                   {title}
                 </div>
               )}
@@ -112,7 +113,7 @@ export function CardFrame({
           </div>
         )}
         {reason && (
-          <p data-card-frame-reason {...reasonData} className="mt-1 text-label leading-relaxed whitespace-pre-wrap break-words text-ink-2 [overflow-wrap:anywhere]">
+          <p lang={hanLang(reason)} data-card-frame-reason {...reasonData} className="mt-1 text-label leading-relaxed whitespace-pre-wrap break-words text-ink-2 [overflow-wrap:anywhere]">
             {reason}
           </p>
         )}

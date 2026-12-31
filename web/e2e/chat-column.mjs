@@ -15,7 +15,7 @@ const items = [
   '<persona-context kind="context" title="Review the conversation layout on wide and narrow screens with the details panel open" url="/todos/layout" todo_id="layout">\n\n</persona-context>\n\nHow wide is the conversation?',
   "The reading column starts at 720 pixels. Drag either edge to adjust it.",
   "How can I reset it?",
-  "Double-click either edge to restore the original width.",
+  "Double-click either edge to restore the original width. 直接恢复原宽。",
 ].map((text, i) => ({ id: `column-${i}#0`, seq: i + 1, ts: new Date(Date.now() - (4 - i) * 60000).toISOString(), role: i % 2 ? "assistant" : "user", kind: "text", text }));
 
 async function check(page, width, theme) {
@@ -27,6 +27,10 @@ async function check(page, width, theme) {
   const reply = content.getByText(items.at(-1).text, { exact: true });
   await reply.waitFor();
   await page.evaluate(() => document.fonts.ready);
+  const locale = (el) => getComputedStyle(el).getPropertyValue("-webkit-locale");
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  assert.equal(await content.getByText(items[1].text, { exact: true }).evaluate(locale), '"en"');
+  assert.equal(await reply.evaluate(locale), '"zh-Hans"');
   assert.equal(await page.locator("html").evaluate((el) => el.classList.contains("dark")), theme === "dark");
   const gap = await content.locator('[data-task-ref="layout"]').evaluate((ref) => {
     const words = ref.closest("[data-hit-target]").querySelector("[data-bubble-text]");

@@ -1,5 +1,6 @@
 // The rows of the left column: Main, an Agent, and the personal Agents. Each is one line over the whole width, a mark and a name.
 import { memo, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { hanLang } from "../lib/fonts";
 import { t } from "../i18n";
 import { isSupervisorRow } from "../lib/agent-filter";
 import { agentLook, type AgentLook } from "../lib/agent-look";
@@ -137,7 +138,7 @@ export const SessionRow = memo(function SessionRow({ s: row, active, go, onMenu,
     >
       <span className={MARK}><AgentMark agent={agent} label={label} size={14} className="text-current" /></span>
       <span className="-ml-0.5 flex w-3 shrink-0 items-center justify-center"><SidebarSessionStatus session={s} look={state} away={away || cut} alert={alert} /></span>
-      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span lang={hanLang(title)} className="min-w-0 flex-1 truncate">{title}</span>
       {end && <span data-row-age className={cx("shrink-0 text-label text-ink-3 tabular-nums", gives)}>{end}</span>}
     </a>
   )}</WithMenu>;
@@ -187,7 +188,7 @@ export const AgentRow = memo(function AgentRow({ s, active, go, lit, onMenu }: {
     <a href={href(to)} onClick={go(to)} aria-current={active ? "page" : undefined} title={`${title} · ${providerLabel(s.provider)}`}
       className={cx(rowClass(active, { lit: lit || near, tone: unread ? "text-ink" : undefined }), "select-none [-webkit-touch-callout:none]")}>
       <span className={MARK}><AgentAvatar s={s} size={16} /></span>
-      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span lang={hanLang(title)} className="min-w-0 flex-1 truncate">{title}</span>
       {unread ? <span className={cx("flex shrink-0", end)}><StatusMark state="unread" /></span>
         : s.rankTimeMs > 0 && <span className={cx("shrink-0 text-label text-ink-3 tabular-nums", end)}>{ago(s.rankTimeMs)}</span>}
     </a>

@@ -2,6 +2,7 @@
 // theirs on the left. Shapes tell who: a person speaks in a filled bubble under a round picture, an assistant writes on paper
 // under its face. Only private exchanges and owner decisions share a dashed frame.
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { hanLang } from "../../lib/fonts";
 import { formatList, t } from "../../i18n";
 import { addLocalFiles } from "../../lib/composer-files";
 import { imageURL } from "../../lib/api";
@@ -116,6 +117,7 @@ interface SaidProps {
 /** Somebody's line: a person's words, an assistant's, or a task's card. */
 export const Said = memo(function Said({ room, line, person, mine, joins, card, quote, mentions, onReply, onJump, narrow, waitsFor }: SaidProps) {
   const assistant = Boolean(line.assistant);
+  const author = assistant ? person.assistant : person.name;
   const waits = mine && line.seq === undefined && !line.held && !line.sending && Boolean(waitsFor);
   const held = Boolean(line.held === "five_seconds" || line.sending || waits);
   const corner = mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
@@ -138,7 +140,7 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
           <span className={cx("flex max-w-full min-w-0 items-center justify-between gap-2 px-0.5 text-label", full && (stacked ? "w-full" : "w-full sm:w-auto"), !stacked && "sm:justify-start", mine && "flex-row-reverse")}>
             <span className={cx("flex min-w-0 items-center gap-1.5", mine && "flex-row-reverse")}>
               <span className={cx("flex shrink-0", !stacked && "sm:hidden")}>{assistant ? <RoomFace room={room} person={person} size={16} /> : <RoomAvatar room={room} person={person} size={18} />}</span>
-              <span className="min-w-0 shrink truncate font-semibold text-ink">{assistant ? person.assistant : person.name}</span>
+              <span lang={hanLang(author)} className="min-w-0 shrink truncate font-semibold text-ink">{author}</span>
               <span className="min-w-0 shrink-[999] truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
             </span>
             <span className={cx("flex shrink-0 items-center gap-1", mine && "flex-row-reverse")}>
@@ -153,7 +155,7 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
               )}
             </span>
           </span>
-        ) : <span className="sr-only">{assistant ? person.assistant : person.name}</span>}
+        ) : <span lang={hanLang(author)} className="sr-only">{author}</span>}
         {card ? <RoomCard task={mine ? line.todo_id : undefined} title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={cx(corner, stacked ? "w-full" : "w-full sm:w-auto")} /> : (
           <div data-held={held || undefined} className={cx("room-prose max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.55] text-ink [overflow-wrap:anywhere] sm:leading-[1.6]", corner, assistant && cx("room-written", stacked ? "w-full" : "w-full sm:w-auto"), held ? "room-private px-[11px] py-[7px] sm:px-[13px]" : cx("px-3 py-2 sm:px-3.5", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
             {quote && (
@@ -167,8 +169,8 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
                   <Icon name="cornerUpLeft" size={11} className="shrink-0 text-ink-3" />
                   {quote.name ? (
                     <>
-                      <span className="shrink-0 font-medium text-ink-2 group-hover/quote:text-ink">{quote.name}</span>
-                      {quote.text && <span className="min-w-0 truncate text-ink-3">{quote.text}</span>}
+                      <span lang={hanLang(quote.name)} className="shrink-0 font-medium text-ink-2 group-hover/quote:text-ink">{quote.name}</span>
+                      {quote.text && <span lang={hanLang(quote.text)} className="min-w-0 truncate text-ink-3">{quote.text}</span>}
                     </>
                   ) : <span className="min-w-0 truncate text-ink-3">{t("rooms.quoted_earlier")}</span>}
                 </button>

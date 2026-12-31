@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense } from "react";
+import { hanLang } from "../../lib/fonts";
 import { t } from "../../i18n";
 import { useHerdrTabName } from "../../lib/agents-display";
 import { sessionDisplayTab, sessionTitleDetail } from "../../lib/format";
@@ -55,7 +56,7 @@ export const Header = memo(function Header({
         <SidebarButton />
         <div data-chat-title-row className={TITLE_ROW}>
           {main && photo && <AssistantPhoto src={photo} size={20} className="ml-2" />}
-          {!session ? <h1 data-chat-title className={cx(TITLE, "max-w-full truncate px-2 leading-8")}>{name}</h1>
+          {!session ? <h1 lang={hanLang(name)} data-chat-title className={cx(TITLE, "max-w-full truncate px-2 leading-8")}>{name}</h1>
             : main ? <MainTitle session={session} name={name} machineName={machineName} onSearch={onSearch} onShell={onShell} shellOpen={shellOpen} />
               : <AgentTitle session={session} name={name} detail={sessionTitleDetail(session, preferTab)} machineName={machineName} onSearch={onSearch}
                 view={view} onView={onView} onTerminal={onTerminal} onShell={onShell} shellOpen={shellOpen} terminalWaits={terminalWaits}

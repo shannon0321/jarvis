@@ -1,4 +1,5 @@
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { openTask } from "../../lib/handoff";
 import { Icon } from "../../ui/icons";
 import { useMissionPart } from "../cockpit/mission-context";
@@ -14,8 +15,8 @@ export function TaskRef({ id, title, at, short, still }: { id: string; title?: s
   const anchor = useTaskAnchor(still ? undefined : id, t("cockpit.anchor_said"), at);
   const words = <>
     <TaskMark id={id} always />
-    {!short && parent && <><span className="ck-ref-parent">{parent}</span><span aria-hidden>›</span></>}
-    {!short && <span className={still ? "min-w-0 truncate" : "min-w-0 truncate text-accent-ink"}>{name}</span>}
+    {!short && parent && <><span lang={hanLang(parent)} className="ck-ref-parent">{parent}</span><span aria-hidden>›</span></>}
+    {!short && <span lang={hanLang(name)} className={still ? "min-w-0 truncate" : "min-w-0 truncate text-accent-ink"}>{name}</span>}
   </>;
   if (still) return <div className="ck-ref" data-task-ref={id}>{words}</div>;
   return (

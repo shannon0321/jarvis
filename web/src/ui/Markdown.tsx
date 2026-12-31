@@ -1,4 +1,5 @@
 import { cloneElement, isValidElement, memo, startTransition, Suspense, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { hanLang } from "../lib/fonts";
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "./remark-gfm-parse";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -680,7 +681,7 @@ export const Markdown = memo(function Markdown({ text: raw, small, compact, mid,
     <HighlightWanted.Provider value={fenced && inBlock}>
       <ReplyPicturesContext.Provider value={picturesContext}>
       <ReplyStreaming.Provider value={Boolean(streaming)}>
-      <div ref={prose} data-streaming-markdown={streaming || undefined} data-stream-settled={retained || undefined} className={`prose-j ${small ? "prose-sm" : ""} ${compact ? "prose-compact" : ""}`}>
+      <div ref={prose} lang={hanLang(raw)} data-streaming-markdown={streaming || undefined} data-stream-settled={retained || undefined} className={`prose-j ${small ? "prose-sm" : ""} ${compact ? "prose-compact" : ""}`}>
         {chunks ? (
           chunks.map((c, i) => (
             <StreamingBlock key={c.start} start={c.start} content={c.content} remarkPlugins={remarkPlugins} rehypePlugins={streamingOpenTail && i === chunks.length - 1 ? openTailPlugins : rehypePlugins} components={components} urlTransform={urlTransform} fade={fadeState} plain={!streaming && !retained} wholeDocument={chunks.length === 1} />

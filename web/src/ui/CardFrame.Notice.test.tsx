@@ -57,8 +57,8 @@ describe("CardFrame and StreamSettledBar (P1-1)", () => {
     drawn.innerHTML = html;
     expect(drawn.querySelector(".truncate")).toBeNull();
     expect(drawn.querySelector('[class*=":truncate"]')).toBeNull();
-    expect(html).toContain('data-card-frame-title="true"');
-    expect(html).toContain('data-card-frame-reason="true"');
+    expect(drawn.querySelector("[data-card-frame-title=true]")?.getAttribute("lang")).toBe("zh-Hans");
+    expect(drawn.querySelector("[data-card-frame-reason=true]")?.getAttribute("lang")).toBe("zh-Hans");
     expect(html).toContain("whitespace-pre-wrap");
     expect(html).toContain("break-words");
     expect(html).toContain(longTitle);

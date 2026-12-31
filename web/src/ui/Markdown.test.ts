@@ -15,6 +15,12 @@ vi.mock("react-markdown", async (orig) => {
   return { ...real, default: (options: Parameters<typeof real.default>[0]) => (parses.n++, real.default(options)) };
 });
 
+it("tags Han prose for Simplified Chinese shaping and leaves English numbers in the page language", () => {
+  const prose = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
+  expect(prose("## Review 体验团队\n\n直真关次复骨门将误画")).toMatch(/^<div [^>]*lang="zh-Hans"/);
+  expect(prose("English 1.2 • Review AW gy fi")).not.toContain("lang=");
+});
+
 describe("normalizeMath", () => {
   it("rewrites \\( \\) to inline dollars", () => {
     expect(normalizeMath("面积是 \\(\\pi r^2\\)。")).toBe("面积是 $\\pi r^2$。");

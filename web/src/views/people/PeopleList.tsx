@@ -3,6 +3,7 @@
 // them; the rest is on the People page. A colleague who wants to connect is a row too, and so is an invitation nobody took
 // yet. "+" starts a group or connects with somebody.
 import { memo, useCallback, useMemo, useState } from "react";
+import { hanLang } from "../../lib/fonts";
 import { t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
 import { href, type Route } from "../../lib/router";
@@ -105,7 +106,7 @@ const ChatRow = memo(function ChatRow({ room, needs, active, go, onConnect }: { 
   const tone = needs || unread ? "text-ink" : room.state === "closed" || room.muted ? "text-ink-3" : "text-ink-2";
   const title = them && wantsToConnect(room) ? t("rooms.wants_to_connect", { person: them.name }) : roomName(room);
   const inside = <>
-    <span className="-ml-0.5 flex min-w-0 flex-1">
+    <span lang={hanLang(title)} className="-ml-0.5 flex min-w-0 flex-1">
       {them ? <RoomPair room={room.id} person={them} />
         // a group's two faces stand where a colleague's picture does, so that the names line up
         : group ? <span className="flex min-w-0 items-center gap-1.5"><GroupMark room={room.id} people={readers} size={18} ring="ring-canvas" /><span className="truncate">{room.name}</span></span>

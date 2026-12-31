@@ -190,7 +190,10 @@ headers or block folder/machine auto-folding because of an ended-unexpectedly se
 They set the font size only; line height comes from the context. The chat reads at `--chat-body` 15 px and
 `--chat-secondary` 14 px, 16 and 15 px on a phone (`text-[length:var(--chat-body)]`); Markdown replies use `.prose-j`
 (14 px, line height 1.7). Fonts are `--font-sans` and `--font-mono`; a reply's prose is `--font-serif`, except in
-Chinese (`lang`), which reads in the sans throughout. Older code still has many `text-[Npx]` sizes; do
+the Chinese interface, which reads in the sans throughout. **Rule.** Keep the document language in sync with the interface.
+Use `hanLang` on messages and labels that can contain Han, with shared Simplified Chinese faces in prose and code.
+**Reject** relying on font names alone on Android or changing the whole page's font locale, which also changes
+English numerals (see `web/e2e/chat-column.mjs`). Older code still has many `text-[Npx]` sizes; do
 not add more. On touch screens every input is at least 16 px so the browser does not zoom (`styles.css`). There is no
 text-size setting.
 

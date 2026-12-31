@@ -1,6 +1,7 @@
 // Messages that are not plain bubbles (iOS MergedUserBubble / PeerMessage / LoopTickRow): a finished exchange's several
 // messages in one bubble, a message another Claude session sent, and a /loop waking the agent again.
 import { openTask } from "../../lib/handoff";
+import { hanLang } from "../../lib/fonts";
 import { useState } from "react";
 import { clock } from "../../lib/format";
 import { splitQuotes } from "../../lib/drafts";
@@ -57,7 +58,7 @@ function MergedPart({ text, mid, sid }: { text: string; mid: string; sid: string
     <>
       {split && <QuoteStack blocks={split.quotes} mid={mid} sid={sid} />}
       {words && (
-        <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <span lang={hanLang(words)} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
           <PathText text={words} mid={mid} cwd={getSession(mid, sid)?.cwd} />
         </span>
       )}

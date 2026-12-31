@@ -1,5 +1,8 @@
-// Font fallbacks for documents rendered in the browser (Office previews, #1345): what to use when the font a file names
-// is not on this machine.
+/** Give Han text its own shaping language when the system exposes CJK fonts only by locale.
+ *  Other text inherits the interface language, including its digit forms. */
+export function hanLang(text: unknown): "zh-Hans" | undefined {
+  return typeof text === "string" && /\p{Script=Han}/u.test(text) ? "zh-Hans" : undefined;
+}
 
 /** A docx page's text with no font of its own: the system's sans, with Chinese ones before the browser's serif default. */
 export const SANS = `-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif`;

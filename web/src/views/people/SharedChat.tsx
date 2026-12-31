@@ -1,6 +1,7 @@
 // A chat shared with a colleague and both assistants, at /chat/{id}: its lines and the message box.
 // A chat that ended stays readable; one that has not opened yet is a way to connect.
 import { useRef, useState } from "react";
+import { hanLang } from "../../lib/fonts";
 import { formatList, t } from "../../i18n";
 import { openChatBeside } from "../../lib/panel";
 import { isGroup, partnerOf, personOf, readersOf, roomName, useRoom, wantsToConnect } from "../../lib/rooms";
@@ -25,20 +26,21 @@ export function SharedChat({ id }: { id: string }) {
   const { room } = useRoom(id);
   const them = room && partnerOf(room);
   const column = useChatColumn();
+  const title = room ? roomName(room) : t("app.title_chat");
   const unopened = room?.state === "invited" || room?.state === "comparing";
   return (
     <div ref={pane} data-shared-chat={id} data-room-state={room?.state} className="chat-layout flex h-full min-h-0 flex-col bg-page" style={column.style} id={column.id}>
       <PageHead className="gap-1.5 border-line/70">
-        <h1 className={cx(TITLE, "flex flex-1 items-center")}>
+        <h1 lang={hanLang(title)} className={cx(TITLE, "flex flex-1 items-center")}>
           {room && (them || isGroup(room)) ? (
             <button type="button" onClick={() => openChatBeside(id, "tasks")} title={t("rooms.open_tasks")} className="touch-hit -ml-2 flex max-w-full min-w-0 items-center gap-1.5 rounded-control px-2 py-1 transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover">
               {them ? <>
-                <span className="truncate sm:hidden">{roomName(room)}</span>
+                <span className="truncate sm:hidden">{title}</span>
                 <span className="hidden min-w-0 sm:flex"><RoomPair room={id} person={them} /></span>
               </> : <><GroupFaces room={id} people={readersOf(room).slice(0, 2)} size={18} /><span className="truncate">{room.name}</span></>}
               <Icon name="chevron" size={12} className="hidden shrink-0 text-ink-3 sm:block" />
             </button>
-          ) : <span className="truncate">{room ? roomName(room) : t("app.title_chat")}</span>}
+          ) : <span className="truncate">{title}</span>}
         </h1>
         {room && !unopened && <Button tone="quiet" data-room-goals="" className="min-h-11 min-w-11 focus-ring-inset max-sm:px-1.5!" onClick={() => openChatBeside(id, "tasks")}>
           {t("rooms-tasks.count", { count: activeCount(room) })}

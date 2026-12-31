@@ -28,7 +28,7 @@
 
 /* Desktop public assistant replies match Main's editorial serif in non-Chinese UI; private whispers & mobile stay crisp sans. */
 .room-written .prose-j { font-family: var(--font-serif); line-height: 1.6; letter-spacing: -.003em; }
-.room-written .prose-j:lang(zh) { font-family: var(--font-sans); letter-spacing: normal; }
+:root:lang(zh) .room-written .prose-j { font-family: var(--font-sans); letter-spacing: normal; }
 .room-private-prose .prose-j { font-family: var(--font-sans); font-size: var(--text-meta); line-height: 1.55; letter-spacing: normal; }
 
 /* Mobile RoomChat (<= 767px, matching --breakpoint-sm / PHONE): align gutter with PageHead px-3 (12px), tighten markdown rhythm, keep sans legible. */

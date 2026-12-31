@@ -1,4 +1,5 @@
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { clock } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
 import { personOf } from "../../lib/rooms";
@@ -58,7 +59,7 @@ function NextAction({ room, task }: Goal) {
 export function GoalHeading({ room, task }: Goal) {
   return <div className="[overflow-wrap:anywhere]">
     <div className="flex items-start justify-between gap-3">
-      <h3 className="min-w-0 text-section leading-snug font-semibold text-ink">{task.title}</h3>
+      <h3 lang={hanLang(task.title)} className="min-w-0 text-section leading-snug font-semibold text-ink">{task.title}</h3>
       <span className="inline-flex shrink-0 rounded-full bg-inset px-2 py-1">
         <Status state={task.state} mine={asksMe({ room, task })} />
       </span>
@@ -77,7 +78,7 @@ function Branch({ room, actor, text, state, local }: {
   return <li className="relative grid min-w-0 grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 py-1.5 text-meta sm:gap-x-1.5 text-ink-2 [overflow-wrap:anywhere]">
     <span className="flex" title={name}><Participant room={room} actor={actor} size={18} /></span>
     <span className="font-medium sm:sr-only">{name}</span>
-    <span data-step-title="" className="col-span-full row-start-2 text-(length:--chat-secondary) sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:text-meta">{text}</span>
+    <span lang={hanLang(text)} data-step-title="" className="col-span-full row-start-2 text-(length:--chat-secondary) sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:text-meta">{text}</span>
     {state && <span className="col-start-3 row-start-1"><Status state={state} /></span>}
     {local && <div className="room-private col-span-full flex flex-wrap items-center gap-2 rounded-control px-2">
       <span className="text-label text-ink-2">{t("rooms.only_you")}</span>

@@ -1,5 +1,6 @@
 // A short public title and state. Only a local task or a shared goal has a destination.
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { goalResult, useTaskUnread } from "../../lib/task-seen";
 import type { Goal } from "./GoalParts";
 import { stateName } from "../../lib/state-labels";
@@ -30,7 +31,7 @@ export function RoomCard({ title, state, task, onOpen, className, goal, needsYou
   const [mark, word] = cardLook(state, needsYou);
   const inside = <>
     {goal && mark === "done" ? <GoalResult {...goal} inline /> : <Mark task={task} state={mark} inline calm={!!goal} />}
-    <span className={cx("min-w-0 flex-1 leading-snug font-medium text-ink", goal ? "truncate" : "line-clamp-2 [overflow-wrap:anywhere]")}>{title}</span>
+    <span lang={hanLang(title)} className={cx("min-w-0 flex-1 leading-snug font-medium text-ink", goal ? "truncate" : "line-clamp-2 [overflow-wrap:anywhere]")}>{title}</span>
     {word && <span className={cx("shrink-0 whitespace-nowrap text-label", needsYou ? "text-attention" : state === "blocked" ? "text-red" : "text-ink-3")}>{word}</span>}
   </>;
   const sheet = cx("flex max-w-full min-w-0 items-center gap-2 rounded-card bg-surface px-3 py-2 text-left text-meta shadow-hairline sm:rounded-[14px] sm:pr-3.5", className);

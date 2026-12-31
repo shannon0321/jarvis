@@ -1,6 +1,7 @@
 // Shared compact stream card primitives (DESIGN_SYSTEM.md 3.2):
 // Re-exports CardFrame + StreamSettledBar from ./CardFrame, and defines AgentLinkCard + StreamCardGroup lazily.
 import type { ReactNode } from "react";
+import { hanLang } from "../lib/fonts";
 import { cx } from "./atoms";
 import { CARD_SURFACE } from "./CardFrame";
 import { Icon } from "./icons";
@@ -63,8 +64,8 @@ export function AgentLinkCard({
         {lead}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={cx("block min-w-0 text-meta font-medium text-ink", wrapTitle ? "[overflow-wrap:anywhere]" : "truncate")}>{title}</span>
-        {detail && <span className="mt-1 block min-w-0 text-label leading-snug text-ink-2">{detail}</span>}
+        <span lang={hanLang(title)} className={cx("block min-w-0 text-meta font-medium text-ink", wrapTitle ? "[overflow-wrap:anywhere]" : "truncate")}>{title}</span>
+        {detail && <span lang={hanLang(detail)} className="mt-1 block min-w-0 text-label leading-snug text-ink-2">{detail}</span>}
       </span>
       {(status || interactive) && (
         <span className={cx("ml-auto flex shrink-0 items-center gap-1.5 pl-1", Boolean(detail) && "mt-0.5")}>

@@ -1,4 +1,5 @@
 import type { FeedRow } from "../../lib/feed-lines";
+import { hanLang } from "../../lib/fonts";
 import { FeedGroupView, FeedLineView } from "../assistant/Tasks";
 import { transcriptProse } from "../../lib/transcript-prose";
 import { type CSSProperties, Fragment, memo, type ReactElement, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -202,6 +203,7 @@ function BubbleText({ id, text: full, blocks, about, continued, ts, mid, sid, ow
       {...fold}
       className={`text-[length:var(--chat-body)] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] ${folded ? FOLDED : ""}`}
       data-folded={folded || undefined}
+      lang={hanLang(text)}
       data-bubble-text
     >
       {mentions.map(({ start, end, url, task }, i) => (

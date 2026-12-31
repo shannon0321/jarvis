@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SANS, SERIF, withFallback } from "./fonts";
 
@@ -19,4 +21,13 @@ describe("withFallback", () => {
     expect(SANS.indexOf("PingFang SC")).toBeLessThan(SANS.indexOf("sans-serif"));
     expect(SANS).toContain("Noto Sans CJK SC");
   });
+});
+
+it("uses the same Simplified Chinese faces after the Latin faces in prose and code", () => {
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  const stacks = Object.fromEntries([...css.matchAll(/(--font-[\w-]+): ([^;]+);/g)].map(([, key, value]) => [key, value]));
+  for (const role of ["sans", "serif", "mono", "inline-code"]) {
+    const stack = stacks[`--font-${role}`]?.replace(/var\((--font-[\w-]+)\)/g, (_, name) => stacks[name]);
+    expect(stack, role).toMatch(/.+, "PingFang SC", .*"Noto Sans CJK SC", .*"Microsoft YaHei", .*(serif|monospace)$/);
+  }
 });

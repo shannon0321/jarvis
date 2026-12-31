@@ -3,6 +3,7 @@
 // the title and the status word; then what ran it, what it ran on, what it used and how long it took ("Running for …",
 // each second, while it runs). The head is one button: it opens the card in place, or opens where the task lives.
 import type { ReactNode } from "react";
+import { hanLang } from "../../lib/fonts";
 import { t } from "../../i18n";
 import { StatusMark } from "../../ui/StatusMark";
 import { cx, Spinner, useNow } from "../../ui/atoms";
@@ -89,7 +90,7 @@ export function TaskCard({ icon, label, title, status, unread, meta, extra, onCl
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
               {label && <span className="shrink-0 text-[11px] text-ink-3 transition-colors duration-150 group-hover/task:text-ink-2 motion-reduce:transition-none">{label}</span>}
-              <span className="min-w-0 flex-1 truncate text-[length:var(--chat-secondary)] leading-[1.428571] font-medium text-ink">{title}</span>
+              <span lang={hanLang(title)} className="min-w-0 flex-1 truncate text-[length:var(--chat-secondary)] leading-[1.428571] font-medium text-ink">{title}</span>
               {status && <span className={cx("inline-flex shrink-0 items-center gap-1.5 text-[12px] leading-[1.333333] whitespace-nowrap transition-colors duration-150 motion-reduce:transition-none", status === "failed" ? "text-red" : running ? "text-ink" : "text-ink-2 group-hover/task:text-ink")} data-task-status={status}>
                 <TaskStatus status={status} unread={unread} />
                 {taskStatusWord(status)}

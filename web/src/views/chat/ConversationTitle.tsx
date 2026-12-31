@@ -1,6 +1,7 @@
 // The conversation title opens its menu. Model and permission controls stay under the box.
 // Session info shows where the conversation runs.
 import { memo, useEffect, useState, type ReactNode } from "react";
+import { hanLang } from "../../lib/fonts";
 import { t } from "../../i18n";
 import { appArchiveDeps, restoreAgent, useArchived } from "../../lib/agent-archives";
 import { resumeInTerminal, terminalResume } from "../../lib/agent-resume";
@@ -54,7 +55,7 @@ function TitleMenu({ of, lead, name, tip, waits, items, children }: {
           <button type="button" data-chat-title data-title-of={of} aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} title={tip} onClick={menu.open}
             className="touch-hit relative flex max-w-full items-center gap-1 rounded-control px-2 py-1 whitespace-nowrap transition-colors duration-(--dur-touch) hover:bg-hover aria-expanded:bg-hover-2">
             {lead}
-            <span className="truncate">{name}</span>
+            <span lang={hanLang(name)} className="truncate">{name}</span>
             <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
             {waits && <span aria-hidden data-title-waits className="size-1.5 shrink-0 rounded-full bg-amber" />}
           </button>

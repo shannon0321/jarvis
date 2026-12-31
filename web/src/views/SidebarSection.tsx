@@ -2,6 +2,7 @@
 // icon, their weight and the room over them: a computer, and what stands in one, a folder or a time. Kept apart from the sidebar's own
 // parts so that a list outside the sidebar can draw the same.
 import type { ReactNode } from "react";
+import { hanLang } from "../lib/fonts";
 import { t } from "../i18n";
 import { stateCount } from "../lib/state-labels";
 import { Collapse, cx } from "../ui/atoms";
@@ -59,7 +60,7 @@ export function Section({ icon, title, reach, gone, n, label, asks = 0, working 
           <Icon name={icon} size={computer ? 18 : 16} open={icon === "folder" ? !folded : undefined} className={cx("shrink-0", computer && reach !== "away" ? "text-ink-2" : "text-ink-3")} />
           {reach && <span data-reach={reach} className={cx("absolute -right-[3px] -bottom-[2px] size-[7px] rounded-full ring-2 ring-canvas transition-colors duration-(--dur-state) group-hover/heading:ring-side-hover group-active/heading:ring-hover-2", reach === "here" ? "bg-green" : "border-[1.5px] border-ink-3 bg-canvas group-hover/heading:bg-side-hover group-active/heading:bg-hover-2")} />}
         </span>
-        <span className="min-w-0 truncate">{title}</span>
+        <span lang={hanLang(title)} className="min-w-0 truncate">{title}</span>
         <Chevron open={!folded} size={11} className="-ml-0.5 text-ink-3" />
         <span className="ml-auto flex shrink-0 items-center gap-2 text-label font-normal text-ink-3">
           {showAsks && <span data-group-asks title={waiting} className="flex">
