@@ -34,7 +34,8 @@ func RenderCatalog(pages []CatalogPage) string {
 
 // StandingRuleChanges are the rules added, changed and ended since a conversation or Agent was last told them.
 type StandingRuleChanges struct {
-	Added, Changed, Ended []StandingRule
+	Added, Changed []StandingRule
+	Ended          []string
 }
 
 // RenderStandingRuleChanges is what such a change tells before the next message (agents/working_knowledge_change).

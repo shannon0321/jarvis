@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/continuity"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
+	"github.com/shannon0321/jarvis/server/internal/assistant/knowledge"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistant/toolreg"
@@ -494,9 +495,27 @@ func (s *Service) sendLegacyInput(ctx context.Context, machine, session, method 
 		return nil, false, nil
 	}
 	cfg := s.settings(ctx)
-	target := rollover.LegacyInputTarget{Machine: machine, Session: session,
-		Manual: method == DeviceSessionSend && cfg.Main == session && cfg.mainRouteMachine() == machine}
+	main := cfg.Main == session && cfg.mainRouteMachine() == machine
+	target := rollover.LegacyInputTarget{Machine: machine, Session: session, Manual: method == DeviceSessionSend && main}
+	// Owner input can come straight from the Hub. Bind the rule receipt to the logical Main at delivery.
+	var told func()
+	if main {
+		text, _ := p["text"].(string)
+		p["text"], told = s.knowledge.Message(ctx, s.sessionKey(machine, session), text, true, func() (knowledge.Place, bool) {
+			return knowledge.Place{}, true
+		})
+	}
 	physicalSession, _ := p["session_id"].(string)
 	transport := legacyInputTransport{service: s, machine: machine, session: session, physicalSession: physicalSession, send: send}
-	return s.main.SendInput(ctx, s.store(), target, p, transport, s.location(ctx), s.conversationAvailable, s.logf)
+	out, handled, err := s.main.SendInput(ctx, s.store(), target, p, transport, s.location(ctx), s.conversationAvailable, s.logf)
+	if told != nil {
+		if !handled {
+			out, err = send(p)
+			handled = true
+		}
+		if err == nil && inputDelivered(out) {
+			told()
+		}
+	}
+	return out, handled, err
 }

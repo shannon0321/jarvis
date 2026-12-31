@@ -756,7 +756,7 @@ func (s *Service) planRules(ctx context.Context, tasks []PlanTask) (unread bool)
 	return unread
 }
 
-// originWait bounds asking a computer for a folder's Git remote; the rules are recognized from the words without it.
+// originWait bounds asking a computer for a folder's Git remote; without it, words can still suggest pages.
 const originWait = 3 * time.Second
 
 // folderOrigin asks, when called, for the canonical Git remote of the folder dir on machine.
@@ -825,7 +825,8 @@ func (s *Service) tellRules(ctx context.Context, device, method string, params a
 	if id == "" || text == "" || id == s.settings(ctx).Main || s.isWorkMachine(device) {
 		return params, nil
 	}
-	said, told := s.knowledge.Message(ctx, s.sessionKey(device, id), text, s.isLeaderSession(device, id), func() (knowledge.Place, bool) {
+	_, _, supervisor := s.leaderTask(ctx, device, id)
+	said, told := s.knowledge.Message(ctx, s.sessionKey(device, id), text, supervisor, func() (knowledge.Place, bool) {
 		t, ok := s.openTodoOfAgent(s.canonical(device), id)
 		if !ok {
 			return knowledge.Place{}, false

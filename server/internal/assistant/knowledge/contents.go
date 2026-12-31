@@ -153,7 +153,7 @@ func sortScoredPaths(scores map[string]float64, limit int) []string {
 }
 
 func (d *Domain) titleSearchPaths(ctx context.Context, pages map[string]engine.PageSummary, title string, exclude []string, limit int) []string {
-	title = strings.TrimSpace(title)
+	title = strings.TrimSpace(pageWords(title))
 	if title == "" || limit <= 0 {
 		return nil
 	}

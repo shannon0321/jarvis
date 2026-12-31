@@ -127,7 +127,7 @@ func TestEveryAgentIsHandedEveryRuleUnderItsScope(t *testing.T) {
 	}
 
 	res, err := s.toolTaskPlanFrom(t.Context(), "server", "conv1", mustMarshalJSON(t, map[string]any{"tasks": []map[string]any{
-		{"title": "Tidy", "prompt": "Tidy the notes; never touch ~/.persona.", "machine": "box", "cwd": "/work", "done_when": []string{"Tidy"}},
+		{"title": "Tidy /srv/desk/guide", "prompt": "Tidy the notes; never touch ~/.persona.", "machine": "box", "cwd": "/work", "done_when": []string{"Tidy"}},
 	}}))
 	if err != nil {
 		t.Fatal(err)
@@ -313,12 +313,28 @@ func TestOnlyWhoHandsOutWorkIsHandedTheDispatchRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := sentToAgent(f)[len(sentToAgent(f))-1]; !strings.Contains(got, "New (When you hand out work): Say why you hand it out.") ||
-		strings.Contains(got, "No longer holds:") {
+		strings.Contains(got, "No longer applies to you:") {
 		t.Errorf("the supervisor's next message:\n%s", got)
 	}
 	got, settled := s.continuity.Recover(t.Context(), continuity.Reader{Machine: leader.MachineID, Session: leader.SessionID}, "sup-1", 0)
 	if !settled || !strings.Contains(got, "[rule | knowledge/name-the-area | When you hand out work] Name the Agent's area.") {
 		t.Errorf("the supervisor's recovery (settled=%v):\n%s", settled, got)
+	}
+	edit := s.todos.Edit()
+	now := time.Now()
+	for i, a := range edit.Item(parent.ID).Agents {
+		if a.SessionID == leader.SessionID {
+			edit.Item(parent.ID).Agents[i].ReleasedAt = &now
+		}
+	}
+	edit.Close()
+	ownerRule(t, store, "notify", "Notify the coordinator.", "dispatch")
+	if err := s.call(t.Context(), leader.MachineID, DeviceSessionSend, map[string]any{"session_id": leader.SessionID, "text": "Thanks."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sent := sentToAgent(f)
+	if strings.Contains(sent[len(sent)-1], "Notify the coordinator.") {
+		t.Error("a released supervisor still receives dispatch rules")
 	}
 }
 
@@ -472,13 +488,13 @@ func TestAScopeThatChangedIsToldWithTheNewScope(t *testing.T) {
 	if _, err := store.Patch(t.Context(), doc.Ref, engine.PagePatch{Rule: write}, "test/owner"); err != nil {
 		t.Fatal(err)
 	}
-	if block, _ := s.knowledge.Tell(t.Context(), "box/a1", nil, false); !strings.Contains(block, "Now (Only in `repo:persona`): Delete before you add.") {
+	if block, _ := s.knowledge.Tell(t.Context(), "box/a1", nil, false); !strings.Contains(block, whichWins) || !strings.Contains(block, "Now (Only in `repo:persona`): Delete before you add.") {
 		t.Fatalf("after a change of scope:\n%s", block)
 	}
 }
 
-// A rule moved to those who hand out work still holds: whoever no longer gets it hears where it went, once.
-func TestARuleMovedToThoseWhoHandOutWorkIsNotToldAsEnded(t *testing.T) {
+// A worker learns that the old instruction no longer applies, without seeing its replacement.
+func TestARuleMovedToDispatchLeavesTheWorker(t *testing.T) {
 	s, _ := newQuietServiceOn(t, todoTestDB(t))
 	store := rulesKnowledge(t, s)
 	ownerRule(t, store, "simplicity-first", "Delete before you add.", "global")
@@ -493,12 +509,12 @@ func TestARuleMovedToThoseWhoHandOutWorkIsNotToldAsEnded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write := &engine.RuleWrite{Rule: rules[0].Text, AppliesTo: "dispatch", Replaces: "none", Proof: "card"}
+	write := &engine.RuleWrite{Rule: "Check before dispatching.", AppliesTo: "dispatch", Replaces: "none", Proof: "card"}
 	if _, err := store.Patch(t.Context(), doc.Ref, engine.PagePatch{Rule: write}, "test/owner"); err != nil {
 		t.Fatal(err)
 	}
 	block, told := s.knowledge.Tell(t.Context(), "box/a1", nil, false)
-	if strings.Count(block, "Now (When you hand out work): Delete before you add.") != 1 || strings.Contains(block, "No longer holds") {
+	if !strings.Contains(block, "No longer applies to you: simplicity-first") || strings.Contains(block, write.Rule) {
 		t.Fatalf("after the move:\n%s", block)
 	}
 	told()
@@ -642,6 +658,30 @@ func TestAMainStartedByHandIsHandedEveryRuleOnce(t *testing.T) {
 	}
 	if !strings.HasSuffix(text, "Where were we?") {
 		t.Errorf("the owner's words do not end it:\n%s", text)
+	}
+}
+
+func TestMainStartedEmptyGetsRulesOnFirstInput(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "name-the-area", "Name the Agent's area.", "dispatch")
+	main, err := s.startMain(t.Context(), StartParams{})
+	if err != nil || main.Status != proto.StatusIdle {
+		t.Fatalf("empty Main: %v, %v", main.Status, err)
+	}
+	for i, want := range []int{1, 0, 1} {
+		if i == 2 {
+			ownerRule(t, store, "notify", "Notify the coordinator.", "dispatch")
+		}
+		p := map[string]any{"session_id": main.SessionID, "client_msg_id": strconv.Itoa(i), "text": "Go ahead."}
+		if err := s.call(t.Context(), main.MachineID, DeviceSessionSend, p, nil); err != nil {
+			t.Fatal(err)
+		}
+		sent := sentToAgent(f)
+		got := sent[len(sent)-1]
+		if strings.Count(got, "When you hand out work") != want || !strings.HasSuffix(got, "Go ahead.") || (i == 2 && strings.Contains(got, "Name the Agent")) {
+			t.Fatalf("message %d: %s", i, got)
+		}
 	}
 }
 

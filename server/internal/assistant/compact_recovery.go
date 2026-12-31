@@ -114,8 +114,8 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 // recoveryRules returns the owner's standing knowledge rules, so that a compacted conversation keeps its
 // non-negotiable constraints, those for handing out work to Main and supervisors, and for Main its launch policy too.
 func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, isWorker bool) (out []prompts.RecoveryEntry) {
-	dispatches := !isWorker || s.isLeaderSession(r.Machine, r.Session)
-	for _, rule := range s.knowledge.RulesOnly(ctx, dispatches).Rules {
+	_, _, supervisor := s.leaderTask(ctx, r.Machine, r.Session)
+	for _, rule := range s.knowledge.RulesOnly(ctx, !isWorker || supervisor).Rules {
 		out = append(out, prompts.RecoveryStandingRule(prompts.StandingRule{Rule: rule.Text, Name: rule.Name, Scope: rule.Scope}))
 	}
 	if isWorker {

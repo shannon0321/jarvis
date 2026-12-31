@@ -290,6 +290,11 @@ func TestMainRecoveryCarriesTheOwnersStandingRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, section := range rolled.Snapshot.Sections {
+		if section.Key == "rules" && !strings.Contains(section.Text, "repo:persona") {
+			t.Error("the handoff snapshot lost the repository scope")
+		}
+	}
 	for what, got := range map[string]string{"compaction": compacted, "rollover": rolled.Text} {
 		if strings.Count(got, whichWins+"\n[rule | knowledge/") != 1 {
 			t.Errorf("%s does not say once which rule wins:\n%s", what, got)

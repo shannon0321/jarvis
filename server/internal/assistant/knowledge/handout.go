@@ -18,8 +18,12 @@ import (
 // mostMentioned is how many repositories a task's words bring in when neither an argument nor its folder names one.
 const mostMentioned = 3
 
-// pathRe is a path on a computer: its folders name no repository.
-var pathRe = lazyre.New(`(^|[^\w:/.~-])(?:~|\.{0,2})/[\w.~-][\w./~-]*`)
+// Keep links in page searches, but ignore paths on the computer.
+var pathRe = lazyre.New(`(?i)(https?://\S+)|[\pL\pN_.~-]*[/\\][\pL\pN_./\\~-]*`)
+
+func pageWords(text string) string {
+	return pathRe.ReplaceAllString(text, "$1 ")
+}
 
 // Place is where a piece of work is: the repositories it names (a repo argument, or those recognized for it before),
 // the Git remote of its folder, asked only when nothing is named, and its words. Dispatches: the work hands out work
@@ -126,7 +130,7 @@ func remote(repos []engine.Repository, origin string) (string, bool) {
 }
 
 func mentioned(repos []engine.Repository, texts []string) []string {
-	text := pathRe.ReplaceAllString(strings.ToLower(strings.Join(texts, "\n")), "$1 ")
+	text := strings.ToLower(pageWords(strings.Join(texts, "\n")))
 	hits := map[string]int{}
 	for _, r := range repos {
 		for _, name := range r.Names {
@@ -310,17 +314,9 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place, dispatches b
 				changes.Changed = append(changes.Changed, standingRule(r))
 			}
 		}
-		inForce := engine.Select(rules, d.now(), true)
 		for _, page := range slices.Sorted(maps.Keys(before.Rules)) {
-			old := before.Rules[page]
-			if _, kept := now.Rules[page]; kept {
-				continue
-			}
-			// One still in force was moved to those who hand out work: it has not ended.
-			if i := slices.IndexFunc(inForce, func(r engine.Rule) bool { return r.Page == page }); i >= 0 {
-				changes.Changed = append(changes.Changed, standingRule(inForce[i]))
-			} else {
-				changes.Ended = append(changes.Ended, prompts.StandingRule{Rule: old.Rule, Name: old.Name})
+			if _, kept := now.Rules[page]; !kept {
+				changes.Ended = append(changes.Ended, before.Rules[page].Name)
 			}
 		}
 		if len(changes.Added)+len(changes.Changed)+len(changes.Ended) > 0 {

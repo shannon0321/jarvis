@@ -78,17 +78,19 @@ func (s *Service) supervisorCompactRecovery(ctx context.Context, machine, sessio
 	recovery := prompts.RenderTaskSupervisorAttached(prompts.TaskSupervisorAttached{
 		Todos: s.standings(ctx, list, true), CanPlan: canPlan, HasMachineExec: hasMachineExec,
 	})
-	if len(list) == 0 {
-		return ContextResult{RecoveryID: recoveryID, Recovery: recovery}
-	}
 	// All that was decided on them, as for a worker, the newest first within a worker's recovery budget. The goal it sits
 	// on counts, though Main may supervise that one.
 	decided := list
 	if !slices.ContainsFunc(list, func(t Todo) bool { return t.ID == seat.ID }) {
 		decided = append(slices.Clone(list), seat)
 	}
-	if decisions, _ := s.recoveryDecisions(ctx, decided, true); len(decisions) > 0 {
-		recovery += "\n" + prompts.RenderBoundedCompactRecovery(prompts.CompactRecovery{ID: recoveryID, Decisions: decisions}, continuity.WorkerBytes)
+	decisions, _ := s.recoveryDecisions(ctx, decided, true)
+	var rules []prompts.RecoveryEntry
+	if !s.isWorkMachine(machine) {
+		rules = s.recoveryRules(ctx, continuity.Reader{Machine: machine, Session: session}, true)
+	}
+	if len(decisions)+len(rules) > 0 {
+		recovery += "\n" + prompts.RenderBoundedCompactRecovery(prompts.CompactRecovery{ID: recoveryID, Rules: rules, Decisions: decisions}, continuity.WorkerBytes)
 	}
 	return ContextResult{RecoveryID: recoveryID, Recovery: recovery}
 }

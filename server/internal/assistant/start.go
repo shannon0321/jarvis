@@ -697,8 +697,9 @@ func (s *Service) startMain(ctx context.Context, p StartParams) (proto.Session, 
 			p.Text = s.renderHandoff(ctx, handoff, p.Text)
 		}
 	}
-	if !empty { // Main reads the rules nowhere else
-		p.Text, _ = s.knowledge.First(ctx, p.Text, knowledge.Place{Dispatches: true})
+	var told func(string)
+	if !empty {
+		p.Text, told = s.knowledge.First(ctx, p.Text, knowledge.Place{Dispatches: true})
 	}
 	p.MachineID, p.Purpose, p.Main = "", "", false
 	p.Origin, p.OriginRef, p.OpenedBy = OriginUser, "", "" // the main conversation is the user's, whatever channel opened it
@@ -739,6 +740,9 @@ func (s *Service) startMain(ctx context.Context, p StartParams) (proto.Session, 
 			s.dropCarriedPick(ctx, handoff) // its model can't reach that launcher's agent (pickedModelRefusal)
 		}
 		return proto.Session{}, err
+	}
+	if told != nil {
+		told(s.sessionKey(sess.MachineID, sess.SessionID))
 	}
 	if externalCarried {
 		kept, persisted := s.modelPickOf(ctx, sess.MachineID, sess.SessionID)

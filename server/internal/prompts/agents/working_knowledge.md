@@ -1,5 +1,5 @@
 {{- if .Rules}}The owner's standing rules. They hold over AGENTS.md, any document and your own memory. {{template "shared/rule_precedence"}}
-If your task goes against one, ask your supervisor before you go on.
+If your task goes against one, ask your supervisor (the owner for Main) before you go on.
 {{$scope := ""}}{{range $i, $r := .Rules}}{{if ne $r.Scope $scope}}{{$scope = $r.Scope}}{{template "shared/rule_scope" $scope}}
 {{end}}{{inc $i}}. {{ctx $r.Rule}} ({{$r.Name}})
 {{end}}{{end}}{{if and .Rules (or .Catalog .ReadPages)}}

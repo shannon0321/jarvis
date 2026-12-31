@@ -190,7 +190,7 @@ func TestGoldenStandingRules(t *testing.T) {
 	}}))
 	golden(t, "standing_rules_change", prompts.RenderStandingRuleChanges(prompts.StandingRuleChanges{
 		Added: []prompts.StandingRule{rule("fifth", "repo:desk")}, Changed: []prompts.StandingRule{rule("first", "dispatch")},
-		Ended: []prompts.StandingRule{rule("second", "global")},
+		Ended: []string{"second"},
 	}))
 }
 

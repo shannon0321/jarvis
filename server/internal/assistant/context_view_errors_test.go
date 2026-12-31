@@ -315,8 +315,13 @@ func TestSupervisorCompactRecoveryReturnsStandingsOnlyForActiveSupervisors(t *te
 		t.Fatal(err)
 	}
 
+	store := rulesKnowledge(t, s)
+	ownerRule(t, store, "name-the-area", "Name the Agent's area.", "dispatch")
 	// Active supervisor Agent gets RenderTaskSupervisorAttached with current ledger standings & criteria.
 	got := nodeContext(t, s, "box", map[string]any{"session_id": "lead-1", "recovery_id": "rec-1", "recovery_only": true})
+	if !strings.Contains(got.Recovery, "[rule | knowledge/name-the-area | When you hand out work] Name the Agent's area.") {
+		t.Error("the supervisor hook lost the dispatch rules")
+	}
 	if got.RecoveryID != "rec-1" || !strings.Contains(got.Recovery, part.ID) || !strings.Contains(got.Recovery, "Child fix") || !strings.Contains(got.Recovery, "tests green") {
 		t.Fatalf("supervisor compact recovery = %+v", got)
 	}

@@ -568,7 +568,7 @@ func (s *Service) standingTexts(ctx context.Context, kind string) []bricks.Text 
 			out = append(out, bricks.Text{Source: source, Body: body})
 		}
 	}
-	for _, rule := range s.knowledge.RulesOnly(ctx, sessioncap.Kind(kind) != sessioncap.KindWorker).Rules {
+	for _, rule := range s.knowledge.RulesOnly(ctx, sessioncap.Kind(kind) == sessioncap.KindMain || sessioncap.Kind(kind) == sessioncap.KindSupervisor).Rules {
 		add(rule.Page, rule.Text)
 	}
 	switch sessioncap.Kind(kind) {

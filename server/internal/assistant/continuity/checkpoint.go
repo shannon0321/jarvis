@@ -202,6 +202,9 @@ func snapshot(d prompts.SessionRolloverHandoff, percent int) *proto.SessionHando
 			if e.Source != "" {
 				line += " · " + e.Source
 			}
+			if e.Scope != "" {
+				line += " · " + e.Scope
+			}
 			lines[key] = append(lines[key], line)
 		}
 	}
