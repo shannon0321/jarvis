@@ -246,3 +246,26 @@ func TestLogicalActiveRevisionBroadcastUsesPublicSession(t *testing.T) {
 	}
 	t.Fatal("no revision event")
 }
+
+func TestFeedAnchorReadsTheSourceOnlyWhenTheStoredTailIsUnverified(t *testing.T) {
+	s, hub, store, rt := historyFixture(t)
+	ctx := t.Context()
+	const machine, id = "server", "main-chat"
+	if err := s.historySync(ctx, store, machine, proto.Session{SessionID: id, Assistant: true, Rev: 100}); err != nil {
+		t.Fatal(err)
+	}
+	before := rt.reads
+	if got := s.feedTailSeq(ctx, machine, id); intValue(got) != 6 || rt.reads != before {
+		t.Fatalf("current tail = %d, extra source reads = %d", intValue(got), rt.reads-before)
+	}
+	rt.items = append(rt.items, proto.Item{ID: "new", Seq: 7, Role: "user", Kind: proto.KindText})
+	hub.setSessions(machine, proto.Session{SessionID: id, Assistant: true, Rev: 101})
+	if got := s.feedTailSeq(ctx, machine, id); intValue(got) != 7 {
+		t.Fatalf("new revision anchored at %d", intValue(got))
+	}
+	hub.setSessions(machine, proto.Session{SessionID: id, Assistant: true, Rev: 100})
+	s.historySignal(machine, id)
+	if got := s.feedTailSeq(ctx, machine, id); intValue(got) != 7 {
+		t.Fatalf("unverified tail anchored at %d", intValue(got))
+	}
+}

@@ -140,9 +140,9 @@ function windowReason(message: string): string {
   return Object.entries(windowReasons).find(([, pattern]) => pattern.test(message))?.[0] ?? "other";
 }
 
-function eventFrame(event: WindowError, origin: string): ErrorFrame {
-  const { file, inApp } = frameFile(event.filename, origin);
-  return { file, in_app: inApp, line: event.lineno, column: event.colno };
+function eventFrame(event: WindowError, origin: string): ErrorFrame | null {
+  const source = scriptFrame(event.filename, origin);
+  return source && { ...source, line: event.lineno, column: event.colno };
 }
 
 function localExceptionCategory(error: unknown, mechanism?: string): string {
@@ -306,21 +306,24 @@ export class ErrorReporter {
     if (this.busy || this.gate === "off") return;
     this.guard(() => {
       const { mechanism, event } = opts;
+      const source = event && eventFrame(event, this.deps.origin);
+      const reason = event && windowReason(event.message);
       let report: ErrorReport | null;
-      if (this.gate === "local" || (this.gate === "unknown" && (event || mechanism === "page_boundary" || mechanism === "row_boundary"))) {
+      if (this.gate === "local" || (this.gate === "unknown" && (mechanism === "page_boundary" || mechanism === "row_boundary"))) {
         const frames = exceptionFrames(error, this.deps.origin);
-        if (!frames.length && event?.filename) frames.push(eventFrame(event, this.deps.origin));
+        if (!frames.length && source) frames.push(source);
         report = localReport({
           id: this.deps.uuid(), time: new Date(this.deps.now()).toISOString(), source: "web", kind: "exception", level: "error",
           release: typeof document !== "undefined" ? webBuild(document) : "",
           tags: { mechanism: mechanism ?? "", category: localExceptionCategory(error, mechanism),
-            ...(event && { reason: windowReason(event.message) }) },
+            ...(reason && { reason }) },
           exceptions: [{ type: error instanceof Error ? error.name : "Error", frames }],
         });
       } else {
         report = this.build(error, opts.level ?? "error", mechanism, opts.componentStack);
         const inner = report?.exceptions?.at(-1);
-        if (inner && !inner.frames?.length && event?.filename) inner.frames = [eventFrame(event, this.deps.origin)];
+        if (inner && !inner.frames?.length && source) inner.frames = [source];
+        if (report?.tags && reason) report.tags.reason = reason;
       }
       if (!report) return;
       const key = [mechanism, report.message, report.tags?.reason, report.exceptions?.at(-1)?.type, topFrame(report)].join("|");

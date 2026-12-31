@@ -104,8 +104,7 @@ func (p *companion) rewind(ctx context.Context, s *companionSession, thread stri
 		p.r.unhandled(s, "session.rewind", "", "invalid_rewind_response")
 		return nil, &rpc.Error{Code: "rewind_mismatch"}
 	}
-	history := r.projectHistory(retained)
-	r.mu.Lock()
+	history := p.lockHistory(retained)
 	unknown := p.restoreLocked(s, history)
 	r.mu.Unlock()
 	for _, item := range unknown {
@@ -201,18 +200,21 @@ type projectedHistory struct {
 	rows  int
 }
 
-// Consume the native payloads before taking the runtime-wide lock. A cold
-// thread's tool output must not block other sessions' reads or live events.
-func (r *Runtime) projectHistory(turns []nativeTurn) projectedHistory {
+// lockHistory returns with Runtime.mu held for the ordered commit. Decode
+// under only this companion's lock so unrelated sessions can still read.
+func (p *companion) lockHistory(turns []nativeTurn) projectedHistory {
+	p.historyMu.Lock()
+	defer p.historyMu.Unlock()
 	h := projectedHistory{turns: turns}
 	for _, turn := range turns {
 		for j := range turn.Items {
 			item := &turn.Items[j]
-			item.project(turn.ID, r.cfg.Clock.Now().UTC())
+			item.project(turn.ID, p.r.cfg.Clock.Now().UTC())
 			item.Raw = nil
 			h.rows += len(item.rows)
 		}
 	}
+	p.r.mu.Lock()
 	return h
 }
 

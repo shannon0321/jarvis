@@ -147,7 +147,9 @@ func (p *companion) event(message Message) {
 		}
 		return
 	}
+	p.historyMu.Lock()
 	r.mu.Lock()
+	p.historyMu.Unlock()
 	if p.retired {
 		r.mu.Unlock()
 		return

@@ -632,3 +632,15 @@ func TestAdoptedTailReadDoesNotStartPastTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeSnapshotCannotReopenACompletedTurn(t *testing.T) {
+	f := newStoreFixture(t, Config{Dialect: "codex", Profiles: []Profile{{Name: "codex"}}})
+	started := f.call("session.resume", map[string]any{"session_id": storedThread, "launcher": "codex"})
+	app := f.spawned().app
+	resume := app.receive("thread/resume")
+	app.event("turn/completed", map[string]any{"threadId": storedThread, "turn": nativeTurn{ID: "done", Status: "completed"}})
+	app.answer(resume, map[string]any{"thread": nativeThread{ID: storedThread, Status: "active", Turns: []nativeTurn{{ID: "done", Status: "inProgress"}}}})
+	if row := <-started; row.Status == proto.StatusWorking {
+		t.Fatal("resume snapshot reopened the completed turn")
+	}
+}

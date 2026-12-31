@@ -226,6 +226,10 @@ func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationSt
 
 func (s *Service) feedTailSeq(ctx context.Context, machine, session string) *int {
 	history := s.historyDB(ctx)
+	current := func(h *conversationlog.ConversationHistory) bool {
+		row, known := s.historySession(ctx, h.MachineID, h.SessionID)
+		return known && s.historyMatches(h, row.Rev)
+	}
 	if st, ok := s.store().(logicalConversationStore); ok {
 		c, err := s.physicalLogicalConversation(ctx, st, machine, session)
 		if err != nil {
@@ -233,13 +237,13 @@ func (s *Service) feedTailSeq(ctx context.Context, machine, session string) *int
 		}
 		if c != nil {
 			active, _ := c.Active()
-			if seq := s.transcriptHistory.TailSeq(ctx, history, active); s.checkLogicalRead(ctx, st, c) == nil {
+			if seq := s.transcriptHistory.TailSeq(ctx, history, active, current); s.checkLogicalRead(ctx, st, c) == nil {
 				return seq
 			}
 			return nil
 		}
 	}
-	return s.transcriptHistory.TailSeq(ctx, history, conversationlog.Segment{MachineID: machine, SessionID: session})
+	return s.transcriptHistory.TailSeq(ctx, history, conversationlog.Segment{MachineID: machine, SessionID: session}, current)
 }
 
 func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation, p historyParams) (json.RawMessage, error) {

@@ -183,8 +183,7 @@ func (r *Runtime) rollbackFailedTurn(ctx context.Context, s *companionSession, a
 	if !assetrecovery.RollbackValid(snap.threadID, response.Thread.ID, snap.failedTurn, snap.turns, retainedIDs) {
 		return errors.New("invalid rollback response")
 	}
-	history := r.projectHistory(response.Thread.Turns)
-	r.mu.Lock()
+	history := app.lockHistory(response.Thread.Turns)
 	if s.recovery != rec || ctx.Err() != nil || s.row.Status == proto.StatusOffline {
 		r.mu.Unlock()
 		return cmp.Or(ctx.Err(), context.Canceled)
@@ -243,8 +242,7 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 		contextConfig = app.contextSource.ReadThreadContext(stepCtx, app.wire.Call, cmp.Or(started.Thread.Cwd, snap.cwd), config)
 	}
 
-	history := r.projectHistory(started.Thread.Turns)
-	r.mu.Lock()
+	history := app.lockHistory(started.Thread.Turns)
 	s.rebuildingThread = false
 	if err != nil || started.Thread.ID == "" || started.Thread.ID == snap.threadID {
 		if s.row.SourceThreadID != snap.threadID && s.row.SourceThreadID != "" {

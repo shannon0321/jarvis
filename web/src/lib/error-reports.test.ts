@@ -448,3 +448,18 @@ it("keeps safe window error reasons and the event location when no stack is usab
   expect(reports[3].exceptions?.[0]?.frames).toBeUndefined();
   expect(JSON.stringify(sent)).not.toMatch(/private|external|prefix|https:/);
 });
+
+it("preserves pre-hello extension context and rejects unsafe event URLs", async () => {
+  const { r, sent } = setup();
+  r.breadcrumb("navigation", "settings");
+  const error = new TypeError("request failed");
+  error.stack = undefined;
+  const event = { error, filename: "data:text/javascript,private", lineno: 1, colno: 2, message: "request failed" };
+  r.captureWindowError(event);
+  r.setFeatures(["error_reports"]);
+  r.captureWindowError({ ...event, error: null, filename: "blob:https://private.test/id", message: "next failure" });
+  await r.flush();
+  expect(sent.flat()[0]).toMatchObject({ message: "TypeError: request failed", breadcrumbs: [{ message: "settings" }] });
+  expect(sent.flat()).toHaveLength(2);
+  expect(JSON.stringify(sent)).not.toMatch(/private|blob:|data:/);
+});

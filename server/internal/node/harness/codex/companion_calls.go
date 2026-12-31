@@ -542,8 +542,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		return nil, &rpc.Error{Code: "fork_mismatch"}
 	}
 	contextConfig := app.contextSource.ReadThreadContext(ctx, app.wire.Call, cmp.Or(thread.Cwd, p.Cwd), config)
-	history := r.projectHistory(thread.Turns)
-	r.mu.Lock()
+	history := app.lockHistory(thread.Turns)
 	if err := ctx.Err(); err != nil {
 		r.mu.Unlock()
 		return nil, err
@@ -571,7 +570,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	}
 	if s.turn == "" && thread.Status == "active" {
 		for _, turn := range thread.Turns {
-			if turn.Status == "inProgress" {
+			if turn.Status == "inProgress" && turn.ID != s.lastTurn {
 				s.startForegroundTurn(turn.ID)
 				app.turnStateLocked(s, turn, true)
 			}

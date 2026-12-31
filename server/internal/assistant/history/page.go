@@ -25,7 +25,7 @@ type PositionStore interface {
 	ConversationHistory(context.Context, string, string) (*conversationlog.ConversationHistory, error)
 }
 
-func (d *Domain) TailSeq(ctx context.Context, store PositionStore, seg conversationlog.Segment) *int {
+func (d *Domain) TailSeq(ctx context.Context, store PositionStore, seg conversationlog.Segment, current func(*conversationlog.ConversationHistory) bool) *int {
 	machine, session := seg.MachineID, seg.SessionID
 	if machine == "" || session == "" || d.available(ctx, machine, session) != nil {
 		return nil
@@ -33,17 +33,21 @@ func (d *Domain) TailSeq(ctx context.Context, store PositionStore, seg conversat
 	if seg.FrozenEnd != nil {
 		return projectTail(seg, seg.FrozenEnd)
 	}
+	var stored *conversationlog.ConversationHistory
+	if store != nil {
+		if h, err := store.ConversationHistory(ctx, machine, session); err == nil && h != nil && (seg.SourceHistory == "" || h.History == seg.SourceHistory) {
+			stored = h
+			// A feed anchor needs only the verified end, never the payload of its last item.
+			if h.History != "" && h.TailSeq != nil && conversationlog.Covers(h.Coverage, *h.TailSeq, *h.TailSeq) && current(h) {
+				return projectTail(seg, h.TailSeq)
+			}
+		}
+	}
 	read, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
 	params, _ := json.Marshal(map[string]any{"session_id": session, "limit": 1, "lazy_images": true})
 	var page Page
 	err := d.read(read, PhysicalRead{Machine: machine, Method: assistantwire.DeviceSessionItems, Params: params, UseConfiguredDevices: seg.ID != ""}, &page)
-	var stored *conversationlog.ConversationHistory
-	if store != nil {
-		if h, err := store.ConversationHistory(ctx, machine, session); err == nil && h != nil && (seg.SourceHistory == "" || h.History == seg.SourceHistory) {
-			stored = h
-		}
-	}
 	if err == nil && !page.Partial && !page.MoreAfter && !page.Bare(stored) {
 		if seg.SourceHistory != "" && page.History != "" && page.History != seg.SourceHistory {
 			return nil

@@ -178,7 +178,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 		if h != nil {
 			fresh := true
 			if c, known := s.historySession(ctx, machine, p.SessionID); known {
-				fresh = c.Rev > 0 && c.Rev == h.Revision && !s.historyDirty(historyKey{machine, p.SessionID})
+				fresh = s.historyMatches(h, c.Rev)
 			}
 			if fresh {
 				if out, ok := history.ProjectHandoff(ctx, st, h, false); ok {
@@ -205,7 +205,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 	if h != nil {
 		offline := s.historyMachineOffline(ctx, machine)
 		if c, ok := s.historySession(ctx, machine, p.SessionID); ok {
-			fresh = c.Rev > 0 && h.Revision == c.Rev && !s.historyDirty(historyKey{machine, p.SessionID})
+			fresh = s.historyMatches(h, c.Rev)
 		}
 		if h.TailSeq != nil {
 			if out, ok := history.ProjectPage(ctx, st, h, p, fresh || offline, offline); ok {
@@ -284,6 +284,10 @@ func (s *Service) historyWake() {
 	case wake <- struct{}{}:
 	default:
 	}
+}
+
+func (s *Service) historyMatches(h *conversationlog.ConversationHistory, revision int64) bool {
+	return revision > 0 && h.Revision == revision && !s.historyDirty(historyKey{h.MachineID, h.SessionID})
 }
 
 func (s *Service) historyDirty(k historyKey) bool {

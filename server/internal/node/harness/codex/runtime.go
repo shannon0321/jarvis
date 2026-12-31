@@ -131,6 +131,9 @@ type delivery struct {
 const deliveryUnknownFor = 2 * time.Minute
 
 type companion struct {
+	// Serialize native notifications with this process's history projection.
+	// Lock before Runtime.mu, never across app-server calls.
+	historyMu          sync.Mutex
 	r                  *Runtime
 	stream             io.ReadWriteCloser
 	wire               *Wire
