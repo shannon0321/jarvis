@@ -26,7 +26,8 @@ import type { Item } from "../../lib/types";
 import { copyText, cx, type MenuItem } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { useReactions } from "../../lib/reactions";
-import { ReactionPills, ReactionTrigger } from "../../ui/MessageReactions";
+import { ReactionPills, useReactionPicker } from "../../ui/MessageReactions";
+import { isContextKey } from "../../ui/menu-model";
 import { CopyMark } from "../../ui/icons/IconTurn";
 import { NO_HOVER, useMedia } from "../../ui/media-query";
 import { forkReplyID, useChatActions, type ChatActions } from "./chat-actions";
@@ -179,8 +180,13 @@ export function MessageActions({
     press.current = null;
   };
 
-  const trigger = reactions && !picking && <ReactionTrigger value={reactions} />;
-  const inline = touch ? !bar || !latest : !bar && !side && !corner;
+  const content = useRef<HTMLDivElement>(null);
+  const { open: openReaction, trigger, picker: reactionPicker } = useReactionPicker(picking ? undefined : reactions);
+  const hasReplyTrigger = bar && (!touch || latest);
+  const menuReaction: Action | undefined = reactions && !hasReplyTrigger
+    ? { key: "react", label: t("chat-messageactions.react"), icon: "react", onSelect: () => openReaction(content.current) }
+    : undefined;
+  const contextOnly = menuReaction && !reactions?.reactions.length && !picking;
   if (!actions.length) return <div className={className}>{children}</div>;
 
   return (
@@ -192,9 +198,11 @@ export function MessageActions({
     >
       {PickRow && picker && pick && <PickRow pick={picker} message={pick} side={side} />}
       <div
+        ref={content}
         inert={picking || undefined}
         data-held={menu?.held}
-        className={cx("[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]",
+        tabIndex={contextOnly ? 0 : undefined}
+        className={cx("[@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-touch-callout:none]", contextOnly && "focus-ring",
           menu?.held && !isUser && "relative isolate before:absolute before:-inset-x-2.5 before:-inset-y-2 before:-z-10 before:rounded-card before:bg-hover-2")}
         onContextMenu={(e) => {
           if (Date.now() - opened.current < 1000) {
@@ -208,6 +216,11 @@ export function MessageActions({
           e.preventDefault();
           setMenu({ anchor: { x: e.clientX, y: e.clientY } });
         }}
+        onKeyDown={contextOnly ? (e) => {
+          if (e.target !== e.currentTarget || !isContextKey(e)) return;
+          e.preventDefault();
+          setMenu({ anchor: e.currentTarget });
+        } : undefined}
         onPointerDown={(e) => {
           if (e.pointerType !== "touch") return;
           cancelPress();
@@ -236,7 +249,7 @@ export function MessageActions({
       >
         {children}
       </div>
-      {!picking && reactions && <ReactionPills value={reactions} right={!!isUser}>{inline && trigger}</ReactionPills>}
+      {!picking && reactions && <ReactionPills value={reactions} right={!!isUser}>{!hasReplyTrigger && trigger}</ReactionPills>}
       {picking ? null : bar ? (
         <Suspense fallback={<div data-reply-bar="loading" className="mt-1.5 hidden h-6 [@media(hover:hover)]:block" />}>
           <ReplyBar reaction={touch ? null : trigger} text={text} ts={ts} pinned={latest} itemId={itemId} more={actions} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} />
@@ -259,7 +272,6 @@ export function MessageActions({
         )}
       >
         {side && ts && !latest && <span className="mr-1 text-[12px] whitespace-nowrap text-ink-3 tabular-nums">{clock(ts)}</span>}
-        {!touch && trigger}
         {actions
           .filter((a) => !(side && (a.key === "forward" || a.key === "context")))
           .map((a) => (
@@ -309,11 +321,12 @@ export function MessageActions({
         </div>
       )}
       {menu && !picking && <MessageMenu
-        anchor={menu.anchor} onClose={close} primary={actions} more={menu.more}
+        anchor={menu.anchor} onClose={close} primary={menuReaction ? [...actions, menuReaction] : actions} more={menu.more}
         itemId={itemId} text={text} rewindText={editText ?? text} messageId={messageId} isUser={isUser} onDelete={onDelete} pick={pick}
         facts={bar ? { ts, usage, usageMs } : undefined}
         onSelectText={() => setSelecting(true)}
       />}
+      {reactionPicker}
       <SelectMessageText open={selecting} onClose={() => setSelecting(false)} text={text} />
     </div>
   );

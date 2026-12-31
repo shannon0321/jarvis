@@ -173,6 +173,17 @@ it("keeps following through two quick clicks on one row", () => {
   expect(view.isFollowing()).toBe(true);
 });
 
+it.each(["dialog", "menu"])("keeps following streamed content while opening a %s from the transcript", (popup) => {
+  show();
+  const button = row().querySelector("button")!;
+  button.setAttribute("aria-haspopup", popup);
+  act(() => button.click());
+  metrics.height += 120;
+  layout(scroller().firstElementChild!);
+  expect(view.isFollowing()).toBe(true);
+  expect(scroller().scrollTop).toBe(maxTop());
+});
+
 it("holds the disclosure row while it expands and resumes following only while the end is near", () => {
   show();
   metrics.rowStart = 1600;

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { formatList, t } from "../i18n";
 import type { MessageReactions } from "../lib/reactions";
 import { cx } from "./atoms";
@@ -7,23 +7,26 @@ import { lazyOverlay } from "./LazyOverlay";
 
 const Picker = lazyOverlay(() => import("./ReactionPicker").then((m) => m.ReactionPicker));
 
-export function ReactionTrigger({ value }: { value: MessageReactions }) {
+/** One picker per message, opened by the button or by its context menu. */
+export function useReactionPicker(value: MessageReactions | undefined) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
   const label = t("chat-messageactions.react");
-  return <>
-    <button type="button" aria-label={label} title={label} aria-expanded={!!anchor} aria-haspopup="dialog" data-react
+  return {
+    open: setAnchor,
+    trigger: value && <button type="button" aria-label={label} title={label} aria-expanded={!!anchor} aria-haspopup="dialog" data-react
       onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
       className={cx("touch-hit flex size-6 shrink-0 items-center justify-center rounded-chip text-ink-3 transition-[background-color,color,opacity] duration-(--dur-touch) hover:bg-hover-2 hover:text-ink",
         anchor ? "bg-hover-2 text-ink" : "[@media(hover:hover)]:opacity-0 group-hover/said:opacity-100 group-hover/msg:opacity-100 focus-visible:opacity-100")}>
       <Icon name="react" size={15} />
-    </button>
-    {anchor && <Picker anchor={anchor} value={value} onClose={() => setAnchor(null)} />}
-  </>;
+    </button>,
+    picker: value && anchor && <Picker anchor={anchor} value={value} onClose={close} />,
+  };
 }
 
 export function ReactionPills({ value, right, children }: { value: MessageReactions; right: boolean; children?: ReactNode }) {
   const { reactions, mine, toggle, room } = value;
-  if (!reactions.length && !children) return null;
+  if (!reactions.length) return null;
   return (
     <div className={cx("flex max-w-full flex-wrap gap-1.5", right && "justify-end", !room && "mt-1.5")}>
       {reactions.map(({ emoji, actors }) => {
@@ -38,7 +41,7 @@ export function ReactionPills({ value, right, children }: { value: MessageReacti
           </button>
         );
       })}
-      {children && <span className="first:ml-0 pointer-coarse:ml-2">{children}</span>}
+      {children && <span className="pointer-coarse:ml-2">{children}</span>}
     </div>
   );
 }

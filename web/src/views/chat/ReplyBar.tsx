@@ -156,7 +156,7 @@ function useWhileOpen(live: Rewind["block"] | undefined, open: boolean, closed: 
 }
 
 /** What a held reply offers first, in this order; the rest is behind one row. */
-const HELD = ["copy", "quote", "select", "hand-to-main"];
+const HELD = ["copy", "quote", "select", "hand-to-main", "react"];
 
 /** Menu-only actions and their live disabled reasons load with the existing reply controls, not the transcript. */
 export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, rewindText, messageId, isUser, onDelete, more, onSelectText, pick, facts }: {

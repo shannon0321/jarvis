@@ -10,8 +10,8 @@ type DisclosureOptions = {
   release: () => void;
 };
 
-const buttonAt = (e: Event) =>
-  e.target instanceof Element ? e.target.closest<HTMLButtonElement>("button[aria-expanded]") : null;
+const disclosureAt = (e: Event) =>
+  e.target instanceof Element ? e.target.closest<HTMLButtonElement>("button[aria-expanded]:not([aria-haspopup])") : null;
 
 /** Keeps what the reader folds or unfolds where it is, then resumes following if the end is still near. */
 export function useChatDisclosureScroll(scroller: HTMLDivElement | null, options: DisclosureOptions) {
@@ -44,7 +44,7 @@ export function useChatDisclosureScroll(scroller: HTMLDivElement | null, options
       unfolding = undefined;
     };
     const onDown = (e: PointerEvent) => {
-      const button = buttonAt(e);
+      const button = disclosureAt(e);
       if (!button) return readerMoves();
       latest.current.release();
       // Work still arriving must not move a work row from under the pointer before its click.
@@ -56,7 +56,7 @@ export function useChatDisclosureScroll(scroller: HTMLDivElement | null, options
       finish();
     };
     const onClick = (e: MouseEvent) => {
-      const button = buttonAt(e);
+      const button = disclosureAt(e);
       if (!button || !scroller.contains(button)) return;
       begin(button);
       finish();

@@ -1218,6 +1218,57 @@ describe("the private side of a shared chat", () => {
 });
 
 describe("message reactions", () => {
+  const chat = "machine/main";
+  async function showNarration() {
+    reactionSet = { kind: "reaction", scope: "assistant", digest: "r0", rows: [] };
+    await show();
+    await act(async () => root.render(
+      <ChatActionsContext.Provider value={{ assistant: true, draftKey: chat, canCompose: true, speaker: "Friday", title: "Main", images: () => [] }}>
+        <MessageActions itemId="narration" text="Checking the next file."><p data-narration>Checking the next file.</p></MessageActions>
+        <MessageActions itemId="final" text="Done." bar><p>Done.</p></MessageActions>
+      </ChatActionsContext.Provider>,
+    ));
+    await settle();
+    return host.querySelector<HTMLElement>("[data-narration]")!;
+  }
+
+  it("keeps narration flush until a reaction pill gives the inline trigger a row", async () => {
+    const narration = await showNarration();
+    const content = narration.parentElement!;
+    expect(content.nextElementSibling).toBeNull();
+    expect(host.querySelector("[data-reply-bar] [data-react]")).toBeTruthy();
+    await act(async () => {
+      Socket.last.push({ type: "rows", kind: "reaction", scope: "assistant", base: "r0", digest: "r1",
+        rows: [{ id: chat + "\nnarration", row: { reactions: [{ emoji: "👍", actors: ["me"] }] } }] });
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    const pill = content.nextElementSibling?.querySelector("[data-reaction]");
+    expect(pill?.getAttribute("aria-pressed")).toBe("true");
+    expect(pill?.parentElement?.querySelector("[data-react]")).toBeTruthy();
+  });
+
+  it.each(["right-click", "long press"])("offers React for narration from a %s and opens one picker", async (gesture) => {
+    const narration = await showNarration();
+    await act(async () => {
+      if (gesture === "long press") {
+        narration.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", clientX: 24, clientY: 30 }));
+        await vi.advanceTimersByTimeAsync(450);
+        narration.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+      } else {
+        narration.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 24, clientY: 30 }));
+      }
+    });
+    await settle();
+    const action = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.trim() === t("chat-messageactions.react"));
+    await press(action);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelectorAll("[data-reaction-picker]")).toHaveLength(1);
+    await press(document.querySelector("[data-reaction-picker] button"));
+    expect(sent("PUT", "/assistant/reactions").map((c) => c.body)).toEqual([
+      { chat, target_id: "narration", emoji: "👍", action: "add" },
+    ]);
+  });
+
   it("waits for the reaction set and renders the Go wire sample after the manager comes online", async () => {
     const sample = samples.find((s) => s.name === "room_row_open")!.input as unknown as RoomRow;
     ID = sample.id;
@@ -1250,7 +1301,7 @@ describe("message reactions", () => {
     ));
     await settle();
     const trigger = host.querySelector("[data-react]");
-    expect(host.querySelectorAll("[data-react]")).toHaveLength(shared ? 1 : 2);
+    expect(host.querySelectorAll("[data-react]")).toHaveLength(1);
     await press(trigger);
     const choices = document.querySelectorAll("[data-reaction-picker] button");
     expect([...choices].map((b) => b.textContent)).toEqual(["👍", "✅", "❤️", "😂", "👀", "🔥"]);

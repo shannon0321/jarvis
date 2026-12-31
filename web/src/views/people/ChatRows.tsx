@@ -18,7 +18,7 @@ import { sendDraft } from "../../lib/drafts";
 import { errorText } from "../../lib/api";
 import { Button, Collapse, cx, toast, useNow } from "../../ui/atoms";
 import { useReactions } from "../../lib/reactions";
-import { ReactionPills, ReactionTrigger } from "../../ui/MessageReactions";
+import { ReactionPills, useReactionPicker } from "../../ui/MessageReactions";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
@@ -126,7 +126,7 @@ export const Said = memo(function Said({ room: chat, line, person, mine, joins, 
   const held = Boolean(line.held === "five_seconds" || line.sending || waits);
   const corner = mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
   const canReply = Boolean(onReply && !card && line.seq !== undefined && !line.held && !line.sending);
-  const trigger = canReply && reactions && <ReactionTrigger value={reactions} />;
+  const { trigger, picker } = useReactionPicker(canReply ? reactions : undefined);
   let under: ReactNode = null;
   if (line.held === "five_seconds" && line.leaves_at) under = <Leaving at={line.leaves_at} onTake={() => withdraw(room, line, quote)} />;
   else if (line.sending?.uncertain) under = <Under><span>{t("lib-outbox.delivery_unknown")}</span><Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press></Under>;
@@ -209,6 +209,7 @@ export const Said = memo(function Said({ room: chat, line, person, mine, joins, 
           </button>
         </div>
       )}
+      {picker}
     </div>
   );
 }, (a, b) => a.room.id === b.room.id && sameValue(a.room.people, b.room.people) && sameValue(a.quote, b.quote) && sameValue(a.mentions, b.mentions) && Boolean(a.onReply) === Boolean(b.onReply) && Boolean(a.onJump) === Boolean(b.onJump) && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
