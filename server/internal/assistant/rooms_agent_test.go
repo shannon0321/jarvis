@@ -972,6 +972,9 @@ func TestRoomSilentBackgroundReplySurvivesIdleAndReload(t *testing.T) {
 	t.Run("no planner", func(t *testing.T) {
 		checkRoomBackgroundReply(t, own, "", false)
 	})
+	t.Run("server restart", func(t *testing.T) {
+		checkRoomBackgroundReply(t, "[Notice] All your background tasks have been stopped due to server restart.", "", false)
+	})
 }
 
 func checkRoomBackgroundReply(t *testing.T, notices, answer string, publish bool) {
@@ -1044,6 +1047,11 @@ func checkRoomBackgroundReply(t *testing.T, notices, answer string, publish bool
 	if !publish {
 		if room, _, err := again.st.Room(ctx, testRoom); err != nil || room.Pending != "" || len(again.said(testRoom)) != 0 {
 			t.Fatalf("silent settlement: pending=%q posts=%v err=%v", room.Pending, again.said(testRoom), err)
+		}
+		next := r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Friday next check"})
+		again.tick()
+		if room, _, err := again.st.Room(ctx, testRoom); err != nil || room.Pending != next {
+			t.Fatalf("next call: pending=%q want %q err=%v", room.Pending, next, err)
 		}
 		return
 	}

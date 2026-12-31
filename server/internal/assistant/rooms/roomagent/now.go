@@ -37,6 +37,21 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if err != nil {
 		return err
 	}
+	// A command can finish during the transcript read. Its notice becomes
+	// a wake only when the planner responds, possibly in a later revision.
+	var answer reply
+	var revision int64
+	if seen.Row != nil {
+		revision = seen.Row.Rev
+		answer, err = d.readReply(ctx, session, id)
+		if err != nil {
+			return err
+		}
+		seen, err = d.deps.Conversations.Look(ctx, session)
+		if err != nil {
+			return err
+		}
+	}
 	if d.sessionGone(session, seen) {
 		return d.publish(ctx, session, room, id, answers, "")
 	}
@@ -44,37 +59,41 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if row == nil {
 		return errUnavailable
 	}
-	reply, err := d.readReply(ctx, session, id)
-	if err != nil {
-		return err
-	}
-	if reply.latest && !d.idle(row) {
-		d.deps.Rebind(session, id)
+	// A private wake also occupies the session. Only verified public
+	// work can recover the room binding.
+	stable := row.Rev == revision
+	if !d.idle(row) {
+		if stable && answer.latest {
+			d.deps.Rebind(session, id)
+		}
 		return rooms.ErrBusy
 	}
-	if reply.stopped {
+	if !stable {
+		return rooms.ErrIncomplete
+	}
+	if answer.stopped {
 		return nil
 	}
-	if reply.latest {
-		if reply.toolAt.After(row.UpdatedAt) {
+	if answer.latest {
+		if answer.toolAt.After(row.UpdatedAt) {
 			return rooms.ErrIncomplete
 		}
 		// A terminal row can be the only outcome. It must postdate this input.
-		if !reply.inputAt.IsZero() && row.UpdatedAt.After(reply.inputAt) {
+		if !answer.inputAt.IsZero() && row.UpdatedAt.After(answer.inputAt) {
 			if row.TurnInterrupted || row.Status == proto.StatusInterrupted || row.TurnErrorKind == proto.TurnErrorStopped {
 				return nil
 			}
-			reply.failed = reply.failed || row.TurnError != ""
+			answer.failed = answer.failed || row.TurnError != ""
 		}
-		if reply.awaiting && !reply.failed {
+		if answer.awaiting && !answer.failed {
 			return rooms.ErrIncomplete
 		}
 	}
-	text, _ := textfmt.CutPromptEcho(reply.text)
-	if reply.failed || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
+	text, _ := textfmt.CutPromptEcho(answer.text)
+	if answer.failed || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
 		text = ""
 	} else if text == prompts.RoomSilent {
-		if reply.pending {
+		if answer.pending {
 			return rooms.ErrIncomplete
 		}
 		return nil
@@ -121,14 +140,18 @@ type replyScan struct {
 }
 
 type replyTask struct {
-	id       string
-	launch   bool
-	wake     bool
-	response *reply // only on the last notice consumed by one planner response
+	id        string
+	launch    bool
+	cancelAll bool
+	wake      bool
+	response  *reply // only on the last notice consumed by one planner response
 }
 
 // Only a non-daemon command launched by a tool can extend the public input.
 func command(it proto.Item) replyTask {
+	if turnmodel.HasNoticeCode(it, proto.NoticeCodeServerRestart) {
+		return replyTask{cancelAll: true}
+	}
 	if it.Facets == nil || it.Facets.Task == nil {
 		return replyTask{}
 	}
@@ -164,7 +187,11 @@ func (s *replyScan) resume() {
 			owned = owned && running[step.id]
 		}
 		// Completion belongs to the command even during a private response.
-		delete(running, step.id)
+		if step.cancelAll {
+			clear(running)
+		} else {
+			delete(running, step.id)
+		}
 		if step.response != nil {
 			public, owned = owned, true
 			if public && !s.stopped {
@@ -211,7 +238,7 @@ func (s *replyScan) page(items []proto.Item, id string) bool {
 				s.inBatch = false
 			}
 		}
-		if step.id != "" {
+		if step.id != "" || step.cancelAll {
 			s.work = append(s.work, step)
 		}
 		if turnmodel.IsInterruptedNotice(it) {

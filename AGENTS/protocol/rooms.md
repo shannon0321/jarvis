@@ -385,11 +385,17 @@ treating a lookup error as publication or polling on identical idle lists. See T
 TestRoomReplyFollowsInputAcrossPages and TestRoomIdleRecoveryStopsUntilEvidenceChanges.
 
 **Rule.** Keep a silent delivery pending while its own non-daemon background command runs.
-Count every command's completion, failure or cancellation even without a wake. Publish a resumed
-response only when every wake that contributed to it matches a command launched by this public input.
+Count every command's completion, failure or cancellation even without a wake. A server restart
+cancels all commands running at that point. Publish a resumed response only when every contributing
+wake matches a command launched by this public input.
 **Reject** publishing a batch that includes private work, extending public ownership through a private
 response, or waiting on a finished command or daemon. See TestRoomSilentBackgroundReplySurvivesIdleAndReload
 and TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand.
+
+**Rule.** Require an idle session after the transcript read and the same revision on both sides
+of the read. Only the current public input may recover its room binding.
+**Reject** treating an unmarked completion as final while the planner wakes, or using a private
+wake to skip the busy check. See TestRoomCommandCompletionRequiresStableIdleTranscript.
 
 **Rule.** Arm the pending reply wait before reading. A changed idle observation, including a new
 transcript revision with the same foreground end time, consumes that wait and requests a fresh read.

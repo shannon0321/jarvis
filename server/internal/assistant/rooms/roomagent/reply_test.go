@@ -263,6 +263,7 @@ func TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand(t *testing.T) {
 	}
 	ended, failed, cancelled := end(proto.TaskStatusCompleted), end(proto.TaskStatusFailed), end(proto.TaskStatusCancelled)
 	unowned := proto.Item{Role: "system", Kind: proto.KindNotice, Wake: true}
+	restart := roomNotice(proto.NoticeCodeServerRestart)
 	silent := proto.Item{Role: "assistant", Kind: proto.KindText, Text: prompts.RoomSilent}
 	answer := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready"}
 	other := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Unrelated"}
@@ -276,6 +277,10 @@ func TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand(t *testing.T) {
 		{"completed without wake", []proto.Item{input, launch, silent, ended}, false, ""},
 		{"failed without wake", []proto.Item{input, launch, silent, failed}, false, ""},
 		{"one still running", []proto.Item{input, launch, second, silent, ended}, true, ""},
+		{"restart cancels all", []proto.Item{input, launch, second, silent, restart}, false, ""},
+		{"restart before new command", []proto.Item{input, launch, restart, second, silent}, true, ""},
+		{"wake after restart", []proto.Item{input, launch, silent, restart, wake("job"), other}, false, ""},
+		{"restart during private wake", []proto.Item{input, launch, silent, wake("other"), other, restart}, false, ""},
 		{"other wake", []proto.Item{input, launch, silent, wake("other"), other}, true, ""},
 		{"cancelled after other wake", []proto.Item{input, launch, silent, wake("other"), other, cancelled}, false, ""},
 		{"completed after other wake", []proto.Item{input, launch, silent, wake("other"), other, ended}, false, ""},
@@ -320,6 +325,63 @@ func TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand(t *testing.T) {
 			}
 			if tc.want == "" && len(captured.sent) != 0 || tc.want != "" && (len(captured.sent) != 1 || captured.sent[0].Text != tc.want) {
 				t.Errorf("got posts=%v, want %q", captured.sent, tc.want)
+			}
+		})
+	}
+}
+
+func TestRoomCommandCompletionRequiresStableIdleTranscript(t *testing.T) {
+	t.Parallel()
+	const room, line = "room_x", "line_x"
+	id := rooms.DeliveryID(room, line, line)
+	for _, tc := range []struct {
+		name    string
+		foreign bool
+		after   proto.Session
+		want    error
+	}{
+		{"planner starts during read", false, proto.Session{Status: proto.StatusWorking, Rev: 2}, rooms.ErrBusy},
+		{"planner finishes during read", false, proto.Session{Status: proto.StatusIdle, Rev: 2}, rooms.ErrIncomplete},
+		{"working after private wake", true, proto.Session{Status: proto.StatusWorking, Rev: 1}, rooms.ErrBusy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conversation := &replyConversation{row: proto.Session{Status: proto.StatusIdle, Rev: 1}}
+			items := []proto.Item{
+				{Role: "user", Kind: proto.KindText, Source: RoomSource("chat", id)},
+				{Role: "user", Kind: proto.KindToolResult, Facets: &proto.ItemFacets{
+					Task: &proto.TaskFacet{ID: "job", Kind: proto.TaskKindShell, Status: proto.TaskStatusRunning}}},
+				{Role: "assistant", Kind: proto.KindText, Text: prompts.RoomSilent},
+			}
+			if tc.foreign {
+				conversation.row = tc.after
+				items = append(items, proto.Item{Role: "system", Kind: proto.KindNotice, Wake: true},
+					proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Private result"})
+			}
+			items = append(items, proto.Item{Role: "system", Kind: proto.KindNotice, Facets: &proto.ItemFacets{
+				Task: &proto.TaskFacet{ID: "job", Kind: proto.TaskKindShell, Status: proto.TaskStatusCompleted}}})
+			captured := &captureReply{}
+			after := tc.after
+			d := New(Dependencies{
+				Rooms: func() Rooms { return captured }, Conversations: conversation,
+				Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+					conversation.row = after
+					return items, false, nil
+				},
+				Rebind:   func(string, string) { t.Fatal("bound a private or superseded turn") },
+				Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+			})
+			finish := func() error { return d.Finish(t.Context(), "session", room, line, line, false) }
+			if err := finish(); !errors.Is(err, tc.want) || len(captured.sent) != 0 {
+				t.Fatalf("unmarked completion: posts=%v err=%v, want %v", captured.sent, err, tc.want)
+			}
+
+			// The planner response marks the same notice as a wake.
+			items[len(items)-1].Wake = true
+			items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready"})
+			after = proto.Session{Status: proto.StatusIdle, Rev: 3}
+			conversation.row = after
+			if err := finish(); err != nil || len(captured.sent) != 1 || captured.sent[0].Text != "Ready" || captured.sent[0].OnceID != id {
+				t.Fatalf("settled reply: posts=%v err=%v", captured.sent, err)
 			}
 		})
 	}
