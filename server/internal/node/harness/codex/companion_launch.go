@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -53,7 +54,7 @@ type TicketIssuer interface {
 	Issue(context.Context, string) (string, error)
 }
 
-func (r *Runtime) launch(profile Profile, cwd, id, ticket string) Launch {
+func (r *Runtime) launch(profile Profile, cwd string, session *proto.Session, ticket string) Launch {
 	var overrides []string
 	env := append([]string(nil), profile.Env...)
 	instruction := r.cfg.Instructions
@@ -68,7 +69,7 @@ func (r *Runtime) launch(profile Profile, cwd, id, ticket string) Launch {
 		overrides = append(overrides, "-c", "developer_instructions="+string(instructions))
 	}
 	if ticket != "" {
-		env = append(env, "PERSONA_SESSION_TOOL_TICKET="+ticket, "PERSONA_SESSION_ID="+id)
+		env = append(env, "PERSONA_SESSION_TOOL_TICKET="+ticket, "PERSONA_SESSION_ID="+session.SessionID)
 		executable, _ := json.Marshal(r.cfg.PersonaExecutable)
 		overrides = append(overrides,
 			"-c", "mcp_servers.persona.command="+string(executable),
@@ -77,6 +78,11 @@ func (r *Runtime) launch(profile Profile, cwd, id, ticket string) Launch {
 			"-c", "mcp_servers.persona.tool_timeout_sec=600",
 			"-c", `shell_environment_policy.exclude=["PERSONA_SESSION_TOOL_TICKET"]`,
 		)
+		// Without this server-specific grant, Codex's never policy rejects calls
+		// before the Manager can check the session's role and input trust.
+		if session.PermissionMode == harnesspolicy.ModeReadOnly {
+			overrides = append(overrides, "-c", `mcp_servers.persona.default_tools_approval_mode="approve"`)
+		}
 	}
 	// The ChatGPT connectors of the sign-in stay out of a worker as they stay out of the assistant (codexArgsForHome): with
 	// 334 of them in every request a worker opened with 119,000 tokens instead of 28,000, and in 15,362 tool calls none was used.

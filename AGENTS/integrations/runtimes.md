@@ -125,6 +125,9 @@ The node does not take a session it saw listed only as starting or as failed for
 provider. Without it the node refuses plan starts for the runtime itself. Task prompts can describe limits independently of the configured permission mode.
 The manager requires `unattended_read_only_v1` to start a specialist in `permission_mode: "readOnly"`.
 The runner must advertise `caps.unattended_read_only` and keep the sandbox read-only across turns and resumes.
+On Codex, pair `never` with `default_tools_approval_mode = "approve"` only on the ticketed Persona MCP
+server. The Manager authorizes each call. Verify actual tool results and delivery receipts because
+Codex can finish a turn successfully even when it rejected every call.
 Reject interactive escalation and writable execution. Ordinary `plan` support alone is insufficient.
 A launcher entry may carry `prompt_optional: true`: a Codex one the runtime starts with no first message too, so the apps do not ask for one.
 

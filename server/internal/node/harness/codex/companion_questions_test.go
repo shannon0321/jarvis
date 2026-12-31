@@ -198,7 +198,7 @@ func TestApprovalsTakeTheOwnersOrMainsDecision(t *testing.T) {
 func TestManagedCodexLaunchPrefersDecisionTools(t *testing.T) {
 	t.Parallel()
 	r := NewRuntime(Config{Dialect: "codex"})
-	args := strings.Join(r.launch(Profile{}, "/work", "session", "fixture").Args, " ")
+	args := strings.Join(r.launch(Profile{}, "/work", &proto.Session{SessionID: "session"}, "fixture").Args, " ")
 	for _, word := range []string{"developer_instructions=", "features.default_mode_request_user_input=true", "request_user_input", "report_to_supervisor", "Never wait on Markdown options alone"} {
 		if !strings.Contains(args, word) {
 			t.Errorf("missing %q", word)

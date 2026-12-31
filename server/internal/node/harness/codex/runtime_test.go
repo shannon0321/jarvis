@@ -35,7 +35,10 @@ func (clockFixture) Now() time.Time { return time.Unix(1000, 0) }
 func TestAppServerPreservesGlobalOverrides(t *testing.T) {
 	runtime := NewRuntime(Config{Dialect: "codex", PersonaExecutable: "/stage/personad", Instructions: "fixture"})
 	profile := Profile{Name: "codex", Args: []string{"-c", `model_provider="custom"`}}
-	launch := runtime.launch(profile, "/stage", "fixture-session", "fixture-ticket")
+	launch := runtime.launch(profile, "/stage", &proto.Session{SessionID: "fixture-session", PermissionMode: proto.ModeDefault}, "fixture-ticket")
+	if slices.Contains(launch.Args, `mcp_servers.persona.default_tools_approval_mode="approve"`) {
+		t.Fatal("an interactive session changed the Persona MCP approval policy")
+	}
 	if !slices.Equal(launch.Args[:2], profile.Args) || !slices.Equal(launch.Args[len(launch.Args)-2:], []string{"app-server", "--stdio"}) {
 		t.Fatalf("launcher and runtime overrides must share the global argument list: %v", launch.Args)
 	}

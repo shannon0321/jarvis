@@ -26,7 +26,7 @@ func TestCompanionSpawnRefusesAMissingFolder(t *testing.T) {
 func TestCompanionStartsWithoutChatGPTConnectors(t *testing.T) {
 	t.Parallel()
 	for _, ticket := range []string{"", "fixture"} {
-		args := NewRuntime(Config{Dialect: "codex"}).launch(Profile{}, "/work", "session", ticket).Args
+		args := NewRuntime(Config{Dialect: "codex"}).launch(Profile{}, "/work", &proto.Session{SessionID: "session"}, ticket).Args
 		off := slices.Index(args, "features.apps=false")
 		if off < 1 || args[off-1] != "-c" || off > slices.Index(args, "app-server") {
 			t.Fatalf("ticket %q: the connectors are not turned off: %q", ticket, args)

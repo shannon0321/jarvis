@@ -259,7 +259,7 @@ func (r *Runtime) withThread(ctx context.Context, s *companionSession, call func
 	if err != nil {
 		return err
 	}
-	if app, err = r.open(ctx, r.launch(profile, "", "", ""), nil); err != nil {
+	if app, err = r.open(ctx, r.launch(profile, "", nil, ""), nil); err != nil {
 		return err
 	}
 	defer app.close()

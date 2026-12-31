@@ -661,7 +661,13 @@ func TestUnattendedReadOnlyThreadAndTurn(t *testing.T) {
 			}
 		}
 		result := f.call("session.start", start)
-		app := f.spawned().app
+		spawn := f.spawned()
+		args := spawn.launch.Args
+		approval := slices.Index(args, `mcp_servers.persona.default_tools_approval_mode="approve"`)
+		if approval < 1 || args[approval-1] != "-c" || approval >= slices.Index(args, "app-server") {
+			t.Errorf("%s: Persona MCP would require approval under never", method)
+		}
+		app := spawn.app
 		req := app.receive(method)
 		var thread struct{ ApprovalPolicy, Sandbox string }
 		if err := json.Unmarshal(req.Params, &thread); err != nil || thread.ApprovalPolicy != "never" || thread.Sandbox != "read-only" {

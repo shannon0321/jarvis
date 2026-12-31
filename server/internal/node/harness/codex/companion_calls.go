@@ -469,7 +469,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	}
 	var app *companion
 	if err := harness.Launch(ctx, r.logf, r.cfg.Dialect, s.row.SessionID, profile.Name, func(ctx context.Context) (err error) {
-		app, err = r.open(ctx, r.launch(profile, p.Cwd, s.row.SessionID, ticket), s)
+		app, err = r.open(ctx, r.launch(profile, p.Cwd, &s.row, ticket), s)
 		return err
 	}); err != nil {
 		return nil, err
@@ -982,7 +982,7 @@ func (r *Runtime) models(ctx context.Context, p runtimeParams, check bool) (any,
 	}
 	listCtx, cancel := context.WithTimeout(ctx, modelcatalog.ProbeTimeout)
 	defer cancel()
-	app, err := r.open(listCtx, r.launch(profile, p.Cwd, "", ""), nil)
+	app, err := r.open(listCtx, r.launch(profile, p.Cwd, nil, ""), nil)
 	if err != nil {
 		return fallback(err)
 	}
@@ -1031,7 +1031,7 @@ func (r *Runtime) skills(ctx context.Context, p runtimeParams) (out json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	app, err := r.open(ctx, r.launch(profile, p.Cwd, "", ""), nil)
+	app, err := r.open(ctx, r.launch(profile, p.Cwd, nil, ""), nil)
 	if err != nil {
 		return nil, err
 	}
