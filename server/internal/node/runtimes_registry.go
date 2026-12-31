@@ -246,13 +246,15 @@ func (b *runtimeRegistry) remember(h *runtimeConn, id string, now time.Time) {
 }
 
 // byRuntime follows the generation coordinator for runners, which can reconnect
-// in any order. Other runtimes use their newest connection. Callers hold b.mu.
+// in any order. Keep the elected runner visible during a role change so a
+// new start gets a temporary refusal instead of a missing launcher.
+// Other runtimes use their newest connection. Callers hold b.mu.
 func (b *runtimeRegistry) byRuntime(rt string) *runtimeConn {
 	var newest *runtimeConn
 	var runners []runnergen.Conn
 	for _, h := range b.conns {
 		h.mu.Lock()
-		if h.ready && !h.draining && h.hello.Runtime == rt {
+		if h.ready && h.hello.Runtime == rt {
 			if h.runner != nil {
 				runners = append(runners, h.generationLocked())
 			} else if newest == nil || h.serial > newest.serial {
@@ -530,7 +532,7 @@ func (b *runtimeRegistry) recomputeOwners() {
 	for _, h := range b.conns {
 		h.mu.Lock()
 		for i := range h.sessions { // by index: a range value copies every (large) session it passes
-			s, c := &h.sessions[i], claim{h: h, draining: h.draining}
+			s, c := &h.sessions[i], claim{h: h, draining: h.drain == runnergen.Draining}
 			switch {
 			case runtimeSessionAtWork(s):
 				c.has = 2
@@ -623,7 +625,7 @@ func (b *runtimeRegistry) publishSessions(h *runtimeConn, list []proto.Session, 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
-	if h.draining && b.moving != nil {
+	if h.drain == runnergen.Draining && b.moving != nil {
 		// Keep the predecessor's row visible until the handover changes routing. Index
 		// the published IDs once even when every row in the old list is in flight.
 		published := make(map[string]bool, len(list))

@@ -17,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harnesscaps"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 	"github.com/shannon0321/jarvis/server/internal/node/supervisioninput"
@@ -24,6 +25,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // The assistant on an agent runtime (AGENTS/integrations/runtimes.md "Assistant"; DSH first): a runtime that declares
@@ -323,7 +325,11 @@ func (n *Node) runtimeStartWith(ctx context.Context, h *runtimeConn, params map[
 	var res struct {
 		Session json.RawMessage `json:"session"`
 	}
-	if err := h.peer.Call(cctx, sessiontools.RuntimeLaunchMethod(params), params, &res); err != nil {
+	method := sessiontools.RuntimeLaunchMethod(params)
+	if method == "session.start" && h.drainState() != runnergen.Serving {
+		return nil, &rpc.Error{Code: "draining"}
+	}
+	if err := h.peer.Call(cctx, method, params, &res); err != nil {
 		return nil, err
 	}
 	var row proto.Session

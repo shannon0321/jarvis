@@ -211,7 +211,9 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		launchers = append(launchers, map[string]any{"name": l.Name, "display_name": l.DisplayName,
 			"agent": "claude", "model": l.Model, "models": l.Models, "prompt_optional": true})
 	}
-	if err := peer.Call(ctx, "runtime.hello", map[string]any{"runtime": "claude", "agent": "claude", "name": "Claude Code",
+	_, draining := r.Held()
+	if err := peer.Call(ctx, "runtime.hello", map[string]any{
+		"draining": draining, "runtime": "claude", "agent": "claude", "name": "Claude Code",
 		"instance": r.cfg.Instance, "caps": caps, "launchers": launchers}, nil); err != nil {
 		return err
 	}

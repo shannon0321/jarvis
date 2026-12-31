@@ -97,6 +97,11 @@ assignment and its questions. Closing a leader leaves its separate workers open 
 A deadline reminds the owner and never selects an answer. Idle cleanup preserves open assignments, active
 turns and background work. Git checkout and branch deletion require an explicit request.
 
+**Rule.** A coded `draining` refusal of `session.start` proves that no Agent started. Return the task to the
+bounded admission queue, including a claimed prerequisite launch. Recheck prerequisites before dispatch.
+**Reject** a failure card for a temporary refusal, a second launch after uncertain delivery or an unbounded
+retry. See the [queued start replay](../server/internal/assistant/request_prerequisites_test.go).
+
 A prerequisite that is cancelled or deleted never completes. Tell the dependent's owner once and let them decide.
 
 ### Scheduled runs

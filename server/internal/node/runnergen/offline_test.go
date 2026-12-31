@@ -89,7 +89,11 @@ func (f *batchFixture) AdoptOffline(_ context.Context, entries []OfflineMove) ([
 }
 
 func fixtureRunner(kind string, serial int, draining bool) *fakeRunner {
-	return &fakeRunner{conn: Conn{Serial: serial, Born: time.Unix(int64(serial), 0), Kind: kind, Draining: draining},
+	role := Serving
+	if draining {
+		role = Draining
+	}
+	return &fakeRunner{conn: Conn{Serial: serial, Born: time.Unix(int64(serial), 0), Kind: kind, Drain: role},
 		sessions: map[string]bool{}, offline: map[string]bool{}}
 }
 

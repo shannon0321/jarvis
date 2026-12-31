@@ -18,8 +18,8 @@ import (
 // Runner is a runner's connection as the host hands it to the Coordinator.
 type Runner interface {
 	Conn() Conn
-	// SetDraining records what the runner was told (runtime.drain).
-	SetDraining(bool)
+	// SetDrain records the outcome of runtime.drain.
+	SetDrain(DrainState)
 	Call(ctx context.Context, method string, params, out any) error
 	// Quiet is the sessions it answers for that run no turn and hold no question: those that can move now.
 	Quiet() (live, offline []string)
@@ -81,25 +81,28 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	drain, undrain := Plan(conns)
 	for _, list := range []struct {
 		serials []int
-		on      bool
-	}{{undrain, false}, {drain, true}} {
+		role    DrainState
+	}{{undrain, Serving}, {drain, Draining}} {
+		on := list.role == Draining
 		for _, serial := range list.serials {
 			r := bySerial[serial]
 			conn := r.Conn()
-			if err := c.call(ctx, r, "runtime.drain", map[string]bool{"draining": list.on}, nil); err != nil {
-				c.logf("runner %d (%s): drain %v: %v", serial, conn.Kind, list.on, err)
+			if err := c.call(ctx, r, "runtime.drain", map[string]bool{"draining": on}, nil); err != nil {
+				r.SetDrain(Unconfirmed)
+				c.logf("runner %d (%s): drain %v: %v", serial, conn.Kind, on, err)
 				continue
 			}
-			c.logf("runner %d (%s, outdated %v): draining %v", serial, conn.Kind, conn.Outdated, list.on)
-			r.SetDraining(list.on)
+			c.logf("runner %d (%s, outdated %v): draining %v", serial, conn.Kind, conn.Outdated, on)
+			r.SetDrain(list.role)
 		}
 	}
 	kinds := map[string][]Conn{}
 	var draining []Runner
-	for _, r := range runners {
+	for i, r := range runners {
 		conn := r.Conn()
+		conns[i] = conn
 		kinds[conn.Kind] = append(kinds[conn.Kind], conn)
-		if conn.Draining {
+		if conn.Drain == Draining {
 			draining = append(draining, r)
 		}
 	}
@@ -126,7 +129,7 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 			work = append(work, drainPass{source: r})
 			continue
 		}
-		if cur.Serial == from.Serial || cur.Draining {
+		if cur.Serial == from.Serial || cur.Drain != Serving {
 			continue
 		}
 		target := bySerial[cur.Serial]
@@ -333,7 +336,7 @@ func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int
 			}
 		}
 		cur, found := Current(kind)
-		if !found {
+		if !found || cur.Drain != Serving {
 			continue
 		}
 		pair := handoff{Kind: p.Kind, From: p.From, To: registration(cur)}

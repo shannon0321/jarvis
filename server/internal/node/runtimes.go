@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -61,6 +62,8 @@ type runtimeHello struct {
 	// says the same, another process configured with the same runtime id does not and is refused (runtime_conflict).
 	// Empty from older runtimes.
 	Instance string `json:"instance,omitempty"`
+	// Verified runners report the role they kept when the host went away.
+	Draining *bool `json:"draining,omitempty"`
 	// Launcher, when set, is offered in the new-session form; session.start with it goes to this runtime.
 	Launcher string `json:"launcher,omitempty"`
 	// LauncherModel is what the form shows next to the launcher (e.g. the runtime's default model).
@@ -119,12 +122,18 @@ type runtimeHello struct {
 // adoptRunner makes h the built-in driver of kind, from its runner rec (nil: not one) registered in dir: it outlives
 // this host, and so do its sessions' tool catalog epochs (kept beside its record), with the tickets signed with them.
 // installed is the installed build's fingerprint: a runner of another build drains (runnergen).
-func (h *runtimeConn) adoptRunner(rec *noderunner.Record, kind, dir, installed string) {
+func (h *runtimeConn) adoptRunner(rec *noderunner.Record, hello runtimeHello, dir, installed string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if rec != nil && h.builtin == "" {
-		h.builtin, h.runner = kind, rec
+		h.builtin, h.runner = hello.Runtime, rec
 		h.runnerStale = rec.Exe != installed
+		switch {
+		case hello.Draining == nil:
+			h.drain = runnergen.Unconfirmed
+		case *hello.Draining:
+			h.drain = runnergen.Draining
+		}
 		path := noderunner.EpochsPath(dir, *rec)
 		h.catalogEpoch.Restore(noderunner.LoadEpochs(path))
 		h.catalogEpoch.Persist(func(e map[string]sessiontools.EpochState) { noderunner.SaveEpochs(path, e) })
@@ -134,10 +143,12 @@ func (h *runtimeConn) adoptRunner(rec *noderunner.Record, kind, dir, installed s
 // isRunner: h proved to be a runner (noderunner); isDraining: one told to drain (runnergen).
 func (h *runtimeConn) isRunner() bool { return h.runnerRecord() != nil }
 
-func (h *runtimeConn) isDraining() bool {
+func (h *runtimeConn) isDraining() bool { return h.drainState() == runnergen.Draining }
+
+func (h *runtimeConn) drainState() runnergen.DrainState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.draining
+	return h.drain
 }
 
 // runnerKind is the kind of the runner h proved to be, "" for any other runtime.
@@ -164,9 +175,9 @@ func (h *runtimeConn) stampDriverLocked(s *proto.Session) {
 
 // runtimeConn is one connected runtime.
 type runtimeConn struct {
-	runner       *noderunner.Record // the built-in driver's runner this runtime proved to be (runtimehost registerRuntime)
-	runnerStale  bool               // its runner's build is not the installed one (runnergen); under mu
-	draining     bool               // it was told to drain (runnergen); under mu
+	runner       *noderunner.Record   // the built-in driver's runner this runtime proved to be (runtimehost registerRuntime)
+	runnerStale  bool                 // its runner's build is not the installed one (runnergen); under mu
+	drain        runnergen.DrainState // role acknowledged on this connection, under mu
 	serial       int
 	connectedAt  uint32
 	peer         *rpc.Peer

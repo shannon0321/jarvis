@@ -22,13 +22,23 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 )
 
+// DrainState is the last role acknowledged on this connection. A runner
+// keeps its role across a host replacement, even if a reply was lost.
+type DrainState uint8
+
+const (
+	Serving DrainState = iota
+	Draining
+	Unconfirmed
+)
+
 // Conn is a runner's connection as the host sees it.
 type Conn struct {
 	Serial   int       // the connection's, after Born in telling the newer runner
 	Born     time.Time // when the runner registered (noderunner.Record.At)
 	Kind     string
 	Outdated bool // its build is no longer the installed one
-	Draining bool // it was told to drain
+	Drain    DrainState
 }
 
 // Plan says which runners to tell to drain and which to tell to stop draining, by serial.
@@ -42,10 +52,10 @@ func Plan(conns []Conn) (drain, undrain []int) {
 		for _, c := range newestFirst(kinds[kind]) {
 			switch {
 			case found && c.Serial == current.Serial:
-				if c.Draining {
+				if c.Drain != Serving {
 					undrain = append(undrain, c.Serial)
 				}
-			case !c.Draining:
+			case c.Drain != Draining:
 				drain = append(drain, c.Serial)
 			}
 		}

@@ -33,9 +33,9 @@ func (f *fakeRunner) Conn() Conn {
 	return f.conn
 }
 
-func (f *fakeRunner) SetDraining(on bool) {
+func (f *fakeRunner) SetDrain(role DrainState) {
 	f.mu.Lock()
-	f.conn.Draining = on
+	f.conn.Drain = role
 	f.mu.Unlock()
 }
 
@@ -92,8 +92,8 @@ func TestPassDrainsTheOlderRunnerAndMovesItsQuietSessions(t *testing.T) {
 	cur := &fakeRunner{conn: Conn{Serial: 2, Kind: "codex"}, sessions: map[string]bool{}}
 	c := &Coordinator{Moves: Open("")}
 	c.Pass(context.Background(), []Runner{old, cur})
-	if !old.Conn().Draining || cur.Conn().Draining {
-		t.Fatalf("draining: old %v current %v", old.Conn().Draining, cur.Conn().Draining)
+	if old.Conn().Drain != Draining || cur.Conn().Drain != Serving {
+		t.Fatalf("draining: old %v current %v", old.Conn().Drain == Draining, cur.Conn().Drain == Draining)
 	}
 	if _, moved := cur.sessions["idle"]; !moved || len(old.sessions) != 1 || c.Moves.Epoch("idle") != 1 {
 		t.Fatalf("after the pass: old %v current %v epoch %d", old.sessions, cur.sessions, c.Moves.Epoch("idle"))
@@ -107,7 +107,7 @@ func TestPassDrainsTheOlderRunnerAndMovesItsQuietSessions(t *testing.T) {
 }
 
 func TestMoveGivesASessionBackWhenTheNewRunnerRefusesIt(t *testing.T) {
-	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "claude", Outdated: true, Draining: true}, sessions: map[string]bool{"s": false}}
+	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "claude", Outdated: true, Drain: Draining}, sessions: map[string]bool{"s": false}}
 	cur := &fakeRunner{conn: Conn{Serial: 2, Kind: "claude"}, sessions: map[string]bool{}, refuse: true}
 	c := &Coordinator{Moves: Open("")}
 	if err := c.Move(context.Background(), old, cur, "s"); err == nil {
@@ -122,7 +122,7 @@ func TestMoveGivesASessionBackWhenTheNewRunnerRefusesIt(t *testing.T) {
 // kept with the epochs, and its first pass gives it to the current runner.
 func TestACutMoveIsFinishedByTheNextHost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "epochs.json")
-	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "codex", Outdated: true, Draining: true}, sessions: map[string]bool{"s": false}}
+	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "codex", Outdated: true, Drain: Draining}, sessions: map[string]bool{"s": false}}
 	gone := &fakeRunner{conn: Conn{Serial: 2, Kind: "codex"}, sessions: map[string]bool{}, refuse: true}
 	old.refuse = true // nor can the old runner take it back: the host is going away
 	c := &Coordinator{Moves: Open(path)}
@@ -181,7 +181,7 @@ func TestRepeatedLegacyInventoryDoesNotRepeatHandover(t *testing.T) {
 func TestFailedTransfersBackOffButNewOwnersAndInputProceed(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Now(), Kind: "agy", Draining: true}, sessions: map[string]bool{"s": false}}
+		old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Now(), Kind: "agy", Drain: Draining}, sessions: map[string]bool{"s": false}}
 		cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Now().Add(time.Hour), Kind: "agy"}, sessions: map[string]bool{}, refuse: true}
 		c := &Coordinator{Moves: Open("")}
 		pass := func() { c.Pass(t.Context(), []Runner{old, cur}) }
@@ -216,7 +216,7 @@ func TestFailedTransfersBackOffButNewOwnersAndInputProceed(t *testing.T) {
 func TestConfirmedMoveSurvivesHostChangeAndDoesNotWriteAgain(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "epochs.json")
-	old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Draining: true}, sessions: map[string]bool{"s": false}}
+	old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Drain: Draining}, sessions: map[string]bool{"s": false}}
 	cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Unix(2, 0), Kind: "agy"}, sessions: map[string]bool{}}
 	c := &Coordinator{Moves: Open(path)}
 	c.Pass(t.Context(), []Runner{old, cur})
@@ -246,7 +246,7 @@ func TestConfirmedMoveSurvivesHostChangeAndDoesNotWriteAgain(t *testing.T) {
 
 func TestUnfinishedHandoffCannotBeOverwrittenByAStaleList(t *testing.T) {
 	t.Parallel()
-	old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Draining: true}, sessions: map[string]bool{"s": false}, refuse: true}
+	old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Drain: Draining}, sessions: map[string]bool{"s": false}, refuse: true}
 	cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Unix(2, 0), Kind: "agy"}, sessions: map[string]bool{}, refuse: true}
 	c := &Coordinator{Moves: Open("")}
 	if err := c.Move(t.Context(), old, cur, "s"); err == nil {
@@ -271,7 +271,7 @@ func TestUnlistableAdoptionWaitsForDiscoveryOrGeneration(t *testing.T) {
 	for _, wake := range []string{"inventory", "generation", "explicit"} {
 		t.Run(wake, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Now(), Kind: "codex", Draining: true}, sessions: map[string]bool{"s": false}, refuse: true}
+				old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Now(), Kind: "codex", Drain: Draining}, sessions: map[string]bool{"s": false}, refuse: true}
 				cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Now().Add(time.Hour), Kind: "codex"}, sessions: map[string]bool{}, adoptErr: errors.New("codex: adopt s: not a session to list")}
 				logs := 0
 				c := &Coordinator{Moves: Open(""), Logf: func(string, ...any) { logs++ }}
@@ -308,7 +308,7 @@ func TestAdoptionWaitSurvivesReconnectAndRequiresNewEvidence(t *testing.T) {
 	t.Parallel()
 	for _, manual := range []bool{false, true} {
 		path := filepath.Join(t.TempDir(), "epochs.json")
-		old := &fakeRunner{conn: Conn{Kind: "claude", Serial: 1, Born: time.Unix(1, 0), Draining: true}, sessions: map[string]bool{"s": false}, refuse: true}
+		old := &fakeRunner{conn: Conn{Kind: "claude", Serial: 1, Born: time.Unix(1, 0), Drain: Draining}, sessions: map[string]bool{"s": false}, refuse: true}
 		cur := &fakeRunner{conn: Conn{Kind: "claude", Serial: 2, Born: time.Unix(2, 0)}, sessions: map[string]bool{"s": false}, adoptErr: errors.New("claude: adopt s: not a session to list")}
 		if manual {
 			cur.adoptErr = errors.New("claude: adopt s: the record is another's")
@@ -370,7 +370,7 @@ func TestASessionAtWorkOnTheCurrentRunnerHasMoved(t *testing.T) {
 		}
 	})
 	// A runner that is busy with something else of that name, and does not answer for the session, has not taken it.
-	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "agy", Outdated: true, Draining: true}, sessions: map[string]bool{"s": false}}
+	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "agy", Outdated: true, Drain: Draining}, sessions: map[string]bool{"s": false}}
 	cur := &fakeRunner{conn: Conn{Serial: 2, Kind: "agy"}, sessions: map[string]bool{}, adoptErr: busy}
 	c := &Coordinator{Moves: Open("")}
 	if err := c.Move(t.Context(), old, cur, "s"); err == nil || !old.Owns("s") {
@@ -417,8 +417,8 @@ func TestAHostAboutToBeReplacedStartsNoMove(t *testing.T) {
 	other := &fakeRunner{conn: Conn{Serial: 3, Born: time.Unix(1, 0), Kind: "codex", Outdated: true}, sessions: map[string]bool{"t": false}}
 	newer := &fakeRunner{conn: Conn{Serial: 4, Born: time.Unix(2, 0), Kind: "codex"}, sessions: map[string]bool{}}
 	c.Pass(t.Context(), []Runner{other, newer})
-	if !other.Conn().Draining || len(other.sessions) != 1 {
-		t.Fatalf("draining %v, sessions %v", other.Conn().Draining, other.sessions)
+	if other.Conn().Drain != Draining || len(other.sessions) != 1 {
+		t.Fatalf("draining %v, sessions %v", other.Conn().Drain == Draining, other.sessions)
 	}
 
 	next := &Coordinator{Moves: Open(path)}
@@ -469,8 +469,8 @@ func TestWedgedOfflineDrainingRunnerIsRetiredWithoutTouchingLiveRunners(t *testi
 	}
 	runners := []Runner{wedged, live, cur}
 	c.Pass(t.Context(), runners) // drains wedged & live, hits agent_busy on wedged, starts wedged clock
-	if !wedged.Conn().Draining || len(retired) != 0 {
-		t.Fatalf("after first pass: draining=%v retired=%v", wedged.Conn().Draining, retired)
+	if wedged.Conn().Drain != Draining || len(retired) != 0 {
+		t.Fatalf("after first pass: draining=%v retired=%v", wedged.Conn().Drain == Draining, retired)
 	}
 	now = now.Add(WedgedOfflineAfter - time.Second)
 	c.Pass(t.Context(), runners)
@@ -496,7 +496,7 @@ func TestRetiredKindDrainsWithoutASuccessor(t *testing.T) {
 	pass()
 	now = now.Add(WedgedOfflineAfter)
 	pass()
-	if !old.Conn().Draining || retired != 0 || len(old.calls) != 1 {
+	if old.Conn().Drain != Draining || retired != 0 || len(old.calls) != 1 {
 		t.Fatalf("live retired kind: calls %v, retirements %d", old.calls, retired)
 	}
 	old.offline = true
@@ -512,7 +512,7 @@ func TestBusyReleaseStopsRetryingUntilTheNextQuietBoundary(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		old := &offlineFakeRunner{fakeRunner: &fakeRunner{
-			conn: Conn{Serial: 1, Born: time.Now(), Kind: "agy", Draining: true}, sessions: map[string]bool{"s": false},
+			conn: Conn{Serial: 1, Born: time.Now(), Kind: "agy", Drain: Draining}, sessions: map[string]bool{"s": false},
 		}, releaseBusy: true}
 		cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Now().Add(time.Hour), Kind: "agy"}, sessions: map[string]bool{}}
 		var logs []string
@@ -533,4 +533,34 @@ func TestBusyReleaseStopsRetryingUntilTheNextQuietBoundary(t *testing.T) {
 			t.Fatalf("new quiet boundary: old %v, current %v", old.sessions, cur.sessions)
 		}
 	})
+}
+
+type lostDrainReply struct {
+	*fakeRunner
+	draining bool
+}
+
+func (r *lostDrainReply) Call(ctx context.Context, method string, params, out any) error {
+	if method == "runtime.drain" {
+		r.draining = params.(map[string]bool)["draining"]
+		if r.draining {
+			return context.DeadlineExceeded
+		}
+	}
+	return r.fakeRunner.Call(ctx, method, params, out)
+}
+
+func TestLostDrainReplyRequiresConfirmationAfterRollback(t *testing.T) {
+	t.Parallel()
+	old := &lostDrainReply{fakeRunner: &fakeRunner{conn: Conn{Kind: "codex", Serial: 1, Outdated: true}}}
+	next := &fakeRunner{conn: Conn{Kind: "codex", Serial: 2}}
+	c := &Coordinator{Moves: Open("")}
+	c.Pass(t.Context(), []Runner{old, next})
+	if !old.draining || old.Conn().Drain != Unconfirmed {
+		t.Fatal("a lost reply cannot confirm the runner's role")
+	}
+	c.Pass(t.Context(), []Runner{old})
+	if old.draining || old.Conn().Drain != Serving {
+		t.Fatal("the surviving runner still refuses starts")
+	}
 }

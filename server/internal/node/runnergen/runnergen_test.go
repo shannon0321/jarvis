@@ -15,15 +15,15 @@ func TestPlanDrainsAllButTheInstalledBuildsNewestRunner(t *testing.T) {
 		drain, undrain []int
 		current        int
 	}{
-		{"the installed build drains the older", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Draining: false}, {Serial: 2, Kind: "codex", Outdated: false, Draining: false}}, []int{1}, nil, 2},
-		{"already draining: nothing to say", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Draining: true}, {Serial: 2, Kind: "codex", Outdated: false, Draining: false}}, nil, nil, 2},
+		{"the installed build drains the older", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Serving}, {Serial: 2, Kind: "codex", Outdated: false, Drain: Serving}}, []int{1}, nil, 2},
+		{"already draining: nothing to say", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Draining}, {Serial: 2, Kind: "codex", Outdated: false, Drain: Serving}}, nil, nil, 2},
 		// The new runner left (it crashed): the draining one takes its sessions again.
-		{"the only one left stops draining", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Draining: true}}, nil, []int{1}, 1},
+		{"the only one left stops draining", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Draining}}, nil, []int{1}, 1},
 		// A third build is installed while the first still drains: no runner of it yet, the second stays current.
-		{"no installed one: the newest not draining stays", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Draining: true}, {Serial: 2, Kind: "codex", Outdated: true, Draining: false}}, nil, nil, 2},
+		{"no installed one: the newest not draining stays", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Draining}, {Serial: 2, Kind: "codex", Outdated: true, Drain: Serving}}, nil, nil, 2},
 		// A host that started again knows nothing it told: the older of two outdated runners drains into the newer.
-		{"a host started again drains the older", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Draining: false}, {Serial: 2, Kind: "codex", Outdated: true, Draining: false}}, []int{1}, nil, 2},
-		{"kinds are apart", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Draining: false}, {Serial: 2, Kind: "claude", Outdated: false, Draining: false}}, nil, nil, 1},
+		{"a host started again confirms both roles", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Unconfirmed}, {Serial: 2, Kind: "codex", Outdated: true, Drain: Unconfirmed}}, []int{1}, []int{2}, 2},
+		{"kinds are apart", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Serving}, {Serial: 2, Kind: "claude", Outdated: false, Drain: Serving}}, nil, nil, 1},
 	}
 	for _, c := range cases {
 		drain, undrain := Plan(c.conns)

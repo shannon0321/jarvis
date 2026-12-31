@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
 	"github.com/shannon0321/jarvis/server/internal/node/reload"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -51,6 +52,11 @@ func (f *fakeDriver) serve(t *testing.T, c net.Conn) {
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, method+" "+p.ID)
 		switch method {
+		case "session.start":
+			if f.draining {
+				return nil, &rpc.Error{Code: "draining"}
+			}
+			return map[string]any{"session": proto.Session{SessionID: p.ID, Status: proto.StatusIdle}}, nil
 		case "runtime.drain":
 			f.draining = p.Draining
 		case "runtime.release":
@@ -81,7 +87,7 @@ func TestRunnerGenerationsDrainToTheInstalledBuild(t *testing.T) {
 	}
 	rh := NewRuntimeHost("fixture", socket)
 	rh.EnableAutoCompanions()
-	connect := func(gen, exe string, d *fakeDriver) *runtimeConn { return codexRunner(t, rh, gen, exe, d) }
+	connect := func(gen, exe string, d *fakeDriver) *runtimeConn { return connectRunner(t, rh, "codex", gen, exe, d) }
 	oldDriver, newDriver := &fakeDriver{busy: map[string]bool{"working": true}}, &fakeDriver{}
 	old := connect("v1", "an-older-build", oldDriver)
 	current := connect("v2", noderunner.Installed(), newDriver)
@@ -127,10 +133,9 @@ func TestRunnerGenerationsDrainToTheInstalledBuild(t *testing.T) {
 	}
 }
 
-// codexRunner has a runner of build exe, driven by d, say hello to rh.
-func codexRunner(t *testing.T, rh *RuntimeHost, gen, exe string, d *fakeDriver) *runtimeConn {
+func connectRunner(t *testing.T, rh *RuntimeHost, kind, gen, exe string, d *fakeDriver) *runtimeConn {
 	t.Helper()
-	lease, err := noderunner.Register(noderunner.Dir(filepath.Dir(rh.path)), noderunner.Record{Kind: "codex", Gen: gen, Instance: "runner-" + gen, Exe: exe})
+	lease, err := noderunner.Register(noderunner.Dir(filepath.Dir(rh.path)), noderunner.Record{Kind: kind, Gen: gen, Instance: "runner-" + gen, Exe: exe})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +147,7 @@ func codexRunner(t *testing.T, rh *RuntimeHost, gen, exe string, d *fakeDriver) 
 	go func() { _ = peer.Serve(t.Context(), host) }()
 	h := rh.reg.add(peer)
 	h.pid = os.Getpid()
-	if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: "codex", Instance: "runner-" + gen}); err != nil {
+	if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: kind, Instance: "runner-" + gen}); err != nil {
 		t.Fatalf("hello of %s: %v", gen, err)
 	}
 	return h
@@ -165,8 +170,8 @@ func TestAnUpdateWaitsForNoRunnersSession(t *testing.T) {
 	rh := NewRuntimeHost("fixture", socket)
 	rh.EnableAutoCompanions()
 	driver := &fakeDriver{busy: map[string]bool{"working": true}, release: make(chan struct{})}
-	old := codexRunner(t, rh, "v1", "an-older-build", driver)
-	codexRunner(t, rh, "v2", noderunner.Installed(), &fakeDriver{})
+	old := connectRunner(t, rh, "codex", "v1", "an-older-build", driver)
+	connectRunner(t, rh, "codex", "v2", noderunner.Installed(), &fakeDriver{})
 	rows := []proto.Session{{SessionID: "working", Status: proto.StatusWorking}}
 	for i := range 1000 {
 		rows = append(rows, proto.Session{SessionID: fmt.Sprintf("idle-%d", i), Status: proto.StatusIdle})
@@ -232,7 +237,7 @@ func TestRunnerHandoverPreventsTransientOfflineGapBetweenReleaseAndAdopt(t *test
 	old := connect("v1", "older-build")
 	current := connect("v2", noderunner.Installed())
 	old.mu.Lock()
-	old.draining = true
+	old.drain = runnergen.Draining
 	old.mu.Unlock()
 	// Pre-populate: old owns "s1" idle, while current holds a stale offline copy loaded before turn completion.
 	rh.reg.setSessions(old, []proto.Session{{SessionID: "s1", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true}}})
@@ -276,7 +281,7 @@ func TestTheRunnerAtWorkOnASessionAnswersForIt(t *testing.T) {
 			return h
 		}
 		old, cur = conn("v1"), conn("v2")
-		old.draining = true
+		old.drain = runnergen.Draining
 		older.SessionID, newer.SessionID = "s", "s"
 		reg.setSessions(old, []proto.Session{older})
 		reg.setSessions(cur, []proto.Session{newer})
@@ -374,7 +379,7 @@ func TestConcurrentSessionStartsAcrossRunnerDrain(t *testing.T) {
 		if n.runtimes.launcherRuntime("codex") != current {
 			t.Error("the launcher still offers the predecessor before the drain acknowledgement")
 		}
-		genRunner{old, n.runtimes}.SetDraining(true)
+		genRunner{old, n.runtimes}.SetDrain(runnergen.Draining)
 		close(release)
 		for range ids {
 			if err := <-results; err != nil {
@@ -390,4 +395,42 @@ func TestConcurrentSessionStartsAcrossRunnerDrain(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A rollback selects the previously draining process. Only the host forgot its role.
+func TestReconnectedRunnerConfirmsItsRoleBeforeStarting(t *testing.T) {
+	for _, kind := range []string{"claude", "codex", "agy"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv(noderunner.Env, kind)
+			n, home := testNode(t)
+			rh := NewRuntimeHost("fixture", filepath.Join(home, "runtime.sock"))
+			n.runtimes = rh.reg
+			driver := &fakeDriver{draining: true}
+			current := connectRunner(t, rh, kind, "restored", noderunner.Installed(), driver)
+			other := connectRunner(t, rh, kind, "superseded", "older-build", &fakeDriver{})
+			start := func(id string) error {
+				_, err := n.runtimeStartWith(t.Context(), current, map[string]any{"session_id": id})
+				return err
+			}
+			if err := start("early"); rpcCode(err) != "draining" {
+				t.Fatalf("unconfirmed start: %v", err)
+			}
+			for range 2 {
+				rh.generationPass(t.Context())
+			}
+			if !other.isDraining() || current.isDraining() {
+				t.Fatal("wrong runner selected after rollback")
+			}
+			for _, id := range []string{"first", "second"} {
+				if err := start(id); err != nil || rh.reg.ownerOf(id) != current {
+					t.Errorf("start %s on the restored runner: %v", id, err)
+				}
+			}
+			driver.mu.Lock()
+			defer driver.mu.Unlock()
+			if !slices.Equal(driver.calls, []string{"runtime.drain ", "session.start first", "session.start second"}) {
+				t.Fatalf("calls on restored runner: %v", driver.calls)
+			}
+		})
+	}
 }

@@ -510,6 +510,12 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if err == errGatewayTaskHandled || errors.As(err, &stateErr) {
 			return "", "", err
 		}
+		// Only a refusal of session.start proves that this launch can return
+		// to the bounded admission queue, even under a prerequisite claim.
+		if errCode(err) == "draining" && !sendUnknown(err) {
+			reason := admissionMessage("assistant-tasks.admission_runner_draining")
+			return "", "", &admissionDeniedError{msg: reason, reason: reason}
+		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
 		if t.fillsSeat() && seatUncertain(err) {
 			sess, err := s.awaitLaunchedSeat(ctx, t, m, err, sentAt)

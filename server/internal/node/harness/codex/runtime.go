@@ -298,8 +298,10 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		}
 		launchers = append(launchers, entry)
 	}
+	_, draining := r.Held()
 	if err := peer.Call(ctx, "runtime.hello", map[string]any{
-		"runtime": r.cfg.Dialect, "agent": r.cfg.Dialect, "instance": r.cfg.Instance,
+		"draining": draining,
+		"runtime":  r.cfg.Dialect, "agent": r.cfg.Dialect, "instance": r.cfg.Instance,
 		"name": r.executable(), "version": "app-server", "launchers": launchers,
 		"caps": map[string]any{
 			"start": true, "send": true, "steer": true, "interrupt": true, "fork": true, "rewind": true, "rename": true,

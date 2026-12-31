@@ -646,3 +646,58 @@ func TestDynamicPrerequisiteClaimsReserveTheSeat(t *testing.T) {
 		t.Fatalf("uncertain launch started %d times", got)
 	}
 }
+
+func TestQueuedStartSurvivesRunnerDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := dispatchTestService(t)
+		setSettings(t, s, func(settings *Settings) { settings.Main = "conv1" })
+		ctx := t.Context()
+		first, err := s.createTodo(ctx, "Build", "Build the package.", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+			"title": "Check package", "prompt": "Verify the package.", "done_when": []string{"The package works."},
+			"after": []string{first.ID}, "machine": "box", "cwd": "/code/app",
+		}}})
+		synctest.Wait()
+		task := mustTodo(t, s, "Check package")
+		if len(f.started()) != 0 {
+			t.Fatal("started before the prerequisite")
+		}
+		f.failStart = &rpc.Error{Code: "draining", Message: "draining"}
+		acceptTodo(t, s, first.ID)
+		for attempt := 1; attempt <= 2; attempt++ {
+			s.sweepAdmissionQueue(ctx)
+			synctest.Wait()
+			current := todoNow(s, task.ID)
+			p, i, err := s.currentPlanAssignment(ctx, current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := p.Tasks[i].Queue
+			if q == nil || q.Claimed || q.Attempt != attempt || !q.NextAt.After(time.Now()) || current.FailedStart() || len(current.Agents) != 0 {
+				t.Fatalf("attempt %d: queue=%+v error=%q agents=%d", attempt, q, current.StartError, len(current.Agents))
+			}
+			cards, err := s.taskCards(ctx, []FeedItem{{Kind: feedPlan, Ref: p.ID}}, map[string]*TaskPlan{p.ID: p})
+			if err != nil || len(cards) != 1 || cards[0].State != "waiting" || strings.Contains(feedKinds(s, "conv1"), "receipt") {
+				t.Fatalf("cards=%+v feed=%s err=%v", cards, feedKinds(s, "conv1"), err)
+			}
+			s.sweepAdmissionQueue(ctx)
+			synctest.Wait()
+			if got := len(f.started()); got != attempt {
+				t.Fatalf("starts before retry due: %d", got)
+			}
+			<-time.After(time.Until(q.NextAt))
+		}
+		f.failStart = nil
+		for range 2 {
+			s.sweepAdmissionQueue(ctx)
+			synctest.Wait()
+		}
+		got := todoNow(s, task.ID)
+		if len(f.started()) != 3 || len(got.Agents) != 1 || got.FailedStart() || onlyPlanOf(t, s, task.Title).Queue != nil {
+			t.Fatalf("after recovery: starts=%d agents=%d start error=%q", len(f.started()), len(got.Agents), got.StartError)
+		}
+	})
+}

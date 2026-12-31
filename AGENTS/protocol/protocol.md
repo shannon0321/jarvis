@@ -4499,6 +4499,10 @@ exists only for the duration of that hub connection.
 doesn't wait for a web app that can't answer (SDK: without a hub, always go to the local UI first). When the node process itself goes away (restart, binary swap), the runtime reconnects: while the socket file still exists it tries every
 second; if the file is gone it backs off up to 30 seconds.
 
+A verified built-in runner includes the optional boolean `draining` in `runtime.hello` to report the role
+it retained across host connections. Older runners confirm their role through `runtime.drain`. This
+[runner handshake](../operations/node-runners.md#generations) is private to the node and its runners.
+
 runtime → node:
 
 | Message | Description |

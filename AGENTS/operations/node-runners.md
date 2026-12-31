@@ -115,10 +115,14 @@ until one does the older generation serves. The host (`node/runnergen`) then:
   automatic move pause it for the same generation pair and session epoch. A later quiet boundary or explicit input
   can try again.
 
-**Rule.** Route a fresh session to the current ready runner. If a drain overtakes the start, the runner's
+**Rule.** A runner keeps its drain state across host changes. A verified runner reports it in
+`runtime.hello`. When it disagrees with the election, is missing or a drain reply was lost, confirm the
+elected role with `runtime.drain` before a fresh session or incoming handover. A rollback can require
+sending `false` to the current runner. If a drain overtakes the start, the runner's
 `draining` code proves it refused admission. Retry once on a different current runner of the same kind with the
 same launch identity and the successor's tool binding. Only the final result reaches task supervision.
-**Reject** replay after an uncertain reply or counting a drain refusal against launcher health.
+**Reject** inferring readiness from connection order, replay after an uncertain reply or counting a drain
+refusal against launcher health.
 See [the concurrent start test](../../server/internal/node/runner_generations_test.go).
 
 Every row of a draining runner is one the host can move, one at work, or not the runner's to hold (a subagent goes with

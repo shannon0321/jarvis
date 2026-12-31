@@ -233,7 +233,7 @@ func (rh *RuntimeHost) serveRuntime(ctx context.Context, c io.ReadWriteCloser, d
 }
 
 func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hello runtimeHello) error {
-	h.adoptRunner(noderunner.Verify(filepath.Dir(rh.path), hello.Runtime, hello.Instance, h.pid), hello.Runtime,
+	h.adoptRunner(noderunner.Verify(filepath.Dir(rh.path), hello.Runtime, hello.Instance, h.pid), hello,
 		noderunner.Dir(filepath.Dir(rh.path)), noderunner.Installed())
 	if h.builtin != "" && h.builtin != hello.Runtime {
 		return &rpc.Error{Code: "runtime_conflict", Message: "companion returned an unexpected runtime ID"}
@@ -762,7 +762,7 @@ func (rh *RuntimeHost) moveNow(ctx context.Context, h *runtimeConn, id string) b
 		}
 	}
 	cur, ok := runnergen.Current(conns)
-	if from.h == nil || !ok || cur.Serial == h.serial || !from.Conn().Draining || !slices.Contains(rh.reg.quiet(h), id) {
+	if from.h == nil || !ok || cur.Serial == h.serial || cur.Drain != runnergen.Serving || from.Conn().Drain != runnergen.Draining || !slices.Contains(rh.reg.quiet(h), id) {
 		return false
 	}
 	for _, c := range rh.reg.runners() {
@@ -799,14 +799,14 @@ func (g genRunner) Conn() runnergen.Conn {
 }
 
 func (h *runtimeConn) generationLocked() runnergen.Conn {
-	return runnergen.Conn{Serial: h.serial, Born: h.runner.At, Kind: h.runner.Kind, Outdated: h.runnerStale, Draining: h.draining}
+	return runnergen.Conn{Serial: h.serial, Born: h.runner.At, Kind: h.runner.Kind, Outdated: h.runnerStale, Drain: h.drain}
 }
 
-func (g genRunner) SetDraining(on bool) {
+func (g genRunner) SetDrain(role runnergen.DrainState) {
 	g.b.mu.Lock()
 	defer g.b.mu.Unlock()
 	g.h.mu.Lock()
-	g.h.draining = on
+	g.h.drain = role
 	g.h.mu.Unlock()
 	g.b.recomputeOwners() // who answers for its sessions depends on it, and their lists may not change for a while
 }

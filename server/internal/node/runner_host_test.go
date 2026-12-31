@@ -133,7 +133,7 @@ func TestRuntimeRowsSayWhoDrivesThem(t *testing.T) {
 		h.ready, h.hello.Runtime, h.builtin = true, id, builtin
 		h.sessions = []proto.Session{{SessionID: id, Status: proto.StatusWorking}}
 		h.mu.Unlock()
-		h.adoptRunner(rec, id, t.TempDir(), "build-2")
+		h.adoptRunner(rec, runtimeHello{Runtime: id}, t.TempDir(), "build-2")
 	}
 	conn("opencode", "opencode", nil)
 	conn("codex", "", &noderunner.Record{Kind: "codex", Gen: "v2", Instance: "a", Exe: "build-2"})

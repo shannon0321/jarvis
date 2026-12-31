@@ -222,8 +222,10 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			SeparateFirstInput: true, NativeCatalog: true, PrivateCache: true, ModelReadback: true, ResumeExisting: true,
 		}),
 	}
+	_, draining := r.Held()
 	if err := peer.Call(ctx, "runtime.hello", map[string]any{
-		"runtime": "agy", "name": r.cfg.Profile.DisplayName, "agent": "agy", "version": "acp",
+		"draining": draining,
+		"runtime":  "agy", "name": r.cfg.Profile.DisplayName, "agent": "agy", "version": "acp",
 		"instance": r.cfg.Instance, "launcher": "agy", "caps": caps, "launchers": []any{r.launcher(Catalog{})},
 	}, nil); err != nil {
 		return err

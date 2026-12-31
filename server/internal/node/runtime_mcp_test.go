@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/launchkey"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
@@ -93,7 +94,7 @@ func TestSettingsProofFollowsTheSessionRunner(t *testing.T) {
 	}
 	check()
 	owner.mu.Lock()
-	owner.draining = true
+	owner.drain = runnergen.Draining
 	owner.mu.Unlock()
 	next := runner(nil, "next")
 	check()

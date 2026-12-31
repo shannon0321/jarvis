@@ -322,6 +322,11 @@ func TestAManagersLostAgyStartSettlesByWhatTheComputerSays(t *testing.T) {
 // After a host replacement the runner that is already draining can reconnect
 // last, before the host has repeated runtime.drain.
 func TestTaskPlanStartsOnTheInstalledRunnerAfterReconnect(t *testing.T) {
+	t.Run("active", func(t *testing.T) { taskPlanAfterReconnect(t, false) })
+	t.Run("rollback", func(t *testing.T) { taskPlanAfterReconnect(t, true) })
+}
+
+func taskPlanAfterReconnect(t *testing.T, rollback bool) {
 	find := findAgyExecutable
 	findAgyExecutable = func() string { return "agy" }
 	t.Cleanup(func() { findAgyExecutable = find })
@@ -332,10 +337,19 @@ func TestTaskPlanStartsOnTheInstalledRunnerAfterReconnect(t *testing.T) {
 		m.n.machineID = "box"
 		old := m.generation("v1", "previous")
 		current := m.generation("v2", noderunner.Installed())
+		if rollback {
+			current.drv.Drain(true)
+		}
 		current.dial()
 		old.dial()
 		old.drv.Drain(true)
 		synctest.Wait()
+		if rollback {
+			if !current.h.isDraining() {
+				t.Fatal("the new host lost the runner's drain state")
+			}
+			m.rh.generationPass(t.Context())
+		}
 
 		const chat = "22222222-2222-4333-8444-555555555555"
 		m.n.state.Put(chat, sessions.Record{Launcher: "claude", Cwd: identity.AssistantDir(m.home), StartedAt: time.Now().Add(-time.Hour).UTC()})
