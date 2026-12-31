@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
@@ -94,6 +95,9 @@ func (p *companion) childLocked(parent *companionSession, id, name, role, model,
 		child.row.SourceThreadID, child.row.IsSubagent, child.row.CanFork = id, true, false
 		child.row.ParentSessionID, child.row.ParentThreadID = parent.row.SessionID, parent.row.SourceThreadID
 		child.row.RootSessionID = cmp.Or(parent.row.RootSessionID, parent.row.SessionID)
+		if parent.row.PermissionMode == harnesspolicy.ModeReadOnly {
+			child.row.PermissionMode = harnesspolicy.ModeReadOnly
+		}
 		child.row.Capabilities = &proto.SessionCapabilities{Read: true}
 		child.row.SetStartedAt(at)
 		child.ready, child.process = true, p

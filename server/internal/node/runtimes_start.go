@@ -288,6 +288,15 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 	if h == nil || !h.toolPreparation().ResumeExisting {
 		return nil, refusal("runtime_session", "The session's runtime cannot resume its existing conversation.", nil), true
 	}
+	if row.PermissionMode == harnesspolicy.ModeReadOnly {
+		if p.PermissionMode != "" && p.PermissionMode != row.PermissionMode {
+			return nil, readonlyStartUnsupported(), true
+		}
+		p.PermissionMode = row.PermissionMode
+	}
+	if err := h.checkReadOnlyStart(p.PermissionMode); err != nil {
+		return nil, err, true
+	}
 	p.Cwd = cmp.Or(row.Cwd, p.Cwd)
 	binding := cmp.Or(p.ContextBinding, contextpolicy.Binding(row))
 	if binding != nil && h.builtin == "" {
@@ -316,9 +325,6 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 		if err := n.prepareClaudeLauncher(ctx, h, p.Launcher); err != nil {
 			return nil, err, true
 		}
-	}
-	if err := h.checkReadOnlyStart(p.PermissionMode); err != nil {
-		return nil, err, true
 	}
 	params := sessiontools.RuntimeResumePayload(p.Resume, p.Cwd, p.Prompt, p.Model, p.Effort, p.ClientMsgID, p.Images)
 	if p.Model == "" {

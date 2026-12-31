@@ -240,12 +240,16 @@ func TestFullAccessApprovesToolsButLeavesQuestionsOpen(t *testing.T) {
 func TestUnattendedReadOnlyDeclinesEscalation(t *testing.T) {
 	t.Parallel()
 	app, cards, answers := questionServerMode(t, harnesspolicy.ModeReadOnly)
-	answers <- proto.Resolution{}
-	app.write(map[string]any{"id": "approval", "method": "item/commandExecution/requestApproval", "params": map[string]string{
-		"threadId": "thread-main", "turnId": "active", "itemId": "run", "command": "/bin/bash -lc 'cat SKILL.md'",
-	}})
-	reply := app.receive("")
-	if len(cards) != 0 || !strings.Contains(string(reply.Result), `"decline"`) {
-		t.Fatalf("native escalation: %d cards, reply %s", len(cards), reply.Result)
+	app.event("thread/started", map[string]any{"thread": map[string]string{"id": "child", "parentThreadId": "thread-main"}})
+	for _, thread := range []string{"thread-main", "child"} {
+		answers <- proto.Resolution{}
+		app.write(map[string]any{"id": "approval", "method": "item/commandExecution/requestApproval", "params": map[string]string{
+			"threadId": thread, "turnId": "active", "itemId": "run", "command": "/bin/bash -lc 'cat SKILL.md'",
+		}})
+		reply := app.receive("")
+		if len(cards) != 0 || !strings.Contains(string(reply.Result), `"decline"`) {
+			t.Fatalf("%s escalation: %d cards, reply %s", thread, len(cards), reply.Result)
+		}
+		<-answers
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -298,8 +299,10 @@ func TestASendToAnArchivedThreadIsRefusedAsNotDelivered(t *testing.T) {
 func TestRestoredCompanionRetriesOnlyAnInputRejectedForItsUnloadedThread(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, missing, resumed, wantCode string
+		name, missing, resumed, wantCode, mode, sandbox string
 	}{
+		{name: "writable reply", missing: "thread-main", resumed: "thread-main", mode: harnesspolicy.ModeReadOnly, sandbox: "workspaceWrite", wantCode: "app_server_rejected"},
+		{name: "confirmed sandbox", missing: "thread-main", resumed: "thread-main", mode: harnesspolicy.ModeReadOnly, sandbox: "readOnly"},
 		{name: "original thread", missing: "thread-main", resumed: "thread-main"},
 		{name: "different resumed thread", missing: "thread-main", resumed: "another-thread", wantCode: "app_server_rejected"},
 		{name: "different rejected thread", missing: "another-thread", wantCode: "app_server_rejected"},
@@ -326,7 +329,13 @@ func TestRestoredCompanionRetriesOnlyAnInputRejectedForItsUnloadedThread(t *test
 				if !strings.Contains(string(reload.Params), `"threadId":"thread-main"`) {
 					t.Errorf("thread/resume addressed %s", reload.Params)
 				}
-				app.answer(reload, map[string]any{"thread": map[string]string{"id": tc.resumed, "status": "idle"}})
+				if tc.mode != "" {
+					var policy struct{ ApprovalPolicy, Sandbox string }
+					if json.Unmarshal(reload.Params, &policy) != nil || policy.ApprovalPolicy != "never" || policy.Sandbox != "read-only" {
+						t.Errorf("resume lost policy: %s", reload.Params)
+					}
+				}
+				app.answer(reload, map[string]any{"thread": map[string]string{"id": tc.resumed, "status": "idle"}, "approvalPolicy": "never", "sandbox": map[string]string{"type": tc.sandbox}})
 				if tc.wantCode != "" {
 					return
 				}
@@ -337,7 +346,7 @@ func TestRestoredCompanionRetriesOnlyAnInputRejectedForItsUnloadedThread(t *test
 				app.answer(retry, map[string]any{"turn": map[string]string{"id": "accepted-turn"}})
 			}()
 			var started struct{ Session proto.Session }
-			callFixture(t, ctx, node, "session.start", map[string]string{"launcher": "codex-relay"}, &started)
+			callFixture(t, ctx, node, "session.start", map[string]string{"launcher": "codex-relay", "permission_mode": tc.mode}, &started)
 			session := map[string]string{"session_id": started.Session.SessionID}
 			callFixture(t, ctx, node, "session.archive", session, nil)
 			callFixture(t, ctx, node, "session.unarchive", session, nil)

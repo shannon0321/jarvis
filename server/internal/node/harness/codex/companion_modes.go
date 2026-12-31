@@ -18,7 +18,7 @@ func (r *Runtime) stageModel(s *companionSession, p runtimeParams) (any, error) 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s.row.Archived || s.row.Status == proto.StatusOffline {
+	if s.row.Archived || s.row.Status == proto.StatusOffline || !canChangePermission(s.row.PermissionMode, p.Mode) {
 		return nil, &rpc.Error{Code: proto.CodeModesUnsupported}
 	}
 	beforeMode, beforePick := s.row.PermissionMode, s.row.PendingSwitch
@@ -50,6 +50,23 @@ func nextModelPick(row proto.Session, model, effort string, at time.Time) *proto
 		return nil
 	}
 	return &proto.PendingSwitch{Launcher: row.Launcher, Model: model, Effort: effort, At: at}
+}
+
+// A specialist can change model or effort, but cannot switch to a writable
+// launcher or permission mode on a later turn.
+func (s *companionSession) initialPermission(mode string) {
+	s.row.PermissionMode = mode
+	if mode == harnesspolicy.ModeReadOnly {
+		h := s.row.Capabilities.Harness
+		h.LivePermissionSwitch = proto.Bool(false)
+		h.SupportedPermissionModes = nil
+		h.LauncherSwitchPolicy, h.EngineHandoffTarget = "", ""
+	}
+}
+
+// Unattended execution belongs to the session for its entire lifetime.
+func canChangePermission(current, next string) bool {
+	return next == "" || next == current || current != harnesspolicy.ModeReadOnly && next != harnesspolicy.ModeReadOnly
 }
 
 func supportedMode(mode string) bool {

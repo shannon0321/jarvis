@@ -33,6 +33,7 @@ func TestInputPermissionReadsThreadPolicyFromNativeReply(t *testing.T) {
 		{`{"approvalPolicy":"never","sandbox":"danger-full-access"}`, proto.ModeBypass},
 		{`{"approvalPolicy":"never","sandbox":{"type":"readOnly"}}`, harnesspolicy.ModeReadOnly},
 		{`{"approvalPolicy":"never","sandbox":{"type":"readOnly","networkAccess":true}}`, ""},
+		{`{"approvalPolicy":"never","sandbox":{"type":"read-only","networkAccess":true}}`, ""},
 		{`{"approvalPolicy":"untrusted","sandbox":{"type":"readOnly"}}`, proto.ModeDefault},
 		{`{"approvalPolicy":"never"}`, ""},
 	} {

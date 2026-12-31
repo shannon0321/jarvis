@@ -121,7 +121,8 @@ func (r *Runtime) restored(v stored) *companionSession {
 	s := r.newSession(Profile{Name: v.Launcher}, v.Cwd)
 	s.row.SessionID, s.history, s.row.SourceThreadID = v.Session, v.Session, v.Thread
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
-	s.row.PermissionMode, s.row.Model, s.row.Effort, s.row.PendingSwitch = v.Mode, v.Model, v.Effort, v.Switch
+	s.initialPermission(v.Mode)
+	s.row.Model, s.row.Effort, s.row.PendingSwitch = v.Model, v.Effort, v.Switch
 	if v.ContextBinding != nil {
 		s.row.Facets = &proto.SessionFacets{ContextBinding: v.ContextBinding}
 	}
@@ -266,7 +267,7 @@ func (r *Runtime) withThread(ctx context.Context, s *companionSession, call func
 }
 
 // resumeInputThread reloads the saved conversation in its existing launcher process.
-func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, thread string) error {
+func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, thread, mode string) error {
 	r.mu.Lock()
 	config, err := ThreadContextConfig(contextpolicy.Binding(s.row), "")
 	cwd := s.row.Cwd
@@ -278,8 +279,8 @@ func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, th
 	if len(config) > 0 {
 		params["config"] = config
 	}
-	var reply threadReply
-	if err := s.process.wire.Call(ctx, "thread/resume", params, &reply); err != nil {
+	reply, err := s.process.openThread(ctx, "thread/resume", params, mode)
+	if err != nil {
 		return err
 	}
 	contextConfig := s.process.contextSource.ReadThreadContext(ctx, s.process.wire.Call, cmp.Or(reply.Thread.Cwd, cwd), config)
@@ -289,6 +290,7 @@ func (r *Runtime) resumeInputThread(ctx context.Context, s *companionSession, th
 		s.row.Status == proto.StatusOffline || s.turn != "" || reply.Thread.Status == "active" {
 		return errors.New("could not verify the original thread is available for a new turn")
 	}
+	s.threadPermission = reply.permission
 	s.contextConfig = contextConfig
 	contextConfig.Start(&s.row, thread, contextpolicy.Binding(s.row))
 	return nil

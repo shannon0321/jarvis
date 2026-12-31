@@ -165,3 +165,21 @@ func TestUnattendedReadOnlyRequiresRunnerSupport(t *testing.T) {
 		t.Fatalf("interactive runner took unattended start: %v, requests %v", err, host.got("session.start"))
 	}
 }
+
+func TestUnattendedReadOnlySavedSessionRequiresRunnerSupport(t *testing.T) {
+	n, home := testNode(t)
+	n.runtimes = newRuntimeRegistry()
+	h := switchRuntimeFixture(t, n, "codex", func(method string, _ map[string]any) (any, error) {
+		t.Errorf("unsupported runner received %s", method)
+		return nil, nil
+	})
+	const id = "restricted"
+	n.runtimes.setSessions(h, []proto.Session{{SessionID: id, Cwd: home, Status: proto.StatusOffline, Launcher: "codex", PermissionMode: harnesspolicy.ModeReadOnly}})
+	if _, err, handled := n.runtimeResume(t.Context(), runtimeStartParams{Resume: id}); !handled || rpcCode(err) != "readonly_unsupported" {
+		t.Errorf("resume without an explicit mode: %v", err)
+	}
+	_, err := request(t, n, "session.send", map[string]any{"session_id": id, "text": "Inspect"})
+	if rpcCode(err) != "readonly_unsupported" {
+		t.Errorf("automatic resume: %v", err)
+	}
+}

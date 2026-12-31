@@ -401,7 +401,6 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	} else if p.ResumeID == "" {
 		p.Mode = cmp.Or(p.Mode, harnesspolicy.Codex.DefaultMode())
 	}
-	s.row.PermissionMode = p.Mode
 	r.mu.Lock()
 	if p.ResumeID == "" && r.sessions[s.row.SessionID] != nil {
 		r.mu.Unlock()
@@ -416,6 +415,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 				r.mu.Unlock()
 				return nil, &rpc.Error{Code: "unsupported"}
 			}
+			if !canChangePermission(existing.row.PermissionMode, p.Mode) {
+				r.mu.Unlock()
+				return nil, &rpc.Error{Code: proto.CodeModesUnsupported}
+			}
 			if existing.row.Status == proto.StatusOffline {
 				p.ContextBinding = cmp.Or(p.ContextBinding, contextpolicy.Binding(existing.row))
 				s.row.SessionID = existing.row.SessionID
@@ -429,7 +432,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 				p.Cwd = cmp.Or(p.Cwd, existing.row.Cwd)
 				p.Mode = cmp.Or(p.Mode, existing.row.PermissionMode)
 				p.Model, p.Effort = cmp.Or(p.Model, existing.row.Model), cmp.Or(p.Effort, existing.row.Effort)
-				s.row.PermissionMode, s.row.PendingSwitch = p.Mode, existing.row.PendingSwitch
+				s.row.PendingSwitch = existing.row.PendingSwitch
 				s.row.Title, s.row.TitleSource, s.row.TitleManual = existing.row.Title, existing.row.TitleSource, existing.row.TitleManual
 				s.row.SetStartedAt(existing.row.StartedAt())
 				break
@@ -455,6 +458,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 			return nil, &rpc.Error{Code: "session_exists"}
 		}
 	}
+	s.initialPermission(p.Mode)
 	r.mu.Unlock()
 	ticket, err := r.cfg.TicketIssuer.Issue(ctx, s.row.SessionID)
 	if err != nil {
@@ -824,7 +828,7 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 	}
 	// Only a definitive refusal for this thread permits a retry of the same input.
 	if native == "turn/start" && missingThread(err, thread) {
-		if recoverErr := r.resumeInputThread(inputCtx, s, thread); recoverErr != nil {
+		if recoverErr := r.resumeInputThread(inputCtx, s, thread, mode); recoverErr != nil {
 			return nil, &rpc.Error{Code: "app_server_rejected", Message: recoverErr.Error(), Data: notDelivered}
 		}
 		response, err = r.startTurn(ctx, inputCtx, s, inputRPC, startParams())
@@ -1042,13 +1046,13 @@ func (r *Runtime) skills(ctx context.Context, p runtimeParams) (out json.RawMess
 
 func threadPermission(reply threadReply) string {
 	var approval, sandbox string
+	var policy struct {
+		Type          string
+		NetworkAccess bool
+	}
 	_ = json.Unmarshal(reply.ApprovalPolicy, &approval)
 	if json.Unmarshal(reply.Sandbox, &sandbox) != nil {
-		var policy struct {
-			Type          string
-			NetworkAccess bool
-		}
-		if json.Unmarshal(reply.Sandbox, &policy) != nil || policy.Type == "readOnly" && policy.NetworkAccess {
+		if json.Unmarshal(reply.Sandbox, &policy) != nil {
 			return ""
 		}
 		sandbox = policy.Type
@@ -1058,6 +1062,9 @@ func threadPermission(reply threadReply) string {
 	}
 	readOnly := harnesspolicy.Codex.Modes[harnesspolicy.ModeReadOnly]
 	if approval == readOnly.ApprovalPolicy && (sandbox == readOnly.Sandbox || sandbox == readOnly.TurnSandbox) {
+		if policy.NetworkAccess {
+			return ""
+		}
 		return harnesspolicy.ModeReadOnly
 	}
 	if sandbox == "dangerFullAccess" {

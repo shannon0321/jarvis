@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesswire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -433,6 +434,12 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				sendText, recoveryID := text, ""
 				// An active native turn can still be about to call the hook after its boundary row arrives.
 				row, _ := destination.row(destinationID)
+				sendCaps := destination.declaration().Caps
+				if listedRow.PermissionMode == harnesspolicy.ModeReadOnly || row.PermissionMode == harnesspolicy.ModeReadOnly || ctx.Value(handingOver{}) == harnesspolicy.ModeReadOnly {
+					if !sendCaps.UnattendedReadOnly || row.PermissionMode != harnesspolicy.ModeReadOnly {
+						return rpc.NotSent(readonlyStartUnsupported())
+					}
+				}
 				if !n.isAssistantSession(destinationID) && (!destination.compactionHook() || row.Status != proto.StatusWorking) {
 					if st, ok := n.state.Get(destinationID); ok && st.RecoveryPending != "" &&
 						st.Guest == nil && st.GuestKind == "" {
@@ -461,7 +468,6 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						input["selected_skills"] = skillSelection(selected)
 					}
 				}
-				sendCaps := destination.declaration().Caps
 				if sendCaps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}
@@ -498,7 +504,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			})
 		})
 		if !steer && rpcCode(err) == runtimeHandover && ctx.Value(handingOver{}) == nil {
-			res, err := n.handOver(ctx, h, p.SessionID, params)
+			res, err := n.handOver(ctx, h, p.SessionID, listedRow.PermissionMode, params)
 			return res, err, true
 		}
 		if err == nil && (offline || n.stopCause(p.SessionID) == proto.StopUser) {
@@ -725,8 +731,8 @@ type handingOver struct{}
 // running once one does (prefer_running), or to the first other runtime that answers for it (an older session it
 // does not list; the claim path of runtimeFor), whichever comes first within runtimeHandoverWait. Nothing is sent
 // when none does.
-func (n *Node) handOver(ctx context.Context, from *runtimeConn, id string, params json.RawMessage) (any, error) {
-	ctx = context.WithValue(ctx, handingOver{}, true)
+func (n *Node) handOver(ctx context.Context, from *runtimeConn, id, mode string, params json.RawMessage) (any, error) {
+	ctx = context.WithValue(ctx, handingOver{}, mode)
 	forward := func(to *runtimeConn) (any, error) {
 		res, err, _ := n.runtimeHandle(ctx, to, "session.send", params)
 		return res, err

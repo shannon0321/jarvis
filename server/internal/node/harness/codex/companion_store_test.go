@@ -653,6 +653,13 @@ func TestUnattendedReadOnlyThreadAndTurn(t *testing.T) {
 	start := map[string]string{"launcher": "codex", "permission_mode": harnesspolicy.ModeReadOnly}
 	for _, method := range []string{"thread/start", "thread/resume"} {
 		f := newStoreFixture(t, cfg)
+		if method == "thread/resume" {
+			var refusal *rpc.Error
+			err := f.node.Call(f.ctx, "session.resume", map[string]string{"session_id": start["resume_session_id"], "permission_mode": proto.ModeDefault}, nil)
+			if !errors.As(err, &refusal) || refusal.Code != proto.CodeModesUnsupported {
+				t.Fatalf("resume changed permission: %v", err)
+			}
+		}
 		result := f.call("session.start", start)
 		app := f.spawned().app
 		req := app.receive(method)
@@ -662,6 +669,14 @@ func TestUnattendedReadOnlyThreadAndTurn(t *testing.T) {
 		}
 		app.answer(req, map[string]any{"thread": map[string]string{"id": storedThread}, "approvalPolicy": "never", "sandbox": map[string]string{"type": "readOnly"}})
 		row := <-result
+		if row.PermissionMode != harnesspolicy.ModeReadOnly || row.Capabilities.Harness.LauncherSwitchPolicy != "" || *row.Capabilities.Harness.LivePermissionSwitch {
+			t.Fatalf("unattended capabilities: %+v", row.Capabilities.Harness)
+		}
+		var refusal *rpc.Error
+		err := f.node.Call(f.ctx, "session.modes", map[string]string{"session_id": row.SessionID, "permission_mode": proto.ModeBypass}, nil)
+		if !errors.As(err, &refusal) || refusal.Code != proto.CodeModesUnsupported {
+			t.Fatalf("mode change on restricted session: %v", err)
+		}
 		start = map[string]string{"resume_session_id": row.SessionID}
 		done := f.call("session.send", map[string]string{"session_id": row.SessionID, "text": "Inspect SKILL.md"})
 		turn := app.receive("turn/start")
