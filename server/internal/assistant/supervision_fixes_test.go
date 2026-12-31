@@ -198,6 +198,7 @@ func TestASideConversationsToDoWithOnDoneWakeGoesToMainForReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := len(sendsToConversation(f, "side"))
+	workerReportedDone(t, s, todo.ID)
 	reviewWaits(t, s, todo.ID)
 	s.tasks.outcomeRuns.Wait()
 	s.sendDigest(ctx)

@@ -404,12 +404,8 @@ func TestStrippedInputFrameWarnsAndCorrectsOnlyTheNextPrompt(t *testing.T) {
 				}
 			}
 			reader := agy.New(agy.Dependencies{Logf: cfg.Logf})
-			cfg.ContextHistory = func(id string) agy.ContextSnapshot {
-				h, err := reader.Summary(agy.Ref{Root: data, Conversation: id})
-				if err != nil {
-					return agy.ContextSnapshot{}
-				}
-				return h.NativeContext()
+			cfg.History = func(id string) (*agy.Projection, error) {
+				return reader.Read(agy.Ref{Root: data, Conversation: id})
 			}
 		})
 		id, agent := f.started(t, nil)
@@ -1298,7 +1294,7 @@ func TestForkCopiesTheConversationIntoItsOwnSession(t *testing.T) {
 			{ID: "reply", Seq: 2, Role: "assistant", Kind: proto.KindText},
 		}
 		f := newFixture(t, func(cfg *RuntimeConfig) {
-			cfg.History = func(string) ([]proto.Item, error) { return history, nil }
+			cfg.History = func(string) (*agy.Projection, error) { return new(agy.Projection).WithItems(history), nil }
 		})
 		id, agent := f.started(t, nil)
 		prompt := f.prompted(t, agent, id, "hello", "", 0)
@@ -1403,7 +1399,7 @@ func TestUpdatesAboutAForkStayOffTheUnhandledReport(t *testing.T) {
 		var unhandled []UnhandledEvent
 		var mu sync.Mutex
 		f := newFixture(t, func(cfg *RuntimeConfig) {
-			cfg.History = func(string) ([]proto.Item, error) { return history, nil }
+			cfg.History = func(string) (*agy.Projection, error) { return new(agy.Projection).WithItems(history), nil }
 			cfg.OnUnhandledEvent = func(e UnhandledEvent) {
 				mu.Lock()
 				unhandled = append(unhandled, e)

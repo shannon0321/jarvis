@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -39,18 +40,18 @@ func TestTheMediaLedgerCountsTheConversationsPictures(t *testing.T) {
 		{Kind: proto.KindImage, Image: &proto.Image{Lazy: true, Size: 9 << 20}},
 		{Kind: proto.KindImage, Image: &proto.Image{Lazy: true, Size: 9 << 20}},
 	}
-	r := &Runtime{cfg: RuntimeConfig{MediaBudget: DefaultMediaBudget, History: func(id string) ([]proto.Item, error) {
+	r := &Runtime{cfg: RuntimeConfig{MediaBudget: DefaultMediaBudget, History: func(id string) (*agy.Projection, error) {
 		if id != "conv" {
 			t.Fatalf("history of %q", id)
 		}
-		return history, nil
+		return new(agy.Projection).WithItems(history), nil
 	}}}
 	s := row{nativeRow: nativeRow{Conversation: "conv"}}
-	if notice, level := r.conversationMediaNotice(s); level != mediaNoticeWarned || notice == "" {
+	if notice, level, _ := r.inputNotices(s, 0); level != mediaNoticeWarned || notice == "" {
 		t.Fatalf("18 MiB of 24: %q, %d", notice, level)
 	}
 	s.MediaNotice = mediaNoticeHard
-	if notice, _ := r.conversationMediaNotice(s); notice != "" {
+	if notice, _, _ := r.inputNotices(s, 0); notice != "" {
 		t.Fatalf("a conversation told already: %q", notice)
 	}
 	if MediaBudget(func(string) string { return "1048576" }) != 1<<20 || MediaBudget(func(string) string { return "x" }) != DefaultMediaBudget {
@@ -66,7 +67,7 @@ func TestACompactionStartsThePictureCountAgain(t *testing.T) {
 		return proto.Item{Kind: proto.KindImage, Image: &proto.Image{Lazy: true, Size: mib << 20}}
 	}
 	var history []proto.Item
-	r := &Runtime{cfg: RuntimeConfig{MediaBudget: DefaultMediaBudget, History: func(string) ([]proto.Item, error) { return history, nil }}}
+	r := &Runtime{cfg: RuntimeConfig{MediaBudget: DefaultMediaBudget, History: func(string) (*agy.Projection, error) { return new(agy.Projection).WithItems(history), nil }}}
 	s := row{nativeRow: nativeRow{Conversation: "conv"}}
 	for _, step := range []struct {
 		name   string
@@ -81,7 +82,7 @@ func TestACompactionStartsThePictureCountAgain(t *testing.T) {
 		{"14 MiB since", look(1), mediaNoticeWarned, ""},
 	} {
 		history = append(history, step.add)
-		notice, level := r.conversationMediaNotice(s)
+		notice, level, _ := r.inputNotices(s, 0)
 		if level != step.level || !strings.Contains(notice, step.notice) || (step.notice == "") != (notice == "") {
 			t.Errorf("%s: level %d with %.60q, want %d with %q", step.name, level, notice, step.level, step.notice)
 		}

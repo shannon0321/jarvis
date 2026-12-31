@@ -27,7 +27,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
-	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -51,7 +50,7 @@ type RuntimeConfig struct {
 	OwnsSession    func(string) (bool, error)
 	CheckPresence  func(string, string) error
 	QuerySQLite    func(context.Context, string, string, any) error
-	History        func(string) ([]proto.Item, error)
+	History        func(string) (*agy.Projection, error)
 	ContextHistory func(string) agy.ContextSnapshot
 	Start          func(ctx context.Context, id, cwd, launcher, ticket string, profile ServerProfile) (Server, error)
 	RefreshBinding func(ctx context.Context, id, ticket string) error
@@ -820,14 +819,8 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	}
 	echo, mediaLevel := 0, s.MediaNotice
 	if !harness.CommandOnly(text, len(p.Images)) {
-		if r.cfg.ContextHistory != nil {
-			echo = r.cfg.ContextHistory(s.Conversation).EchoStep
-			if echo > n.correctedStep {
-				text = prompts.RenderReplyCorrection() + "\n\n" + text
-			}
-		}
-		notice, level := r.conversationMediaNotice(s)
-		mediaLevel = level
+		var notice string
+		notice, mediaLevel, echo = r.inputNotices(s, n.correctedStep)
 		if notice != "" {
 			text = notice + "\n\n" + text
 		}

@@ -164,6 +164,7 @@ func TestLegacySideQueuedReviewRehomesToMain(t *testing.T) {
 	if got := strings.Join(f.noticesTo("side1"), "\n"); strings.Contains(got, "legacy-review-marker-5732") {
 		t.Fatalf("the old side received the rehomed review:\n%s", got)
 	}
+	workerReportedDone(t, s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", withTodo(todo.ID, acceptArgs(todoNow(s, todo.ID)))); err != nil {
 		t.Fatalf("main could not accept the rehomed review: %v", err)
 	}
@@ -493,6 +494,7 @@ func TestLegacySideDrainingReviewRehomesAfterRestart(t *testing.T) {
 	if got := h.count("conv1"); got != before {
 		t.Fatalf("the detached head generated another main turn after restart: before %d, after %d", before, got)
 	}
+	workerReportedDone(t, s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", withTodo(todo.ID, acceptArgs(todoNow(s, todo.ID)))); err != nil {
 		t.Fatalf("main could not accept the review replayed during the old side's drain: %v", err)
 	}
@@ -551,6 +553,7 @@ func TestLegacySideDrainingTextNoticeRehomesAfterRestart(t *testing.T) {
 	if got := h.count("conv1"); got != before {
 		t.Fatalf("the text fallback repeated after its head was detached: before %d, after %d", before, got)
 	}
+	workerReportedDone(t, s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", withTodo(todo.ID, acceptArgs(todoNow(s, todo.ID)))); err != nil {
 		t.Fatalf("main could not accept the pre-structured notice's task: %v", err)
 	}

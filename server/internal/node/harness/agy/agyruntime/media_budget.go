@@ -75,16 +75,24 @@ func mediaNotice(used, budget int64, given int) (string, int) {
 		Percent: percent, Hard: level == mediaNoticeHard}), level
 }
 
-// conversationMediaNotice is mediaNotice for the conversation of session s, from its history.
-func (r *Runtime) conversationMediaNotice(s row) (string, int) {
-	if r.cfg.History == nil || r.cfg.MediaBudget <= 0 || s.Conversation == "" {
-		return "", s.MediaNotice
+// inputNotices reads one transcript projection for the next prompt. It is
+// independent of the context callback settling the previous turn.
+func (r *Runtime) inputNotices(s row, corrected int) (notice string, level, echo int) {
+	if r.cfg.History == nil || s.Conversation == "" {
+		return "", s.MediaNotice, 0
 	}
-	items, err := r.cfg.History(s.Conversation)
+	h, err := r.cfg.History(s.Conversation)
 	if err != nil {
-		return "", s.MediaNotice
+		return "", s.MediaNotice, 0
 	}
-	return mediaNotice(inlineMediaBytes(items), r.cfg.MediaBudget, s.MediaNotice)
+	notice, level = mediaNotice(inlineMediaBytes(h.Items()), r.cfg.MediaBudget, s.MediaNotice)
+	if echo = h.EchoStep(); echo > corrected {
+		if notice != "" {
+			notice += "\n\n"
+		}
+		notice += prompts.RenderReplyCorrection()
+	}
+	return notice, level, echo
 }
 
 func mebibytes(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }

@@ -111,12 +111,8 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 			launch, err := h.Launch(name)
 			return err == nil && hosts.HostSignedIn(ctx, launch)
 		},
-		History: func(id string) ([]proto.Item, error) {
-			history, err := reader.Read(agydriver.Ref{Root: agyruntime.ConversationRoot(data, managed, id), Conversation: id})
-			if err != nil {
-				return nil, err
-			}
-			return history.Items(), nil
+		History: func(id string) (*agydriver.Projection, error) {
+			return reader.Read(agydriver.Ref{Root: agyruntime.ConversationRoot(data, managed, id), Conversation: id})
 		},
 		ContextHistory: func(id string) agydriver.ContextSnapshot {
 			history, err := reader.Summary(agydriver.Ref{Root: agyruntime.ConversationRoot(data, managed, id), Conversation: id})

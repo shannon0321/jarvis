@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -34,9 +35,9 @@ func TestForkStartsOnlyFromTheLatestReply(t *testing.T) {
 
 func TestForkRemembersNativeSubagentHistoryAcrossRestarts(t *testing.T) {
 	reads := 0
-	cfg := RuntimeConfig{State: filepath.Join(t.TempDir(), "sessions.json"), Logf: t.Logf, History: func(string) ([]proto.Item, error) {
+	cfg := RuntimeConfig{State: filepath.Join(t.TempDir(), "sessions.json"), Logf: t.Logf, History: func(string) (*agy.Projection, error) {
 		reads++
-		return []proto.Item{{Kind: proto.KindToolUse, Facets: &proto.ItemFacets{Native: &proto.NativeRef{Name: "invoke_subagent"}}}}, nil
+		return new(agy.Projection).WithItems([]proto.Item{{Kind: proto.KindToolUse, Facets: &proto.ItemFacets{Native: &proto.NativeRef{Name: "invoke_subagent"}}}}), nil
 	}}
 	r := newTestRuntime(t, cfg)
 	s := row{nativeRow: nativeRow{Conversation: "native-id"}, sessionRow: sessionRow{SessionID: "session", StartedByPersona: true}}

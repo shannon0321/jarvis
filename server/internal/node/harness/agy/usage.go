@@ -236,9 +236,11 @@ func (h *Projection) Model() (string, time.Time) { return h.usage.model, h.usage
 // ContextWindow returns the model context window recorded in the transcript, or 0 if none was recorded.
 func (h *Projection) ContextWindow() int { return h.usage.contextWindow }
 
+// EchoStep identifies the reply that needs a correction on the next prompt.
+func (h *Projection) EchoStep() int { return h.usage.echoStep }
+
 // ContextSnapshot contains the checkpoint and occupation in one native export.
 type ContextSnapshot struct {
-	EchoStep int
 	Sequence int
 	Cycles   int
 	Used     int
@@ -248,7 +250,7 @@ type ContextSnapshot struct {
 }
 
 func (h *Projection) NativeContext() ContextSnapshot {
-	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions, EchoStep: h.usage.echoStep,
+	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions,
 		Used: h.usage.contextTokens, Pre: h.usage.checkpointPreTokens, Model: h.usage.model, Window: h.usage.contextWindow}
 }
 

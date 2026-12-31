@@ -970,6 +970,7 @@ func TestMainCloseoutDurableBatchSurvivesBusyMainAndRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		workerReportedDone(t, s, td.ID)
 		tasks = append(tasks, task{td.ID, lead, "commit 1234567890abcdef1234567890abcdef12345678 https://example.com/" + name + "/pull/9"})
 	}
 	results := make(chan error, len(tasks))

@@ -37,10 +37,11 @@ func (r *Runtime) branch(ctx context.Context, s row, method string, p parameters
 	if s.ForkHistory == forkInvokedSubagents {
 		return nil, &rpc.Error{Code: "fork_subagents"}
 	}
-	items, err := r.cfg.History(s.Conversation)
+	history, err := r.cfg.History(s.Conversation)
 	if err != nil {
 		return nil, err
 	}
+	items := history.Items()
 	switch historyForkState(items) {
 	case forkInvokedSubagents:
 		r.blockFork(s)
@@ -123,9 +124,9 @@ func (r *Runtime) loadForkHistory(ctx context.Context) {
 		if ctx.Err() != nil {
 			break
 		}
-		items, err := r.cfg.History(s.Conversation)
+		history, err := r.cfg.History(s.Conversation)
 		if err == nil {
-			known[s.SessionID] = historyForkState(items)
+			known[s.SessionID] = historyForkState(history.Items())
 		}
 	}
 	r.mu.Lock()
