@@ -128,7 +128,7 @@ func grants(r hookwire.RuleConfig) []string {
 func holdsBack(h hookwire.HandlerConfig) bool {
 	var f hookwire.InboxFiling
 	return h.Action == hookwire.TransformPayload &&
-		(json.Unmarshal(h.TransformPayload, &f) != nil || f.Archive || f.Tier == "fyi" || f.Tier == "noise")
+		(json.Unmarshal(h.TransformPayload, &f) != nil || f.Archive || f.CooldownMS > 0 || f.Tier == "fyi" || f.Tier == "noise")
 }
 
 // whyExpands is why applying next over prior needs the owner, none when it only narrows. A nil next removes the rule, a
@@ -194,7 +194,7 @@ func (h *Hooks) card(ctx context.Context, call assistantwire.ToolCall, id, diges
 			} else {
 				lines = append(lines, t("inbox_immediate", nil))
 			}
-			limits := rule.Limits.Effective()
+			limits := rule.EffectiveLimits()
 			lines = append(lines, t("inbox_limits", i18n.Args{"hourly": limits.MaxRunsPerHour, "concurrent": limits.MaxConcurrent}))
 			if rule.Handler.Type == hookwire.Agent {
 				lines = append(lines, t("inbox_wake_limit", i18n.Args{"hourly": managerstore.InboxAgentHourlyLimit}))
@@ -236,7 +236,12 @@ func effectsOf(l i18n.Lang, rule hookwire.RuleConfig) string {
 		}
 		parts = append(parts, t("calls", i18n.Args{"extension": extension}))
 	case hookwire.Agent:
-		parts = append(parts, t("inbox_main", nil))
+		if target := h.Target; target != nil && target.Kind == "agent" {
+			raw, _ := json.Marshal(target)
+			parts = append(parts, t("inbox_agent", i18n.Args{"target": string(raw)}))
+		} else {
+			parts = append(parts, t("inbox_main", nil))
+		}
 		if h.Settle == "handled" {
 			parts = append(parts, t("inbox_handled", nil))
 		}
@@ -262,8 +267,12 @@ func effectsOf(l i18n.Lang, rule hookwire.RuleConfig) string {
 				parts = append(parts, t("files_inbox", nil))
 			case filing.Tier != "":
 				parts = append(parts, t("tiers_inbox", i18n.Args{"tier": i18n.T(l, "assistant-inbox_chain.tier_"+filing.Tier)}))
+			case filing.CooldownMS > 0:
 			default:
 				parts = append(parts, t("rewrites", i18n.Args{"input": textfmt.Clip(string(h.TransformPayload), 400)}))
+			}
+			if filing.CooldownMS > 0 {
+				parts = append(parts, t("inbox_cooldown", i18n.Args{"ms": filing.CooldownMS}))
 			}
 		case hookwire.ContinueTurn:
 			parts = append(parts, t("continues", i18n.Args{"limit": hookwire.ContinueLimit}))

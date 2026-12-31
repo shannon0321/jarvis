@@ -135,6 +135,12 @@ func TestGoldenDefaultRoutines(t *testing.T) {
 	}
 }
 
+func TestGoldenInboxSpecialist(t *testing.T) {
+	m := prompts.ExternalInboxMessage{Language: "en", ID: "run", ItemID: "item", Source: "http:demo", Title: "Checks", Content: "details", Instructions: "Inspect builds."}
+	golden(t, "inbox_triage", prompts.RenderInboxTriage(m))
+	golden(t, "inbox_escalation", prompts.RenderInboxEscalation(m))
+}
+
 func TestGoldenHooksSettingsDescription(t *testing.T) {
 	golden(t, "settings_hooks", prompts.SettingsHooks())
 }

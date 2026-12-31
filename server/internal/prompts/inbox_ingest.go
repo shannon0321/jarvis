@@ -22,6 +22,8 @@ type ExternalInboxMessage struct {
 	Metadata     string
 	Content      string
 	OmittedCount int
+	Instructions string
+	ReadOnly     bool
 }
 
 func escapePersonaTags(s string) string {
@@ -62,6 +64,8 @@ func renderInboxMessage(name string, m ExternalInboxMessage) string {
 		Metadata:     sanitizeInboxLine(m.Metadata),
 		Content:      escapePersonaTags(strings.TrimSpace(m.Content)),
 		OmittedCount: m.OmittedCount,
+		Instructions: escapePersonaTags(m.Instructions),
+		ReadOnly:     m.ReadOnly,
 	}
 	envelopeTitle := safe.Source
 	if safe.Title != "" {
@@ -79,4 +83,9 @@ func renderInboxMessage(name string, m ExternalInboxMessage) string {
 			"source":        safe.Source,
 		},
 	}, body)
+}
+
+func RenderInboxTriage(m ExternalInboxMessage) string { return renderInboxMessage("inbox/triage", m) }
+func RenderInboxEscalation(m ExternalInboxMessage) string {
+	return renderInboxMessage("inbox/escalation", m)
 }

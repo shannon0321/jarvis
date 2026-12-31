@@ -268,50 +268,52 @@ func (e *Engine) checked(rules []hookwire.RuleConfig) []hookwire.RuleConfig {
 // none decides anything. It reads only what a Refresh compiled of the hooks files and the store, and decides nothing before
 // the first one: it reads no file or store, takes no lock, runs no handler and asks no extension, so a host calls it
 // under its locks and Refreshes outside them.
-func (e *Engine) InboxGate(in hookwire.Invocation) (hookwire.Decision, string) {
-	none := hookwire.Decision{Action: hookwire.Pass}
-	if e == nil {
-		return none, ""
+func (e *Engine) InboxGate(in hookwire.Invocation, cooling func(string, time.Duration) bool) (hookwire.Decision, string) {
+	if e == nil || e.current.Load() == nil {
+		return hookwire.Decision{Action: hookwire.Pass}, ""
 	}
-	s := e.current.Load() // never snapshot(), which compiles when nothing is
-	if s == nil {
-		return none, ""
-	}
+	return inboxGate(e.current.Load(), in, cooling, nil)
+}
+
+// Preview and admission walk the same gates. Only the Inbox can record a cooldown.
+func inboxGate(s *snapshot, in hookwire.Invocation, cooling func(string, time.Duration) bool, matched func(*rule)) (hookwire.Decision, string) {
 	list := slices.DeleteFunc(slices.Concat(s.files.rules, s.store.rules), func(r *rule) bool {
 		return r.cfg.Event != hookwire.InboxReceived || r.cfg.Handler.Type != hookwire.Declarative || r.observes() || r.tripped != ""
 	})
-	if len(list) == 0 {
-		return none, ""
-	}
 	sortRules(list)
-	payload := decodePayload(in.Payload)
+	payload := inboxMatchPayload(in)
 	var filing hookwire.InboxFiling
-	var decided, noted *rule // the rule that archived or tiered, else the one that noted
-	var deciding, noting string
+	var decided, noted *rule
+	var note string
 	for _, r := range list {
+		if r.match == nil || !r.match(in.Session, payload) {
+			continue
+		}
+		if matched != nil {
+			matched(r)
+		}
 		var set hookwire.InboxFiling
-		if r.match == nil || !r.match(in.Session, payload) || r.cfg.Handler.Action != hookwire.TransformPayload ||
-			json.Unmarshal(r.cfg.Handler.TransformPayload, &set) != nil {
+		if r.cfg.Handler.Action != hookwire.TransformPayload || json.Unmarshal(r.cfg.Handler.TransformPayload, &set) != nil {
 			continue
 		}
 		if set.Note != "" {
-			noted, noting = r, set.Note
+			noted, note = r, set.Note
 		}
 		if set.Tier != "" {
-			filing.Tier, decided, deciding = set.Tier, r, set.Note
+			payload.Tier = set.Tier
+			filing.Tier, decided, filing.Note = set.Tier, r, set.Note
 		}
-		if set.Archive {
-			filing.Archive, decided, deciding = true, r, set.Note
+		if set.Archive || set.CooldownMS > 0 && cooling != nil && cooling(r.cfg.ID, time.Duration(set.CooldownMS)*time.Millisecond) {
+			filing.Archive, decided, filing.Note = true, r, set.Note
 			break
 		}
 	}
 	by := cmp.Or(decided, noted)
 	if by == nil {
-		return none, ""
+		return hookwire.Decision{Action: hookwire.Pass}, ""
 	}
-	filing.Note = deciding
 	if decided == nil {
-		filing.Note = noting
+		filing.Note = note
 	}
 	title := ""
 	if by.cfg.Meta != nil {
@@ -319,6 +321,12 @@ func (e *Engine) InboxGate(in hookwire.Invocation) (hookwire.Decision, string) {
 	}
 	raw, _ := json.Marshal(filing)
 	return hookwire.Decision{Action: hookwire.TransformPayload, TransformPayload: raw, Reason: cmp.Or(title, filing.Note)}, by.cfg.ID
+}
+
+func inboxMatchPayload(in hookwire.Invocation) matchPayload {
+	p := decodePayload(in.Payload)
+	p.minute = clockMinute(in.Timestamp)
+	return p
 }
 
 func sortRules(list []*rule) {
@@ -573,7 +581,7 @@ func (e *Engine) Match(in hookwire.Invocation) []hookwire.RuleConfig {
 func (e *Engine) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
 	if in.Event == hookwire.InboxReceived {
 		var out []hookwire.RuleConfig
-		payload := decodePayload(in.Payload)
+		payload := inboxMatchPayload(in)
 		for _, r := range e.inboxObservers() {
 			if r.match(in.Session, payload) {
 				out = append(out, r.cfg)
@@ -648,11 +656,33 @@ func (e *Engine) Preview(in hookwire.Invocation, stored []Stored) []Outcome {
 	e.Refresh()
 	s := *e.snapshot()
 	s.store = storeSet{read: true, rules: e.compileStored(stored)}
+	if in.Event == hookwire.InboxReceived {
+		var out []Outcome
+		decision, _ := inboxGate(&s, in, nil, func(r *rule) {
+			out = append(out, Outcome{RuleID: r.cfg.ID, Mode: hookwire.ModeGate, Action: r.cfg.Handler.Action, Reason: r.cfg.Handler.Reason})
+		})
+		payload := inboxMatchPayload(in)
+		var filing hookwire.InboxFiling
+		if decision.Action == hookwire.TransformPayload {
+			_ = json.Unmarshal(decision.TransformPayload, &filing)
+		}
+		if filing.Archive {
+			return out
+		}
+		payload.Tier = cmp.Or(filing.Tier, payload.Tier)
+		sortRules(s.store.rules)
+		for _, r := range s.store.rules {
+			if inboxObserver(r) && r.match(in.Session, payload) {
+				out = append(out, Outcome{RuleID: r.cfg.ID, Mode: hookwire.ModeObserve, WouldExecute: r.cfg.Handler.Type, Paused: e.paused(r)})
+			}
+		}
+		return out
+	}
 	list := e.userRules(context.Background(), &s, in)
 	sortRules(list)
 	payload := decodePayload(in.Payload)
 	var out []Outcome
-	ended := false // a deny, or an archived item, ends the gates
+	ended := false // a deny ends the gates
 	for _, r := range list {
 		if r.match != nil && !r.match(in.Session, payload) || ended && !r.observes() {
 			continue
@@ -669,10 +699,6 @@ func (e *Engine) Preview(in hookwire.Invocation, stored []Stored) []Outcome {
 			case h.Action == hookwire.Deny:
 				ended = true
 			case len(h.TransformPayload) == 0:
-			case in.Event == hookwire.InboxReceived: // a filing patches the item, which the next rule sees as it was
-				var filing hookwire.InboxFiling
-				_ = json.Unmarshal(h.TransformPayload, &filing)
-				ended = filing.Archive
 			default:
 				in.Payload = h.TransformPayload
 				payload = decodePayload(in.Payload)

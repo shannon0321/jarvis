@@ -102,6 +102,9 @@ func checkLink(name string, v *string) error {
 // Mark records how item id was dealt with and files or reopens it to match: handled and archived file it, open
 // reopens it. by is who marks it when the mark names nobody ("owner" from the app, "assistant" from a tool).
 func (d *Domain) Mark(ctx context.Context, id string, m Mark, by string) (Detail, error) {
+	if d.agent != "" && (m.State == StateOpen || m.HandledBy != "" || m.LinkedTodoID != nil || m.LinkedA2ATaskID != nil) {
+		return Detail{}, badMark("a specialist may only file delivered items and leave a note")
+	}
 	if m.State != StateOpen && m.State != StateHandled && m.State != StateArchived {
 		return Detail{}, badMark("state must be open, handled or archived")
 	}
@@ -128,8 +131,11 @@ func (d *Domain) Mark(ctx context.Context, id string, m Mark, by string) (Detail
 	}
 	if st := d.store(); st != nil {
 		now := d.now()
-		rec := managerstore.InboxTriage{ItemID: id, State: m.State, TriageNote: v.TriageNote, HandledBy: v.HandledBy,
+		rec := managerstore.InboxTriage{ItemID: v.ID, State: m.State, TriageNote: v.TriageNote, HandledBy: v.HandledBy,
 			HandledAt: v.HandledAt, LinkedA2ATaskID: v.LinkedA2ATaskID, LinkedTodoID: v.LinkedTodoID, UpdatedAt: now}
+		if d.agent != "" {
+			rec.ExpectedLast = &v.last
+		}
 		if rec.LinkedTodoID == v.TodoID {
 			rec.LinkedTodoID = "" // the core's own link is read from the item
 		}
@@ -153,7 +159,13 @@ func (d *Domain) Mark(ctx context.Context, id string, m Mark, by string) (Detail
 		}
 	}
 	if done := m.State != StateOpen; done != (v.DoneAt != nil) {
-		if err := d.d.Book.SetInboxItemDone(ctx, id, done); err != nil {
+		var err error
+		if d.agent != "" {
+			err = d.d.Handle(ctx, v.ID, v.version)
+		} else {
+			err = d.d.Book.SetInboxItemDone(ctx, id, done)
+		}
+		if err != nil {
 			return Detail{}, err
 		}
 	}

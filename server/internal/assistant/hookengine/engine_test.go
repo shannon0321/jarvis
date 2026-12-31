@@ -110,7 +110,7 @@ func TestTheInboxGateIsCompiledWithTheEngine(t *testing.T) {
 	if store.reads != 1 {
 		t.Fatalf("%d reads as it was built", store.reads)
 	}
-	_, by := e.InboxGate(hookwire.Invocation{Event: hookwire.InboxReceived, Payload: json.RawMessage(`{"source":"github"}`)})
+	_, by := e.InboxGate(hookwire.Invocation{Event: hookwire.InboxReceived, Payload: json.RawMessage(`{"source":"github"}`)}, nil)
 	if by != "file" || store.reads != 1 {
 		t.Fatalf("decided by %q, %d reads", by, store.reads)
 	}

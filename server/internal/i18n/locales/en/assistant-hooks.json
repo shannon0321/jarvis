@@ -23,6 +23,8 @@
   "and": " and ",
   "off": "is off ({effects})",
   "watches": "only watches: {effects}",
+  "inbox_agent": "delivers to a dedicated Agent with these settings {target}",
+  "inbox_cooldown": "archives repeats from the same source, adapter and sender with the same title for {ms} ms",
   "inbox_main": "delivers to the main conversation",
   "inbox_handled": "marks delivered items handled",
   "inbox_batch": "Batches by {by}, up to {batch} items.",

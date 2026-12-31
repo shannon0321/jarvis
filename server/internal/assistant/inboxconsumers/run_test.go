@@ -56,7 +56,7 @@ func (b *items) RecentArrivals(context.Context, time.Time) (map[string]string, e
 	return out, nil
 }
 
-func (b *items) Event(_ context.Context, id string) (assistantwire.InboxEvent, bool, error) {
+func (b *items) Event(_ context.Context, id, _ string) (assistantwire.InboxEvent, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.ids[id] {

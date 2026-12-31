@@ -417,10 +417,13 @@ type LifecycleHookMatcher struct {
 	Conversations []string `json:"conversations,omitempty"`
 	Senders       []string `json:"senders,omitempty"`
 	AddressedTo   []string `json:"addressed_to,omitempty"`
-	Kinds         []string `json:"kinds,omitempty"`
-	TitleRegex    string   `json:"title_regex,omitempty"`
-	TextRegex     string   `json:"text_regex,omitempty"`
-	ChannelIds    []string `json:"channel_ids,omitempty"`
+	Tiers         []string `json:"tiers,omitempty"`
+	// Owner-local HH:MM-HH:MM, including windows crossing midnight.
+	TimeWindows []string `json:"time_windows,omitempty"`
+	Kinds       []string `json:"kinds,omitempty"`
+	TitleRegex  string   `json:"title_regex,omitempty"`
+	TextRegex   string   `json:"text_regex,omitempty"`
+	ChannelIds  []string `json:"channel_ids,omitempty"`
 	// A2ASend and A2AReceived only, as peer_ids and intents; text_regex matches their words too. internal: one of the
 	// owner's own sessions, external: a registered Agent.
 	PeerKinds []string               `json:"peer_kinds,omitempty"`

@@ -210,6 +210,7 @@
   "effect_continue_turn": "再继续一轮",
   "effect_suppress": "不再上报",
   "effect_transform_payload": "改写内容",
+  "effect_agent": "投递到 Agent",
   "effect_file": "归档或分级",
   "effect_inject_context": "补充提示",
   "effect_emit_messages": "发通知",

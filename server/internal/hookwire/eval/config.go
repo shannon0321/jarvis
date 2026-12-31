@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -93,7 +92,7 @@ func strictly(raw []byte, v any) error {
 const builtinPrefix = "builtin/"
 
 // inboxKeys are the Inbox match keys of InboxReceived, as its errors name them.
-const inboxKeys = "sources, adapter_ids, channel_kinds, conversations, senders, addressed_to, kinds, title_regex, text_regex"
+const inboxKeys = "sources, adapter_ids, channel_kinds, conversations, senders, addressed_to, kinds, tiers, time_windows, title_regex, text_regex"
 
 // Templates are the rules Persona ships, each off: the owner turns one on by keeping it under its id.
 func Templates() []hookwire.RuleConfig {
@@ -264,23 +263,26 @@ func bare(m hookwire.Matcher) hookwire.Matcher {
 	return m
 }
 
-// checkFiling: the transform_payload of an InboxReceived rule names archive, tier and note alone, each of its kind.
+func inboxTier(tier string) bool { return tier == "action" || tier == "fyi" || tier == "noise" }
 func checkFiling(raw json.RawMessage) error {
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(raw, &keys) != nil || keys == nil {
 		return errors.New("transform_payload is a JSON object")
 	}
 	for key := range keys {
-		if key != "archive" && key != "tier" && key != "note" {
-			return fmt.Errorf("transform_payload takes archive, tier and note, not %q", key)
+		if key != "archive" && key != "tier" && key != "note" && key != "cooldown_ms" {
+			return fmt.Errorf("transform_payload takes archive, tier, note and cooldown_ms, not %q", key)
 		}
 	}
 	var filing hookwire.InboxFiling
 	if err := json.Unmarshal(raw, &filing); err != nil {
 		return fmt.Errorf("transform_payload: %w", err)
 	}
-	if _, named := keys["tier"]; named && !slices.Contains([]string{"action", "fyi", "noise"}, filing.Tier) {
+	if _, named := keys["tier"]; named && !inboxTier(filing.Tier) {
 		return errors.New("transform_payload: tier is action, fyi or noise")
+	}
+	if _, named := keys["cooldown_ms"]; named && (filing.CooldownMS < 1 || filing.CooldownMS > 86400000 || filing.Archive) {
+		return errors.New("cooldown_ms is 1 to 86400000 and cannot accompany an unconditional archive")
 	}
 	return nil
 }
@@ -385,6 +387,10 @@ func inboxKey(m hookwire.Matcher) string {
 		return "senders"
 	case m.AddressedTo != nil:
 		return "addressed_to"
+	case m.Tiers != nil:
+		return "tiers"
+	case m.TimeWindows != nil:
+		return "time_windows"
 	case m.Kinds != nil:
 		return "kinds"
 	case m.TitleRegex != "":
@@ -430,25 +436,24 @@ func toolKey(m hookwire.Matcher) string {
 	return ""
 }
 
-// narrows says whether an Inbox match leaves some item out: by one of its own keys, or by every one of its any.
+// Check the whole predicate including any. Even complementary branches must
+// leave some tier and minute out when no source, sender or text is needed.
 func narrows(m hookwire.Matcher) bool {
-	for _, list := range [][]string{m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds} {
-		if len(list) > 0 {
-			return true
-		}
-	}
-	return leavesOut(m.TitleRegex) || leavesOut(m.TextRegex) ||
-		len(m.Any) > 0 && !slices.ContainsFunc(m.Any, func(b hookwire.Matcher) bool { return !narrows(b) })
-}
-
-// leavesOut: a regex that matches the empty string matches every text. One that does not compile is for the compiler to
-// refuse.
-func leavesOut(expr string) bool {
-	if expr == "" {
+	match, err := compileMatcher(m)
+	if err != nil {
+		return true
+	} // the compiler reports the invalid key
+	if match == nil {
 		return false
 	}
-	re, err := regexp.Compile(expr)
-	return err != nil || !re.MatchString("")
+	for _, tier := range []string{"action", "fyi", "noise"} {
+		for minute := range 24 * 60 {
+			if !match(hookwire.SessionContext{}, matchPayload{InboxPayload: InboxPayload{Tier: tier, minute: minute}}) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DecodeRule reads one rule of a hooks file or of the store. A match key, a mode or a value nobody knows is an error:
@@ -603,14 +608,26 @@ func checkHandler(rule hookwire.RuleConfig) error {
 			return errors.New("an extension handler names its extension_id")
 		}
 	case hookwire.Agent:
-		if h.Target == nil || h.Target.Kind != "main" {
-			return errors.New("an InboxReceived agent target.kind must be main")
+		t := h.Target
+		switch {
+		case t == nil || t.Kind != "main" && t.Kind != "agent":
+			return errors.New("an InboxReceived agent target.kind is main or agent")
+		case t.Kind == "main":
+			if *t != (hookwire.AgentTargetConfig{Kind: "main"}) {
+				return errors.New("a main target takes only kind")
+			}
+		case blank(t.Machine) || !filepath.IsAbs(t.Cwd) || blank(t.Title) || strings.ContainsAny(t.Title, "\r\n"):
+			return errors.New("an agent target needs machine, absolute cwd and a single-line title")
+		case t.Role != "" && t.Role != "worker" && t.Role != "read_only":
+			return errors.New("target.role is worker or read_only")
+		case t.ReuseKey != "" && blank(t.ReuseKey):
+			return errors.New("target.reuse_key cannot be blank")
 		}
 		if h.Settle != "" && h.Settle != "handled" {
 			return errors.New("agent settle is empty or handled")
 		}
 		if len(h.Command) > 0 || h.URL != "" || h.ExtensionID != "" || h.ContributionID != "" || h.Method != "" {
-			return errors.New("an InboxReceived agent handler delivers only to main")
+			return errors.New("an agent handler takes no other handler settings")
 		}
 	default:
 		return fmt.Errorf("unknown handler type %q", h.Type)
@@ -621,7 +638,7 @@ func checkHandler(rule hookwire.RuleConfig) error {
 // emptyList: a list of m or of a branch is there but empty.
 func emptyList(m hookwire.Matcher) bool {
 	for _, list := range [][]string{m.Roles, m.Harnesses, m.ToolKinds, m.ToolNames, m.SignalKinds, m.CwdGlobs, m.PathGlobs,
-		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds, m.ChannelIds,
+		m.Sources, m.AdapterIds, m.ChannelKinds, m.Conversations, m.Senders, m.AddressedTo, m.Kinds, m.Tiers, m.TimeWindows, m.ChannelIds,
 		m.PeerKinds, m.PeerIds, m.Intents} {
 		if list != nil && len(list) == 0 {
 			return true

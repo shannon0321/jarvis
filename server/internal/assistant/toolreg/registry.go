@@ -27,6 +27,7 @@ type ToolManifest struct {
 }
 
 type CallContext struct {
+	InboxRef                            string // manager-bound, scoped to deliveries to this worker
 	MachineID, SessionID, Role, SpaceID string
 	TargetMachine                       string
 	Assistant                           bool

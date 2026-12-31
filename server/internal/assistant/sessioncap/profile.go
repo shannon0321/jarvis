@@ -253,3 +253,18 @@ func (p RoleCapabilityProfile) selected(name string, tags []string, workNode boo
 	}
 	return p.Direct(name) || slices.ContainsFunc(tags, func(tag string) bool { return slices.Contains(p.IncludeTags, tag) })
 }
+
+func InboxRole(role string) bool { return role == "inbox:worker" || role == "inbox:read_only" }
+
+// InboxWorker keeps the owner's Worker restrictions and limits this session to the items
+// the Inbox assigned it, knowledge reads, and an explicit report.
+func (p Policy) InboxWorker(readOnly bool) Policy {
+	allowed := []string{"knowledge_read", "knowledge_search", "tool_info", "report_to_supervisor", "inbox_get"}
+	if !readOnly {
+		allowed = append(allowed, "inbox_mark")
+	}
+	p.base.AllowTools = allowed
+	p.base.IncludeTags = nil
+	p.layers = append(p.layers, RoleCapabilityProfile{AllowTools: allowed})
+	return p
+}

@@ -29,8 +29,11 @@ func (d *Domain) EncodeExternal(spec assistantwire.InboxHTTPItem) (raw []byte, d
 		Messages: []InboxChainMessage{{Sender: it.Sender, Text: textfmt.Clip(it.Preview, chainMessageText)}},
 	}}
 	if d.deps.Consumers != nil {
-		plan := d.deps.Consumers.Received(pushEvent(&it, spec))
-		d.applyPlan(&it, plan, d.deps.Clock.Now())
+		now := d.deps.Clock.Now()
+		d.mu.Lock()
+		plan := d.planItem(&it, pushEvent(&it, spec), now, func(*InboxItem) {})
+		d.mu.Unlock()
+		d.applyPlan(&it, plan, now)
 		deliveries, archivedByGate = plan.Deliveries, plan.Archive
 	}
 	raw, err = json.Marshal(&it)

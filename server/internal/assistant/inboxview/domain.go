@@ -46,6 +46,8 @@ type Flow interface {
 // Dependencies are the view's collaborators.
 type Dependencies struct {
 	Book Book
+	// Handle files only the exact version delivered to a specialist.
+	Handle func(context.Context, string, string) error
 	// Store: nil keeps no triage records (every filed item is archived).
 	Store func() Store
 	// Flow: nil shows no deliveries.
@@ -54,7 +56,14 @@ type Dependencies struct {
 }
 
 // Domain is the owner's Inbox view.
-type Domain struct{ d Dependencies }
+type Domain struct {
+	d     Dependencies
+	agent string
+}
+
+// ForAgent scopes a worker to the versions addressed to its session. An ordinary
+// Inbox view has no such restriction.
+func (d Domain) ForAgent(ref string) *Domain { d.agent = ref; return &d }
 
 // New makes the view.
 func New(d Dependencies) *Domain { return &Domain{d: d} }
@@ -108,6 +117,7 @@ type Item struct {
 	// Deliveries are what handled the version the item holds now, newest change first.
 	Deliveries []assistantwire.InboxDeliverySummary `json:"deliveries,omitempty"`
 	version    string
+	last       string
 }
 
 // Detail is one item opened: its whole text and the channel it came from.
@@ -184,7 +194,7 @@ func decode(raw json.RawMessage) (Detail, bool) {
 	content := cmp.Or(strings.TrimSpace(s.Body), humanInboxContent(s.Context), s.Preview)
 	d := Detail{Item: Item{ID: s.ID, Source: s.Source, Sender: s.Sender, Title: s.Title, Preview: s.Preview,
 		TodoID: s.TodoID, DoneAt: s.DoneAt, StartedAt: s.StartedAt, UpdatedAt: s.UpdatedAt, More: more(s),
-		version: cmp.Or(s.Version, assistantwire.InboxItemVersion(s.ID, s.Last))}, Content: content}
+		last: s.Last, version: cmp.Or(s.Version, assistantwire.InboxItemVersion(s.ID, s.Last))}, Content: content}
 	if s.Source == httpSource && s.AccountName != "" {
 		d.Source = s.AccountName
 	}
@@ -359,12 +369,16 @@ func (d *Domain) deliveries(ctx context.Context, items []Item) error {
 
 // Get opens one item.
 func (d *Domain) Get(ctx context.Context, id string) (Detail, bool) {
+	var version string
+	if d.agent != "" {
+		version, id, _ = strings.Cut(id, ":")
+	}
 	raw, ok := d.d.Book.InboxItemJSON(ctx, id)
 	if !ok {
 		return Detail{}, false
 	}
 	v, ok := decode(raw)
-	if !ok {
+	if !ok || d.agent != "" && v.version != version {
 		return Detail{}, false
 	}
 	one := []Item{v.Item}
@@ -375,6 +389,14 @@ func (d *Domain) Get(ctx context.Context, id string) (Detail, bool) {
 		return Detail{}, false
 	}
 	v.Item = one[0]
+	if d.agent != "" {
+		v.Deliveries = slices.DeleteFunc(v.Deliveries, func(row assistantwire.InboxDeliverySummary) bool {
+			return !row.AddressedTo(d.agent)
+		})
+		if len(v.Deliveries) == 0 {
+			return Detail{}, false
+		}
+	}
 	return v, true
 }
 

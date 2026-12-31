@@ -22,7 +22,7 @@ type planningConsumers struct {
 	plan   managerstore.InboxPlan
 }
 
-func (c *planningConsumers) Received(ev assistantwire.InboxEvent) managerstore.InboxPlan {
+func (c *planningConsumers) Received(ev assistantwire.InboxEvent, _ func(string, time.Duration) bool) managerstore.InboxPlan {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events = append(c.events, ev)
@@ -303,7 +303,7 @@ func TestEventReadsAnItemBackAsItCameIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	came := consumers.seen()[0]
-	got, ok, err := d.Event(ctx, "http:abc")
+	got, ok, err := d.Event(ctx, "http:abc", "")
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
@@ -317,7 +317,7 @@ func TestEventReadsAnItemBackAsItCameIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	collected := consumers.seen()[1]
-	got, ok, err = d.Event(ctx, collected.ItemID)
+	got, ok, err = d.Event(ctx, collected.ItemID, "")
 	if err != nil || !ok || got.ArrivedAt.IsZero() {
 		t.Fatal(got, ok, err)
 	}
@@ -332,11 +332,11 @@ func TestEventReadsAnItemBackAsItCameIn(t *testing.T) {
 	d.mu.Lock()
 	d.drop("http:abc")
 	d.mu.Unlock()
-	got, ok, err = d.Event(ctx, "http:abc")
+	got, ok, err = d.Event(ctx, "http:abc", "")
 	if err != nil || !ok || got.Source != "http:team-bot" || got.ThreadKey != "adapter:team-bot:general/t1" {
 		t.Fatal("a done item past memory: ", got, ok, err)
 	}
-	if _, ok, err := d.Event(ctx, "nothing"); ok || err != nil {
+	if _, ok, err := d.Event(ctx, "nothing", ""); ok || err != nil {
 		t.Fatal(ok, err)
 	}
 }

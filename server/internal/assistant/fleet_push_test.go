@@ -104,3 +104,30 @@ func TestDoneAlertBodyStartsWithTheReport(t *testing.T) {
 func doneAlert(l i18n.Lang, sess proto.Session) (head, text string) {
 	return doneAlertIn(l, sess, spaceOf(sess) != "")
 }
+
+func TestInboxWorkerKeepsNativeCardsLocalAndFinishesQuietly(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	s := ft.s
+	s.roles.Reserve(s.canonical("mac"), "inbox-worker", "inbox:worker")
+	now := time.Now()
+	c := proto.Session{SessionID: "inbox-worker", MachineID: "mac", Cwd: "/work", Status: proto.StatusDone, LastText: "Filed", UpdatedAt: now}
+	ft.d.setSessions("mac", []proto.Session{c})
+	key := "mac/" + c.SessionID
+	turns := s.turnsBook()
+	turns.Working(key, now.Add(-time.Minute))
+	gen := turns.Ended(key, now, false)
+	s.notifyFinishedNow("mac", c.SessionID, gen, fleetTimings{}, false)
+	if !turns.StartOf(key).IsZero() {
+		t.Fatal("quiet completion left a pending notification")
+	}
+	ix := proto.Interaction{ID: "approval", MachineID: "mac", SessionID: c.SessionID, Kind: proto.IxPermission, CreatedAt: now}
+	s.announce(ix)
+	ft.f.mu.Lock()
+	defer ft.f.mu.Unlock()
+	for _, notice := range ft.f.told {
+		if notice.event == assistantwire.EventFleetInteraction && len(ft.f.pushes) == 0 {
+			return
+		}
+	}
+	t.Fatalf("the original permission card should remain visible without a push: %v %v", ft.f.told, ft.f.pushes)
+}

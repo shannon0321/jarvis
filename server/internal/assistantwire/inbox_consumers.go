@@ -131,6 +131,9 @@ func InboxItemVersion(id, last string) string {
 
 // InboxEvent is a new version of an item, as a consumer rule sees it.
 type InboxEvent struct {
+	// DeliveryID addresses a single version in the specialist's Inbox tools.
+	DeliveryID   string `json:"delivery_id,omitempty"`
+	Tier         string `json:"tier,omitempty"`
 	ItemID       string `json:"item_id"`
 	Version      string `json:"version"`
 	IngestOrigin string `json:"ingest_origin"`
@@ -188,6 +191,11 @@ type InboxDeliverySummary struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 	OmittedCount int        `json:"omitted_count,omitempty"`
+}
+
+// AddressedTo authorizes the receiving specialist both during admission and after acknowledgement.
+func (r InboxDeliverySummary) AddressedTo(ref string) bool {
+	return r.Ref == ref && (r.State == InboxDeliveryRunning || r.State == InboxDeliveryDelivered)
 }
 
 type InboxRulePause struct {

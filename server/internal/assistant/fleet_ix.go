@@ -129,7 +129,7 @@ func (s *Service) announce(ix proto.Interaction) {
 		s.tellApps(ix)
 		return
 	}
-	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) || s.inboxWorker(context.Background(), ix.MachineID, ix.SessionID) {
 		s.tellApps(ix) // Retain the card for explicit inspection without routing it into Assistant context.
 		return
 	}

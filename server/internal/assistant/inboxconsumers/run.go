@@ -87,11 +87,11 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 		policies = append(policies, managerstore.InboxBatchRule{ID: id, Concurrent: maxRunningPerRule, MaxBatch: 1})
 	}
 	for _, rule := range d.deps.Rules.InboxObserveRules() {
-		if holding && rule.Handler.Type == hookwire.Agent {
+		if holding && rule.Handler.Type == hookwire.Agent && rule.Handler.Target.Kind == TargetMain {
 			continue
 		}
 		rules[rule.ID] = rule
-		limits := rule.Limits.Effective()
+		limits := rule.EffectiveLimits()
 		p := managerstore.InboxBatchRule{ID: rule.ID, Digest: ruleDigest(rule), Hourly: limits.MaxRunsPerHour,
 			Concurrent: limits.MaxConcurrent, MaxBatch: rule.Coalesce.BatchSize(), Agent: rule.Handler.Type == hookwire.Agent}
 		if c := rule.Coalesce; c != nil {
@@ -164,7 +164,7 @@ func (d *Domain) attemptBatch(ctx context.Context, rows []managerstore.InboxDeli
 	batch := assistantwire.InboxInvocationPayload{BatchKey: first.BatchKey, OmittedCount: first.OmittedCount}
 	var selected []int
 	for i, r := range rows {
-		ev, ok, err := d.deps.Book.Event(ctx, r.ItemID)
+		ev, ok, err := d.deps.Book.Event(ctx, r.ItemID, r.Version)
 		switch {
 		case err != nil:
 			now := d.deps.Clock.Now()
@@ -179,6 +179,9 @@ func (d *Domain) attemptBatch(ctx context.Context, rows []managerstore.InboxDeli
 				rows[i].Reason = assistantwire.InboxReasonSuperseded
 			}
 		default:
+			if t := rule.Handler.Target; t != nil && t.Kind == TargetAgent {
+				ev.DeliveryID = ev.Version + ":" + ev.ItemID
+			}
 			batch.Items = append(batch.Items, ev)
 			selected = append(selected, i)
 		}
@@ -194,8 +197,12 @@ func (d *Domain) attemptBatch(ctx context.Context, rows []managerstore.InboxDeli
 	case utf8.RuneCount(raw) > maxTextRunes:
 		err = Refused{Err: errors.New("Inbox batch identifiers exceed the payload limit")}
 	case rule.Handler.Type == hookwire.Agent:
-		ref, uncertain, err = d.deps.Agents.Deliver(ctx, AgentTarget{Kind: TargetMain},
-			AgentDeliveryRequest{RunID: first.RunID, Event: batch.Items[0], Batch: &batch})
+		req := AgentDeliveryRequest{RunID: first.RunID, Event: batch.Items[0], Batch: &batch}
+		if target := rule.Handler.Target; target.Kind == TargetAgent {
+			ref, uncertain, err = d.specialist(ctx, rule.ID, rows[selected[0]].OutcomeRef, *target, req)
+		} else {
+			ref, uncertain, err = d.deps.Agents.Deliver(ctx, AgentTarget{Kind: TargetMain}, req)
+		}
 		if err != nil && !uncertain && rule.Coalesce != nil && rule.Coalesce.Cron != "" {
 			err = Refused{Err: err} // the next cron tick owns the next automatic agent wake
 		}
@@ -242,7 +249,7 @@ func boundBatch(batch *assistantwire.InboxInvocationPayload) json.RawMessage {
 		ev.Text = ""
 		base, _ := json.Marshal(ev)
 		if utf8.RuneCount(base) > budget {
-			ev = assistantwire.InboxEvent{ItemID: ev.ItemID, Version: ev.Version, Source: ev.Source, Trust: ev.Trust}
+			ev = assistantwire.InboxEvent{ItemID: ev.ItemID, DeliveryID: ev.DeliveryID, Version: ev.Version, Source: ev.Source, Trust: ev.Trust, IngestOrigin: ev.IngestOrigin, Tier: ev.Tier}
 		}
 		n := sort.Search(min(len(content), budget)+1, func(n int) bool {
 			ev.Text = string(content[:n])
@@ -259,7 +266,7 @@ func boundBatch(batch *assistantwire.InboxInvocationPayload) json.RawMessage {
 // attempt sends what the row's item holds now to the main conversation, once under the row's run_id, and is the row as
 // that left it. An item deleted meanwhile has nothing to send.
 func (d *Domain) attempt(ctx context.Context, r managerstore.InboxDelivery) managerstore.InboxDelivery {
-	ev, ok, err := d.deps.Book.Event(ctx, r.ItemID)
+	ev, ok, err := d.deps.Book.Event(ctx, r.ItemID, "")
 	switch {
 	case err != nil:
 		return ended(r, d.deps.Clock.Now(), "", false, err)
@@ -278,7 +285,7 @@ func (d *Domain) attempt(ctx context.Context, r managerstore.InboxDelivery) mana
 // other error is detail.
 func ended(r managerstore.InboxDelivery, now time.Time, ref string, uncertain bool, err error) managerstore.InboxDelivery {
 	now = now.UTC()
-	r.UpdatedAt, r.FinishedAt, r.Error, r.Outcome, r.OutcomeRef, r.LeaseUntil = now, &now, "", "", "", nil
+	r.UpdatedAt, r.FinishedAt, r.Error, r.Outcome, r.LeaseUntil = now, &now, "", "", nil
 	if err != nil {
 		r.Error = textfmt.Clip(textfmt.OneLine(err.Error()), maxErrorRunes)
 	}
@@ -287,6 +294,9 @@ func ended(r managerstore.InboxDelivery, now time.Time, ref string, uncertain bo
 	case err == nil:
 		r.State, r.OutcomeRef = assistantwire.InboxDeliveryDelivered, ref
 	case uncertain:
+		if ref != "" {
+			r.OutcomeRef = ref
+		}
 		r.State = assistantwire.InboxDeliveryUncertain
 	case !errors.As(err, &refused) && r.Attempts <= len(retryAfter):
 		r.State, r.NotBefore, r.FinishedAt = assistantwire.InboxDeliveryPending, now.Add(retryAfter[r.Attempts-1]), nil

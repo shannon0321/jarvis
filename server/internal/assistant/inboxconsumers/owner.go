@@ -24,7 +24,7 @@ func (d *Domain) Send(ctx context.Context, itemID string) (assistantwire.InboxDe
 	if st == nil {
 		return assistantwire.InboxDeliverySummary{}, errNoStore
 	}
-	ev, ok, err := d.deps.Book.Event(ctx, itemID)
+	ev, ok, err := d.deps.Book.Event(ctx, itemID, "")
 	if err != nil {
 		return assistantwire.InboxDeliverySummary{}, err
 	}

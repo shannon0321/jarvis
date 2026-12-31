@@ -1046,12 +1046,13 @@ func WithAssignedRole(ctx context.Context, role string) context.Context {
 	return context.WithValue(ctx, assignedRoleKey{}, role)
 }
 
-// AssignedRole is the derived role the session was born with, "" for none: that of the launch which reserved it
-// (a2a_create), else that of its to-do links, which all carry the one it was born with.
+// AssignedRole is the derived role the session was born with, including an Inbox worker before any later to-do link.
 func (d *Store) AssignedRole(ctx context.Context, machineID, sessionID string) (string, error) {
 	var role string
 	err := d.QueryRow(ctx, `SELECT assigned_role FROM (
-		SELECT assigned_role, 0 AS source FROM a2a_messages
+		SELECT 'inbox:' || role AS assigned_role, -1 AS source FROM inbox_agents WHERE machine_id=$1 AND session_id=$2
+		UNION ALL
+		SELECT assigned_role, 0 FROM a2a_messages
 			WHERE target_machine = $1 AND target_session = $2 AND json_type(body, '$.start') IS NOT NULL
 			AND owner_key = 'session:' || source_machine || '/' || source_session AND assigned_role <> ''
 		UNION ALL

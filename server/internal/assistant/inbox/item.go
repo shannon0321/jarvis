@@ -54,6 +54,9 @@ type InboxTranslation struct {
 }
 
 type InboxItem struct {
+	// Cooldowns pins matching alerts to the first arrival in each rule's window.
+	Cooldowns map[string]cooldown `json:"cooldowns,omitempty"`
+
 	ID          string     `json:"id"`
 	Source      string     `json:"source"` // lark | mail
 	Kind        string     `json:"kind"`
@@ -228,7 +231,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.SentOf, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
 	c.TriageRev, c.SettledOf, c.RuleOf, c.RepliedOf = 0, "", "", ""
 	c.ArrivedAt = time.Time{}
-	c.Meta, c.Group = nil, nil
+	c.Meta, c.Group, c.Cooldowns = nil, nil, nil
 	c.ChainSeq = 0
 	c.Status = it.status()
 	c.Now, c.TitleBy = it.nowKey(), ""

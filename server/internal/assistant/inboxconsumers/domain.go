@@ -19,6 +19,9 @@ import (
 
 // Store is the delivery ledger (satisfied by *managerstore.Store).
 type Store interface {
+	InboxAgent(context.Context, string, string) (string, error)
+	BindInboxAgent(context.Context, string, string, string, string) error
+	AddressInboxBatch(context.Context, string, string, []string) error
 	InboxDeliveriesOf(ctx context.Context, itemIDs []string) ([]managerstore.InboxDelivery, error)
 	InboxRuleDeliveries(ctx context.Context, ruleID string, limit int) ([]managerstore.InboxDelivery, error)
 	AddInboxDelivery(ctx context.Context, r managerstore.InboxDelivery) (managerstore.InboxDelivery, error)
@@ -37,8 +40,8 @@ var _ Store = (*managerstore.Store)(nil)
 type Book interface {
 	// RecentArrivals is the version of each item that took something in since.
 	RecentArrivals(ctx context.Context, since time.Time) (map[string]string, error)
-	// Event is the item as the consumers see the version it holds now; ok is false when there is no such item.
-	Event(ctx context.Context, id string) (ev assistantwire.InboxEvent, ok bool, err error)
+	// Event reads the first alert of a folded version, otherwise the current item; ok is false when there is no such item.
+	Event(ctx context.Context, id, version string) (ev assistantwire.InboxEvent, ok bool, err error)
 	// BoundItems are the open items bound_todo reads, all of them or those named, and the owner's own mail addresses.
 	BoundItems(ctx context.Context, ids ...string) (items []assistantwire.InboxBoundItem, ownMail []string, err error)
 	// Sent notes on an item what became of a version sent to a to-do, and links an item with none to that to-do. It
@@ -58,6 +61,7 @@ type Agents interface {
 // what its agent could not.
 const (
 	TargetMain       = "main"
+	TargetAgent      = "agent"
 	TargetBoundTodo  = "bound_todo"
 	TargetSupervisor = "supervisor"
 )
@@ -90,7 +94,7 @@ func (r Refused) Unwrap() error { return r.Err }
 type Rules interface {
 	// Gate is what the InboxReceived rules decide of in, and the deciding rule's id, "" when none decides. It reads the
 	// compiled rules alone, no file, store or handler, so it may run under the Inbox's lock.
-	Gate(in hookwire.Invocation) (hookwire.Decision, string)
+	Gate(in hookwire.Invocation, cooling func(string, time.Duration) bool) (hookwire.Decision, string)
 	MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig
 	InboxObserveRules() []hookwire.RuleConfig
 	Execute(ctx context.Context, rule hookwire.RuleConfig, in hookwire.Invocation) (hookwire.Decision, error)
@@ -101,7 +105,7 @@ type Rules interface {
 // noRules decide nothing: a manager without lifecycle hooks.
 type noRules struct{}
 
-func (noRules) Gate(hookwire.Invocation) (hookwire.Decision, string) {
+func (noRules) Gate(hookwire.Invocation, func(string, time.Duration) bool) (hookwire.Decision, string) {
 	return hookwire.Decision{Action: hookwire.Pass}, ""
 }
 
@@ -118,17 +122,18 @@ type Clock interface {
 }
 
 type Dependencies struct {
-	Store    func() Store // nil without a database: nothing is in the ledger
-	Book     Book
-	Agents   Agents
-	Rules    Rules // nil: none
-	Clock    Clock
-	Logf     func(string, ...any)
-	NextCron func(expr string, after time.Time) (time.Time, error)
-	Handle   func(context.Context, string, string) error
-	Changed  func(context.Context)
-	Todos    Todos                           // nil: bound_todo sends nothing
-	Lang     func(context.Context) i18n.Lang // the owner's language, for a delivery's outcome line
+	Store       func() Store // nil without a database: nothing is in the ledger
+	Book        Book
+	Agents      Agents
+	Specialists Specialists
+	Rules       Rules // nil: none
+	Clock       Clock
+	Logf        func(string, ...any)
+	NextCron    func(expr string, after time.Time) (time.Time, error)
+	Handle      func(context.Context, string, string) error
+	Changed     func(context.Context)
+	Todos       Todos                           // nil: bound_todo sends nothing
+	Lang        func(context.Context) i18n.Lang // the owner's language, for a delivery's outcome line
 }
 
 type Domain struct {

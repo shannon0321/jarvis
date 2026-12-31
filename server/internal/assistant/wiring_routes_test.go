@@ -177,7 +177,7 @@ func TestWiringPauseHoldsTheHooks(t *testing.T) {
 	ctx := t.Context()
 	// the Inbox's rules are asked on the ingest paths, past the hooks' usual way in
 	filed := func(s *Service) bool {
-		return s.consumers.Received(assistantwire.InboxEvent{ItemID: "demo", Version: "1", Source: "github"}).GateRuleID != ""
+		return s.consumers.Received(assistantwire.InboxEvent{ItemID: "demo", Version: "1", Source: "github"}, nil).GateRuleID != ""
 	}
 	refused := func() bool {
 		return s.hooks(ctx).Check(ctx, hookwire.TaskReviewed, hookwire.SessionContext{}, map[string]any{}).Err() != nil

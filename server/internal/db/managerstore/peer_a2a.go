@@ -116,6 +116,7 @@ type PeerTaskFilter struct {
 
 // InboxTriage is how one Inbox item was dealt with.
 type InboxTriage struct {
+	ExpectedLast    *string // an assigned worker may only settle the delivered version
 	ItemID          string
 	State           string
 	TriageNote      string
@@ -450,13 +451,19 @@ func (d *Store) InboxTriages(ctx context.Context, ids []string) (map[string]Inbo
 
 // PutInboxTriage inserts or replaces one item's triage record.
 func (d *Store) PutInboxTriage(ctx context.Context, t InboxTriage) error {
-	_, err := d.Exec(ctx, `INSERT INTO inbox_triage (item_id, state, triage_note, handled_by, handled_at,
-		linked_a2a_task_id, linked_todo_id, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	tag, err := d.Exec(ctx, `INSERT INTO inbox_triage (item_id, state, triage_note, handled_by, handled_at,
+		linked_a2a_task_id, linked_todo_id, updated_at)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8
+		WHERE $9 IS NULL OR EXISTS (SELECT 1 FROM inbox_items WHERE id=$1
+			AND coalesce(data->>'last','')=$9)
 		ON CONFLICT (item_id) DO UPDATE SET state = excluded.state, triage_note = excluded.triage_note,
 			handled_by = excluded.handled_by, handled_at = excluded.handled_at,
 			linked_a2a_task_id = excluded.linked_a2a_task_id, linked_todo_id = excluded.linked_todo_id,
 			updated_at = excluded.updated_at`,
-		t.ItemID, t.State, t.TriageNote, t.HandledBy, t.HandledAt, t.LinkedA2ATaskID, t.LinkedTodoID, t.UpdatedAt)
+		t.ItemID, t.State, t.TriageNote, t.HandledBy, t.HandledAt, t.LinkedA2ATaskID, t.LinkedTodoID, t.UpdatedAt, t.ExpectedLast)
+	if err == nil && tag.RowsAffected() == 0 {
+		return db.ErrNoRows
+	}
 	return err
 }
 

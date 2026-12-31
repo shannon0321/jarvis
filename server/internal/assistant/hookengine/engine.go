@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
@@ -225,12 +226,12 @@ func (e *Engine) Preview(in hookwire.Invocation, stored []eval.Stored) []eval.Ou
 }
 
 // InboxGate is eval's InboxGate: what the InboxReceived rules decide of an item, from the compiled rules alone.
-func (e *Engine) InboxGate(in hookwire.Invocation) (hookwire.Decision, string) {
+func (e *Engine) InboxGate(in hookwire.Invocation, cooling func(string, time.Duration) bool) (hookwire.Decision, string) {
 	if e == nil {
 		return hookwire.Decision{Action: hookwire.Pass}, ""
 	}
 	in.Plane = hookwire.Manager
-	return e.evaluator.InboxGate(in)
+	return e.evaluator.InboxGate(in, cooling)
 }
 
 func (e *Engine) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {

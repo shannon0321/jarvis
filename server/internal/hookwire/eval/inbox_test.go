@@ -58,37 +58,40 @@ func TestInboxObserveRejectsUnsafeDefinitions(t *testing.T) {
 func TestInboxRulesAreStrictlyRead(t *testing.T) {
 	t.Parallel()
 	refused := map[string]string{
-		"a command":               inboxRule("a", fromGitHub, `{"type":"command","command":["/usr/local/bin/x"]}`),
-		"a webhook":               inboxRule("a", fromGitHub, `{"type":"http","url":"https://example.com/hook"}`),
-		"an extension":            inboxRule("a", fromGitHub, `{"type":"extension","extension_id":"demo"}`),
-		"no handler type":         inboxRule("a", fromGitHub, `{"action":"pass"}`),
-		"a command beside":        inboxRule("a", fromGitHub, `{"type":"declarative","action":"pass","command":["/x"]}`),
-		"observe mode":            `{"id":"a","event":"InboxReceived","mode":"observe","match":` + fromGitHub + `,"handler":{"type":"declarative","action":"pass"}}`,
-		"a deny":                  inboxRule("a", fromGitHub, `{"type":"declarative","action":"deny"}`),
-		"added text":              inboxRule("a", fromGitHub, `{"type":"declarative","action":"pass","inject_context":[{"text":"x"}]}`),
-		"a pass that transforms":  inboxRule("a", fromGitHub, `{"type":"declarative","action":"pass","transform_payload":{"archive":true}}`),
-		"a transform of nothing":  inboxRule("a", fromGitHub, `{"type":"declarative","action":"transform_payload"}`),
-		"a transform of an array": inboxRule("a", fromGitHub, filing(`[true]`)),
-		"an unknown key":          inboxRule("a", fromGitHub, filing(`{"archive":true,"drop":true}`)),
-		"a key in capitals":       inboxRule("a", fromGitHub, filing(`{"Archive":true}`)),
-		"archive as text":         inboxRule("a", fromGitHub, filing(`{"archive":"yes"}`)),
-		"an unknown tier":         inboxRule("a", fromGitHub, filing(`{"tier":"urgent"}`)),
-		"an empty tier":           inboxRule("a", fromGitHub, filing(`{"tier":""}`)),
-		"a number as note":        inboxRule("a", fromGitHub, filing(`{"note":1}`)),
-		"no match":                `{"id":"a","event":"InboxReceived","handler":` + filing(`{"archive":true}`) + `}`,
-		"an empty match":          inboxRule("a", `{}`, filing(`{"archive":true}`)),
-		"an empty list":           inboxRule("a", `{"sources":[]}`, filing(`{"archive":true}`)),
-		"a regex of everything":   inboxRule("a", `{"title_regex":".*"}`, filing(`{"archive":true}`)),
-		"an empty text regex":     inboxRule("a", `{"text_regex":""}`, filing(`{"archive":true}`)),
-		"an any of everything":    inboxRule("a", `{"any":[{}]}`, filing(`{"archive":true}`)),
-		"an any with one open":    inboxRule("a", `{"any":[{"sources":["github"]},{}]}`, filing(`{"archive":true}`)),
-		"a tool key":              inboxRule("a", `{"sources":["github"],"roles":["main"]}`, filing(`{"archive":true}`)),
-		"a tool key in a branch":  inboxRule("a", `{"sources":["github"],"any":[{"tool_names":["Bash"]}]}`, filing(`{"archive":true}`)),
-		"an unknown match key":    inboxRule("a", `{"sources":["github"],"labels":["x"]}`, filing(`{"archive":true}`)),
-		"a bad regex":             inboxRule("a", `{"title_regex":"("}`, filing(`{"archive":true}`)),
-		"no id":                   inboxRule("", fromGitHub, filing(`{"archive":true}`)),
-		"a builtin id":            inboxRule("builtin/mine", fromGitHub, filing(`{"archive":true}`)),
-		"a changed builtin":       inboxRule("builtin/fold-dependabot", fromGitHub, filing(`{"archive":true}`)),
+		"all day across alternatives": inboxRule("a", `{"any":[{"time_windows":["00:00-08:00"]},{"time_windows":["08:00-00:00"]}]}`, filing(`{"archive":true}`)),
+		"all day":                     inboxRule("a", `{"time_windows":["00:00-12:00","12:00-00:00"]}`, filing(`{"archive":true}`)),
+		"all tiers":                   inboxRule("a", `{"tiers":["action","fyi","noise"]}`, filing(`{"archive":true}`)),
+		"a command":                   inboxRule("a", fromGitHub, `{"type":"command","command":["/usr/local/bin/x"]}`),
+		"a webhook":                   inboxRule("a", fromGitHub, `{"type":"http","url":"https://example.com/hook"}`),
+		"an extension":                inboxRule("a", fromGitHub, `{"type":"extension","extension_id":"demo"}`),
+		"no handler type":             inboxRule("a", fromGitHub, `{"action":"pass"}`),
+		"a command beside":            inboxRule("a", fromGitHub, `{"type":"declarative","action":"pass","command":["/x"]}`),
+		"observe mode":                `{"id":"a","event":"InboxReceived","mode":"observe","match":` + fromGitHub + `,"handler":{"type":"declarative","action":"pass"}}`,
+		"a deny":                      inboxRule("a", fromGitHub, `{"type":"declarative","action":"deny"}`),
+		"added text":                  inboxRule("a", fromGitHub, `{"type":"declarative","action":"pass","inject_context":[{"text":"x"}]}`),
+		"a pass that transforms":      inboxRule("a", fromGitHub, `{"type":"declarative","action":"pass","transform_payload":{"archive":true}}`),
+		"a transform of nothing":      inboxRule("a", fromGitHub, `{"type":"declarative","action":"transform_payload"}`),
+		"a transform of an array":     inboxRule("a", fromGitHub, filing(`[true]`)),
+		"an unknown key":              inboxRule("a", fromGitHub, filing(`{"archive":true,"drop":true}`)),
+		"a key in capitals":           inboxRule("a", fromGitHub, filing(`{"Archive":true}`)),
+		"archive as text":             inboxRule("a", fromGitHub, filing(`{"archive":"yes"}`)),
+		"an unknown tier":             inboxRule("a", fromGitHub, filing(`{"tier":"urgent"}`)),
+		"an empty tier":               inboxRule("a", fromGitHub, filing(`{"tier":""}`)),
+		"a number as note":            inboxRule("a", fromGitHub, filing(`{"note":1}`)),
+		"no match":                    `{"id":"a","event":"InboxReceived","handler":` + filing(`{"archive":true}`) + `}`,
+		"an empty match":              inboxRule("a", `{}`, filing(`{"archive":true}`)),
+		"an empty list":               inboxRule("a", `{"sources":[]}`, filing(`{"archive":true}`)),
+		"a regex of everything":       inboxRule("a", `{"title_regex":".*"}`, filing(`{"archive":true}`)),
+		"an empty text regex":         inboxRule("a", `{"text_regex":""}`, filing(`{"archive":true}`)),
+		"an any of everything":        inboxRule("a", `{"any":[{}]}`, filing(`{"archive":true}`)),
+		"an any with one open":        inboxRule("a", `{"any":[{"sources":["github"]},{}]}`, filing(`{"archive":true}`)),
+		"a tool key":                  inboxRule("a", `{"sources":["github"],"roles":["main"]}`, filing(`{"archive":true}`)),
+		"a tool key in a branch":      inboxRule("a", `{"sources":["github"],"any":[{"tool_names":["Bash"]}]}`, filing(`{"archive":true}`)),
+		"an unknown match key":        inboxRule("a", `{"sources":["github"],"labels":["x"]}`, filing(`{"archive":true}`)),
+		"a bad regex":                 inboxRule("a", `{"title_regex":"("}`, filing(`{"archive":true}`)),
+		"no id":                       inboxRule("", fromGitHub, filing(`{"archive":true}`)),
+		"a builtin id":                inboxRule("builtin/mine", fromGitHub, filing(`{"archive":true}`)),
+		"a changed builtin":           inboxRule("builtin/fold-dependabot", fromGitHub, filing(`{"archive":true}`)),
 	}
 	for _, key := range []string{`"sources":["github"]`, `"adapter_ids":["a"]`, `"channel_kinds":["email"]`,
 		`"conversations":["c"]`, `"senders":["s"]`, `"addressed_to":["owner"]`, `"kinds":["k"]`, `"title_regex":"x"`,
@@ -106,7 +109,7 @@ func TestInboxRulesAreStrictlyRead(t *testing.T) {
 		if got := e.Snapshot(); len(got) != 0 && name != "a bad regex" { // the compiler refuses that one
 			t.Errorf("%s: the files' path took %s", name, raw)
 		}
-		if decision, rule := e.InboxGate(received(`{"source":"github","title":"x"}`)); rule != "" || decision.Action != hookwire.Pass {
+		if decision, rule := e.InboxGate(received(`{"source":"github","title":"x"}`), nil); rule != "" || decision.Action != hookwire.Pass {
 			t.Errorf("%s: %s decided %s %s", name, raw, rule, decision.TransformPayload)
 		}
 	}
@@ -151,10 +154,10 @@ func TestABadInboxRuleDisablesItselfAlone(t *testing.T) {
 		inboxRule("good", `{"sources":["lark"]}`, filing(`{"archive":true}`))+`]}`)
 	var logged []string
 	e := compiled(Dependencies{ConfigDir: dir, Logf: func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }})
-	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`)); rule != "" {
+	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`), nil); rule != "" {
 		t.Fatalf("the misspelled rule ran: %s", rule)
 	}
-	if _, rule := e.InboxGate(received(`{"source":"lark","title":"x"}`)); rule != "good" {
+	if _, rule := e.InboxGate(received(`{"source":"lark","title":"x"}`), nil); rule != "good" {
 		t.Fatalf("the good rule did not run: %q", rule)
 	}
 	if !slices.ContainsFunc(logged, func(line string) bool {
@@ -178,7 +181,7 @@ func TestInboxGateReadsNoFileAndNoStore(t *testing.T) {
 			return nil
 		}})
 	// Before a Refresh nothing is compiled: the gate reads nothing and decides nothing.
-	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`)); rule != "" || store.reads != 0 {
+	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`), nil); rule != "" || store.reads != 0 {
 		t.Fatalf("before a Refresh: %q after %d reads", rule, store.reads)
 	}
 	e.Refresh()
@@ -187,12 +190,12 @@ func TestInboxGateReadsNoFileAndNoStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.set()
-	decision, rule := e.InboxGate(received(`{"source":"github","title":"x"}`))
+	decision, rule := e.InboxGate(received(`{"source":"github","title":"x"}`), nil)
 	if rule != "stored" || string(decision.TransformPayload) != `{"archive":true,"tier":"fyi"}` || store.reads != reads || ran.count() != 0 {
 		t.Fatalf("%s %s: %d reads after %d, %d runs", rule, decision.TransformPayload, store.reads, reads, ran.count())
 	}
 	e.Refresh()
-	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`)); rule != "" {
+	if _, rule := e.InboxGate(received(`{"source":"github","title":"x"}`), nil); rule != "" {
 		t.Fatalf("after a Refresh: %s", rule)
 	}
 }
@@ -226,7 +229,7 @@ func TestInboxGateRunsInPriorityOrderUntilOneArchives(t *testing.T) {
 	}
 	for _, tc := range cases {
 		e := compiled(Dependencies{Store: &memory{revision: 1, rules: tc.rules}, Logf: t.Logf})
-		decision, by := e.InboxGate(received(`{"source":"github","title":"x"}`))
+		decision, by := e.InboxGate(received(`{"source":"github","title":"x"}`), nil)
 		want := hookwire.TransformPayload
 		if tc.want == "" {
 			want = hookwire.Pass
@@ -259,13 +262,13 @@ func TestInboxMatchKeys(t *testing.T) {
 		{`{"any":[{"senders":["Bob"]},{"kinds":["group"]}]}`, true},
 	} {
 		e := compiled(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: mustCheck(t, inboxRule("r", tc.match, filing(`{"archive":true}`)))}}}, Logf: t.Logf})
-		if _, rule := e.InboxGate(received(item)); (rule != "") != tc.want {
+		if _, rule := e.InboxGate(received(item), nil); (rule != "") != tc.want {
 			t.Errorf("%s matched %v", tc.match, rule != "")
 		}
 	}
 	// A push's source is namespaced: it cannot pass for the connector, whatever it calls itself.
 	e := compiled(Dependencies{Store: &memory{revision: 1, rules: []Stored{{Rule: mustCheck(t, inboxRule("r", fromGitHub, filing(`{"archive":true}`)))}}}, Logf: t.Logf})
-	if _, rule := e.InboxGate(received(`{"source":"http:github","title":"x"}`)); rule != "" {
+	if _, rule := e.InboxGate(received(`{"source":"http:github","title":"x"}`), nil); rule != "" {
 		t.Errorf("a push matched the connector's source: %s", rule)
 	}
 }
@@ -288,7 +291,7 @@ func TestTheDependabotTemplateTakesDependabotAlone(t *testing.T) {
 		{"http:github", "dependabot[bot]", false},
 	} {
 		raw, _ := json.Marshal(map[string]string{"source": tc.source, "sender": tc.sender, "title": "Bump demo from 1.0 to 1.1"})
-		if _, by := e.InboxGate(received(string(raw))); (by != "") != tc.want {
+		if _, by := e.InboxGate(received(string(raw)), nil); (by != "") != tc.want {
 			t.Errorf("%s from %s: taken %v", tc.source, tc.sender, by != "")
 		}
 	}

@@ -16,7 +16,7 @@ type sortingConsumers struct {
 	seen int
 }
 
-func (c *sortingConsumers) Received(assistantwire.InboxEvent) managerstore.InboxPlan {
+func (c *sortingConsumers) Received(assistantwire.InboxEvent, func(string, time.Duration) bool) managerstore.InboxPlan {
 	c.seen++
 	return c.plan
 }

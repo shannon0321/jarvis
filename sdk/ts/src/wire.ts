@@ -380,6 +380,9 @@ export interface LifecycleHookMatcher {
   conversations?: string[];
   senders?: string[];
   addressed_to?: string[];
+  tiers?: string[];
+  /** Owner-local HH:MM-HH:MM, including windows crossing midnight. */
+  time_windows?: string[];
   kinds?: string[];
   title_regex?: string;
   text_regex?: string;

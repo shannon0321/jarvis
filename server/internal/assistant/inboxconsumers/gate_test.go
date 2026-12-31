@@ -21,7 +21,7 @@ type decidingRules struct {
 	refreshes             int
 }
 
-func (r *decidingRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
+func (r *decidingRules) Gate(in hookwire.Invocation, cooling func(string, time.Duration) bool) (hookwire.Decision, string) {
 	r.seen = append(r.seen, in)
 	if r.rule == "" {
 		return hookwire.Decision{Action: hookwire.Pass}, ""
@@ -59,14 +59,14 @@ func TestReceivedPlansWhatTheRulesDecide(t *testing.T) {
 	} {
 		rules := &decidingRules{payload: tc.payload, reason: "Fold bumps", rule: tc.rule}
 		d := New(Dependencies{Rules: rules, Clock: &testClock{at: at}})
-		if got := d.Received(arrived()); !reflect.DeepEqual(got, tc.want) {
+		if got := d.Received(arrived(), nil); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
 		if len(rules.seen) != 1 || rules.seen[0].Event != hookwire.InboxReceived || rules.seen[0].Plane != hookwire.Manager {
 			t.Errorf("%s: asked %+v", tc.name, rules.seen)
 		}
 	}
-	if got := New(Dependencies{Clock: &testClock{at: at}}).Received(arrived()); !reflect.DeepEqual(got, managerstore.InboxPlan{}) {
+	if got := New(Dependencies{Clock: &testClock{at: at}}).Received(arrived(), nil); !reflect.DeepEqual(got, managerstore.InboxPlan{}) {
 		t.Errorf("without hooks: %+v", got)
 	}
 }
@@ -74,8 +74,8 @@ func TestReceivedPlansWhatTheRulesDecide(t *testing.T) {
 // fixedRules are the gate of an evaluator over rules of the store.
 type fixedRules struct{ e *eval.Engine }
 
-func (r fixedRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
-	return r.e.InboxGate(in)
+func (r fixedRules) Gate(in hookwire.Invocation, cooling func(string, time.Duration) bool) (hookwire.Decision, string) {
+	return r.e.InboxGate(in, cooling)
 }
 func (r fixedRules) Refresh() { r.e.Refresh() }
 func (r fixedRules) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
@@ -106,7 +106,7 @@ func TestReceivedMatchesTheEventTheConsumersSee(t *testing.T) {
 		engine := eval.New(eval.Dependencies{Store: rulesSource{[]eval.Stored{{Rule: rule}}}})
 		engine.Refresh()
 		d := New(Dependencies{Rules: fixedRules{engine}, Clock: &testClock{}})
-		if plan := d.Received(arrived()); !plan.Archive || plan.GateRuleID != "r" {
+		if plan := d.Received(arrived(), nil); !plan.Archive || plan.GateRuleID != "r" {
 			t.Errorf("%s missed the event: %+v", match, plan)
 		}
 	}

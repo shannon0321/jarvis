@@ -328,9 +328,43 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
+	stored, created, receipt, err := d.persist(ctx, key, n, now)
+	if err != nil {
+		return Result{}, err
+	}
+	if !created {
+		return Result{ItemID: stored.ItemID, Source: stored.Source, ExternalID: stored.ExternalID, Category: CategoryInbox,
+			Duplicate: true, DeliverToMain: stored.DeliverToMain, MainDelivery: deliveryFromRow(stored)}, nil
+	}
+	delivery := deliveryFromRow(stored)
+	if receipt != nil && stored.MainStatus == MainStatusPending {
+		var unknown bool
+		delivery, unknown = d.deliverMain(ctx, n)
+		d.recordMainOutcome(ctx, key, n, delivery, settled(*receipt, delivery, unknown, d.now().UTC()))
+		if delivery.Status == MainStatusDelivered {
+			d.deps.Book.RecordMainForward(ctx, n.spec.ID, delivery.MachineID, delivery.SessionID)
+		}
+	}
+
+	return Result{
+		ItemID:        n.spec.ID,
+		Source:        n.spec.Source,
+		ExternalID:    n.spec.ExternalID,
+		Category:      CategoryInbox,
+		Duplicate:     false,
+		DeliverToMain: n.deliverToMain,
+		MainDelivery:  delivery,
+	}, nil
+}
+
+// Distinct message ids can describe the same alert. Serialize matching alerts through
+// publication so the next gate sees the committed anchor. Delivery runs outside this lock.
+func (d *Domain) persist(ctx context.Context, key string, n normalized, now time.Time) (managerstore.InboxHTTPIngest, bool, *managerstore.InboxDelivery, error) {
+	unlock := d.acquireKey("alert\x00" + n.spec.Source + "\x00" + n.spec.SenderDisplay + "\x00" + n.spec.Title)
+	defer unlock()
 	itemData, doneAt, deliveries, archived, err := d.deps.Book.EncodeExternal(n.spec)
 	if err != nil {
-		return Result{}, &HTTPError{Status: http.StatusInternalServerError, Code: "ingest_encode_failed", Err: err}
+		return managerstore.InboxHTTPIngest{}, false, nil, &HTTPError{Status: http.StatusInternalServerError, Code: "ingest_encode_failed", Err: err}
 	}
 
 	initialStatus := MainStatusSkipped
@@ -364,43 +398,14 @@ func (d *Domain) Ingest(ctx context.Context, req Request) (Result, error) {
 		Deliveries: deliveries,
 	})
 	if err != nil {
-		return Result{}, &HTTPError{Status: http.StatusInternalServerError, Code: "ingest_persist_failed", Err: err}
+		return managerstore.InboxHTTPIngest{}, false, nil, &HTTPError{Status: http.StatusInternalServerError, Code: "ingest_persist_failed", Err: err}
 	}
-	if !created {
-		return Result{
-			ItemID:        stored.ItemID,
-			Source:        stored.Source,
-			ExternalID:    stored.ExternalID,
-			Category:      CategoryInbox,
-			Duplicate:     true,
-			DeliverToMain: stored.DeliverToMain,
-			MainDelivery:  deliveryFromRow(stored),
-		}, nil
-	}
-
-	if err := d.deps.Book.PublishExternal(ctx, itemData); err != nil {
-		d.logf("inbox ingest: publish %s: %v", n.spec.ID, err)
-	}
-
-	delivery := deliveryFromRow(stored)
-	if receipt != nil && stored.MainStatus == MainStatusPending {
-		var unknown bool
-		delivery, unknown = d.deliverMain(ctx, n)
-		d.recordMainOutcome(ctx, key, n, delivery, settled(*receipt, delivery, unknown, d.now().UTC()))
-		if delivery.Status == MainStatusDelivered {
-			d.deps.Book.RecordMainForward(ctx, n.spec.ID, delivery.MachineID, delivery.SessionID)
+	if created {
+		if err := d.deps.Book.PublishExternal(ctx, itemData); err != nil {
+			d.logf("inbox ingest: publish %s: %v", n.spec.ID, err)
 		}
 	}
-
-	return Result{
-		ItemID:        n.spec.ID,
-		Source:        n.spec.Source,
-		ExternalID:    n.spec.ExternalID,
-		Category:      CategoryInbox,
-		Duplicate:     false,
-		DeliverToMain: n.deliverToMain,
-		MainDelivery:  delivery,
-	}, nil
+	return stored, created, receipt, nil
 }
 
 func (d *Domain) claim(ctx context.Context, key string, row managerstore.InboxHTTPIngest, item managerstore.InboxRow) (managerstore.InboxHTTPIngest, bool, error) {

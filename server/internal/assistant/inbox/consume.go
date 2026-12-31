@@ -14,7 +14,7 @@ import (
 // ledger rows of its deliveries, which the Inbox writes with the item. Received runs on the ingest paths, at times
 // under the Inbox's lock: it does no I/O and takes no lock.
 type Consumers interface {
-	Received(assistantwire.InboxEvent) managerstore.InboxPlan
+	Received(assistantwire.InboxEvent, func(string, time.Duration) bool) managerstore.InboxPlan
 }
 
 // inboxArrival is what an item took in (noteReceived) and no write has stored the consumers' plan of yet.
@@ -46,13 +46,74 @@ func (d *Domain) planArrivals(items []*InboxItem, touch func(*InboxItem)) {
 		if !it.open() {
 			continue
 		}
-		plan := d.deps.Consumers.Received(connectorEvent(it, now))
+		plan := d.planItem(it, connectorEvent(it, now), now, touch)
 		a.deliveries = plan.Deliveries
 		if plan.Archive || plan.Tier != "" || plan.Note != "" {
 			touch(it)
 			d.applyPlan(it, plan, now)
 		}
 	}
+}
+
+// A connector can update a single item in place before its first batch is due.
+// Retain that first version only for the windows that fold its repeats. HTTP
+// pushes have independent item IDs and only need the end of the interval.
+type cooldown struct {
+	Until  time.Time                 `json:"until"`
+	First  *assistantwire.InboxEvent `json:"first,omitempty"`
+	Folded string                    `json:"folded,omitempty"`
+}
+
+// planItem runs under the book lock. Keep windows in the same transaction as the item.
+func (d *Domain) planItem(it *InboxItem, ev assistantwire.InboxEvent, now time.Time, touch func(*InboxItem)) managerstore.InboxPlan {
+	var windows map[string]cooldown
+	save := func(key string, w cooldown) {
+		if windows == nil {
+			windows = map[string]cooldown{}
+			for k, v := range it.Cooldowns {
+				if v.Until.After(now) {
+					windows[k] = v
+				}
+			}
+		}
+		windows[key] = w
+	}
+	plan := d.deps.Consumers.Received(ev, func(rule string, window time.Duration) bool {
+		fields, _ := json.Marshal([5]string{rule, ev.Source, ev.AdapterID, ev.Sender, ev.Title})
+		key := managerstore.BrickDigest(string(fields))
+		for _, prior := range d.items {
+			if w := prior.Cooldowns[key]; w.Until.After(now) {
+				if prior == it && w.First != nil {
+					w.Folded = ev.Version
+					save(key, w)
+				}
+				return true
+			}
+		}
+		w := cooldown{Until: now.Add(window)}
+		if ev.IngestOrigin == assistantwire.InboxFromConnector {
+			w.First = &ev
+		}
+		save(key, w)
+		return false
+	})
+	if windows != nil {
+		touch(it)
+		if plan.Tier != "" {
+			ev.Tier = plan.Tier
+		}
+		it.Cooldowns = windows
+	}
+	return plan
+}
+
+func deliveryEvent(it *InboxItem, version string) assistantwire.InboxEvent {
+	for _, w := range it.Cooldowns {
+		if w.First != nil && w.First.Version == version && w.Folded == inboxVersion(it) {
+			return *w.First
+		}
+	}
+	return itemEvent(it)
 }
 
 // applyPlan re-tiers, notes and files an item as a declarative rule decided, under b.mu (or before the item is in
@@ -106,7 +167,7 @@ func connectorEvent(it *InboxItem, now time.Time) assistantwire.InboxEvent {
 		addressed = "owner" // the value a push's addressed_to says it with
 	}
 	return assistantwire.InboxEvent{
-		ItemID: it.ID, Version: inboxVersion(it), IngestOrigin: assistantwire.InboxFromConnector, Source: it.Source,
+		ItemID: it.ID, Tier: it.Tier, Version: inboxVersion(it), IngestOrigin: assistantwire.InboxFromConnector, Source: it.Source,
 		ThreadKey: "conn:" + it.Source + ":" + thread, Kind: it.Kind,
 		ChannelKind: channel, Conversation: &assistantwire.ChannelConversation{ID: thread, Name: it.Where},
 		Sender: it.Sender, AddressedTo: addressed, Title: it.Title, Text: cmp.Or(it.Context, it.Preview), URL: sourceLink(it).URL,
@@ -129,7 +190,7 @@ func pushEvent(it *InboxItem, spec assistantwire.InboxHTTPItem) assistantwire.In
 		}
 	}
 	return assistantwire.InboxEvent{
-		ItemID: it.ID, Version: inboxVersion(it), IngestOrigin: origin, Source: source, AdapterID: spec.AdapterID,
+		ItemID: it.ID, Tier: it.Tier, Version: inboxVersion(it), IngestOrigin: origin, Source: source, AdapterID: spec.AdapterID,
 		ThreadKey: namespace + ":" + key, ClaimedTrust: spec.ClaimedTrust,
 		Kind: it.Kind, ChannelKind: spec.ChannelKind, Conversation: spec.Conversation, Sender: spec.SenderDisplay,
 		AddressedTo: spec.AddressedTo, Title: spec.Title, Text: spec.Body, URL: spec.URL, ArrivedAt: spec.ArrivedAt,
@@ -161,9 +222,9 @@ func itemEvent(it *InboxItem) assistantwire.InboxEvent {
 	return pushEvent(it, spec)
 }
 
-// Event is item id as the consumers see the version it holds now, a done item only the database holds too; ok is false
+// Event returns the current item or the original alert behind a folded repeat. ok is false
 // when there is none. A merged row is the one it was merged into.
-func (d *Domain) Event(ctx context.Context, id string) (assistantwire.InboxEvent, bool, error) {
+func (d *Domain) Event(ctx context.Context, id, version string) (assistantwire.InboxEvent, bool, error) {
 	if err := d.Ready(ctx); err != nil {
 		return assistantwire.InboxEvent{}, false, err
 	}
@@ -174,7 +235,7 @@ func (d *Domain) Event(ctx context.Context, id string) (assistantwire.InboxEvent
 		it = b.items[it.MergedInto]
 	}
 	if it != nil {
-		ev := itemEvent(it)
+		ev := deliveryEvent(it, version)
 		b.mu.Unlock()
 		return ev, true, nil
 	}
@@ -183,7 +244,7 @@ func (d *Domain) Event(ctx context.Context, id string) (assistantwire.InboxEvent
 	if !ok || err != nil {
 		return assistantwire.InboxEvent{}, false, err
 	}
-	return itemEvent(&stored), true, nil
+	return deliveryEvent(&stored, version), true, nil
 }
 
 // RecentArrivals is the version of each item that took something in since: the flow's received items. Persona's own

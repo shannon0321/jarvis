@@ -417,10 +417,14 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	if skipped := access.Skipped(); skipped != nil {
 		s.logf("roles: left out: %v", skipped)
 	}
+	var inboxRef string
 	if role != "" {
 		kind := s.conversationKind(ctx, machine, session, role)
 		access.Policy = access.Policy.ForKind(kind)
 		switch {
+		case role == sessioncap.Worker && sessioncap.InboxRole(born):
+			inboxRef = "session:" + canonicalMachine + "/" + session
+			access.Policy = access.Policy.Under(policy.For(kind)).InboxWorker(born == "inbox:read_only")
 		case born == "":
 			if policy != nil {
 				access.Policy = access.Policy.Under(policy.For(kind.Policy()))
@@ -435,7 +439,7 @@ func (s *Service) toolSession(ctx context.Context, machine, session string, assi
 	return toolreg.ModelSession{
 		Session: toolreg.Session{Policy: access.Policy, MachineID: canonicalMachine, RemoteSources: access.Policy.Owner().RemoteSources(),
 			Knowledge: s.knowledge.Mounted(), WorkNode: work, ExtensionTags: access.ExtensionTags},
-		Call:   toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant},
+		Call:   toolreg.CallContext{MachineID: machine, SessionID: session, Role: string(role), Assistant: access.Assistant, InboxRef: inboxRef},
 		Custom: access.Custom(),
 	}, err
 }
@@ -617,6 +621,11 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	call := ToolCall{Name: name, MachineID: meta.Call.MachineID, SessionID: meta.Call.SessionID, Arguments: args}
 	target, _ := meta.Session.Target(entry.ToolManifest)
 	fence := causalToolFence{class: compat.Tool(name), mutates: !offered || entry.MutatesExternal, target: target}
+	// The approved specialist may file only versions delivered to it. Its view enforces
+	// this after hook rewrites, without granting authority over other Inbox items.
+	if meta.Call.InboxRef != "" && offered && entry.Domain == "inbox" {
+		fence.mutates = false
+	}
 	if !offered || entry.Domain == "extension" || entry.Domain == "mcp" || scopedPlan {
 		fence.class = ""
 	}
@@ -924,8 +933,8 @@ func (s *Service) bindTool(m toolreg.ToolManifest) toolreg.Handler {
 	case "conditions":
 		return s.conditionTool
 	case "inbox":
-		return func(ctx context.Context, _ toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
-			return s.inboxView().Tool(ctx, name, args)
+		return func(ctx context.Context, call toolreg.CallContext, name string, args json.RawMessage) (proto.ToolResult, error) {
+			return s.inboxView().ForAgent(call.InboxRef).Tool(ctx, name, args)
 		}
 	case "decisions":
 		return s.decisionTool

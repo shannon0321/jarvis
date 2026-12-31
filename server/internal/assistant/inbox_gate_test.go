@@ -201,7 +201,7 @@ func TestInboxGateFromTheOwnersCardToTheLedger(t *testing.T) {
 	if spoof.MainDelivery.Status != inboxingest.MainStatusDelivered {
 		t.Fatalf("spoof: %+v", spoof.MainDelivery)
 	}
-	if it, _, _ := svc.inbox.Event(ctx, spoof.ItemID); it.Source != "http:github" {
+	if it, _, _ := svc.inbox.Event(ctx, spoof.ItemID, ""); it.Source != "http:github" {
 		t.Fatalf("spoof source: %+v", it)
 	}
 

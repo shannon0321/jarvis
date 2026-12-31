@@ -420,3 +420,40 @@ func (d *Store) PurgeInboxDeliveries(ctx context.Context, settledBefore, attenti
 	})
 	return n, err
 }
+
+// InboxAgent returns the session holding a rule's reuse key on the selected computer.
+func (d *Store) InboxAgent(ctx context.Context, machine, key string) (string, error) {
+	var id string
+	err := d.QueryRow(ctx, "SELECT session_id FROM inbox_agents WHERE machine_id=$1 AND reuse_key=$2", machine, key).Scan(&id)
+	if errors.Is(err, db.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+// BindInboxAgent gives a freshly started worker its permanent scope before the first input.
+func (d *Store) BindInboxAgent(ctx context.Context, machine, session, role, key string) error {
+	return d.Transaction(ctx, func(tx *db.Tx) error {
+		if key != "" {
+			if _, err := tx.Exec(ctx, "UPDATE inbox_agents SET reuse_key=NULL WHERE reuse_key=$1", key); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO inbox_agents (machine_id,session_id,role,reuse_key) VALUES ($1,$2,$3,NULLIF($4,''))", machine, session, role, key)
+		return err
+	})
+}
+
+// AddressInboxBatch records which versions the worker can inspect as soon as the send arrives.
+func (d *Store) AddressInboxBatch(ctx context.Context, run, ref string, ids []string) error {
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	result, err := d.Exec(ctx, `UPDATE inbox_deliveries SET outcome_ref=$1 WHERE run_id=$2 AND state='running'
+		AND (outcome_ref='' OR outcome_ref=$1) AND item_id IN (SELECT value FROM json_each($3))`, ref, run, json.RawMessage(raw))
+	if err == nil && result.RowsAffected() != int64(len(ids)) {
+		return errors.New("inbox run no longer owns the batch")
+	}
+	return err
+}

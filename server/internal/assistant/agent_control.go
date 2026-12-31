@@ -466,6 +466,9 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		t, ok = s.superviseOpenTodoOf(ctx, machine, session)
 	}
 	if !ok {
+		if s.inboxWorker(ctx, machine, session) {
+			return s.inboxAgentReport(ctx, machine, session, a.Kind, text, evidence)
+		}
 		if handled, reply, err := s.schedAgentReport(ctx, machine, session, a.Kind, text, a.Evidence); handled {
 			return reply, err
 		}

@@ -202,6 +202,19 @@ func (d *Domain) hookDetail(r Rule) *assistantwire.WiringHookDetail {
 			handler[key] = v
 		}
 	}
+	if h.Target != nil {
+		target := *h.Target
+		target.Prompt, target.Cwd, target.ReuseKey = "", "", ""
+		handler["target"] = target
+	}
+	set("settle", h.Settle, h.Settle != "")
+	if r.Config.Event == hookwire.InboxReceived && len(h.TransformPayload) > 0 {
+		var filing hookwire.InboxFiling
+		if json.Unmarshal(h.TransformPayload, &filing) == nil {
+			filing.Note = ""
+			handler["transform_payload"] = filing
+		}
+	}
 	set("action", h.Action, h.Action != "")
 	set("reason", clip(h.Reason, 256), h.Reason != "")
 	if len(h.Command) > 0 { // the program, never its arguments
@@ -220,6 +233,12 @@ func (d *Domain) hookDetail(r Rule) *assistantwire.WiringHookDetail {
 	set("timeout_ms", h.TimeoutMS, h.TimeoutMS != 0)
 	set("failure_policy", h.FailurePolicy, h.FailurePolicy != "")
 	decl := map[string]any{"id": r.Config.ID, "event": r.Config.Event, "match": r.Config.Match, "handler": handler}
+	if r.Config.Coalesce != nil {
+		decl["coalesce"] = r.Config.Coalesce
+	}
+	if r.Config.Limits != nil {
+		decl["limits"] = r.Config.Limits
+	}
 	if r.Config.Priority != 0 {
 		decl["priority"] = r.Config.Priority
 	}

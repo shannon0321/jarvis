@@ -572,13 +572,14 @@ func TestAnOpenedRuleShowsNoArgumentsOrPaths(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.rules = []Rule{
+		rule("triage", hookwire.InboxReceived, FromFile, hookwire.HandlerConfig{Type: hookwire.Agent, Target: &hookwire.AgentTargetConfig{Kind: "agent", Machine: "server", Cwd: "/opt/demo", Title: "Alert triage", Prompt: "instructions", ReuseKey: "private"}}),
 		rule("script", hookwire.PreToolCall, FromFile, hookwire.HandlerConfig{Type: hookwire.Command,
 			Command: []string{"/opt/demo/bin/check", "--token", "s3cret"}}),
 		rule("web", hookwire.PreToolCall, FromFile, hookwire.HandlerConfig{Type: hookwire.HTTP,
 			URL: "https://user:pw@hooks.example.com/path?token=s3cret", SecretRef: "audit_key"}),
 	}
 	for _, c := range []struct{ rule, has, hasNot string }{
-		{"script", `"check"`, "s3cret"}, {"web", `"https://hooks.example.com"`, "s3cret"},
+		{"triage", `"Alert triage"`, "instructions"}, {"script", `"check"`, "s3cret"}, {"web", `"https://hooks.example.com"`, "s3cret"},
 	} {
 		var brick assistantwire.WiringBrick
 		r.get(t, "/api/v1/assistant/wiring/bricks/"+rowID(hookRow, c.rule), &brick)

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -13,6 +14,8 @@ import (
 
 // InboxPayload is what an InboxReceived rule matches of the item its invocation holds (assistantwire.InboxEvent).
 type InboxPayload struct {
+	Tier         string `json:"tier"`
+	minute       int
 	Source       string `json:"source"`
 	AdapterID    string `json:"adapter_id"`
 	ChannelKind  string `json:"channel_kind"`
@@ -79,7 +82,46 @@ func compileExpr(key, expr string) (*regexp.Regexp, error) {
 	return r, nil
 }
 
+// An owner's wall-clock range is half open. An end before the start crosses midnight.
+type timeWindow struct{ start, end int }
+
+func (w timeWindow) includes(minute int) bool {
+	if w.start < w.end {
+		return minute >= w.start && minute < w.end
+	}
+	return minute >= w.start || minute < w.end
+}
+
+func clockMinute(t time.Time) int { return t.Hour()*60 + t.Minute() }
+
+func compileWindows(values []string) ([]timeWindow, error) {
+	var windows []timeWindow
+	for _, raw := range values {
+		start, end, _ := strings.Cut(raw, "-")
+		a, errA := time.Parse("15:04", start)
+		b, errB := time.Parse("15:04", end)
+		if errA != nil || errB != nil || len(raw) != 11 || a.Equal(b) {
+			return nil, fmt.Errorf("match.time_windows takes HH:MM-HH:MM with distinct endpoints")
+		}
+		windows = append(windows, timeWindow{clockMinute(a), clockMinute(b)})
+	}
+	return windows, nil
+}
+
+func inside(windows []timeWindow, minute int) bool {
+	return len(windows) == 0 || slices.ContainsFunc(windows, func(w timeWindow) bool { return w.includes(minute) })
+}
+
 func compilePredicate(m hookwire.Matcher) (predicate, error) {
+	for _, tier := range m.Tiers {
+		if !inboxTier(tier) {
+			return nil, fmt.Errorf("match.tiers takes action, fyi or noise")
+		}
+	}
+	windows, err := compileWindows(m.TimeWindows)
+	if err != nil {
+		return nil, err
+	}
 	command, err := compileExpr("command_regex", m.CommandRegex)
 	if err != nil {
 		return nil, err
@@ -115,7 +157,8 @@ func compilePredicate(m hookwire.Matcher) (predicate, error) {
 			(len(cwd) != 0 && !matchesGlob(cwd, s.Cwd)) {
 			return false
 		}
-		if !listed(m.Sources, p.Source) || !listed(m.AdapterIds, p.AdapterID) || !listed(m.ChannelKinds, p.ChannelKind) ||
+		if !listed(m.Tiers, p.Tier) || !inside(windows, p.minute) ||
+			!listed(m.Sources, p.Source) || !listed(m.AdapterIds, p.AdapterID) || !listed(m.ChannelKinds, p.ChannelKind) ||
 			!(listed(m.Conversations, p.Conversation.ID) || listed(m.Conversations, p.Conversation.Name)) ||
 			!listed(m.Senders, p.Sender) || !listed(m.AddressedTo, p.AddressedTo) || !listed(m.Kinds, p.Kind) ||
 			!listed(m.ChannelIds, p.ChannelID) ||

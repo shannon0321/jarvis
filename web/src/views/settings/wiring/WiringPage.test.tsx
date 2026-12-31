@@ -417,10 +417,10 @@ describe("Settings › Capabilities", () => {
     expect(vi.mocked(readWiring).mock.calls.length).toBe(reads);
   });
 
-  it("says what an inbox rule does, with no match check it could not answer", async () => {
+  it.each([["declarative", "transform_payload", "file"], ["agent", "", "agent"]] as const)("describes the %s inbox handler", async (handler, action, effect) => {
     vi.mocked(readWiring).mockImplementation(async () => {
       const data = hooksSample();
-      data.list = { ...data.list, exceptions: [], items: [{ ...data.list.items![0], summary: "", event: "InboxReceived", handler: "declarative", action: "transform_payload" }] };
+      data.list = { ...data.list, exceptions: [], items: [{ ...data.list.items![0], summary: "", event: "InboxReceived", handler, action }] };
       return data;
     });
     vi.mocked(readWiringBrick).mockImplementation(async () => {
@@ -430,7 +430,7 @@ describe("Settings › Capabilities", () => {
     });
     await mount("hooks");
     const id = hooksSample().list.items![0].id;
-    expect($(`[data-wiring-row="${id}"]`)!.textContent).toContain(t("wiring.sentence", { moment: t("wiring.event_InboxReceived"), effect: t("wiring.effect_file") }));
+    expect($(`[data-wiring-row="${id}"]`)!.textContent).toContain(t("wiring.sentence", { moment: t("wiring.event_InboxReceived"), effect: t(`wiring.effect_${effect}`) }));
     await click(rowButton(id));
     expect($("[data-wiring-dry-run]")).toBeNull();
   });

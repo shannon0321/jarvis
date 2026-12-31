@@ -10,7 +10,7 @@ program without maintaining channel plugins.
    unified **Inbox** with zero background model calls (`triaged_by: "rules"`,
    `tier: "action"`).
 2. **Explicit opt-in to the main conversation**: By default
-   (`deliver_to_main: false`), messages only appear in Inbox. When the caller
+   (`deliver_to_main: false`), a push requests no direct delivery. Approved Inbox hooks can route it independently. When the caller
    explicitly sets `deliver_to_main: true`, Persona also forwards the message
    into the existing main conversation as an Inbox message with source attribution and
    canonical provenance envelope so it never impersonates an owner instruction.
@@ -19,6 +19,22 @@ program without maintaining channel plugins.
 4. **Durable idempotency**: Deduplicated atomically on `(source, external_id)`
    in SQLite (`inbox_http_ingests`), preventing duplicate Inbox items and
    duplicate main-conversation deliveries across retries and restarts.
+
+## Approved routing
+
+**Rule.** The manager evaluates `InboxReceived` gates at arrival in the owner's timezone. A gate can change
+the tier seen by subsequent gates and observers. A cooldown starts with the first matching source, adapter,
+sender and title. During the window a repeat is archived. Filing suppresses automatic delivery, including
+a requested direct send. Distinct external IDs still have their own receipts.
+
+An approved observer can send a batch to Main or a dedicated Agent. For quiet triage keep `deliver_to_main`
+false and use one specialist observer. A reuse key keeps the Agent across runs. Without a key each batch
+gets a fresh session. Only a question or block about an assigned item goes to Main. See the
+[hook settings](../../server/internal/prompts/assistant/settings_hooks.md) for the rule format.
+
+**Reject** treating sender-supplied identity or trust as authorization, giving a worker unrelated items,
+or forwarding a routine completion. The [delivery replay](../../server/internal/assistant/inbox_observe_test.go)
+checks the handoff, including the external lineage of an escalation.
 
 ## Authentication and token issuance
 
@@ -137,7 +153,7 @@ The channel fields are stored on the item as `metadata.channel` (a request may n
 | Field | Type | Description |
 | --- | --- | --- |
 | `requested` | boolean | Mirrors the original request's `deliver_to_main`. |
-| `status` | string | `"skipped"` (when `deliver_to_main` is `false`), `"delivered"`, or `"failed"`. |
+| `status` | string | `"skipped"` (when `deliver_to_main` is `false` or a gate archives the item), `"delivered"`, or `"failed"`. |
 | `machine_id` | string | Present when `status == "delivered"`. |
 | `session_id` | string | Present when `status == "delivered"`. |
 | `code` | string | Present when `status == "failed"`: `no_main_conversation`, `work_assistant`, `main_unavailable`, or `main_delivery_failed`. |

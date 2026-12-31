@@ -392,6 +392,8 @@
         "conversations": {"type": "array", "items": {"type": "string"}},
         "senders": {"type": "array", "items": {"type": "string"}},
         "addressed_to": {"type": "array", "items": {"type": "string"}},
+        "tiers": {"type": "array", "items": {"type": "string"}},
+        "time_windows": {"description": "Owner-local HH:MM-HH:MM, including windows crossing midnight.", "type": "array", "items": {"type": "string"}},
         "kinds": {"type": "array", "items": {"type": "string"}},
         "title_regex": {"type": "string"},
         "text_regex": {"type": "string"},

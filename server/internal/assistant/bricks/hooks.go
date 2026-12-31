@@ -275,9 +275,10 @@ func (d hookDocument) at(i int) string {
 }
 
 type hookInvocation struct {
-	Event   hookwire.Event          `json:"event"`
-	Session hookwire.SessionContext `json:"session"`
-	Payload json.RawMessage         `json:"payload"`
+	Timestamp time.Time               `json:"timestamp"`
+	Event     hookwire.Event          `json:"event"`
+	Session   hookwire.SessionContext `json:"session"`
+	Payload   json.RawMessage         `json:"payload"`
 }
 
 // readDocument takes one rule, or a document of rules.
@@ -391,6 +392,9 @@ func checkRule(raw json.RawMessage) (hookwire.RuleConfig, error) {
 // noSecrets refuses a secret written into a rule: it would be kept and shown as written.
 func noSecrets(rule hookwire.RuleConfig) error {
 	refused := fmt.Errorf("%s: a secret does not belong in a rule: keep it where the command reads it", rule.ID)
+	if t := rule.Handler.Target; t != nil && (pasteparse.SecretValue(t.Prompt) || pasteparse.SecretValue(t.ReuseKey)) {
+		return refused
+	}
 	args := rule.Handler.Command
 	for i, arg := range args {
 		if pasteparse.SecretValue(arg) {
@@ -513,7 +517,10 @@ func (h *Hooks) preview(p *hookPlan, changes []hookChange, invocation hookInvoca
 	if h.deps.Preview == nil {
 		return errors.New("this manager cannot try the rules")
 	}
-	matches := h.deps.Preview(hookwire.Invocation{Event: invocation.Event, Session: invocation.Session, Payload: invocation.Payload},
+	if invocation.Timestamp.IsZero() {
+		invocation.Timestamp = h.deps.Now()
+	}
+	matches := h.deps.Preview(hookwire.Invocation{Timestamp: invocation.Timestamp, Event: invocation.Event, Session: invocation.Session, Payload: invocation.Payload},
 		h.after(p.bricks, changes))
 	p.report.Matches = &matches
 	p.report.Note = "matched against the manager's rules; a computer's own hooks files are not read, and nothing ran"

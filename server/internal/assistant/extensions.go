@@ -169,6 +169,7 @@ func (s *Service) newHookRules() *bricks.Hooks {
 			return err
 		},
 		Preview: func(in hookwire.Invocation, rules []eval.Stored) []eval.Outcome {
+			in.Timestamp = in.Timestamp.In(s.location(context.Background()))
 			return s.lifecycleHooks.Preview(in, rules)
 		},
 		Random: func() string { return randomHex(12) }, Logf: func(format string, args ...any) { s.logf(format, args...) }})

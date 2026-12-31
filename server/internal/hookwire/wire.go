@@ -92,9 +92,10 @@ func ChannelTransform(p ChannelPayload, raw json.RawMessage) (string, bool) {
 // InboxFiling is the transform_payload of an InboxReceived rule: file the item, set its tier (action, fyi or noise),
 // say why. A key left out leaves that as it is.
 type InboxFiling struct {
-	Archive bool   `json:"archive,omitempty"`
-	Tier    string `json:"tier,omitempty"`
-	Note    string `json:"note,omitempty"`
+	CooldownMS int    `json:"cooldown_ms,omitempty"`
+	Archive    bool   `json:"archive,omitempty"`
+	Tier       string `json:"tier,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 type Invocation struct {
@@ -251,7 +252,9 @@ type RuleLimits struct {
 	MaxConcurrent  int `json:"max_concurrent,omitempty"`
 }
 
-func (l *RuleLimits) Effective() RuleLimits {
+// EffectiveLimits serializes sends to a shared session in claim order.
+func (r RuleConfig) EffectiveLimits() RuleLimits {
+	l := r.Limits
 	out := RuleLimits{MaxRunsPerHour: 30, MaxConcurrent: 2}
 	if l != nil {
 		if l.MaxRunsPerHour > 0 {
@@ -261,11 +264,24 @@ func (l *RuleLimits) Effective() RuleLimits {
 			out.MaxConcurrent = l.MaxConcurrent
 		}
 	}
+	if t := r.Handler.Target; t != nil && t.ReuseKey != "" {
+		out.MaxConcurrent = 1
+	}
 	return out
 }
 
 type AgentTargetConfig struct {
-	Kind string `json:"kind"`
+	Kind     string `json:"kind"`
+	Machine  string `json:"machine,omitempty"`
+	Cwd      string `json:"cwd,omitempty"`
+	Launcher string `json:"launcher,omitempty"`
+	Tier     string `json:"tier,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Role     string `json:"role,omitempty"`
+	ReuseKey string `json:"reuse_key,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Prompt   string `json:"prompt,omitempty"`
 }
 
 // Mode says whether a rule decides what happens (gate, the default) or only watches (observe).

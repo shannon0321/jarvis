@@ -23,6 +23,8 @@
   "and": "，并",
   "off": "停用（{effects}）",
   "watches": "只观察：{effects}",
+  "inbox_agent": "投递到专属 Agent，设置为 {target}",
+  "inbox_cooldown": "在 {ms} 毫秒内归档同来源、适配器、发送人和标题的重复提醒",
   "inbox_main": "投递到主对话",
   "inbox_handled": "将已投递的事项标为已处理",
   "inbox_batch": "按 {by} 合批，每批最多 {batch} 条。",

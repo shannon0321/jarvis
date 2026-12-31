@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxingest"
 	"github.com/shannon0321/jarvis/server/internal/assistant/inboxview"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule/schedcron"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessioncap"
 	"github.com/shannon0321/jarvis/server/internal/assistant/wiring"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/channel"
@@ -28,9 +30,7 @@ import (
 )
 
 func (s *Service) inboxRoutes() {
-	if len(s.lifecycleHooks.InboxObserveRules()) > 0 {
-		s.consumers.RulesChanged()
-	}
+	s.consumers.RulesChanged()
 	s.hookRules.OnChange(s.consumers.RulesChanged)
 	s.newInboxIngestDomain().RegisterRoutes(s.handle)
 	s.inboxView().RegisterRoutes(s.handle)
@@ -41,7 +41,7 @@ func (s *Service) inboxRoutes() {
 func (s *Service) newInboxConsumers() *inboxconsumers.Domain {
 	rules := &inboxRules{s: s}
 	return inboxconsumers.New(inboxconsumers.Dependencies{Store: s.tracedDeliveries(storeOf[inboxconsumers.Store](s)), Book: inboxReader{s},
-		Agents: inboxAgents{s}, Rules: rules, Clock: inboxClock{}, Logf: s.logf, NextCron: rules.nextCron, Todos: inboxTodos{s}, Lang: s.lang,
+		Agents: inboxAgents{s}, Specialists: inboxAgents{s}, Rules: rules, Clock: inboxClock{}, Logf: s.logf, NextCron: rules.nextCron, Todos: inboxTodos{s}, Lang: s.lang,
 		Handle:  func(ctx context.Context, id, version string) error { return s.inbox.Handle(ctx, id, version) },
 		Changed: func(ctx context.Context) { s.hub.InboxChanged(ctx, assistantwire.InboxChanged{}) }})
 }
@@ -53,17 +53,19 @@ type inboxRules struct {
 	zone atomic.Pointer[time.Location]
 }
 
-func (a *inboxRules) Gate(in hookwire.Invocation) (hookwire.Decision, string) {
+func (a *inboxRules) Gate(in hookwire.Invocation, cooling func(string, time.Duration) bool) (hookwire.Decision, string) {
 	if a.s.pauses.braked.Load() {
 		return hookwire.Decision{Action: hookwire.Pass}, ""
 	}
-	return a.s.lifecycleHooks.InboxGate(in)
+	in.Timestamp = a.localTime(in.Timestamp)
+	return a.s.lifecycleHooks.InboxGate(in, cooling)
 }
 
 func (a *inboxRules) MatchObserve(in hookwire.Invocation) []hookwire.RuleConfig {
 	if a.s.pauses.braked.Load() {
 		return nil
 	}
+	in.Timestamp = a.localTime(in.Timestamp)
 	return a.s.lifecycleHooks.MatchObserve(in)
 }
 
@@ -83,6 +85,13 @@ func (a *inboxRules) Refresh() {
 	a.s.hookPauses(ctx)
 	a.zone.Store(a.s.location(ctx))
 	a.s.lifecycleHooks.Refresh()
+}
+
+func (a *inboxRules) localTime(at time.Time) time.Time {
+	if loc := a.zone.Load(); loc != nil {
+		return at.In(loc)
+	}
+	return at
 }
 
 func (a *inboxRules) nextCron(expr string, after time.Time) (time.Time, error) {
@@ -108,8 +117,8 @@ func (a inboxReader) RecentArrivals(ctx context.Context, since time.Time) (map[s
 	return a.s.inbox.RecentArrivals(ctx, since)
 }
 
-func (a inboxReader) Event(ctx context.Context, id string) (assistantwire.InboxEvent, bool, error) {
-	return a.s.inbox.Event(ctx, id)
+func (a inboxReader) Event(ctx context.Context, id, version string) (assistantwire.InboxEvent, bool, error) {
+	return a.s.inbox.Event(ctx, id, version)
 }
 
 func (a inboxReader) BoundItems(ctx context.Context, ids ...string) ([]assistantwire.InboxBoundItem, []string, error) {
@@ -164,6 +173,108 @@ func (a inboxAgents) Deliver(ctx context.Context, to inboxconsumers.AgentTarget,
 		return "", false, inboxconsumers.Refused{Err: errors.New(i18n.Localize(err, a.s.lang(ctx)))}
 	}
 	return "", errors.As(err, &lost), err
+}
+
+// Computer resolves the approved destination without admitting work or guest machines.
+func (a inboxAgents) Computer(ctx context.Context, t hookwire.AgentTargetConfig) (string, error) {
+	m, ok := a.s.machineByName(ctx, t.Machine)
+	if !ok || !(agentMachines{a.s}).Trusted(ctx, m.ID) || assistantWorkspace(m, t.Cwd) {
+		return "", inboxconsumers.Refused{Err: errors.New("inbox: target requires a confirmed personal computer and a worker directory")}
+	}
+	return m.ID, nil
+}
+
+func (a inboxAgents) Session(ctx context.Context, machine, sid string) (proto.Session, bool, error) {
+	if _, archived, err := a.s.archivedRow(ctx, machine, sid); archived || err != nil {
+		return proto.Session{}, false, err
+	}
+	if a.s.sessionDeleted(ctx, machine, sid) || a.s.isMain(ctx, sid) || a.s.activeTodoOf(machine, sid) != "" {
+		return proto.Session{}, false, nil
+	}
+	return a.s.sessionNow(ctx, machine, sid)
+}
+
+// Start leaves the first input to Send, once the actual session has its restricted role.
+func (a inboxAgents) Start(ctx context.Context, machine string, t hookwire.AgentTargetConfig) (proto.Session, error) {
+	mode := proto.ModeDefault
+	if t.Role == "read_only" {
+		mode = proto.ModePlan
+	}
+	params, err := a.s.AgentStartParams(ctx, AgentStartParams{MachineID: machine, Params: map[string]any{
+		"launch": "engine", "first_input_deferred": true, "cwd": t.Cwd, "title": t.Title, "tier": t.Tier,
+		"launcher": t.Launcher, "model": t.Model, "effort": t.Effort, "permission_mode": mode,
+	}})
+	if err != nil {
+		return proto.Session{}, err
+	}
+	var res struct{ Session proto.Session }
+	if err := a.s.call(ctx, machine, DeviceSessionStart, params, &res); err != nil {
+		return proto.Session{}, err
+	}
+	a.s.nameStartedAgent(ctx, machine, res.Session, t.Title)
+	return res.Session, nil
+}
+
+func (a inboxAgents) Send(ctx context.Context, machine, sid string, t hookwire.AgentTargetConfig, req inboxconsumers.AgentDeliveryRequest) (bool, error) {
+	raw, err := json.Marshal(req.Batch)
+	if err != nil {
+		return false, err
+	}
+	msg := prompts.ExternalInboxMessage{Language: answerLanguage(a.s.hello(ctx).Locale), ID: req.RunID, ItemID: req.Event.ItemID,
+		Source: req.Event.Source, Title: req.Event.Title, Content: string(raw), OmittedCount: req.Batch.OmittedCount, Instructions: t.Prompt, ReadOnly: t.Role == "read_only"}
+	source := &proto.MessageSource{Kind: proto.SourceInbox, Title: t.Title, TurnID: req.RunID}
+	cause, _ := causality.RuleWork(hookwire.CausalContext{RootID: req.RunID, Trust: hookwire.TrustExternalUntrusted})
+	err = a.s.call(causality.WithContext(ctx, cause), machine, DeviceSessionSend, map[string]any{
+		"session_id": sid, "text": prompts.RenderInboxTriage(msg), "once_id": req.RunID, "resume_only": true, "message_source": source, "compact_if_full": true,
+	}, nil)
+	return scheduledUnknown(err), err
+}
+
+// Inbox workers keep native cards available in the app without broadcasting their turns.
+func (s *Service) inboxWorker(ctx context.Context, machine, sid string) bool {
+	role, err := s.roles.Of(ctx, s.canonical(machine), sid)
+	return err == nil && sessioncap.InboxRole(role)
+}
+
+// Only an explicit request about a delivered item goes to Main, once per batch.
+func (s *Service) inboxAgentReport(ctx context.Context, machine, session, kind, text string, evidence []string) (string, error) {
+	if kind != upReportQuestion && kind != upReportBlocked {
+		return "No escalation requested.", nil
+	}
+	if len(evidence) == 0 {
+		return "", errors.New("give the delivery_id first in evidence")
+	}
+	ref := "session:" + s.canonical(machine) + "/" + session
+	version, itemID, _ := strings.Cut(evidence[0], ":")
+	item, ok, err := s.inbox.Event(ctx, itemID, version)
+	if err != nil {
+		return "", err
+	}
+	if !ok || item.Version != version || item.ItemID != itemID {
+		return "", errors.New("no such delivery to this worker")
+	}
+	rows, err := s.consumers.Deliveries(ctx, map[string]string{itemID: version})
+	if err != nil {
+		return "", err
+	}
+	var run string
+	for _, row := range rows[itemID] {
+		if row.AddressedTo(ref) {
+			run = row.RunID
+			break
+		}
+	}
+	if run == "" {
+		return "", errors.New("no such delivery to this worker")
+	}
+	id := run + "-escalation"
+	msg := prompts.RenderInboxEscalation(prompts.ExternalInboxMessage{ID: id, ItemID: itemID, Source: item.Source, Title: item.Title, Content: text})
+	ctx = causality.WithContext(ctx, hookwire.CausalContext{RootID: run, DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted})
+	_, _, err = (inboxIngestAdapter{s}).DeliverMain(ctx, inboxingest.MainMessage{ItemID: itemID, OnceID: id, Source: item.Source, Title: item.Title, Text: msg})
+	if err != nil {
+		return "", err
+	}
+	return "Sent to Main.", nil
 }
 
 // sendBoundAgent sends bound_todo's message to a to-do's agent: queued while it works, resumed first when it stopped,
@@ -319,7 +430,7 @@ func (s *Service) deliverFallbackRelay(ctx context.Context, machineID, convID st
 
 // inboxView is the owner's Inbox view (assistant/inboxview), with its triage records; it keeps no state of its own.
 func (s *Service) inboxView() *inboxview.Domain {
-	return inboxview.New(inboxview.Dependencies{Book: s.inbox, Store: storeOf[inboxview.Store](s), Flow: s.consumers})
+	return inboxview.New(inboxview.Dependencies{Book: s.inbox, Handle: s.inbox.Handle, Store: storeOf[inboxview.Store](s), Flow: s.consumers})
 }
 
 func (s *Service) newInboxIngestDomain() *inboxingest.Domain {

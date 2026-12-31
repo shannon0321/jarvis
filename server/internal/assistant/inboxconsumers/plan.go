@@ -16,16 +16,21 @@ const maxNoteRunes = 200
 // Received plans what handles a new item version: the InboxReceived rules file it, set its tier or note why, and a
 // filing or a tier is a row of the ledger, written in the item's own transaction. It runs on the ingest paths, at times
 // under the Inbox's lock: no I/O, no locks, only the compiled rules in memory.
-func (d *Domain) Received(ev assistantwire.InboxEvent) managerstore.InboxPlan {
+func (d *Domain) Received(ev assistantwire.InboxEvent, cooling func(string, time.Duration) bool) managerstore.InboxPlan {
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return managerstore.InboxPlan{}
 	}
 	in := hookwire.Invocation{Plane: hookwire.Manager, Event: hookwire.InboxReceived, Payload: payload}
 	now := d.deps.Clock.Now().UTC()
-	plan := d.gate(in, ev, now)
+	in.Timestamp = now
+	plan := d.gate(in, ev, now, cooling)
 	if plan.Archive {
 		return plan
+	}
+	if plan.Tier != "" {
+		ev.Tier = plan.Tier
+		in.Payload, _ = json.Marshal(ev)
 	}
 	for _, rule := range d.deps.Rules.MatchObserve(in) {
 		at := now
@@ -53,8 +58,8 @@ func (d *Domain) Received(ev assistantwire.InboxEvent) managerstore.InboxPlan {
 	return plan
 }
 
-func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now time.Time) managerstore.InboxPlan {
-	decision, rule := d.deps.Rules.Gate(in)
+func (d *Domain) gate(in hookwire.Invocation, ev assistantwire.InboxEvent, now time.Time, cooling func(string, time.Duration) bool) managerstore.InboxPlan {
+	decision, rule := d.deps.Rules.Gate(in, cooling)
 	var filing hookwire.InboxFiling
 	if rule == "" || json.Unmarshal(decision.TransformPayload, &filing) != nil {
 		return managerstore.InboxPlan{}

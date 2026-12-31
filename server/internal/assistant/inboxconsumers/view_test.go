@@ -30,7 +30,7 @@ func (b *fakeBook) RecentArrivals(_ context.Context, since time.Time) (map[strin
 	return b.arrivals, b.err
 }
 
-func (b *fakeBook) Event(context.Context, string) (assistantwire.InboxEvent, bool, error) {
+func (b *fakeBook) Event(context.Context, string, string) (assistantwire.InboxEvent, bool, error) {
 	return assistantwire.InboxEvent{}, false, b.err
 }
 

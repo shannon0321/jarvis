@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 type observeCommand struct {
@@ -48,8 +49,8 @@ func TestInboxObserveWindowBreakerAndOwnerRetry(t *testing.T) {
 	add := func(ids ...string) {
 		t.Helper()
 		for _, id := range ids {
-			ev, _, _ := r.book.Event(ctx, id)
-			plan := r.Received(ev)
+			ev, _, _ := r.book.Event(ctx, id, "")
+			plan := r.Received(ev, nil)
 			if len(plan.Deliveries) != 1 {
 				t.Fatalf("plan for %s: %+v", id, plan)
 			}
@@ -212,5 +213,60 @@ func TestInboxObserveClaimQuotas(t *testing.T) {
 		if row.State != "skipped" || row.Reason != "quota" {
 			t.Fatalf("global quota row: %+v", row)
 		}
+	}
+}
+
+type uncertainWorker struct {
+	starts   int
+	sessions []string
+}
+
+func (*uncertainWorker) Computer(context.Context, hookwire.AgentTargetConfig) (string, error) {
+	return "box", nil
+}
+func (*uncertainWorker) Session(_ context.Context, _, id string) (proto.Session, bool, error) {
+	return proto.Session{SessionID: id, Cwd: "/work", Status: proto.StatusIdle}, true, nil
+}
+func (w *uncertainWorker) Start(context.Context, string, hookwire.AgentTargetConfig) (proto.Session, error) {
+	w.starts++
+	return proto.Session{SessionID: fmt.Sprint(w.starts), Cwd: "/work"}, nil
+}
+func (w *uncertainWorker) Send(_ context.Context, _, id string, _ hookwire.AgentTargetConfig, _ AgentDeliveryRequest) (bool, error) {
+	w.sessions = append(w.sessions, id)
+	if len(w.sessions) == 1 {
+		return true, context.DeadlineExceeded
+	}
+	return false, nil
+}
+
+func TestInboxRetryStaysWithTheOriginalFreshSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRig(t, "a")
+	rule := hookwire.RuleConfig{ID: "digest", Event: hookwire.InboxReceived, Mode: hookwire.ModeObserve, Match: hookwire.Matcher{Sources: []string{"http:demo"}},
+		Handler: hookwire.HandlerConfig{Type: hookwire.Agent, Target: &hookwire.AgentTargetConfig{Kind: "agent", Cwd: "/work", Machine: "box", Title: "Checks"}}}
+	raw, _ := json.Marshal(rule)
+	if _, err := r.db.CommitExtensionBrick(ctx, managerstore.BrickHook, rule.ID, string(raw), 0); err != nil {
+		t.Fatal(err)
+	}
+	w := &uncertainWorker{}
+	r.deps.Specialists = w
+	r.deps.Rules = fixedRules{eval.New(eval.Dependencies{Store: rulesSource{[]eval.Stored{{Rule: rule}}}})}
+	r.deps.Rules.Refresh()
+	ev, _, _ := r.book.Event(ctx, "a", "")
+	if _, err := r.db.AddInboxDelivery(ctx, r.Received(ev, nil).Deliveries[0]); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	first := r.row(t, "a")
+	if first.State != "uncertain" || first.OutcomeRef != "session:box/1" {
+		t.Fatalf("lost address: %+v", first)
+	}
+	if _, err := r.Retry(ctx, first.RunID); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	if got := r.row(t, "a"); got.State != "delivered" || got.RunID != first.RunID || got.OutcomeRef != first.OutcomeRef || w.starts != 1 || strings.Join(w.sessions, ",") != "1,1" {
+		t.Fatalf("changed retry: %+v %+v", got, w)
 	}
 }

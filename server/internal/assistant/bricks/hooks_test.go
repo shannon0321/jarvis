@@ -543,3 +543,40 @@ func TestTheBuiltinStartsOffAndIsTurnedOnByTheCard(t *testing.T) {
 		t.Fatalf("after removing: %s", out)
 	}
 }
+
+func TestInboxRoutingDryRun(t *testing.T) {
+	r := newHookRig(t)
+	const doc = `{"action":"set","dry_run":true,"key":"hooks","value":{"version":1,"hooks":[
+		{"id":"sort","event":"InboxReceived","priority":2,"match":{"sources":["http:alerts"]},"handler":{"type":"declarative","action":"transform_payload","transform_payload":{"tier":"fyi"}}},
+		{"id":"fold","event":"InboxReceived","priority":3,"match":{"tiers":["fyi"]},"handler":{"type":"declarative","action":"transform_payload","transform_payload":{"cooldown_ms":60000}}},
+		{"id":"triage","event":"InboxReceived","mode":"observe","match":{"sources":["http:alerts"],"tiers":["fyi"],"time_windows":["22:00-08:00"]},
+		"coalesce":{"by":"rule","window_ms":30000,"max_batch":20},"limits":{"max_runs_per_hour":30,"max_concurrent":1},
+		"handler":{"type":"agent","target":{"kind":"agent","machine":"server","cwd":"/work","launcher":"codex","model":"example","role":"worker","reuse_key":"alerts","title":"Alert triage","prompt":"Check alerts."}}}],
+		"invocation":{"event":"InboxReceived","timestamp":"2026-01-01T23:00:00Z","payload":{"source":"http:alerts","tier":"action"}}}}`
+	for _, tc := range []struct{ at, tier, want string }{
+		{"23:00", "fyi", "sort fold triage"}, {"22:00", "fyi", "sort fold triage"},
+		{"07:59", "fyi", "sort fold triage"}, {"08:00", "fyi", "sort fold"},
+		{"23:00", "noise", "sort"},
+	} {
+		args := strings.Replace(strings.Replace(doc, "23:00", tc.at, 1), `"tier":"fyi"`, `"tier":"`+tc.tier+`"`, 1)
+		report := r.report(args)
+		if report.RequiresApproval == nil || !*report.RequiresApproval || report.Matches == nil {
+			t.Fatalf("%+v", report)
+		}
+		var ids []string
+		for _, m := range *report.Matches {
+			ids = append(ids, m.RuleID)
+		}
+		if strings.Join(ids, " ") != tc.want {
+			t.Errorf("%s %s: matched %v", tc.at, tc.tier, ids)
+		}
+	}
+	for _, pair := range [][2]string{{"22:00-08:00", "24:01-08:00"}, {"22:00-08:00", "08:00-08:00"}, {`"fyi"]`, `"invalid"]`}, {"60000", "-1"}, {"worker", "main"}, {"/work", "relative"}, {`"kind":"agent"`, `"kind":"main"`}} {
+		if v := r.report(strings.Replace(doc, pair[0], pair[1], 1)); v.RequiresApproval != nil {
+			t.Errorf("accepted %v", pair)
+		}
+	}
+	if len(r.rules()) != 0 || len(r.cards) != 0 {
+		t.Fatal("preview made a change")
+	}
+}

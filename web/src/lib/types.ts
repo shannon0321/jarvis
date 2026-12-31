@@ -1207,7 +1207,7 @@ export interface WiringRow {
   event?: string;
   plane?: "node" | "manager";
   mode?: "gate" | "observe";
-  handler?: "declarative" | "command" | "http" | "extension";
+  handler?: "declarative" | "command" | "http" | "extension" | "agent";
   action?: string;
   closed?: boolean; // stopped by the breaker, and still refusing what it matches
   hits_since_start?: number;
