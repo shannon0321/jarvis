@@ -29,7 +29,7 @@ type Domain struct {
 	ending  bool            // Run is ending: nothing more starts
 	wg      sync.WaitGroup
 	started time.Time     // the host counts a member away from then on
-	news    chan struct{} // closed on change to wake sync calls, nil while draining for reload
+	news    chan struct{} // closed on change to wake sync calls, nil while draining
 	side    string
 	joining map[string]bool // invitations being taken now
 	rooms   map[string]*live
@@ -501,6 +501,15 @@ func (d *Domain) DrainSync() {
 	if d.news != nil {
 		close(d.news)
 		d.news = nil
+	}
+}
+
+// ResumeSync lets calls on the successor Hub wait for news again.
+func (d *Domain) ResumeSync() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.news == nil {
+		d.news = make(chan struct{})
 	}
 }
 

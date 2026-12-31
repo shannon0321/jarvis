@@ -150,7 +150,7 @@ func NewBusHub(o BusOptions) *BusHub {
 				assistantwire.CapabilityTaskInput, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier,
 				assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
 				assistantwire.CapabilityTodoRows, assistantwire.CapabilityTodosRecent, assistantwire.CapabilityFeedWindow, assistantwire.CapabilityRows, assistantwire.CapabilityTodoImages, assistantwire.CapabilityUIPrefs, assistantwire.CapabilityUIFavoriteSpeed,
-				assistantwire.CapabilityNodeRollout}
+				assistantwire.CapabilityNodeRollout, assistantwire.MethodDrainReplies}
 			b.mu.Lock()
 			enabled := b.svc != nil && b.svc.knowledge.HTTPEnabled()
 			b.mu.Unlock()
@@ -284,6 +284,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		svc.setMutes(*h.Mutes) // the hub's, before anything is pushed (fleet_mutes.go)
 	}
 	if svc != nil {
+		svc.rooms.ResumeSync()
 		svc.workReconnected() // turns that ended while it was away are looked for at the next tick (agents_work.go)
 		// The whole snapshot goes once the connection counts as up (after this returns): before that it is offline,
 		// and the hub would show nothing of the assistant until its next change.
@@ -508,6 +509,12 @@ func busError(err error) error {
 // answer is request with the hub's coded errors given back their code: an answer the assistant could not give because
 // of the hub (a machine that is offline, a node link that dropped) reaches the app as the hub's own error would.
 func (b *BusHub) answer(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	// The drain cannot count its own reply or commit a binary reload.
+	if method == assistantwire.MethodDrainReplies {
+		b.service().rooms.DrainSync()
+		b.drainReplies(ctx)
+		return struct{}{}, ctx.Err()
+	}
 	b.mu.Lock()
 	if b.reloading {
 		b.mu.Unlock()

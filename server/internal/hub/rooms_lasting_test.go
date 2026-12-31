@@ -211,6 +211,28 @@ func TestDisconnectingEndsTheCredentialAtTheHub(t *testing.T) {
 	})
 }
 
+func TestHubHandoverFinishesPendingSyncBeforeDisconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		host, member := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		n.connect(host, member)
+		n.waiting()
+		synctest.Wait()
+		h := host.hub
+		h.shutdown = newShutdownBudget(h.cfg)
+		defer h.shutdown.close()
+		before := n.wire.count(http.StatusOK)
+		h.beginStop()
+		if err := h.stopWebSockets(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := n.wire.count(http.StatusOK) - before; got != 1 {
+			t.Fatalf("sync during handover: %d successful, %d unavailable", got, n.wire.count(http.StatusServiceUnavailable))
+		}
+	})
+}
+
 // waiting moves time on until a member's call waits at its host for news, and leaves it waiting.
 func (n *installations) waiting() {
 	n.t.Helper()

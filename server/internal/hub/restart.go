@@ -36,6 +36,7 @@ func (h *Hub) beginStop() {
 			break
 		}
 	}
+	h.shutdown.step(h, "manager replies", h.drainManagerReplies)
 	h.shutdown.step(h, "machine handover", func(ctx context.Context) error {
 		h.saveDevicesWarm(ctx)
 		h.saveMachineEntries(ctx)

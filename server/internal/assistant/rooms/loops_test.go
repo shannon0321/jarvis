@@ -73,6 +73,13 @@ func TestTheWaitingAnswer(t *testing.T) {
 
 	waiting = call(context.Background())
 	waits(armed, 25*time.Second)
+	alice.Domain.DrainSync()
+	if err := <-waiting; err != nil {
+		t.Fatal(err)
+	}
+	alice.Domain.ResumeSync()
+	waiting = call(context.Background())
+	waits(armed, 25*time.Second)
 	n.Clock.Advance(25 * time.Second)
 	if err := <-waiting; err != nil {
 		t.Fatal(err)

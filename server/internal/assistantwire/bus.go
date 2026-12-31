@@ -83,7 +83,10 @@ const (
 	EventBroadcast       = "ws.broadcast" // one way
 
 	// The hub calls the assistant (Handler).
-	MethodHTTP = "http.request" // HTTPRequest → HTTPResponse
+	// MethodDrainReplies is also its manager.hello capability. A departing Hub
+	// asks the Manager to finish passive waits and flush replies before closing the bus.
+	MethodDrainReplies = "manager.drain_replies"
+	MethodHTTP         = "http.request" // HTTPRequest → HTTPResponse
 	// MethodHTTPStreamed is MethodHTTP for a large body: HTTPRequest without Body, with BodyStream saying where the
 	// body comes from. The manager reads it whole before the route runs, so the bus carries no message of its size
 	// and other calls are not held up behind it (#6574). A body that does not arrive whole is refused with

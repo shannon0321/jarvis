@@ -720,6 +720,29 @@ func (h *Hub) busHangUp(id string, code websocket.StatusCode, reason string) {
 	}
 }
 
+// drainManagerReplies keeps the bus open for admitted calls until each capable
+// Manager has written its replies or the shared shutdown step ends.
+func (h *Hub) drainManagerReplies(ctx context.Context) error {
+	h.bus.mu.Lock()
+	var peers []*rpc.Peer
+	for _, c := range h.bus.current {
+		if slices.Contains(c.presence.Capabilities, assistantwire.MethodDrainReplies) {
+			peers = append(peers, c.peer)
+		}
+	}
+	h.bus.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, peer := range peers {
+		wg.Go(func() {
+			if err := peer.Call(rpc.Cancelable(ctx), assistantwire.MethodDrainReplies, struct{}{}, nil); err != nil {
+				h.logf("shutdown manager replies: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	return ctx.Err()
+}
+
 // stopBus refuses new connections and returns the open ones, for the shutdown to close (stopWebSockets).
 func (h *Hub) stopBus() []*busConn {
 	stopped := h.busStopped()
