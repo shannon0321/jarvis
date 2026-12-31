@@ -132,32 +132,36 @@ it("removes the sending bubble when its transcript echo arrives under StrictMode
   expect(host.querySelector('[data-user-bubble][data-items="echo-1"]')?.textContent).toContain(text);
 });
 
-it.each([false, true])("opens an unread boundary only for replies missed in a hidden tab (%s)", async (hidden) => {
+it.each(["visible", "hidden", "resumed"])("classifies replies delivered while %s at the bottom", async (delivery) => {
   const page = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   visibleScroller();
   captured.session = { ...completedMain, state: "working", status: "working", completed_at: undefined };
   transcript.items = [{ id: "question", seq: 8, role: "user", kind: "text", text: "Question" }];
   await act(async () => main());
-  if (hidden) {
-    page.mockReturnValue("hidden");
-    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  }
+  const showPage = (state: DocumentVisibilityState) => act(async () => {
+    page.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  if (delivery !== "visible") await showPage("hidden");
+  if (delivery === "resumed") await showPage("visible");
   transcript.items = [...transcript.items, { id: "first", seq: 9, role: "assistant", kind: "text", text: "Reply" }];
   await act(async () => main());
-  if (hidden) {
-    page.mockReturnValue("visible");
-    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  }
+  if (delivery === "hidden") await showPage("visible");
   captured.session = completedMain;
   transcript.readCompletion = completedMain.completed_at;
   await act(async () => main());
-  expect(Boolean(host.querySelector("[data-unread-divider]"))).toBe(hidden);
-  expect(captured.receipt.mock.calls).toEqual(hidden ? [] : [[completedMain.completed_at, { seq: 9, history: "history-a" }]]);
+  expect(Boolean(host.querySelector("[data-unread-divider]"))).toBe(delivery !== "visible");
+  expect(captured.receipt.mock.calls).toEqual(delivery === "visible" ? [[completedMain.completed_at, { seq: 9, history: "history-a" }]] : []);
 });
 
 it("preserves Main's unread boundary on automatic bottom placement and dismisses it explicitly", async () => {
   vi.useFakeTimers();
   visibleScroller();
+  const originalAnimation = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+  let finishExit!: () => void;
+  const finished = new Promise<void>((resolve) => { finishExit = resolve; });
+  const animate = vi.fn(() => ({ finished, cancel: vi.fn() }));
+  Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
   const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return new DOMRect(0, this.hasAttribute("data-unread-divider") ? -100 : 0, 360, this.hasAttribute("data-chat-scroll") ? 400 : 20);
   });
@@ -189,9 +193,11 @@ it("preserves Main's unread boundary on automatic bottom placement and dismisses
     await act(async () => host.querySelector<HTMLButtonElement>("[data-unread-dismiss]")!.click());
     expect(captured.receipt.mock.calls).toEqual([[completed.completed_at, { seq: 11, history: "history-a" }]]);
     expect(host.querySelector("[data-unread-divider]")).toBeNull();
+    expect(host.querySelector("[inert] [data-unread-dismiss]")).toBeTruthy();
+    expect(animate).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ duration: 180 }));
     transcript.items = [...transcript.items, { id: "more", seq: 13, role: "assistant", kind: "text", text: "Still writing", ts: "2026-01-02T03:04:07Z" }];
     await act(async () => main());
-    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    await act(async () => { finishExit(); await finished; });
     expect(host.querySelector("[data-unread-jump]")).toBeNull();
     expect(host.querySelector("[data-unread-divider]")).toBeNull();
 
@@ -204,6 +210,8 @@ it("preserves Main's unread boundary on automatic bottom placement and dismisses
     transcript.readCompletion = undefined;
     vi.useRealTimers();
     rect.mockRestore();
+    if (originalAnimation) Object.defineProperty(Element.prototype, "animate", originalAnimation);
+    else delete (Element.prototype as { animate?: unknown }).animate;
   }
 });
 
