@@ -12,6 +12,11 @@ let seq = 0;
 const line = (minute: number, side: string, patch: Partial<TalkLine> = {}): TalkLine =>
   ({ id: `line_${++seq}`, seq, kind: "said", side, at: at(minute), body: { text: `t${seq}` }, ...patch });
 const bot = (minute: number, side: string, patch: Partial<TalkLine> = {}) => line(minute, side, { assistant: true, ...patch });
+const reply = (minute: number) => {
+  const message = bot(minute, ME);
+  message.body.answers = "earlier";
+  return message;
+};
 const words = (minute: number, text: string): Block => ({ kind: "words", id: text, ts: at(minute), words: { by: "owner", text } });
 
 const shape = (rows: Row[]): string[] => rows.map((row) =>
@@ -103,9 +108,9 @@ describe("the chat's rows", () => {
       room_task_id: "line_goal", creator_side: ME, title: "Check", goal: "Verify rollout", acceptance: "Passed",
       state: "in_progress", rev: 4, updated_seq: 10, steps: [],
     } });
-    const run = [bot(1, ME), bot(2, BOB), bot(3, ME)];
+    const run = [reply(1), bot(2, BOB), reply(3)];
     const rows = timeline([...run, anchor, bot(5, ME, { kind: "room_task", body: { op: "step", room_task_id: anchor.id } }),
-      bot(6, BOB), bot(7, ME), bot(8, BOB)], [], ME, false, true);
+      bot(6, BOB), reply(7), bot(8, BOB)], [], ME, false, true);
     expect(rows.map((row) => row.kind)).toEqual(["fold", "said", "goal", "fold", "said"]);
     expect(rows[2].key).toBe(anchor.id);
   });
@@ -124,14 +129,25 @@ describe("the chat's rows", () => {
 
   it("fold what assistants settle among themselves beyond three lines, the last left in sight", () => {
     seq = 0;
-    const lines = [line(1, BOB), bot(2, ME), bot(3, BOB), bot(4, ME), bot(5, BOB), line(6, ME), bot(7, ME), bot(8, BOB), bot(9, ME)];
+    const lines = [line(1, BOB), reply(2), bot(3, BOB), reply(4), bot(5, BOB), line(6, ME), reply(7), bot(8, BOB), reply(9)];
     expect(shape(timeline(lines, [], ME, false))).toEqual(["t1", "fold(t2,t3,t4;3)", "t5", "t6", "t7", "t8", "t9"]);
+  });
+
+  it.each([false, true])("keeps each standalone local post under its own profile even with a quote (group=%s)", (group) => {
+    seq = 0;
+    const lines = [
+      reply(1),
+      bot(2, ME, { body: { text: "Update" } }),
+      bot(3, ME, { body: { text: "Checked", outcome: "conclusion" }, reply_to: "line_1" }),
+      bot(4, BOB), reply(5),
+    ];
+    expect(shape(timeline(lines, [], ME, false, group))).toEqual(["t1", "Update", "Checked", "t4", "t5"]);
   });
 
   it("never fold away a person, a card, a decision, a line that waits or the owner's private words", () => {
     seq = 0;
-    const lines = [bot(1, ME), bot(2, BOB), bot(3, ME, { body: { text: "go", decided: true } }), bot(4, BOB), bot(5, ME), bot(6, BOB, { kind: "task", body: { card: "c", title: "x", state: "done" } }),
-      bot(7, ME), bot(8, BOB), bot(9, ME, { seq: undefined, held: "five_seconds" }), bot(10, BOB), bot(12, ME)];
+    const lines = [reply(1), bot(2, BOB), bot(3, ME, { body: { text: "go", answers: "earlier", decided: true } }), bot(4, BOB), reply(5), bot(6, BOB, { kind: "task", body: { card: "c", title: "x", state: "done" } }),
+      reply(7), bot(8, BOB), bot(9, ME, { seq: undefined, held: "five_seconds" }), bot(10, BOB), reply(12)];
     expect(shape(timeline(lines, [words(11, "hm")], ME, false)).some((row) => row.startsWith("fold"))).toBe(false);
   });
 
@@ -144,8 +160,8 @@ describe("the chat's rows", () => {
   it("in a group, fold three or more lines in a row by two or more assistants, their cards with them, the last left in sight", () => {
     seq = 0;
     const DAN = "side_d";
-    const lines = [line(1, BOB), bot(2, ME), bot(3, ME, { kind: "task", body: { card: "c", title: "Run", state: "waiting" } }), bot(4, BOB), bot(5, DAN),
-      line(6, ME), bot(7, ME), bot(8, ME), bot(9, ME), bot(10, ME), line(11, BOB), bot(12, DAN), bot(13, BOB)];
+    const lines = [line(1, BOB), reply(2), bot(3, ME, { kind: "task", body: { card: "c", title: "Run", state: "waiting" } }), bot(4, BOB), bot(5, DAN),
+      line(6, ME), reply(7), reply(8), reply(9), reply(10), line(11, BOB), bot(12, DAN), bot(13, BOB)];
     // three by three assistants fold; one assistant alone, or two lines, do not
     expect(shape(timeline(lines, [], ME, false, true))).toEqual(["t1", "fold(t2,card+,t4;2)", "t5", "t6", "t7", "t8+", "t9+", "t10+", "t11", "t12", "t13"]);
     // a chat of two folds as before: more than three lines, cards breaking the run

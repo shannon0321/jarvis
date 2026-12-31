@@ -33,7 +33,7 @@ export type Row =
   | { kind: "event"; key: string; line: TalkLine }
   | { kind: "goal"; key: string; task: RoomTaskSummary }
   /** A line somebody said, or a task's card. */
-  | { kind: "said"; key: string; line: TalkLine; mine: boolean; joins: boolean; card?: RoomCard }
+  | { kind: "said"; key: string; line: TalkLine; mine: boolean; joins: boolean; standalone: boolean; card?: RoomCard }
   /** A question an assistant asks for a yes from some: the roll call. */
   | { kind: "ask"; key: string; line: TalkLine; mine: boolean }
   /** A line of a kind a newer version writes. */
@@ -67,14 +67,18 @@ function rowOf(line: TalkLine, me: string): Row | Extract<Block, { kind: "kept" 
   if (line.kind === "event") return line.body.what === "closed" ? undefined : { kind: "event", key: line.id, line };
   if (questionOf(line)) return { kind: "ask", key: line.id, line, mine };
   if (mine && line.held && KEPT.has(line.held)) return { kind: "kept", id: line.id, ts: line.at, line };
-  if (line.kind === "said") return { kind: "said", key: line.id, line, mine, joins: false };
   const card = cardOf(line);
-  if (card) return { kind: "said", key: line.id, line, mine, joins: false, card };
+  if (line.kind === "said" || card) {
+    // Main posts outside a room turn. A quote (reply_to) does not make one a turn reply.
+    const standalone = mine && !card && Boolean(line.assistant) && !line.body.answers;
+    return { kind: "said", key: line.id, line, mine, joins: false, standalone, card };
+  }
   return line.kind === "task" ? undefined : { kind: "newer", key: line.id, line, mine };
 }
 
-/** A line of an assistant's chatter: said by one, to nobody in particular, and nothing the owner decided or holds. */
-const chatter = (row: Row) => row.kind === "said" && !row.card && Boolean(row.line.assistant) && !row.line.held && !row.line.sending && row.line.body.decided !== true;
+/** Keep standalone posts visible even after more assistants reply. */
+const chatter = (row: Row) => row.kind === "said" && !row.card && !row.standalone && Boolean(row.line.assistant)
+  && !row.line.held && !row.line.sending && row.line.body.decided !== true;
 
 /** In a group, the strip keeps ordinary task cards in sight when they fold with the discussion. */
 function fold(rows: Row[], group: boolean): Row[] {
@@ -101,12 +105,12 @@ function fold(rows: Row[], group: boolean): Row[] {
 
 const speaker = (row: Row | undefined) => row?.kind === "said" ? `${row.line.side}\n${Boolean(row.line.assistant)}` : undefined;
 
-/** A speaker who goes on within three minutes has no second name over their words. */
+/** A standalone post always starts with its profile. Group continuations within three minutes. */
 function joined(rows: Row[]): Row[] {
   return rows.map((row, i): Row => {
     const before = rows[i - 1];
     if (row.kind === "fold") return { ...row, rows: joined(row.rows) };
-    if (row.kind !== "said" || before?.kind !== "said" || speaker(before) !== speaker(row)) return row;
+    if (row.kind !== "said" || row.standalone || before?.kind !== "said" || speaker(before) !== speaker(row)) return row;
     return Date.parse(row.line.at) - Date.parse(before.line.at) < JOINS_MS ? { ...row, joins: true } : row;
   });
 }

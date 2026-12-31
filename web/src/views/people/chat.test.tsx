@@ -11,6 +11,7 @@ vi.hoisted(() => {
 });
 
 import { initI18n, t } from "../../i18n";
+import posts from "../../../../spec/fixtures/cockpit/room_posts.json";
 import samples from "../../../../spec/fixtures/wire/rooms.json";
 import injections from "../../../../spec/fixtures/injected/cases.json";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
@@ -508,6 +509,46 @@ describe("a goal shared in the room", () => {
   });
 });
 
+describe("public posts from Main", () => {
+  // This page comes from the Manager's room_send and GET /lines replay.
+  const [owner, , peer, post] = posts.page.lines;
+  const profile = { me: posts.me, people: posts.people };
+
+  function checkAuthors() {
+    const message = host.querySelector(`[data-line="${post.id}"][data-said="assistant"][data-side="ours"]`);
+    expect(message?.querySelector("[data-face=persona-headphones]")).toBeTruthy();
+    expect(message?.textContent).toContain("Friday");
+    expect(message?.textContent).toContain(t("rooms.your_assistant"));
+    expect(message?.querySelector("[data-reply]")?.textContent).toContain(post.body.text);
+    expect(host.querySelectorAll(`[data-line="${post.id}"]`)).toHaveLength(1);
+    const person = host.querySelector(`[data-line="${owner.id}"][data-said="person"]`);
+    expect(person?.querySelector("[data-person]")).toBeTruthy();
+    expect(person?.textContent).toContain("Alice");
+    expect(person?.textContent).toContain(t("rooms.you"));
+    expect(host.querySelector(`[data-line="${peer.id}"][data-side="theirs"]`)?.textContent).toContain("Kira");
+  }
+
+  it("keeps the post visible under the assistant as the room and peer replies arrive", async () => {
+    lines = posts.page.lines.slice(0, 3);
+    await show(open({ ...profile, last_read_seq: peer.seq }));
+    for (const [index, next] of posts.page.lines.slice(3).entries()) {
+      const rev = index + 2;
+      lines.push(next);
+      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d" + (rev - 1), digest: "d" + rev,
+        rows: [{ id: ID, row: open({ ...profile, rev, unread: 1, last_read_seq: next.seq - 1 }) }] });
+      await settle();
+      expect(host.querySelector(`[data-line="${next.id}"]`)).toBeTruthy();
+      checkAuthors();
+    }
+  });
+
+  it.each([0, 5])("shows the same speakers on a fresh load after both replies (%i unread)", async (unread) => {
+    lines = posts.page.lines;
+    await show(open({ ...profile, unread, last_read_seq: posts.page.lines.at(-1)!.seq - unread }));
+    checkAuthors();
+  });
+});
+
 describe("direct room actions", () => {
   it("answers the original line, shows who tapped and grants another three calls", async () => {
     const prompt = { line: "line_1", at: open().at, text: "Start now?" };
@@ -893,9 +934,9 @@ describe("the message box", () => {
     const at = (m: number) => `2030-01-01T11:0${m}:00Z`;
     lines = [
       said(1, BOB, "First assistant note", { assistant: true, at: at(1) }),
-      said(2, ME, "Second assistant note", { assistant: true, at: at(2) }),
+      said(2, ME, "", { assistant: true, at: at(2), body: { text: "Second assistant note", answers: "line_1" } }),
       said(3, BOB, "Third assistant note", { assistant: true, at: at(3) }),
-      said(4, ME, "Fourth assistant note", { assistant: true, at: at(4) }),
+      said(4, ME, "", { assistant: true, at: at(4), body: { text: "Fourth assistant note", answers: "line_3" } }),
       said(5, ME, "Referring back to the first note", { at: at(5), reply_to: "line_1" }),
     ];
     await show(open(), ["room_calls_v1"]);

@@ -587,6 +587,65 @@ func TestAChatsConversationDeclaresItsTools(t *testing.T) {
 	}
 }
 
+// The web replays this owner page as room revisions arrive and on a fresh load.
+func TestMainRoomPostKeepsItsAssistantProfile(t *testing.T) {
+	r := newRoomFixture(t)
+	r.f.hello.Owner, r.f.hello.AssistantName, r.f.hello.AssistantLook = "Alice", "Friday", "persona-headphones"
+	r.link()
+	r.open()
+	raw, _ := json.Marshal(assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: "k", RoomTasksV1: true, Rooms: []assistantwire.RoomFrame{{ID: testRoom}}})
+	r.exchange(raw)
+	r.mine("How is the preview?")
+	preview := r.receive(aliceSide, "said", assistantwire.RoomSaidBody{Text: "The preview is ready.", Outcome: "message", Answers: r.linesOfKind(aliceSide, "said")[0].ID})
+	r.receive(bobSide, "said", assistantwire.RoomSaidBody{Text: "It looks good.", Outcome: "conclusion", Answers: preview})
+	before, _, err := r.st.Room(t.Context(), testRoom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := mcpwait.WithCall(t.Context(), "review")
+	result := r.s.mcpCall(ctx, "server", "conv1", "room_send", json.RawMessage(`{"room_id":"`+testRoom+`","text":"@Kira Please check the export too.","outcome":"message"}`), true)
+	r.s.roomRuns.Wait()
+	if result.IsError {
+		t.Fatal(result)
+	}
+	rows, _, err := r.s.rooms.Rows(t.Context())
+	if err != nil || len(rows) != 1 {
+		t.Fatal(len(rows), err)
+	}
+	var row assistantwire.RoomRow
+	if err := json.Unmarshal(rows[0].Row, &row); err != nil || row.Rev <= before.Rev || row.Me != aliceSide {
+		t.Fatalf("Main post did not advance the room row: %+v, %v", row, err)
+	}
+	post := r.linesOfKind(aliceSide, "said")[2]
+	r.receive(bobSide, "said", assistantwire.RoomSaidBody{Text: "Checking now.", Answers: post.ID, Outcome: "conclusion"})
+	r.receive(bobSide, "said", assistantwire.RoomSaidBody{Text: "The export passed.", Outcome: "conclusion"})
+	var page assistantwire.RoomLines
+	if err := json.Unmarshal(getJSON(t, r.s, "/api/v1/rooms/"+testRoom+"/lines?limit=6"), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Lines) != 6 || page.Lines[0].Assistant || page.Lines[3].ID != post.ID || !page.Lines[3].Assistant || post.Side != aliceSide {
+		t.Fatalf("room authors: %+v", page.Lines)
+	}
+	for i := range page.Lines {
+		page.Lines[i].At = time.Date(2030, 1, 1, 11, i, 0, 0, time.UTC)
+	}
+	const path = "../../../spec/fixtures/cockpit/room_posts.json"
+	got := append(asJSON(t, map[string]any{"me": row.Me, "people": row.People, "page": page}), '\n')
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want, err := os.ReadFile(path); err != nil || !bytes.Equal(want, got) {
+		t.Fatalf("room page differs from %s (UPDATE_GOLDEN=1 writes it): %v\n%s", path, err, got)
+	}
+	out, failed := r.call("conv1", "room_read", map[string]any{"room_id": testRoom})
+	if failed || !strings.Contains(out, "Friday, Alice's assistant (message):\n> @Kira Please check the export too.") ||
+		!strings.Contains(out, "Alice, your owner:\n> How is the preview?") || !strings.Contains(out, "Kira, Bob's assistant") {
+		t.Fatalf("room_read lost the speaker: %s", out)
+	}
+}
+
 // Main reaches a chat by name: it asks through it, and a to-do waits for the answer with the chat's conversation, which
 // closes it; Main hears when it has.
 func TestATrackedQuestionIsClosedByTheChatsConversation(t *testing.T) {

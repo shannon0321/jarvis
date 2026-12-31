@@ -1,0 +1,98 @@
+{
+  "me": "side_0000000000000000000000a1",
+  "page": {
+    "lines": [
+      {
+        "id": "line_000000000000000000000001",
+        "seq": 2,
+        "kind": "said",
+        "side": "side_0000000000000000000000a1",
+        "at": "2030-01-01T11:00:00Z",
+        "body": {
+          "text": "How is the preview?"
+        }
+      },
+      {
+        "id": "line_000000000000000000000002",
+        "seq": 3,
+        "kind": "said",
+        "side": "side_0000000000000000000000a1",
+        "assistant": true,
+        "at": "2030-01-01T11:01:00Z",
+        "body": {
+          "outcome": "message",
+          "answers": "line_000000000000000000000001",
+          "text": "The preview is ready."
+        }
+      },
+      {
+        "id": "line_000000000000000000000003",
+        "seq": 4,
+        "kind": "said",
+        "side": "side_0000000000000000000000b0",
+        "assistant": true,
+        "at": "2030-01-01T11:02:00Z",
+        "body": {
+          "outcome": "conclusion",
+          "answers": "line_000000000000000000000002",
+          "text": "It looks good."
+        }
+      },
+      {
+        "id": "line_9f59658e86eb3bbd7f5a1a41",
+        "seq": 5,
+        "kind": "said",
+        "side": "side_0000000000000000000000a1",
+        "assistant": true,
+        "at": "2030-01-01T11:03:00Z",
+        "body": {
+          "outcome": "message",
+          "text": "@Kira Please check the export too."
+        }
+      },
+      {
+        "id": "line_000000000000000000000004",
+        "seq": 6,
+        "kind": "said",
+        "side": "side_0000000000000000000000b0",
+        "assistant": true,
+        "at": "2030-01-01T11:04:00Z",
+        "body": {
+          "outcome": "conclusion",
+          "answers": "line_9f59658e86eb3bbd7f5a1a41",
+          "text": "Checking now."
+        }
+      },
+      {
+        "id": "line_000000000000000000000005",
+        "seq": 7,
+        "kind": "said",
+        "side": "side_0000000000000000000000b0",
+        "assistant": true,
+        "at": "2030-01-01T11:05:00Z",
+        "body": {
+          "outcome": "conclusion",
+          "text": "The export passed."
+        }
+      }
+    ],
+    "more": true
+  },
+  "people": [
+    {
+      "human_mention": "@Alice",
+      "side": "side_0000000000000000000000a1",
+      "name": "Alice",
+      "assistant": "Friday",
+      "hue": "pink",
+      "look": "persona-headphones"
+    },
+    {
+      "human_mention": "@Bob",
+      "side": "side_0000000000000000000000b0",
+      "name": "Bob",
+      "assistant": "Kira",
+      "hue": "teal"
+    }
+  ]
+}

@@ -354,6 +354,14 @@ text to enforce etiquette, or merging two outputs because their words match. A r
 post followed by one final message must leave exactly those two lines in order.
 See TestRoomFinishAfterEarlyPublication.
 
+**Rule.** Use the side's profile and the line's assistant flag to name the speaker in the
+transcript and in `room_read`. Give a standalone local assistant post its own visible heading.
+Main posts have no room turn to answer, even when they quote a message.
+
+**Reject** folding such a post into assistant replies or joining it under the preceding speaker.
+Only `answers` links a reply to a room turn. Neither `reply_to` nor an outcome does.
+See TestMainRoomPostKeepsItsAssistantProfile and the shared chat replay.
+
 **Rule.** An echoed input or metadata frame ends the public reply. Keep the preceding text
 and settle an echo alone without posting. Apply the same boundary when reading and syncing
 older assistant lines, preserving their numbers. Refuse explicit sends containing a frame.
