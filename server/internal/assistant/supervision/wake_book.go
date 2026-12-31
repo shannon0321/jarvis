@@ -95,17 +95,20 @@ func (b *WakeBook) Of(ctx context.Context, id string) (*WakeMark, error) {
 	return nil, nil
 }
 
-// Told marks wake g as told. Another attempt at the same set (its key differs only after "#") counts up.
+// Told counts attempts at the same set for the same recipient. A handover
+// replaces the receipt and starts the successor's count at one.
 func (b *WakeBook) Told(ctx context.Context, g Signal) {
 	set := func(key string) string { s, _, _ := strings.Cut(key, "#"); return s }
 	b.change(ctx, func(marks map[string]WakeMark) bool {
 		cur, ok := marks[g.Todo]
-		if ok && cur.Key == g.Key {
-			return false
-		}
 		count := 1
-		if ok && set(cur.Key) == set(g.Key) && cur.Count > 0 {
-			count = cur.Count + 1
+		if ok && cur.Target == g.To {
+			if cur.Key == g.Key {
+				return false
+			}
+			if set(cur.Key) == set(g.Key) {
+				count += cur.Count
+			}
 		}
 		marks[g.Todo] = WakeMark{Key: g.Key, Target: g.To, At: b.Now().UTC(), Count: count}
 		return true

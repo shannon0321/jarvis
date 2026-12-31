@@ -689,6 +689,7 @@ func TestARequestFinishedWhileTheMainConversationIsReplacedGoesToTheNextOne(t *t
 func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 	t.Run("parent closeout told to old Main", func(t *testing.T) {
 		s, f := newTodoReadyService(t, &memStore{})
+		holdDigests(s)
 		off := closeoutClock(s)
 		request := createRequestAndPiece(t, s, "conv1", "Ship auth refresh", "", "", nil)
 		withOwnCriteria(s, request.ID)
@@ -697,20 +698,25 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 			t.Fatal(err)
 		}
 		*off = 2 * time.Minute
-		for range 100 {
-			if supervisionPasses(t, s, f, 1); len(supervisionTo(f, "conv1", sigParentCloseout)) > 0 {
-				break
-			}
-		}
+		s.sweepParentCloseout(t.Context())
+		flushParentCloseoutDigest(s)
 		if len(supervisionTo(f, "conv1", sigParentCloseout)) != 1 {
 			t.Fatalf("old Main was not told parent closeout: %q", f.noticesTo("conv1"))
 		}
 		putMainAway(t, s, f, "new")
 		next := startNextMain(t, s, f)
-		for range 100 {
-			if supervisionPasses(t, s, f, 1); len(supervisionTo(f, next, sigParentCloseout)) > 0 {
-				break
-			}
+		// A sweep can read the verdict before the handover's delivery receipt is committed.
+		_, _, verdict, err := s.closeoutPrepare(t.Context(), todoNow(s, request.ID))
+		if err != nil || verdict.Wake {
+			t.Errorf("concurrent sweep would issue another wake: %+v, %v", verdict, err)
+		}
+		s.sweepParentCloseout(t.Context())
+		flushParentCloseoutDigest(s)
+		s.sweepParentCloseout(t.Context())
+		flushParentCloseoutDigest(s)
+		mark, err := s.wakeBooks()[sigParentCloseout].Of(t.Context(), request.ID)
+		if err != nil || mark == nil || mark.Target != next || mark.Count != 1 {
+			t.Fatalf("next Main's first closeout: %+v, %v", mark, err)
 		}
 		if told := supervisionTo(f, next, sigParentCloseout); len(told) != 1 {
 			t.Fatalf("next Main was told %d parent closeouts (want 1): %q", len(told), told)
