@@ -141,7 +141,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return nil, err
 		}
 	}
-	if err := h.checkReadOnlyStart(p.PermissionMode); err != nil {
+	if err := h.checkReadOnly(p.PermissionMode); err != nil {
 		return nil, err
 	}
 	params, err := sessiontools.ManagedStartPayload(p.Cwd, p.Prompt, p.FirstInputDeferred, p.SessionID, p.ManagedRole, h.toolPreparation(), &h.catalogEpoch)
@@ -294,7 +294,7 @@ func (n *Node) runtimeResume(ctx context.Context, p runtimeStartParams) (*proto.
 		}
 		p.PermissionMode = row.PermissionMode
 	}
-	if err := h.checkReadOnlyStart(p.PermissionMode); err != nil {
+	if err := h.checkReadOnly(p.PermissionMode); err != nil {
 		return nil, err, true
 	}
 	p.Cwd = cmp.Or(row.Cwd, p.Cwd)

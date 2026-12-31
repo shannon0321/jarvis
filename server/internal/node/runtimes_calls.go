@@ -454,10 +454,12 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				sendText, recoveryID := text, ""
 				// An active native turn can still be about to call the hook after its boundary row arrives.
 				row, _ := destination.row(destinationID)
-				sendCaps := destination.declaration().Caps
 				if listedRow.PermissionMode == harnesspolicy.ModeReadOnly || row.PermissionMode == harnesspolicy.ModeReadOnly || ctx.Value(handingOver{}) == harnesspolicy.ModeReadOnly {
-					if !sendCaps.UnattendedReadOnly || row.PermissionMode != harnesspolicy.ModeReadOnly {
+					if row.PermissionMode != harnesspolicy.ModeReadOnly {
 						return rpc.NotSent(readonlyStartUnsupported())
+					}
+					if err := destination.checkReadOnly(row.PermissionMode); err != nil {
+						return rpc.NotSent(err)
 					}
 				}
 				if !n.isAssistantSession(destinationID) && (!destination.compactionHook() || row.Status != proto.StatusWorking) {
@@ -488,6 +490,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 						input["selected_skills"] = skillSelection(selected)
 					}
 				}
+				sendCaps := destination.declaration().Caps
 				if sendCaps.PriorityInput && p.MessageSource != nil && p.MessageSource.Kind == proto.SourceSupervision {
 					input["supervision_delivery"] = true
 				}

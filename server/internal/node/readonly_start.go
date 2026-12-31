@@ -14,7 +14,7 @@ func readonlyStartUnsupported() error {
 }
 
 // A resident can still be connected to the preceding runner during an upgrade.
-func (h *runtimeConn) checkReadOnlyStart(mode string) error {
+func (h *runtimeConn) checkReadOnly(mode string) error {
 	h.mu.Lock()
 	caps, stale := h.hello.Caps, h.runnerStale
 	h.mu.Unlock()

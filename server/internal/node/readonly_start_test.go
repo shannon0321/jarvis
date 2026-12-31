@@ -169,11 +169,11 @@ func TestUnattendedReadOnlyRequiresRunnerSupport(t *testing.T) {
 func TestUnattendedStartWaitsForTheInstalledRunner(t *testing.T) {
 	h := &runtimeConn{runnerStale: true}
 	h.hello.Caps.UnattendedReadOnly = true
-	if err := h.checkReadOnlyStart(harnesspolicy.ModeReadOnly); rpcCode(err) != "draining" {
+	if err := h.checkReadOnly(harnesspolicy.ModeReadOnly); rpcCode(err) != "draining" {
 		t.Fatalf("stale runner accepted an unattended start: %v", err)
 	}
 	h.runnerStale = false
-	if err := h.checkReadOnlyStart(harnesspolicy.ModeReadOnly); err != nil {
+	if err := h.checkReadOnly(harnesspolicy.ModeReadOnly); err != nil {
 		t.Fatalf("installed runner refused the same start: %v", err)
 	}
 }
@@ -193,5 +193,23 @@ func TestUnattendedReadOnlySavedSessionRequiresRunnerSupport(t *testing.T) {
 	_, err := request(t, n, "session.send", map[string]any{"session_id": id, "text": "Inspect"})
 	if rpcCode(err) != "readonly_unsupported" {
 		t.Errorf("automatic resume: %v", err)
+	}
+}
+
+func TestUnattendedSendRejectsAStaleWorkingRunner(t *testing.T) {
+	n, home := testNode(t)
+	n.runtimes = newRuntimeRegistry()
+	h := switchRuntimeFixture(t, n, "codex", func(method string, _ map[string]any) (any, error) {
+		t.Errorf("stale runner received %s", method)
+		return nil, nil
+	})
+	h.hello.Caps.UnattendedReadOnly = true
+	const id = "reading"
+	n.runtimes.setSessions(h, []proto.Session{{SessionID: id, Cwd: home, Status: proto.StatusWorking, PermissionMode: harnesspolicy.ModeReadOnly}})
+	// The Manager selected this session before the replacement was installed.
+	h.runnerStale = true
+	_, err := request(t, n, "session.send", map[string]any{"session_id": id, "text": "Next assignment", "once_id": "assignment"})
+	if code, data := refusalOf(t, err); code != "draining" || data["delivered"] != deliveredNone {
+		t.Fatalf("expected refusal before delivery, got %v", err)
 	}
 }
