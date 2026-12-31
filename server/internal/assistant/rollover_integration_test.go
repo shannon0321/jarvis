@@ -666,9 +666,13 @@ func TestLegacyFirstInputRetainsSeedOrHandoffUntilConfirmation(t *testing.T) {
 			if err := send("other"); err != nil || !pending() || len(sends) != 3 || strings.Contains(sends[2], checkpoint) {
 				t.Fatalf("new input repeated unconfirmed context: err=%v, sends=%v", err, sends)
 			}
+			ownerRule(t, rulesKnowledge(t, s), "notify", "Notify the coordinator.", "dispatch")
 			history = []proto.Item{{ID: "receipt", Role: "user", ClientMsgID: "uncertain"}}
 			if err := send("uncertain"); err != nil || pending() || len(sends) != 3 {
 				t.Fatalf("native receipt did not settle the context: err=%v, sends=%v", err, sends)
+			}
+			if err := send("next"); err != nil || len(sends) != 4 || !strings.Contains(sends[3], "Notify the coordinator.") {
+				t.Fatalf("confirming an older input swallowed a newer rule: %v, sends=%v", err, sends)
 			}
 			if tc.echo && len(echoDevices.callsTo("server", proto.MethodSessionEchoStatus)) != 3 {
 				t.Fatal("manager did not reconcile through the announced echo RPC")

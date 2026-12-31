@@ -478,10 +478,15 @@ type legacyInputTransport struct {
 	service                           *Service
 	machine, session, physicalSession string
 	send                              func(map[string]any) (json.RawMessage, error)
+	told                              func()
 }
 
 func (t legacyInputTransport) Send(params map[string]any) (json.RawMessage, error) {
-	return t.send(params)
+	out, err := t.send(params)
+	if err == nil && t.told != nil && inputDelivered(out) {
+		t.told()
+	}
+	return out, err
 }
 
 func (t legacyInputTransport) Confirmed(ctx context.Context, client string) bool {
@@ -495,27 +500,21 @@ func (s *Service) sendLegacyInput(ctx context.Context, machine, session, method 
 		return nil, false, nil
 	}
 	cfg := s.settings(ctx)
-	main := cfg.Main == session && cfg.mainRouteMachine() == machine
-	target := rollover.LegacyInputTarget{Machine: machine, Session: session, Manual: method == DeviceSessionSend && main}
-	// Owner input can come straight from the Hub. Bind the rule receipt to the logical Main at delivery.
-	var told func()
-	if main {
+	target := rollover.LegacyInputTarget{Machine: machine, Session: session,
+		Manual: method == DeviceSessionSend && cfg.Main == session && cfg.mainRouteMachine() == machine}
+	physicalSession, _ := p["session_id"].(string)
+	transport := legacyInputTransport{service: s, machine: machine, session: session, physicalSession: physicalSession, send: send}
+	// Only the owner's input carries changes. Automatic deliveries keep their own envelopes.
+	if target.Manual {
 		text, _ := p["text"].(string)
-		p["text"], told = s.knowledge.Message(ctx, s.sessionKey(machine, session), text, true, func() (knowledge.Place, bool) {
+		p["text"], transport.told = s.knowledge.Message(ctx, s.sessionKey(machine, session), text, true, func() (knowledge.Place, bool) {
 			return knowledge.Place{}, true
 		})
 	}
-	physicalSession, _ := p["session_id"].(string)
-	transport := legacyInputTransport{service: s, machine: machine, session: session, physicalSession: physicalSession, send: send}
 	out, handled, err := s.main.SendInput(ctx, s.store(), target, p, transport, s.location(ctx), s.conversationAvailable, s.logf)
-	if told != nil {
-		if !handled {
-			out, err = send(p)
-			handled = true
-		}
-		if err == nil && inputDelivered(out) {
-			told()
-		}
+	if !handled && transport.told != nil {
+		out, err = transport.Send(p)
+		return out, true, err
 	}
 	return out, handled, err
 }
