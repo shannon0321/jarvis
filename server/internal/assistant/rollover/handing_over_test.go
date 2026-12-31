@@ -67,6 +67,29 @@ func TestHandingOverFromTheBriefRequestToTheSwitch(t *testing.T) {
 	})
 }
 
+func TestDeferralDoesNotSpendTheSwitchFailureRetry(t *testing.T) {
+	t.Parallel()
+	clock := newFakeClock()
+	h := newWatched(clock, newMemSeedStore())
+	h.d.OnTurnEnded(t.Context(), "box", "main")
+	if _, err := h.d.RequestRollover(t.Context(), "box", "main", Request{HandoffBrief: HandoffBrief{Notes: "Check."}}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Minute)
+	h.cutoverErr = &rpc.Error{Code: assistantwire.CodeConversationBusy}
+	h.d.OnTurnEnded(t.Context(), "box", "main")
+	h.cutoverErr = errors.New("connection lost")
+	h.d.OnTurnEnded(t.Context(), "box", "main")
+	if p := h.d.State().Pending; p == nil || !p.RetryAt.Equal(clock.Now().Add(cooldown)) {
+		t.Fatalf("busy admission spent the failure retry: %+v", p)
+	}
+	clock.Advance(cooldown)
+	h.d.OnTurnEnded(t.Context(), "box", "main")
+	if h.d.State().Pending != nil {
+		t.Fatal("another failure retried without a bound")
+	}
+}
+
 func TestHandingOverEndsWithoutASwitch(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]func(*testing.T, *watchingHost, *fakeClock){

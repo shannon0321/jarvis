@@ -347,6 +347,7 @@ func TestMainCanAcceptWhenTheSupervisorAsksForMoreRework(t *testing.T) {
 	if result := leaderCall(s, "task_review", reworkOneGap(task.ID, "Check the missing result")); result.IsError {
 		t.Fatal(resultText(result))
 	}
+	workerReportedDone(t, s, task.ID)
 	proof := acceptEveryCriterion(task)
 	if result := leaderCall(s, "task_review", proof); !result.IsError {
 		t.Fatalf("the asker bypassed the pending question: %s", resultText(result))
@@ -484,6 +485,7 @@ func TestReworkDoesNotDisplaceAnOrdinaryQuestionWaitingOnTheOwner(t *testing.T) 
 		t.Fatal(err)
 	}
 	s.decisions.Deliver(ctx)
+	workerReportedDone(t, s, task.ID)
 	if reply, err := runJSON(t, s, root.Origin, "task_review", acceptEveryCriterion(task)); err != nil || !strings.Contains(reply, "accepted and closed") {
 		t.Fatalf("Main could not accept after the owner answered: %q, %v", reply, err)
 	}

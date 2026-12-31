@@ -18,11 +18,19 @@ import (
 // mostMentioned is how many repositories a task's words bring in when neither an argument nor its folder names one.
 const mostMentioned = 3
 
-// Keep links in page searches, but ignore paths on the computer.
-var pathRe = lazyre.New(`(?i)(https?://\S+)|[\pL\pN_.~-]*[/\\][\pL\pN_./\\~-]*`)
+// Keep URLs and qualified repository names. Local paths must not vote for a project.
+var pathRe = lazyre.New(`(?i)https?://\S+|[\pL\pN_.~-]*[/\\][\pL\pN_./\\~-]*`)
 
-func pageWords(text string) string {
-	return pathRe.ReplaceAllString(text, "$1 ")
+func pageWords(text string, repos []engine.Repository) string {
+	return pathRe.ReplaceAllStringFunc(text, func(word string) string {
+		if strings.Contains(word, "://") {
+			return word
+		}
+		if _, ok := named(repos, strings.TrimSuffix(word, ".")); ok {
+			return word
+		}
+		return " "
+	})
 }
 
 // Place is where a piece of work is: the repositories it names (a repo argument, or those recognized for it before),
@@ -55,7 +63,7 @@ func (d *Domain) Handout(ctx context.Context, p Place) Handout {
 		return Handout{Unread: true}
 	}
 	matched := recognize(ctx, repos, p)
-	return Handout{Repos: matched, Rules: engine.Select(rules, d.now(), p.Dispatches), Catalog: d.catalog(ctx, matched, p.Title)}
+	return Handout{Repos: matched, Rules: engine.Select(rules, d.now(), p.Dispatches), Catalog: d.catalog(ctx, matched, pageWords(p.Title, repos))}
 }
 
 // RulesOnly is the owner's standing rules, those for handing out work only when dispatches, without an L1 catalog.
@@ -130,7 +138,7 @@ func remote(repos []engine.Repository, origin string) (string, bool) {
 }
 
 func mentioned(repos []engine.Repository, texts []string) []string {
-	text := strings.ToLower(pageWords(strings.Join(texts, "\n")))
+	text := strings.ToLower(pageWords(strings.Join(texts, "\n"), repos))
 	hits := map[string]int{}
 	for _, r := range repos {
 		for _, name := range r.Names {
@@ -298,7 +306,7 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place, dispatches b
 			if work != nil {
 				title = work.Title
 			}
-			wk.Catalog = d.catalog(ctx, repos, title)
+			wk.Catalog = d.catalog(ctx, repos, pageWords(title, names))
 		} else {
 			wk.ReadPages = d.sessionReadPagesByKey(ctx, key)
 		}
@@ -326,6 +334,20 @@ func (d *Domain) Tell(ctx context.Context, key string, work *Place, dispatches b
 		}
 	}
 	return block, func() { d.record(ctx, key, generation, now) }
+}
+
+// Carried records exactly the rules in a rollover checkpoint. Later edits
+// still belong on the next owner input.
+func (d *Domain) Carried(ctx context.Context, key string, rules map[string]prompts.StandingRule) {
+	if len(rules) == 0 || !d.Mounted() {
+		return
+	}
+	before, _, generation := d.recall(ctx, key)
+	h := heard{Repos: before.Repos, Rules: make(map[string]told, len(rules))}
+	for page, r := range rules {
+		h.Rules[page] = told{r.Name, r.Rule, r.Scope}
+	}
+	d.record(ctx, key, generation, h)
 }
 
 // Heard says whether key was told the rules.

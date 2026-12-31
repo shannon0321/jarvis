@@ -78,16 +78,12 @@ func (d *Domain) Step(ctx context.Context) time.Duration {
 			own = append(slices.Clip(own), assistantwire.InboxRuleBoundTodo) // switched off, its rows wait
 		}
 	}
-	// Leave automatic input unclaimed until Main can take it. An owner's Send still goes through.
-	holding := d.deps.Agents.MainHandingOver(ctx)
+	// Pushes run at ingest. Only the owner's sends and retries reach this queue for Main.
 	for _, id := range own {
-		if holding && id == assistantwire.InboxRuleDeliverToMain {
-			continue
-		}
 		policies = append(policies, managerstore.InboxBatchRule{ID: id, Concurrent: maxRunningPerRule, MaxBatch: 1})
 	}
 	for _, rule := range d.deps.Rules.InboxObserveRules() {
-		if holding && rule.Handler.Type == hookwire.Agent && rule.Handler.Target.Kind == TargetMain {
+		if rule.Handler.Type == hookwire.Agent && rule.Handler.Target.Kind == TargetMain && d.deps.Agents.MainHandingOver(ctx) {
 			continue
 		}
 		rules[rule.ID] = rule

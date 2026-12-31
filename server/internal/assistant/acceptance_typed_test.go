@@ -179,6 +179,7 @@ func TestTheSupervisorAgentsAcceptanceOfAMemberSupervisedTodoPassesTheMainGates(
 		res := s.mcpCall(ctx, lead.MachineID, lead.SessionID, "task_review", json.RawMessage(`{"todo_id":"`+todo.ID+`","accept":{"evidence":`+evidence+`}}`), false)
 		return acceptedReply{res.IsError, res.Content[0].Text}
 	}
+	workerReportedDone(t, s, todo.ID)
 	both := `[{"criterion":1,"proof":"merged"},{"criterion":2,"proof":"seen"}]`
 
 	if r := review(`[{"criterion":1,"proof":"merged"}]`); !r.isError || !strings.Contains(r.text, "has no proof") {

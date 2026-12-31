@@ -677,8 +677,8 @@ func (d *Store) ClaimConversationInput(ctx context.Context, machine, session str
 	return out, err
 }
 
-// RequeueConversationInput is only for a live manager that proves it never
-// attempted the input RPC. A sending row left by a crash remains ambiguous and
+// RequeueConversationInput requires proof the node took nothing. An operation
+// rolls back preparation. A sending row left by a crash remains ambiguous and
 // must use a positive runtime receipt instead. The epoch fences stale cleanup.
 func (d *Store) RequeueConversationInput(ctx context.Context, machine, session, id string, epoch int64, operation string) error {
 	return conversationTransaction(ctx, d, func(tx *db.Tx) error {

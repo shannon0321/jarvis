@@ -131,6 +131,7 @@ func leaderTodo(t *testing.T, fetch testHTTPFetch) (*Service, *fakeHub, Todo, To
 	bindRepos(st, todo.ID, "o/r")
 	answerGit(f, "", "work")
 	listAutoAgents(s, f)
+	workerReportedDone(t, s, todo.ID)
 	reviewWaits(t, s, todo.ID)
 	waitFor(t, "the supervisor Agent", func() bool { cur, _ := s.todoNow(todo.ID); return isMemberSupervised(cur) })
 	listAutoAgents(s, f)
@@ -212,6 +213,7 @@ func TestMainIsToldWhenTheHubVerifiesASupervisedPiece(t *testing.T) {
 		t.Fatal(err)
 	}
 	quickDigest(s, time.Minute)
+	workerReportedDone(t, s, piece.ID)
 	before := len(f.notices())
 	reviewWaits(t, s, piece.ID)
 	s.tasks.outcomeRuns.Wait()

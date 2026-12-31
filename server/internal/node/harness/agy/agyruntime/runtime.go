@@ -27,6 +27,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -816,6 +817,9 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	text := p.Text
 	if p.Context != "" {
 		text = p.Context + "\n\n" + text
+	}
+	if r.cfg.ContextHistory != nil && r.cfg.ContextHistory(s.Conversation).PromptEcho {
+		text = prompts.RenderReplyCorrection() + "\n\n" + text
 	}
 	notice, mediaLevel := r.conversationMediaNotice(s)
 	if notice != "" {

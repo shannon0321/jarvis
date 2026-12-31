@@ -16,6 +16,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire/eval"
 )
 
 type testClock struct {
@@ -165,19 +167,39 @@ func (r rig) send(t *testing.T, id string) assistantwire.InboxDeliverySummary {
 }
 
 func TestOnlyOwnerInboxInputGoesThroughDuringHandover(t *testing.T) {
-	r := newRig(t, "owner", "auto")
+	r := newRig(t, "owner", "retry", "auto")
+	failed := row(assistantwire.InboxRuleDeliverToMain, "retry", assistantwire.InboxDeliveryFailed, "")
+	failed.RunID = "owner-retry"
+	if _, err := r.db.AddInboxDelivery(t.Context(), failed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Retry(t.Context(), failed.RunID); err != nil {
+		t.Fatal(err)
+	}
 	r.send(t, "owner")
-	if _, err := r.db.AddInboxDelivery(t.Context(), row(assistantwire.InboxRuleDeliverToMain, "auto", assistantwire.InboxDeliveryPending, "")); err != nil {
+	rule := hookwire.RuleConfig{ID: "digest", Event: hookwire.InboxReceived, Mode: hookwire.ModeObserve, Match: hookwire.Matcher{Sources: []string{"http:demo"}},
+		Handler: hookwire.HandlerConfig{Type: hookwire.Agent, Target: &hookwire.AgentTargetConfig{Kind: TargetMain}}}
+	raw, _ := json.Marshal(rule)
+	if _, err := r.db.CommitExtensionBrick(t.Context(), managerstore.BrickHook, rule.ID, string(raw), 0); err != nil {
+		t.Fatal(err)
+	}
+	r.deps.Rules = fixedRules{eval.New(eval.Dependencies{Store: rulesSource{[]eval.Stored{{Rule: rule}}}})}
+	r.deps.Rules.Refresh()
+	ev, _, _ := r.book.Event(t.Context(), "auto", "")
+	if _, err := r.db.AddInboxDelivery(t.Context(), r.Received(ev, nil).Deliveries[0]); err != nil {
 		t.Fatal(err)
 	}
 	r.agents.handingOver = true
 	r.run()
+	if r.row(t, "retry").State != assistantwire.InboxDeliveryDelivered {
+		t.Error("an explicit owner retry was held as automatic work")
+	}
 	if r.row(t, "auto").Attempts != 0 || r.row(t, "owner").State != assistantwire.InboxDeliveryDelivered {
 		t.Fatal("the owner must go through while automatic delivery stays due")
 	}
 	r.agents.handingOver = false
 	r.run()
-	if r.row(t, "auto").State != assistantwire.InboxDeliveryDelivered || len(r.agents.requests()) != 2 {
+	if r.row(t, "auto").State != assistantwire.InboxDeliveryDelivered || len(r.agents.requests()) != 3 {
 		t.Fatal("automatic input did not resume exactly once")
 	}
 }

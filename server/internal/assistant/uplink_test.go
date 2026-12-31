@@ -27,6 +27,7 @@ func uplinkRequest(t *testing.T) (s *Service, f *fakeHub, todo Todo, lead TodoAg
 	answerGit(f, "", "work")      // and by the branch its Agent's directory is on
 	wantSupervisors(t, s)
 	listAutoAgents(s, f)
+	workerReportedDone(t, s, todo.ID)
 	reviewWaits(t, s, todo.ID)
 	waitFor(t, "the supervisor Agent", func() bool { cur, _ := s.todoNow(todo.ID); return isMemberSupervised(cur) })
 	listAutoAgents(s, f)
@@ -41,6 +42,7 @@ func leadCall(s *Service, lead TodoAgent, name string, args map[string]any) prot
 
 func leadAccepts(t *testing.T, s *Service, lead TodoAgent, id string) {
 	t.Helper()
+	workerReportedDone(t, s, id)
 	res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id)))
 	if res.IsError {
 		t.Fatalf("accepted: %+v", res)
@@ -229,6 +231,7 @@ func TestSupervisorHandoffOnSubtaskAcceptance(t *testing.T) {
 				}
 			}
 			n := len(f.noticesTo("conv1"))
+			workerReportedDone(t, s, id)
 			res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id)))
 			if res.IsError || !strings.Contains(resultText(res), "accepted and closed") || strings.Contains(resultText(res), "not woken") {
 				t.Fatalf("acceptance receipt: %s", resultText(res))

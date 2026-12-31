@@ -223,18 +223,21 @@ func (d *Domain) OnTurnEnded(ctx context.Context, machine, sessionID string) Cut
 	return d.automatic(ctx, machine, sessionID, true)
 }
 
-// The winning turn must keep its messages even if a new manager resumes the saved brief.
+// A busy switch is eligible at the next idle edge. RetryAt also releases the
+// handover hold through a Manager replacement.
 func (d *Domain) deferSwitch(ctx context.Context, p PendingRollover) {
-	if p.Auto && !p.Deferred {
-		p.Deferred = true
-		if err := d.save(context.WithoutCancel(ctx), p); err != nil {
-			d.logf("assistant: rollover: defer %s: %v", p.ID, err)
+	if p.RetryAt.IsZero() {
+		p.RetryAt = p.RequestedAt
+		if p.Auto {
+			if err := d.save(context.WithoutCancel(ctx), p); err != nil {
+				d.logf("assistant: rollover: defer %s: %v", p.ID, err)
+			}
 		}
 	}
 	d.mu.Lock()
 	if d.pending != nil && d.pending.ID == p.ID {
 		d.pending.CuttingOver = false
-		d.pending.Deferred = true
+		d.pending.RetryAt = p.RetryAt
 	}
 	d.mu.Unlock()
 }
@@ -261,7 +264,7 @@ func (d *Domain) cutOver(ctx context.Context, p PendingRollover) CutoverOutcome 
 		}
 		// One more attempt at a later quiet boundary can recover a transient
 		// failure before admission. Never spend another turn on the same brief.
-		retry := p.Auto && p.RetryAt.IsZero()
+		retry := p.Auto && !p.RetryAt.After(p.RequestedAt)
 		if retry {
 			p.RetryAt = d.now().Add(cooldown)
 			if saveErr := d.save(context.WithoutCancel(ctx), p); saveErr != nil {

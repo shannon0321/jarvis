@@ -9,7 +9,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
-	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // UnversionedEmpty matches the node's empty reply for a session awaiting its
@@ -36,16 +35,19 @@ func (d *Domain) ReadSourcePage(ctx context.Context, machine string, raw json.Ra
 // ProjectReply also handles records written by earlier nodes and managers.
 // Keep item identities, source coverage and non-reply payloads intact.
 func ProjectReply(it proto.Item) proto.Item {
-	projectText(it.Role, it.Kind, &it.Text, false)
+	projectText(it.Role, it.Kind, &it.Text, &it.IsError)
 	return it
 }
 
-func projectText(role, kind string, text *string, room bool) bool {
+func projectText(role, kind string, text *string, failed *bool) bool {
 	if role != "assistant" || kind != proto.KindText && kind != "" {
 		return false
 	}
-	visible, echoed := transcript.ReplyText(*text, room)
+	visible, echoed := textfmt.CutPromptEcho(*text)
 	*text = visible
+	if echoed && visible == "" {
+		*failed = true
+	}
 	return echoed
 }
 
@@ -56,6 +58,7 @@ type nativeItem struct {
 	Role    string                   `json:"role,omitempty"`
 	Kind    string                   `json:"kind,omitempty"`
 	Text    string                   `json:"text,omitempty"`
+	IsError bool                     `json:"is_error,omitempty"`
 	Receipt *proto.TranscriptReceipt `json:"receipt,omitempty"`
 	Extra   jsontext.Value           `json:",embed"`
 }
@@ -67,11 +70,10 @@ type NativePage struct {
 
 func (p *NativePage) Project(ctx context.Context, r Receipts) bool {
 	changed := false
-	room := isRoomDelivery(ctx)
 	var batch receiptBatch
 	for i := range p.Items {
 		it := &p.Items[i]
-		if projectText(it.Role, it.Kind, &it.Text, room) {
+		if projectText(it.Role, it.Kind, &it.Text, &it.IsError) {
 			changed = true
 		}
 		batch.add(r.Session, it.ID, it.Role, it.Kind, it.Text, &it.Receipt)

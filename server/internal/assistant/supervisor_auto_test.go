@@ -406,6 +406,7 @@ func TestSupervisorContractAllHarnesses(t *testing.T) {
 			} else if read := contractToolCall(t, s, lead, "todo_get", get); read.IsError {
 				t.Fatalf("the supervisor's todo_get failed: %+v", read)
 			}
+			workerReportedDone(t, s, todo.ID)
 			args, err := json.Marshal(map[string]any{"todo_id": todo.ID, "accept": map[string]any{
 				"evidence": []map[string]any{{"criterion": 1, "proof": "Change merged"}, {"criterion": 2, "proof": "Both cases checked"}},
 			}})
@@ -727,6 +728,7 @@ func TestTheSupervisorSubmitsAMemberSupervisedTodoAfterAScopeChange(t *testing.T
 	if read := s.mcpCall(ctx, lead.MachineID, lead.SessionID, "todo_get", json.RawMessage(`{"id":"`+todo.ID+`"}`), false); read.IsError {
 		t.Fatalf("read the revised scope: %+v", read)
 	}
+	workerReportedDone(t, s, todo.ID)
 	review := s.mcpCall(ctx, lead.MachineID, lead.SessionID, "task_review", json.RawMessage(`{"todo_id":"`+todo.ID+`","accept":{"evidence":[{"criterion":1,"proof":"PR 9 merged"}]}}`), false)
 	if review.IsError {
 		t.Fatalf("task_review accepted: %+v", review)

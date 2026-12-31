@@ -155,6 +155,7 @@ func TestAcceptedPlanTaskStaysClosedOnALateDoneTurn(t *testing.T) {
 func TestAcceptedTaskStaysClosedWhenARunningTurnEndsAfterIt(t *testing.T) {
 	s, f, todo := doneAndReviewed(t)
 	agentTurn(s, f, proto.StatusWorking, "", 0) // it goes on for a moment, still the task's
+	workerReportedDone(t, s, todo.ID)
 	accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
 	before, judged, receipted := supervisionOf(s, f, todo.ID), judgeCalls(f), receiptCount(t, s)
 

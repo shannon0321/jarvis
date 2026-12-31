@@ -330,13 +330,13 @@ func (p pending) wait(t *testing.T) error {
 	}
 }
 
-func (f *fixture) writeStep(t *testing.T, index int, kind string) {
+func (f *fixture) writeStep(t *testing.T, index int, kind string, content ...string) {
 	t.Helper()
 	path := transcriptPath(f.data, fixtureConversation, "transcript.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	line, _ := json.Marshal(map[string]any{"step_index": index, "type": kind, "status": "DONE", "created_at": time.Now().UTC().Format(time.RFC3339Nano)})
+	line, _ := json.Marshal(map[string]any{"step_index": index, "type": kind, "status": "DONE", "created_at": time.Now().UTC().Format(time.RFC3339Nano), "content": strings.Join(content, "")})
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -389,6 +389,47 @@ func decode[T any](t *testing.T, raw json.RawMessage) T {
 		t.Fatalf("decode %s: %v", raw, err)
 	}
 	return v
+}
+
+func TestStrippedInputFrameWarnsAndCorrectsOnlyTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var data string
+		var warnings []string
+		f := newFixture(t, func(cfg *RuntimeConfig) {
+			data = cfg.Data
+			cfg.Logf = func(format string, args ...any) {
+				if line := fmt.Sprintf(format, args...); strings.Contains(line, "stripped") {
+					warnings = append(warnings, line)
+				}
+			}
+			reader := agy.New(agy.Dependencies{Logf: cfg.Logf})
+			cfg.ContextHistory = func(id string) agy.ContextSnapshot {
+				h, err := reader.Summary(agy.Ref{Root: data, Conversation: id})
+				if err != nil {
+					return agy.ContextSnapshot{}
+				}
+				return h.NativeContext()
+			}
+		})
+		id, agent := f.started(t, nil)
+		p := f.prompted(t, agent, id, "check", "", 0)
+		f.writeStep(t, 1, "PLANNER_RESPONSE", "Ready.\nuser\n<USER_REQUEST>private result</USER_REQUEST>")
+		agent.reply(t, p.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+		for i := 2; i <= 3; i++ {
+			p = f.prompted(t, agent, id, "continue", "", i)
+			text := decode[acp.PromptRequest](t, p.Params).Prompt[0].Text
+			if !strings.HasSuffix(text, "continue") || strings.Contains(text, "private result") || strings.Contains(text, "input frame") != (i == 2) {
+				t.Errorf("prompt %d: %q", i, text)
+			}
+			agent.reply(t, p.ID, map[string]any{"stopReason": acp.StopEndTurn})
+			synctest.Wait()
+		}
+		if len(warnings) != 1 || strings.Contains(warnings[0], "private result") {
+			t.Fatalf("warnings: %v", warnings)
+		}
+	})
 }
 
 func TestAReplyStreamsAnchoredToTheExportedInputAndEndsTheTurn(t *testing.T) {

@@ -743,6 +743,7 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 		p := planWithTool(t, s, f, part(root.ID, "reserved", nil))
 		reservePiece(s, p.ID)
 		_, lead := attach(t, s, f, root.ID)
+		workerReportedDone(t, s, p.ID)
 		if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, p.ID))); res.IsError {
 			t.Fatalf("supervisor review: %s", resultText(res))
 		}

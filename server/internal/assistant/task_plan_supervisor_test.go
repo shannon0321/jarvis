@@ -170,6 +170,7 @@ func TestTaskPlanSupervisorFalseRoutesDirectlyToMainAndReviews(t *testing.T) {
 		t.Fatalf("reopened supervision rows = %+v, %v", rows, err)
 	}
 
+	workerReportedDone(t, s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1)); err != nil {
 		t.Fatalf("task_review accept: %v", err)
 	}

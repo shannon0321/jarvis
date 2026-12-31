@@ -19,12 +19,12 @@ type RecoveryEntry struct {
 	DecisionTask string // decisions share their task reference after selection
 	Closed       bool   // a recent choice on a closed task only uses spare room
 	todo         *recoveryTodo
-	standing     bool
+	StandingPage string
 }
 
 // RecoveryStandingRule carries an owner's Knowledge rule in full after context loss.
-func RecoveryStandingRule(rule StandingRule) RecoveryEntry {
-	return RecoveryEntry{Source: "knowledge/" + rule.Name, Scope: rule.Scope, Text: rule.Rule, standing: true}
+func RecoveryStandingRule(page string, rule StandingRule) RecoveryEntry {
+	return RecoveryEntry{Source: "knowledge/" + rule.Name, Scope: rule.Scope, Text: rule.Rule, StandingPage: page}
 }
 
 // CompactRecovery are the records a conversation goes on from once its context is lost: after a compaction
@@ -94,7 +94,7 @@ func (data CompactRecovery) within(budget int, render func(CompactRecovery) stri
 	// Standing Knowledge rules carry their own full text, independently of that budget.
 	var standing, otherRules []RecoveryEntry
 	for _, e := range data.Rules {
-		if e.standing {
+		if e.StandingPage != "" {
 			e.Source, e.Text = ContextBody(e.Source), ContextBody(e.Text)
 			standing = append(standing, e)
 		} else {

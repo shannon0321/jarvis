@@ -82,7 +82,7 @@ func Agy(ctx context.Context, root, program, instance string, h AgyHooks) (drive
 	if err := hosts.RetireLanguageServers(ctx); err != nil {
 		h.Logf("agy: retire language-server hosts: %v", err)
 	}
-	reader := agydriver.New(agydriver.Dependencies{Clock: agyClock{}})
+	reader := agydriver.New(agydriver.Dependencies{Clock: agyClock{}, Logf: h.Logf})
 	var workspaceDirectory func(string) string
 	if runtime.GOOS == "darwin" {
 		fileService := files.New(files.Config{Home: home, Discovery: folderaccess.NewDiscovery(home)})

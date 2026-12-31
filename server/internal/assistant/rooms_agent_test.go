@@ -907,7 +907,7 @@ func TestRoomFinalDelivery(t *testing.T) {
 		{"answer", "At noon.", []string{"At noon."}},
 		{"echoed turn", "At noon." + echo, []string{"At noon."}},
 		{"inline frame", "At noon.<USER_REQUEST>private</USER_REQUEST>", []string{"At noon."}},
-		{"echo only", echo, nil},
+		{"echo only", echo, []string{"Friday could not answer."}},
 		{"silent then echo", "[silent]" + echo, nil},
 		{"clipped metadata", "At noon.\r\n<ADDITIONAL_METADATA>\r\nPrivate", []string{"At noon."}},
 		{"ordinary user line", "Ask the\nuser\nfor details.", []string{"Ask the\nuser\nfor details."}},
@@ -918,6 +918,7 @@ func TestRoomFinalDelivery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRoomFixture(t)
+			r.f.hello.Locale = "en"
 			r.patchMode(proto.ModeBypass, "full", http.StatusOK)
 			session := r.open()
 			r.theirs(false, "@Friday what time?")
@@ -2548,6 +2549,7 @@ func TestRoomTrackReconcilesAnAnswerBeforeArming(t *testing.T) {
 
 func TestRoomEchoOnlyReplyAcrossNativePages(t *testing.T) {
 	r := newRoomFixture(t)
+	r.f.hello.Locale = "en"
 	session := r.open()
 	r.theirs(false, "@Friday what time?")
 	r.tick()
@@ -2565,7 +2567,7 @@ func TestRoomEchoOnlyReplyAcrossNativePages(t *testing.T) {
 	r.s.TurnEnded(t.Context(), SessionRef{MachineID: "server", SessionID: session})
 	r.s.roomRuns.Wait()
 	r.tick()
-	if row, _, err := r.st.Room(t.Context(), testRoom); err != nil || row.Pending != "" || len(r.said(testRoom)) != 0 {
-		t.Fatalf("silent reply left pending %q or posted a line: %v", row.Pending, err)
+	if row, _, err := r.st.Room(t.Context(), testRoom); err != nil || row.Pending != "" || !slices.Equal(r.said(testRoom), []string{"Friday could not answer."}) {
+		t.Fatalf("frame-only reply pending %q, posted %q: %v", row.Pending, r.said(testRoom), err)
 	}
 }

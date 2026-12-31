@@ -103,6 +103,7 @@ func TestTaskLeaderFreshEvidenceNeedsNewProbeAndCurrentAuthority(t *testing.T) {
 	if r.VerifierID != "box/s1" || r.Result != "fail" {
 		t.Fatalf("failed probe not retained or not bound to supervisor: %+v", r)
 	}
+	workerReportedDone(t, s, w.ID)
 	accept := acceptByNumbers(w.ID, 2)
 	accept["verification"] = []map[string]string{{"criterion_id": id, "subject_fingerprint": "deployment-123"}}
 	if out := leaderCall(s, "task_review", accept); !out.IsError || !strings.Contains(resultText(out), "fresh_required") {
@@ -163,6 +164,7 @@ func TestSupervisorReusesNumberedEvidenceFromTodoGet(t *testing.T) {
 			break
 		}
 	}
+	workerReportedDone(t, s, w.ID)
 	accept := acceptByNumbers(w.ID, 2)
 	accept["verification"] = []map[string]string{{"criterion_id": exactText, "subject_fingerprint": entries[0].Fingerprint}}
 	if out := leaderCall(s, "task_review", accept); out.IsError || todoNow(s, w.ID).DoneBy != "review" {

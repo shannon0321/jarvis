@@ -368,7 +368,9 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	if _, err := s.editTodo(ctx, "finished", managerstore.TodoEdit{Done: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	rulesKnowledge(t, s)
+	rules := rulesKnowledge(t, s)
+	const standing = "Retain the staging snapshot."
+	ownerRule(t, rules, "snapshot", standing, "dispatch")
 	if err := store.PutKnowledgeRead(ctx, "server", row.SessionID, "knowledge/entities/repos/billing_server.md", now); err != nil {
 		t.Fatal(err)
 	}
@@ -493,6 +495,23 @@ func TestFreshMainKeepsPublicHistoryAndDeliversCheckpointOnce(t *testing.T) {
 	}
 	if raw, _, err := store.ConversationPreparation(ctx, "server", row.SessionID, op); err != nil || len(raw) > 0 {
 		t.Fatalf("handoff retained after receipt: %v", err)
+	}
+	const added = "Check the release notes."
+	ownerRule(t, rules, "release", added, "global")
+	var next string
+	f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+		var p struct{ Text string }
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		next = p.Text
+		return map[string]bool{"ok": true}, nil
+	})
+	if err := s.call(ctx, "server", DeviceSessionSend, map[string]any{"session_id": row.SessionID, "text": "Continue."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(first, standing) != 1 || strings.Contains(next, standing) || strings.Count(next, added) != 1 {
+		t.Fatalf("standing rule copies across rollover=%d, new=%d", strings.Count(first+next, standing), strings.Count(next, added))
 	}
 }
 

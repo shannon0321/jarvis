@@ -33,6 +33,7 @@ func TestWorkIsRecognizedByItsRepositoryElseByItsWords(t *testing.T) {
 		{"a name two pages have settles nothing", Place{Origin: origin("github.com/other/sandbox"), Texts: []string{"kanban"}}, []string{"repo:kanban"}},
 		{"the three most mentioned words", Place{Texts: []string{"billing_server, billing_server; 看板 看板 看板", "gateway and persona-manager, kanban", "desk"}},
 			[]string{"repo:kanban", "repo:server", "repo:gateway"}},
+		{"qualified repository in prose", Place{Texts: []string{"Review Example/Desk."}}, []string{"repo:persona"}},
 		{"a path on the computer names nothing", Place{Texts: []string{"Never touch ~/.desk, /srv/desk/data, ./gateway or (../kanban)."}}, nil},
 		{"relative and drive paths", Place{Texts: []string{"Fix projects/x/desk and C:\\src\\gateway, then 看板."}}, []string{"repo:kanban"}},
 		{"a file under a relative folder", Place{Texts: []string{"Fix gateway/main.go."}}, nil},

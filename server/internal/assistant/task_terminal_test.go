@@ -146,6 +146,7 @@ func TestTaskTerminalReviewOnlyAfterAcceptance(t *testing.T) {
 			if scenario.closeErr != nil || scenario.unreadable {
 				want = devicewire.TaskTerminalPending
 			}
+			workerReportedDone(t, s, task.ID)
 			review := func() {
 				t.Helper()
 				var res string

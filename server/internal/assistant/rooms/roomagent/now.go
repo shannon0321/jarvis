@@ -12,7 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/transcript"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
 
@@ -70,7 +70,7 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 			return rooms.ErrIncomplete
 		}
 	}
-	text, _ := transcript.ReplyText(reply.text, true)
+	text, _ := textfmt.CutPromptEcho(reply.text)
 	if reply.failed || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
 		text = ""
 	} else if text == prompts.RoomSilent {
@@ -148,7 +148,7 @@ func (s *replyScan) page(items []proto.Item, id string) bool {
 			}
 		case it.Role == "assistant" && !it.Narration && (it.Kind == proto.KindText || it.Kind == ""):
 			s.outcome, s.text, s.failed = true, strings.TrimSpace(it.Text), it.IsError
-			s.awaiting = s.awaiting && s.text == ""
+			s.awaiting = s.awaiting && !s.failed && s.text == ""
 		}
 	}
 	return false

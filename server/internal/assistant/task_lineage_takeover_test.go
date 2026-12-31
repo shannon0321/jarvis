@@ -18,6 +18,7 @@ import (
 func TestAgentSendAfterCloseStartsAnIndependentBrief(t *testing.T) {
 	s, f, old := newSupervisedService(t)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
+	workerReportedDone(t, s, old.ID)
 	raw, _ := json.Marshal(acceptEveryCriterion(todoNow(s, old.ID)))
 	if _, err := s.runTool(context.Background(), "server", "conv1", "task_review", raw); err != nil {
 		t.Fatal(err)

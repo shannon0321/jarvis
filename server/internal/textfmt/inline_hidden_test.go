@@ -48,6 +48,16 @@ func TestTranscriptProseStripsPersonaEnvelopes(t *testing.T) {
 	}
 }
 
+func TestSupervisionFrameEndsBothLiveAndStoredReplies(t *testing.T) {
+	t.Parallel()
+	for _, frame := range []string{"<persona-supervision task=\"example\"/>", `<persona-envelope>{"v":1,"channel":"supervision","kind":"supervise"}</persona-envelope>`} {
+		text := "Ready.\nuser\n" + frame + "\nInvented result"
+		if live, stored := LiveReply(text), ReplyPreview(text); live != "Ready." || stored != live {
+			t.Errorf("live=%q stored=%q", live, stored)
+		}
+	}
+}
+
 func TestReplyCanNameAFrameWithoutOpeningOne(t *testing.T) {
 	t.Parallel()
 	const report = "The example `user\\n<USER_REQUEST>` names the frame. See `<ADDITIONAL_METADATA>`."

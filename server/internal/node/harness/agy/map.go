@@ -168,6 +168,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				continue
 			}
 			h.usage.turns++
+			h.usage.echoStep = 0
 			if settings := settingsChange.FindStringSubmatch(step.Content); settings != nil {
 				it := add("settings", "system", proto.KindNotice, settings[1])
 				model, _ := strings.CutPrefix(settings[1], "Model changed to ")
@@ -214,10 +215,15 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				it.Model = stepModel
 				it.Facets.Progress = &proto.ProgressFacet{Phase: proto.ProgressPhaseThinking}
 			}
-			// A room's silent reply is a delivery receipt. Only the room
-			// reader can decide whether its final text should be posted.
-			reply, _ := transcript.ReplyText(step.Content, roomTurn)
-			if text := textfmt.TranscriptProse(reply); text != "" && (roomTurn || !textfmt.LegacySilentReply(text)) {
+			reply, cut := textfmt.CutPromptEcho(step.Content)
+			if cut {
+				h.usage.echoStep = step.seq
+			}
+			text := textfmt.TranscriptProse(reply)
+			if roomTurn && cut && text == "" {
+				// A failed answer settles a room delivery. Only the model can choose silence.
+				add(proto.KindText, "assistant", proto.KindText, "").IsError = true
+			} else if text != "" && (roomTurn || !textfmt.LegacySilentReply(text)) {
 				said()
 				it := add(proto.KindText, "assistant", proto.KindText, agyAssistantText(text))
 				it.Model = stepModel

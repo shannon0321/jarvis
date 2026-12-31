@@ -136,6 +136,7 @@ type Handoff struct {
 
 // Seed is what the next segment starts with, and what the app shows of it.
 type Seed struct {
+	Rules         map[string]prompts.StandingRule
 	Text          string
 	TranscriptRef string
 	Snapshot      *proto.SessionHandoff
@@ -155,13 +156,21 @@ func (d *Domain) Handoff(ctx context.Context, r Reader, h Handoff) (Seed, error)
 	if err != nil {
 		return Seed{}, err
 	}
+	// Standing rules always fit. Keep the original values for the delivery
+	// receipt before escaping them for the model.
+	rules := map[string]prompts.StandingRule{}
+	for _, e := range records.Rules {
+		if e.StandingPage != "" {
+			rules[e.StandingPage] = prompts.StandingRule{Name: strings.TrimPrefix(e.Source, "knowledge/"), Rule: e.Text, Scope: e.Scope}
+		}
+	}
 	records = records.Within(MainBytes)
 	data := prompts.SessionRolloverHandoff{RolloverID: h.ID, PreviousSessionID: r.Session, TranscriptRef: transcriptRef(r, t.History),
 		RolloverAt: d.now().UTC().Format(time.RFC3339), Reason: h.Reason, Brief: clean(h.Brief), Records: records.Sections(), Recent: excerpts(t.Items, records.Pins, r)}
 	for _, it := range t.Items {
 		data.WatermarkSeq = max(data.WatermarkSeq, it.Seq)
 	}
-	return Seed{Text: prompts.RenderSessionRolloverHandoff(data), TranscriptRef: data.TranscriptRef, Snapshot: snapshot(data, h.Percent)}, nil
+	return Seed{Rules: rules, Text: prompts.RenderSessionRolloverHandoff(data), TranscriptRef: data.TranscriptRef, Snapshot: snapshot(data, h.Percent)}, nil
 }
 
 // snapshot is data as the app shows it: exactly what the next segment was given.

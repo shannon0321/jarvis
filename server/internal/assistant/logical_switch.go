@@ -575,6 +575,16 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if !ok {
 		return nil
 	}
+	var handoff mainHandoff
+	if c.Switch != nil {
+		raw, _, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, c.Switch.OperationID)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &handoff); err != nil {
+			return err
+		}
+	}
 	unresolved, err := st.ConversationUnresolvedInput(ctx, c.MachineID, c.SessionID)
 	if err != nil {
 		return err
@@ -588,23 +598,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		if err != nil || json.Unmarshal(raw, &receipt) != nil || !receipt.Accepted {
 			return nil
 		}
-		operation := ""
-		if c.Switch != nil {
-			operation = c.Switch.OperationID
-		}
-		if err = st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, unresolved.ClientMsgID, c.Epoch, operation, "accepted"); err != nil {
-			return err
-		}
-		s.logicalChanged()
-		if c.Switch != nil {
-			s.ruleFiles.Reloaded(ctx, c.SessionID)
-			next, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
-			if err != nil {
-				return err
-			}
-			s.logicalRebind(ctx, next)
-		}
-		return nil
+		return s.settleLogicalInput(ctx, st, c, unresolved.ClientMsgID, "accepted", handoff)
 	}
 	input, err := st.ClaimConversationInput(ctx, c.MachineID, c.SessionID, c.Epoch)
 	if err != nil {
@@ -674,16 +668,8 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		queued.Params["permission_mode"] = mode
 	}
 	if c.Switch != nil {
-		raw, _, err := st.ConversationPreparation(ctx, c.MachineID, c.SessionID, c.Switch.OperationID)
-		if err != nil {
-			return err
-		}
-		var h mainHandoff
-		if err = json.Unmarshal(raw, &h); err != nil {
-			return err
-		}
 		text, _ := queued.Params["text"].(string)
-		queued.Params["text"] = h.RenderSegment(string(s.lang(ctx)), text)
+		queued.Params["text"] = handoff.RenderSegment(string(s.lang(ctx)), text)
 	}
 	var sendErr error
 	err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *managerstore.LogicalConversation) error {
@@ -711,20 +697,33 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if sendErr != nil {
 		outcome = "in_doubt"
 		if logicalNotTaken(sendErr) {
+			// Concurrent admissions can both see an empty queue. A busy
+			// successor took nothing, so keep the claim in order for idle.
+			if code, _ := relayErrCode(sendErr); code == assistantwire.CodeConversationBusy {
+				return st.RequeueConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, "")
+			}
 			outcome = "rejected"
 		}
 	}
+	if err := s.settleLogicalInput(ctx, st, c, input.ClientMsgID, outcome, handoff); err != nil {
+		return err
+	}
+	return sendErr
+}
+
+func (s *Service) settleLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, id, outcome string, handoff mainHandoff) error {
 	operation := ""
 	if c.Switch != nil {
 		operation = c.Switch.OperationID
 	}
-	if err = st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, operation, outcome); err != nil {
+	if err := st.ResolveConversationDelivery(ctx, c.MachineID, c.SessionID, id, c.Epoch, operation, outcome); err != nil {
 		return err
 	}
 	s.logicalChanged()
 	if c.Switch != nil {
 		if outcome == "accepted" {
 			s.ruleFiles.Reloaded(ctx, c.SessionID)
+			s.knowledge.Carried(ctx, s.sessionKey(c.MachineID, c.SessionID), handoff.Rules)
 		}
 		next, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 		if err != nil {
@@ -733,7 +732,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		s.logicalRebind(ctx, next)
 	}
 	s.historyWake()
-	return sendErr
+	return nil
 }
 
 func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) (mainHandoff, error) {

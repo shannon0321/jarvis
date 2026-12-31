@@ -55,11 +55,15 @@ remain owner operations.
 ### Main handover
 
 **Rule.** While Main hands over, the relay queue holds what is not the owner's. It reads this from the rollover's own
-state (`rollover.Domain.HandingOver`), which ends when the next segment takes over, when the handoff fails or is put
-off, or after three minutes without a turn end. Keep automatic runs, watches and Inbox batches with their existing
-queues. A successor takes queued owner input first, then a ready relay or a wake for work it owes. Merge questions
-and reviews held for the same first turn. **Reject** a separate hold flag, a release event, a ledger of owed
-messages or a wake suppressed by a relay due later. See the [handover replay](../server/internal/hub/main_handover_installation_test.go).
+state (`rollover.Domain.HandingOver`) until the switch owns admission, the handoff fails or is put off, or three
+minutes pass without a turn end. Keep automatic runs, watches and Inbox batches with their existing queues.
+A successor takes queued owner input first, then a ready relay or a wake for work it owes. Merge questions
+and reviews held for the same first turn. A pending input holds later digests. Preserve the identity, order and
+payload of an admitted input when the node confirms it was too busy to take it.
+**Reject** a separate hold flag, release event, ledger of owed messages or wake suppressed by a later relay.
+Reject treating a busy refusal as a terminal receipt or retrying an uncertain send. See the
+[handover replay](../server/internal/hub/main_handover_installation_test.go) and
+[admission race](../server/internal/assistant/rollover_handover_test.go).
 
 ### To-do lifecycle
 
@@ -70,8 +74,10 @@ it. Reopening always starts at work. An acceptance is needed only when there is 
 
 Finishing a turn, passing checks and finishing the last child never close a to-do. The Manager records the result
 and requests a decision from the assigned supervisor or Main. A supervisor can dispatch another phase or submit the
-parent for Main to review. Only an explicit decision closes work. The stall watch shares the parent review verdict
-and resumes once the bounded reminders end without a response.
+parent for Main to review. Only an explicit decision closes work.
+**Rule.** A running worker must report completion for its current turn before its supervisor accepts.
+**Reject** substituting reviewer proof or a progress update for that [report](../server/internal/assistant/supervise_review_test.go).
+The stall watch shares the parent review verdict and resumes once the bounded reminders end without a response.
 
 Main's decision on a child returns outstanding work through the open parent's outbox. An active turn can
 queue the message. Reject dropping it on a busy observation or waking again when only the parent decision

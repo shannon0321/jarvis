@@ -23,13 +23,14 @@ const MainHandoffKey = "assistant.main_handoff"
 
 // LegacyHandoff is the persisted handoff carried across manual /main/new and /main/clear transitions.
 type LegacyHandoff[P any] struct {
-	Rollover  bool      `json:"rollover,omitempty"`
-	From      string    `json:"from"`
-	MachineID string    `json:"machine_id"`
-	Until     time.Time `json:"until"`
-	For       string    `json:"for,omitempty"`
-	Summary   string    `json:"summary,omitempty"`
-	Partial   bool      `json:"partial,omitempty"`
+	Rules     map[string]prompts.StandingRule `json:"rules,omitempty"`
+	Rollover  bool                            `json:"rollover,omitempty"`
+	From      string                          `json:"from"`
+	MachineID string                          `json:"machine_id"`
+	Until     time.Time                       `json:"until"`
+	For       string                          `json:"for,omitempty"`
+	Summary   string                          `json:"summary,omitempty"`
+	Partial   bool                            `json:"partial,omitempty"`
 	Recent    []struct {
 		Role string `json:"role"`
 		Text string `json:"text"`

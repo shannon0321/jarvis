@@ -43,10 +43,9 @@ type Request struct {
 // PendingRollover is a deferred cutover armed mid-turn and executed after turn end.
 type PendingRollover struct {
 	RequestedAt       time.Time
-	RetryAt           time.Time
+	RetryAt           time.Time // request time for immediate eligibility, later for the one failure retry
 	saving            bool
 	sending           bool
-	Deferred          bool `json:",omitempty"`
 	NativeIdentity    contextpolicy.NativeIdentity
 	ContextPercent    int
 	Epoch             int64
@@ -71,6 +70,7 @@ type CheckpointRequest struct {
 
 // Checkpoint is what the next segment starts with, and what the app shows of it.
 type Checkpoint struct {
+	Rules               map[string]prompts.StandingRule
 	Seed, TranscriptRef string
 	Snapshot            *proto.SessionHandoff
 }

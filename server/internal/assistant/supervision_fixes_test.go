@@ -126,6 +126,7 @@ func TestParentCloseoutStillNeedsReviewWhenEveryChildHadACard(t *testing.T) {
 	s, f, root, pieces, lead := requestOfPieces(t)
 	holdDigests(s)
 	for _, p := range pieces {
+		workerReportedDone(t, s, p.ID)
 		if _, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, p.ID))); err != nil {
 			t.Fatal(err)
 		}

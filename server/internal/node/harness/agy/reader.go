@@ -65,11 +65,13 @@ func (r Ref) open() (*os.Root, error) {
 type Clock interface{ Now() time.Time }
 
 type Dependencies struct {
+	Logf             func(string, ...any)
 	Clock            Clock
 	OnUnhandledEvent func(UnhandledEvent)
 }
 
 type Reader struct {
+	logf             func(string, ...any)
 	clock            Clock
 	onUnhandledEvent func(UnhandledEvent)
 	sweep            *time.Timer // trims idle generations when nothing reads (reader_budget.go)
@@ -85,7 +87,7 @@ type Reader struct {
 }
 
 func New(deps Dependencies) *Reader {
-	return &Reader{clock: deps.Clock, onUnhandledEvent: deps.OnUnhandledEvent, cache: make(map[Ref]*list.Element),
+	return &Reader{logf: deps.Logf, clock: deps.Clock, onUnhandledEvent: deps.OnUnhandledEvent, cache: make(map[Ref]*list.Element),
 		rows: make(map[Ref]*list.Element), watched: make(map[Ref]*watchMark)}
 }
 
@@ -538,6 +540,9 @@ func (r *Reader) readOnce(ref Ref, chain []Ref, before *generation, mark *watchM
 		}
 	}
 	h.mapSteps(next.effective[start:], fallback)
+	if step := h.usage.echoStep; step != 0 && r.logf != nil && (before == nil || before.projection.usage.echoStep != step) {
+		r.logf("agy: warning: stripped fabricated input frame from assistant reply at step %d", step)
+	}
 	if rowOnly || mark == nil {
 		stripSettledSteps(next.full.fold.steps)
 		stripSettledSteps(next.compact.fold.steps)

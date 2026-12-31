@@ -310,3 +310,6 @@ func RenderTaskReviewCancelled(id, title string) string {
 func RenderTaskReviewReuse(id string) string { return " " + render("agents/task_review_reuse", id) }
 
 func RenderFreeAgentsHeading() string { return render("agents/free_agents_heading", nil) }
+
+// RenderReplyCorrection addresses simulated input left in the native model history.
+func RenderReplyCorrection() string { return render("agents/reply_correction", nil) }

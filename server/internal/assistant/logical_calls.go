@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
@@ -320,6 +321,11 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				}
 				if seen != "" || needsQueue {
 					if seen == "" {
+						// The first outstanding input owns the successor's next turn.
+						// Leave later digests with their relay until it has a receipt.
+						if pending && len(supervision.RunTargets(ctx)) != 0 {
+							return logicalRefusal(ctx, "busy")
+						}
 						if e = st.EnqueueConversationInput(ctx, machine, id, client, current.Epoch, body); e != nil {
 							return e
 						}

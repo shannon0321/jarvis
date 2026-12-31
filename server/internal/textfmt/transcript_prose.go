@@ -58,7 +58,7 @@ func cutPromptEcho(text string, live bool) (string, bool) {
 		}
 		start := offset + next
 		tail := text[start:]
-		for _, tag := range [...]string{"<USER_REQUEST>", "<ADDITIONAL_METADATA>"} {
+		for _, tag := range [...]string{"<USER_REQUEST>", "<ADDITIONAL_METADATA>", "<persona-supervision ", "<persona-envelope>"} {
 			if !strings.HasPrefix(tail, tag) && !(live && strings.HasPrefix(tag, tail)) {
 				continue
 			}

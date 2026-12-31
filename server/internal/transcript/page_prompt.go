@@ -5,7 +5,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 const VisibleExchangePageLimit = 512
@@ -40,14 +39,4 @@ func pagePrompt(it proto.Item) bool {
 func IsRoomInput(it proto.Item) bool {
 	source := prompts.ItemSource(it)
 	return source != nil && source.Kind == proto.SourceRoom
-}
-
-// ReplyText preserves a room's terminal receipt when a model generates
-// only an input frame. An empty item would leave that delivery pending.
-func ReplyText(text string, room bool) (string, bool) {
-	visible, echoed := textfmt.CutPromptEcho(text)
-	if room && echoed && visible == "" {
-		return prompts.RoomSilent, true
-	}
-	return visible, echoed
 }

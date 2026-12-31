@@ -11,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/conditions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
+	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/node/supervisioninput"
@@ -273,6 +274,83 @@ func (h *handover) switches() time.Time {
 		h.t.Fatalf("no switch recorded: %+v, %v", c, err)
 	}
 	return time.Now()
+}
+
+func TestRacingDigestSurvivesBusySuccessor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHandover(t)
+		h.askBrief()
+		h.saveBrief()
+		h.switches()
+		defer func() { time.Sleep(time.Second); synctest.Wait() }() // settle the history writer
+		ctx := t.Context()
+		load := func() *managerstore.LogicalConversation {
+			c, err := h.store.LogicalConversation(ctx, "server", handoverMain)
+			if err != nil || c == nil {
+				t.Fatalf("logical Main: %v", err)
+			}
+			return c
+		}
+		var received []string
+		busy := false
+		h.f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
+			var p struct {
+				ID   string `json:"once_id"`
+				Text string
+			}
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			if busy {
+				return nil, logicalRefusal(ctx, "busy")
+			}
+			if !strings.HasSuffix(p.Text, p.ID) {
+				t.Fatalf("lost digest %q: %q", p.ID, p.Text)
+			}
+			received = append(received, p.ID)
+			busy = true
+			return map[string]bool{"ok": true}, nil
+		})
+		// An existing claim holds later relay work. A second digest can
+		// already be queued if both admissions observed an empty queue.
+		for _, id := range []string{"question", "review"} {
+			if id == "review" {
+				digest := supervision.WithRunTargets(ctx, supervision.Targets{"todo": {sigWorkerStopped}})
+				err := h.s.call(digest, "server", DeviceAssistantSend, map[string]any{"session_id": handoverMain, "once_id": "held", "text": "held"}, nil)
+				if code, _ := relayErrCode(err); code != assistantwire.CodeConversationBusy || !sendNotTaken(err) {
+					t.Fatalf("pending input failed to hold relay: %v", err)
+				}
+			}
+			err := h.s.call(ctx, "server", DeviceAssistantSend, map[string]any{"session_id": handoverMain, "once_id": id,
+				"text": id, "message_source": &proto.MessageSource{Kind: proto.SourceSupervision, TurnID: id}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := h.s.advanceLogicalConversation(ctx, h.store, load()); err != nil {
+			t.Fatal(err)
+		}
+		c := load()
+		if c.Switch != nil || len(received) != 1 {
+			t.Fatalf("first delivery: %v, switch=%+v", received, c.Switch)
+		}
+		if err := h.s.drainLogicalInput(ctx, h.store, c); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := h.store.ConversationInputPending(ctx, "server", handoverMain)
+		if err != nil || !pending {
+			t.Fatalf("busy successor lost the second digest: pending=%v err=%v", pending, err)
+		}
+		busy = false
+		for range 2 {
+			if err := h.s.drainLogicalInput(ctx, h.store, load()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if strings.Join(received, ",") != "question,review" {
+			t.Fatalf("successor received %v", received)
+		}
+	})
 }
 
 func TestHandoverHoldsWorkersReportsForTheNewSegment(t *testing.T) {

@@ -545,6 +545,19 @@ func TestBriefSurvivesManagerReplacementAndBusyTurnWithoutAnotherPrompt(t *testi
 		if out := d.OnTurnEnded(t.Context(), "box", "main"); out.Executed || d.State().Pending == nil {
 			t.Fatalf("lost brief to a racing admission: %+v", out)
 		}
+		var saved map[string]any
+		if _, err := deps.Store.Setting(t.Context(), attemptKey, &saved); err != nil {
+			t.Fatal(err)
+		}
+		if _, duplicate := saved["Deferred"]; duplicate {
+			t.Error("saved a separate hold flag alongside retry timing")
+		}
+		// A predecessor stored this same immediate retry as a flag.
+		delete(saved, "RetryAt")
+		saved["Deferred"] = true
+		if err := deps.Store.(*memSeedStore).PutSetting(t.Context(), attemptKey, saved); err != nil {
+			t.Fatal(err)
+		}
 		d = New(deps)
 		if d.HandingOver("main") {
 			t.Error("restarting restored the hold of a deferred switch")

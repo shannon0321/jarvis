@@ -487,6 +487,7 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 	if v := todoNow(s, w1.ID).Supervision; v.State != reviewRework || v.Round != 1 || v.Supervisor != "box/s1" {
 		t.Fatalf("the ledger after a rework: %+v", v)
 	}
+	workerReportedDone(t, s, w2.ID)
 	res = review("s1", acceptEveryCriterion(todoNow(s, w2.ID)))
 	if res.IsError || !strings.Contains(resultText(res), "accepted and closed") {
 		t.Fatalf("accepted: %+v", res)
@@ -524,6 +525,7 @@ func TestTaskLeaderAcceptedRequiresCompleteCurrentCriteria(t *testing.T) {
 			ctx := context.Background()
 			startTaskLeader(t, s, f)
 			w := planWorker(t, s, f, nil)
+			workerReportedDone(t, s, w.ID)
 			before := todoNow(s, w.ID)
 			proof := func(n int, text string) map[string]any { return map[string]any{"criterion": n, "proof": text} }
 			for _, tc := range []struct {
@@ -629,6 +631,7 @@ func TestClosedLeaderRehomesItsWorkers(t *testing.T) {
 		t.Fatalf("the rehomed worker: %+v %+v", cur, cur.Supervision)
 	}
 	// The conversation can review it, and does not take over a worker whose leader is alive.
+	workerReportedDone(t, s, w.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, w.ID))); err != nil {
 		t.Fatalf("the main conversation reviewing a rehomed worker: %v", err)
 	}

@@ -280,7 +280,7 @@ func (h rolloverHost) MainSession(ctx context.Context) (rollover.SessionTarget, 
 func (h rolloverHost) Checkpoint(ctx context.Context, req rollover.CheckpointRequest) (rollover.Checkpoint, error) {
 	seed, err := h.s.continuity.Handoff(ctx, continuity.Reader{Machine: req.MachineID, Session: req.SessionID},
 		continuity.Handoff{ID: req.ID, Reason: req.Reason, Percent: req.ContextPercent, Brief: req.Brief})
-	return rollover.Checkpoint{Seed: seed.Text, TranscriptRef: seed.TranscriptRef, Snapshot: seed.Snapshot}, err
+	return rollover.Checkpoint{Seed: seed.Text, Rules: seed.Rules, TranscriptRef: seed.TranscriptRef, Snapshot: seed.Snapshot}, err
 }
 
 func (h rolloverHost) CreateAndSwitchMain(ctx context.Context, req rollover.CutoverRequest) (rollover.CutoverResult, error) {
@@ -294,7 +294,7 @@ func (h rolloverHost) CreateAndSwitchMain(ctx context.Context, req rollover.Cuto
 	}
 	launcher, model, effort = cmp.Or(launcher, cur.Launcher, sessionEngineAgent(cur)), cmp.Or(model, cur.Model), cmp.Or(effort, cur.Effort)
 	policy := rolloverContextPolicy(cur, launcher, model)
-	handoff, err := json.Marshal(mainHandoff{Summary: req.Seed, Rollover: true})
+	handoff, err := json.Marshal(mainHandoff{Summary: req.Seed, Rules: req.Rules, Rollover: true})
 	if err != nil {
 		return rollover.CutoverResult{}, err
 	}
@@ -360,6 +360,7 @@ func (h rolloverHost) switchLegacyMain(ctx context.Context, req rollover.Cutover
 	if _, err := h.s.setArchived(ctx, req.MachineID, req.PreviousSessionID, true, titleByUser); err != nil {
 		h.s.logf("assistant: rollover: archive %s: %v", short(req.PreviousSessionID), err)
 	}
+	h.s.knowledge.Carried(ctx, h.s.sessionKey(newSess.MachineID, newSess.SessionID), req.Rules)
 	if req.Snapshot != nil {
 		req.Snapshot.FromSegment, req.Snapshot.ToSegment = req.PreviousSessionID, newSess.SessionID
 		if st, ok := h.s.store().(history.ReceiptStore); ok {

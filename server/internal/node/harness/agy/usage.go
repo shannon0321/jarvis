@@ -49,6 +49,7 @@ type agyTranscriptUsage struct {
 	contextTokens, outputTokens int
 	contextWindow               int
 	compactions, turns          int
+	echoStep                    int // stripped input frame since the last explicit input
 	checkpointAt                time.Time
 	checkpointPreTokens         int
 	hasUsage                    bool
@@ -237,16 +238,17 @@ func (h *Projection) ContextWindow() int { return h.usage.contextWindow }
 
 // ContextSnapshot contains the checkpoint and occupation in one native export.
 type ContextSnapshot struct {
-	Sequence int
-	Cycles   int
-	Used     int
-	Pre      int
-	Model    string
-	Window   int
+	PromptEcho bool
+	Sequence   int
+	Cycles     int
+	Used       int
+	Pre        int
+	Model      string
+	Window     int
 }
 
 func (h *Projection) NativeContext() ContextSnapshot {
-	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions,
+	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions, PromptEcho: h.usage.echoStep != 0,
 		Used: h.usage.contextTokens, Pre: h.usage.checkpointPreTokens, Model: h.usage.model, Window: h.usage.contextWindow}
 }
 

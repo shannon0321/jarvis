@@ -138,7 +138,7 @@ func (s *Service) recoveryState(ctx context.Context, todos []Todo, isWorker bool
 func (s *Service) recoveryRules(ctx context.Context, r continuity.Reader, isWorker bool) (out []prompts.RecoveryEntry) {
 	_, _, supervisor := s.leaderTask(ctx, r.Machine, r.Session)
 	for _, rule := range s.knowledge.RulesOnly(ctx, !isWorker || supervisor).Rules {
-		out = append(out, prompts.RecoveryStandingRule(prompts.StandingRule{Rule: rule.Text, Name: rule.Name, Scope: rule.Scope}))
+		out = append(out, prompts.RecoveryStandingRule(rule.Page, prompts.StandingRule{Rule: rule.Text, Name: rule.Name, Scope: rule.Scope}))
 	}
 	if isWorker {
 		return out

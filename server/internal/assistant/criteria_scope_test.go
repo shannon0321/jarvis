@@ -138,6 +138,7 @@ func TestTaskLeaderChecksByNumberAndScopeOperations(t *testing.T) {
 	if res := leaderCall(s, "todo_get", map[string]any{"id": w.ID}); res.IsError {
 		t.Fatalf("read the revised scope: %+v", res)
 	}
+	workerReportedDone(t, s, w.ID)
 	if res := leaderCall(s, "task_review", acceptByNumbers(w.ID, 2)); !res.IsError || todoNow(s, w.ID).DoneAt != nil {
 		t.Fatalf("an incomplete review: %+v", res)
 	}

@@ -10,19 +10,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
-type roomDeliveryKey struct{}
-
-// ForRoomDelivery scopes a private receipt read to the room conversation.
-// The input that owns the receipt may be on an earlier page or segment.
-func ForRoomDelivery(ctx context.Context, session string) context.Context {
-	return context.WithValue(ctx, roomDeliveryKey{}, session)
-}
-
-func isRoomDelivery(ctx context.Context) bool {
-	session, _ := ctx.Value(roomDeliveryKey{}).(string)
-	return session != ""
-}
-
 // PhysicalRead addresses a native session. A logical segment uses the configured
 // devices even for a missing node, since its owning manager is already known.
 type PhysicalRead struct {
@@ -89,10 +76,8 @@ func (d *Domain) read(ctx context.Context, req PhysicalRead, out any) error {
 	}
 	switch v := out.(type) {
 	case *Page:
-		room := isRoomDelivery(ctx)
 		for i := range v.Items {
-			it := &v.Items[i]
-			projectText(it.Role, it.Kind, &it.Text, room)
+			v.Items[i] = ProjectReply(v.Items[i])
 		}
 	case *proto.Item:
 		*v = ProjectReply(*v)

@@ -191,6 +191,7 @@ func TestASupervisorAgentClosesAllUnreservedSubtasks(t *testing.T) {
 	_, lead := attach(t, s, f, root.ID)
 	review := func(id string) string {
 		t.Helper()
+		workerReportedDone(t, s, id)
 		res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id)))
 		if res.IsError {
 			t.Fatalf("review: %s", resultText(res))
@@ -257,6 +258,7 @@ func TestSupervisorSeatInheritsAcrossTopics(t *testing.T) {
 		t.Fatal("explicit supervisor spawned a duplicate inside the topic")
 	}
 	listAutoAgents(s, f)
+	workerReportedDone(t, s, first.ID)
 	if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, first.ID))); res.IsError || todoNow(s, first.ID).DoneAt == nil {
 		t.Fatalf("root supervisor could not independently close its grandchild: %s", resultText(res))
 	}
@@ -289,6 +291,7 @@ func TestOneSubtasksQuestionHoldsNoOther(t *testing.T) {
 	if res := leadCall(s, lead, "report_to_supervisor", map[string]any{"kind": "question", "text": "Which region?", "todo_id": parts[0].ID}); res.IsError {
 		t.Fatal(resultText(res))
 	}
+	workerReportedDone(t, s, parts[1].ID)
 	if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, parts[1].ID))); res.IsError || todoNow(s, parts[1].ID).DoneAt == nil {
 		t.Fatalf("the other subtask is held: %s", resultText(res))
 	}
@@ -340,6 +343,7 @@ func TestASupervisorsMachineExecReachesOnlyItsWorkersComputers(t *testing.T) {
 	}
 	// its subtasks closed, their computers are no longer its to reach
 	for _, id := range []string{parts[0].ID, elsewhere.ID} {
+		workerReportedDone(t, s, id)
 		if _, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, id))); err != nil {
 			t.Fatal(err)
 		}
@@ -452,6 +456,7 @@ func TestASupervisorAgentLeavesOpenWhatTheOwnerIsAsked(t *testing.T) {
 	card(1, "ix_secret", func(ix *proto.Interaction) { ix.Secret = true })
 	card(2, "ix_form", func(ix *proto.Interaction) { ix.Fields = []proto.Field{{Key: "region"}} })
 	for i := range parts {
+		workerReportedDone(t, s, parts[i].ID)
 		res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, parts[i].ID)))
 		if cur := todoNow(s, parts[i].ID); res.IsError || cur.DoneAt != nil || !cur.AwaitingMain() {
 			t.Fatalf("%s: %s %+v", parts[i].Title, resultText(res), cur.Supervision)
@@ -468,6 +473,7 @@ func TestARequestAskedAboutDoesNotCloseByItself(t *testing.T) {
 		t.Fatal(resultText(res))
 	}
 	for _, p := range parts {
+		workerReportedDone(t, s, p.ID)
 		if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, p.ID))); res.IsError || todoNow(s, p.ID).DoneAt == nil {
 			t.Fatal(resultText(res))
 		}

@@ -59,6 +59,7 @@ func TestMainsAnswerToASeatedSupervisorSettlesItsSubtasksQuestion(t *testing.T) 
 				}
 			}
 			accept := func(id string) bool {
+				workerReportedDone(t, s, id)
 				res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id)))
 				return !res.IsError && todoNow(s, id).DoneAt != nil
 			}

@@ -33,6 +33,20 @@ func TestRoomFinalSurvivesLegacySilenceFiltering(t *testing.T) {
 	}
 }
 
+func TestFrameOnlyRoomReplyIsAFailure(t *testing.T) {
+	t.Parallel()
+	const id = "room:room_x:line_000000000000000000000001"
+	input := prompts.MessageSourceText("request", &proto.MessageSource{Kind: proto.SourceRoom, TurnID: id})
+	h := empty(Ref{})
+	h.mapSteps([]agyStep{
+		{seq: 1, Type: "USER_INPUT", Content: input, ClientMsgID: "segment-once:" + id},
+		{seq: 2, Type: "PLANNER_RESPONSE", Content: "<USER_REQUEST>private"},
+	}, time.Time{})
+	if got := h.Items(); len(got) != 2 || !got[1].IsError || got[1].Text != "" {
+		t.Fatalf("expected a failed delivery receipt: %+v", got)
+	}
+}
+
 func TestAgyTranscriptMapping(t *testing.T) {
 	t.Parallel()
 	// A conversation that reads one file.

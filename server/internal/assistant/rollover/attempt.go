@@ -24,10 +24,16 @@ func (d *Domain) restore() {
 	if d.store == nil {
 		return
 	}
-	var a attempt
+	var a struct {
+		attempt
+		Deferred bool // older Managers saved an immediate retry separately
+	}
 	if _, err := d.store.Setting(context.Background(), attemptKey, &a); err != nil {
 		d.logf("assistant: rollover: read pending request: %v", err)
 		return
+	}
+	if a.Deferred && a.RetryAt.IsZero() {
+		a.RetryAt = a.RequestedAt
 	}
 	d.revision = a.Revision
 	d.observedMachine, d.observedSession, d.observedEpoch = a.MachineID, a.PreviousSessionID, a.Epoch

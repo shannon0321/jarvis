@@ -185,6 +185,7 @@ func TestAReviewOrTheOwnersDecisionEndsAnEscalation(t *testing.T) {
 func TestAcceptKeepsTaskOpenWhileItsSupervisorNeedsADecision(t *testing.T) {
 	s, _, root, worker := escalatingLeader(t)
 	escalate(t, s, "question", "The design is ready. Should we proceed with implementation?")
+	workerReportedDone(t, s, worker.ID)
 	if res := leaderCall(s, "task_review", withTodo(worker.ID, acceptArgs(worker))); res.IsError {
 		t.Fatalf("accept the design worker: %s", resultText(res))
 	}
@@ -224,6 +225,7 @@ func (s *reviewFeedBoundaryStore) AppendFeed(ctx context.Context, row managersto
 func TestQuestionAdmissionCannotOvertakeAnAcceptedReview(t *testing.T) {
 	store := &reviewFeedBoundaryStore{Store: todoTestDB(t)}
 	s, _, root, worker := escalatingLeaderOn(t, store)
+	workerReportedDone(t, s, worker.ID)
 	if res := leaderCall(s, "task_review", withTodo(worker.ID, acceptArgs(worker))); res.IsError {
 		t.Fatalf("accept the design worker: %s", resultText(res))
 	}

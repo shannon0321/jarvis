@@ -95,6 +95,7 @@ func leaderWithAcceptedWorker(t *testing.T) (*Service, *fakeHub, Todo, Todo) {
 	s, f := taskHerdrHub(t, nil)
 	leader := startTaskLeader(t, s, f)
 	worker := planWorker(t, s, f, nil)
+	workerReportedDone(t, s, worker.ID)
 	raw, _ := json.Marshal(acceptEveryCriterion(todoNow(s, worker.ID)))
 	if res := s.mcpCall(context.Background(), "box", "s1", "task_review", raw, false); res.IsError {
 		t.Fatalf("accept worker: %+v", res)

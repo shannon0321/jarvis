@@ -164,7 +164,8 @@ func TestCriteriaReportAndReview(t *testing.T) {
 			if got := e.get(todo.ID); got == nil || !reflect.DeepEqual(got.Supervision.Criteria, c) {
 				t.Fatalf("todo API lost criteria: %+v", got)
 			}
-			// A final review confirms every current entry without relying on an earlier agent report.
+			workerReportedDone(t, s, todo.ID)
+			// Main still supplies independent proof of every current criterion.
 			_, err := runJSON(t, s, "conv1", "task_review", map[string]any{
 				"todo_id": todo.ID, "accept": map[string]any{"evidence": []map[string]any{
 					{"criterion": 1, "proof": "PR merged"},
