@@ -97,10 +97,11 @@ func (s *Service) wakeBooks() map[string]*supervision.WakeBook {
 	return b.wakes
 }
 
-// wakesTold marks the wakes among the delivered or durably queued signals told, so no sweep raises them again.
-func (s *Service) wakesTold(ctx context.Context, told []superviseSignal) {
+// wakesTold records the resolved recipient. A signal routed to Main can have no initial target.
+func (s *Service) wakesTold(ctx context.Context, to string, told []superviseSignal) {
 	for _, g := range told {
 		if book := s.wakeBooks()[g.Kind]; book != nil && g.Todo != "" && g.Key != "" {
+			g.To = to
 			book.Told(ctx, supervision.Signal(g))
 		}
 	}

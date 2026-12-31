@@ -517,7 +517,7 @@ func TestParentCloseoutWakeIsRaisedAgain(t *testing.T) {
 		s.supervise.mu.Lock()
 		delete(s.supervise.Pending, g.id())
 		s.supervise.mu.Unlock()
-		s.wakesTold(ctx, []superviseSignal{g})
+		s.wakesTold(ctx, "conv1", []superviseSignal{g})
 	}
 	*off = 2 * time.Minute
 	s.sweepParentCloseout(ctx)
@@ -571,12 +571,12 @@ func TestCloseoutStatesForTheView(t *testing.T) {
 	*closeoutClock(s) = 10 * time.Minute // the pieces have settled
 	_, ps := s.closeoutPieces(own.ID)
 	key := parentcloseout.Key(ps, time.Time{})
-	s.wakesTold(ctx, []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key, To: "conv1"}})
+	s.wakesTold(ctx, "conv1", []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key}})
 	if got := s.closeoutStates(ctx, list); got[own.ID] != parentcloseout.StateAwaiting {
 		t.Fatalf("one wake delivered, more may follow: %v", got)
 	}
-	s.wakesTold(ctx, []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key + "#2", To: "conv1"}})
-	s.wakesTold(ctx, []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key + "#3", To: "conv1"}})
+	s.wakesTold(ctx, "conv1", []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key + "#2"}})
+	s.wakesTold(ctx, "conv1", []superviseSignal{{Todo: own.ID, Kind: sigParentCloseout, Key: key + "#3"}})
 	if got := s.closeoutStates(ctx, list); got[own.ID] != "" {
 		t.Fatalf("every wake used up, yet still awaiting: %v", got)
 	}

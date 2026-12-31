@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/parentcloseout"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -687,12 +688,14 @@ func TestARequestFinishedWhileTheMainConversationIsReplacedGoesToTheNextOne(t *t
 // task awaiting Main closeout (AwaitingMain) but did not close it before being replaced, the new main conversation is
 // told once on handover.
 func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
-	t.Run("parent closeout told to old Main", func(t *testing.T) {
+	checkParent := func(t *testing.T, criteria bool) {
 		s, f := newTodoReadyService(t, &memStore{})
 		holdDigests(s)
 		off := closeoutClock(s)
 		request := createRequestAndPiece(t, s, "conv1", "Ship auth refresh", "", "", nil)
-		withOwnCriteria(s, request.ID)
+		if criteria {
+			withOwnCriteria(s, request.ID)
+		}
 		part := createRequestAndPiece(t, s, "conv1", "Backend token refresh", "", request.ID, nil)
 		if _, err := s.editTodo(t.Context(), part.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
@@ -721,7 +724,18 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 		if told := supervisionTo(f, next, sigParentCloseout); len(told) != 1 {
 			t.Fatalf("next Main was told %d parent closeouts (want 1): %q", len(told), told)
 		}
-	})
+		for attempt := 2; attempt <= parentcloseout.MaxWakes; attempt++ {
+			*off += parentcloseout.ReraiseAfter
+			s.sweepParentCloseout(t.Context())
+			flushParentCloseoutDigest(s)
+			mark, err = s.wakeBooks()[sigParentCloseout].Of(t.Context(), request.ID)
+			if err != nil || mark == nil || mark.Target != next || mark.Count != attempt {
+				t.Fatalf("next Main's closeout %d: %+v, %v", attempt, mark, err)
+			}
+		}
+	}
+	t.Run("parent closeout told to old Main", func(t *testing.T) { checkParent(t, true) })
+	t.Run("grouping parent follows Main", func(t *testing.T) { checkParent(t, false) })
 
 	t.Run("supervisor-accepted task awaiting Main closeout", func(t *testing.T) {
 		s, f, root, _ := seatRequest(t, todoTestDB(t))

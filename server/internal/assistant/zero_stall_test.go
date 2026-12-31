@@ -947,7 +947,7 @@ func TestParentGoalWithOpenPartsIsNotFlaggedTaskStalled(t *testing.T) {
 		check(after, true)
 		g, _ := pendingParentCloseout(s, parent.ID)
 		clearPending(s)
-		s.wakesTold(ctx, []superviseSignal{g})
+		s.wakesTold(ctx, leaderRef("box", "leader01"), []superviseSignal{g})
 		if attempt+1 < parentcloseout.MaxWakes {
 			check(after+60*time.Second, false)
 			check(after+90*time.Second, false)
@@ -992,7 +992,7 @@ func TestUnansweredParentCloseoutEscalatesWithoutAReviewLedger(t *testing.T) {
 			t.Fatal("expected a parent review request")
 		}
 		clearPending(s)
-		s.wakesTold(ctx, []superviseSignal{g})
+		s.wakesTold(ctx, leaderRef(lead.MachineID, lead.SessionID), []superviseSignal{g})
 		at = at.Add(parentcloseout.ReraiseAfter)
 	}
 	f.setSessions(lead.MachineID, workerRow(lead, proto.StatusIdle, at))

@@ -22,7 +22,7 @@ type ConversationDeliveryEffects[S QueuedSignal[S]] interface {
 	Retire(context.Context, []S, DigestRetirement)
 	LedgerSignals([]S) []DeliverySignal
 	Restore([]S)
-	RecordTold(context.Context, []S, []S)
+	RecordTold(context.Context, string, []S, []S)
 	Durable([]S) bool
 	Queued(string, []S) []S
 	Send(context.Context, string, []prompts.SuperviseEntry, []S, time.Time, bool) bool
@@ -58,7 +58,7 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 	}
 	if len(entries) == 0 {
 		effects.Retire(ctx, holds, DigestOutboxAck) // already covered by the deduplication history
-		effects.RecordTold(ctx, holds, holds)
+		effects.RecordTold(ctx, to, holds, holds)
 		return false
 	}
 	delivered := kept
@@ -74,7 +74,7 @@ func DeliverConversationDigest[S QueuedSignal[S]](ctx context.Context, d *Domain
 		}
 		effects.Retire(ctx, holds, DigestOutboxAck)
 		d.ConfirmDigest(ctx, effects.LedgerSignals(delivered), ackKeys)
-		effects.RecordTold(ctx, kept, holds)
+		effects.RecordTold(ctx, to, kept, holds)
 	}()
 	if !effects.Durable(kept) {
 		// The initial outbox write failed or the exact stretch was replaced before this delivery. Restore the in-memory

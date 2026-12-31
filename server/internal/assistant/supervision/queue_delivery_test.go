@@ -36,9 +36,9 @@ func (*digestOutbox) LedgerSignals(list []testQueuedSignal) []DeliverySignal {
 	}
 	return out
 }
-func (*digestOutbox) RecordTold(context.Context, []testQueuedSignal, []testQueuedSignal) {}
-func (*digestOutbox) Durable([]testQueuedSignal) bool                                    { return true }
-func (*digestOutbox) Queued(string, []testQueuedSignal) []testQueuedSignal               { return nil }
+func (*digestOutbox) RecordTold(context.Context, string, []testQueuedSignal, []testQueuedSignal) {}
+func (*digestOutbox) Durable([]testQueuedSignal) bool                                            { return true }
+func (*digestOutbox) Queued(string, []testQueuedSignal) []testQueuedSignal                       { return nil }
 func (b *digestOutbox) Send(_ context.Context, _ string, _ []prompts.SuperviseEntry, list []testQueuedSignal, _ time.Time, _ bool) bool {
 	b.sent = list
 	return true

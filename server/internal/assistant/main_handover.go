@@ -210,8 +210,7 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, hel
 			if mark, _ := wb.Of(ctx, t.ID); mark != nil && (mark.Target == "" || mark.Target == from) {
 				// Keep the receipt until the successor's delivery replaces it. A concurrent
 				// sweep would otherwise raise the same child set as a fresh closeout.
-				baseSet, _, _ := strings.Cut(mark.Key, "#")
-				_ = s.queueSignal(superviseSignal{Todo: t.ID, Kind: sigParentCloseout, Key: baseSet + "#handover:" + to, To: to})
+				_ = s.queueSignal(superviseSignal{Todo: t.ID, Kind: sigParentCloseout, Key: mark.HandoverKey(to), To: to})
 			}
 		}
 	}

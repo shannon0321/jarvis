@@ -737,7 +737,7 @@ func (s *Service) deliverSupervisorMessage(ctx context.Context, lead TodoAgent, 
 		return slices.ContainsFunc(kept, func(k superviseSignal) bool { return k.id() == g.id() && k.Key == g.Key })
 	}); len(covered) > 0 { // it was told these within the deduplication window
 		s.ackSupervisePending(covered)
-		s.wakesTold(ctx, covered)
+		s.wakesTold(ctx, ref, covered)
 		s.turnsTold(ctx, covered)
 	}
 	if len(entries) == 0 {
@@ -907,10 +907,11 @@ func (s *Service) supervisorTold(ctx context.Context, lead TodoAgent, entries []
 	s.confirmQuietTurns(ctx, signals)
 	s.ackSupervisePending(signals)
 	s.consumeDueChecks(ctx, signals)
-	s.wakesTold(ctx, signals)
+	ref := leaderRef(lead.MachineID, lead.SessionID)
+	s.wakesTold(ctx, ref, signals)
 	s.turnsTold(ctx, signals)
 	s.supervise.mu.Lock()
-	s.supervise.ToldRecipient(leaderRef(lead.MachineID, lead.SessionID), time.Now())
+	s.supervise.ToldRecipient(ref, time.Now())
 	s.supervise.mu.Unlock()
 	s.logf("supervise: %d signal(s) to task leader %s", len(signals), short(lead.SessionID))
 }

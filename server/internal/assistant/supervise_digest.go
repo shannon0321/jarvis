@@ -265,9 +265,9 @@ func (r *digestRun) Entry(ctx context.Context, g superviseSignal, _ bool) (promp
 	return r.s.digestEntryChecked(ctx, g, r.web)
 }
 
-func (r *digestRun) RecordTold(ctx context.Context, delivered, checked []superviseSignal) {
+func (r *digestRun) RecordTold(ctx context.Context, to string, delivered, checked []superviseSignal) {
 	r.s.handoffResultsTold(ctx, delivered)
-	r.s.wakesTold(ctx, delivered)
+	r.s.wakesTold(ctx, to, delivered)
 	r.s.turnsTold(ctx, checked)
 }
 

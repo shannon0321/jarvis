@@ -25,6 +25,20 @@ func (s *wakeStore) PutSetting(_ context.Context, _ string, v any) error {
 	return s.fail
 }
 
+func TestUntargetedWakeSurvivesUpgradeUntilExplicitHandover(t *testing.T) {
+	st := &wakeStore{marks: map[string]WakeMark{"parent": {Key: "children:a", Count: 1}}}
+	b := &WakeBook{Setting: "wakes", Store: func() WakeStore { return st }, Now: func() time.Time { return time.Unix(1000, 0) }}
+	b.Told(t.Context(), Signal{Todo: "parent", Key: "children:a#2", To: "main"})
+	m := st.marks["parent"]
+	if m.Count != 2 || m.Target != "main" {
+		t.Fatalf("ordinary reminder lost its count: %+v", m)
+	}
+	b.Told(t.Context(), Signal{Todo: "parent", Key: "children:a#handover:next", To: "next"})
+	if m := st.marks["parent"]; m.Count != 1 || m.Target != "next" {
+		t.Fatalf("handover inherited previous count: %+v", m)
+	}
+}
+
 func TestWakeMarksPersistAndCount(t *testing.T) {
 	t.Parallel()
 	now, st := time.Unix(1000, 0), &wakeStore{}
