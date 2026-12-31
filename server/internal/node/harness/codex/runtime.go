@@ -56,6 +56,7 @@ type Config struct {
 }
 
 type Runtime struct {
+	harness.Ownership
 	cfg Config
 	// engine is the dialect's declaration (harnesspolicy.Engine): its capabilities and what its app-server supports.
 	engine harnesspolicy.Engine
@@ -299,7 +300,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		launchers = append(launchers, entry)
 	}
 	_, draining := r.Held()
-	if err := peer.Call(ctx, "runtime.hello", map[string]any{
+	if err := r.Hello(ctx, peer, map[string]any{
 		"draining": draining,
 		"runtime":  r.cfg.Dialect, "agent": r.cfg.Dialect, "instance": r.cfg.Instance,
 		"name": r.executable(), "version": "app-server", "launchers": launchers,
@@ -310,7 +311,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			"tool_preparation": r.bridge.ManagedCapabilities(assistantwire.DriverCapabilities{ModelReadback: true, ResumeExisting: true}),
 			"modes":            true, "model": true, "send_model_settings": true,
 		},
-	}, nil); err != nil {
+	}); err != nil {
 		return err
 	}
 	r.mu.Lock()

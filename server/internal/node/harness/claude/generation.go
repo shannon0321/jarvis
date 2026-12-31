@@ -95,7 +95,11 @@ func (s *session) quietBlocker(now time.Time) string {
 
 // Release stops the session's worker once it works no more, and gives its record.
 func (r *Runtime) Release(id string) (json.RawMessage, error) {
-	return r.release(id, false, nil)
+	return r.release(id, false, true, nil)
+}
+
+func (r *Runtime) Snapshot(id string) (json.RawMessage, error) {
+	return r.release(id, false, false, nil)
 }
 
 func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool) error {
@@ -103,7 +107,7 @@ func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool)
 	return nil
 }
 
-func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (json.RawMessage, error) {
+func (r *Runtime) release(id string, offline, commit bool, expected json.RawMessage) (json.RawMessage, error) {
 	r.mu.Lock()
 	s := r.sessions[id]
 	r.mu.Unlock()
@@ -135,11 +139,11 @@ func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (js
 		r.cfg.Logf("claude: handoff session_id=%q blocker=%s", id, blocker)
 		return nil, harness.ErrBusy
 	}
-	if !offline && s.worker == nil {
+	if commit && !offline && s.worker == nil {
 		harness.EndWork(&s.row, now.UTC())
 	}
 	record, err := json.Marshal(s.record())
-	if err != nil || offline && expected == nil {
+	if err != nil || !commit {
 		s.mu.Unlock()
 		return record, err
 	}
@@ -175,6 +179,23 @@ func (r *Runtime) forgetReleased(ids map[string]bool) {
 	if err != nil {
 		r.cfg.Logf("claude: write %s: %v", r.cfg.State, err)
 	}
+}
+
+func (r *Runtime) PrepareAdopt(id string, record json.RawMessage) error {
+	if _, _, err := r.adoption(id, record); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	old := r.sessions[id]
+	r.mu.Unlock()
+	if old != nil {
+		old.mu.Lock()
+		defer old.mu.Unlock()
+		if old.worker != nil || old.turn != "" {
+			return harness.ErrBusy
+		}
+	}
+	return nil
 }
 
 // Adopt lists a released session, not running: its next message resumes its Claude session here.

@@ -51,7 +51,7 @@ func (n *Node) syncSupervisorWake(ctx context.Context, h *runtimeConn, id string
 		return nil
 	}
 	req := assistantwire.PrepareToolsRequest{SessionID: id, Role: assistantwire.ManagedRoleLeader, Epoch: *epoch}
-	return sessiontools.SyncWake(ctx, h.peer, n.peer, req, n.guestOf(id) != nil, h.toolPreparation(), &h.catalogEpoch)
+	return sessiontools.SyncWake(ctx, h, n.peer, req, n.guestOf(id) != nil, h.toolPreparation(), &h.catalogEpoch)
 }
 
 func (n *Node) scopedRuntimeMCP(ctx context.Context, req sockRequest, forward func(string, bool, bool, *runtimeConn) proto.ToolResult) any {

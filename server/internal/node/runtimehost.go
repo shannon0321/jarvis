@@ -235,6 +235,9 @@ func (rh *RuntimeHost) serveRuntime(ctx context.Context, c io.ReadWriteCloser, d
 func (rh *RuntimeHost) registerRuntime(ctx context.Context, h *runtimeConn, hello runtimeHello) error {
 	h.adoptRunner(noderunner.Verify(filepath.Dir(rh.path), hello.Runtime, hello.Instance, h.pid), hello,
 		noderunner.Dir(filepath.Dir(rh.path)), noderunner.Installed())
+	if h.runnerRecord() != nil {
+		h.coordinator = rh.coordinator()
+	}
 	if h.builtin != "" && h.builtin != hello.Runtime {
 		return &rpc.Error{Code: "runtime_conflict", Message: "companion returned an unexpected runtime ID"}
 	}
@@ -345,6 +348,9 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		// launcher picked and the form's model, permission mode, effort and space; modes: session.modes reaches a
 		// runtime with caps.modes.
 		features := []string{"prefer_running", "handover", "transcript", "launchers", "start_params", "modes", "codex_thread", "unlisted_transcripts", "usage"}
+		if hello.OwnershipEpoch && h.isRunner() {
+			features = append(features, "ownership_epoch")
+		}
 		if !h.isDaemon() {
 			features = append(features, "usage_windows", "leader_tools", "session_mcp")
 			if hello.Caps.Assistant {
@@ -720,10 +726,15 @@ func (rh *RuntimeHost) coordinator() *runnergen.Coordinator {
 		rh.gens = &runnergen.Coordinator{Logf: rh.logger.Printf, Moves: moves,
 			Leaving: rh.leaving.Load,
 			SourceGone: func(kind string, born int64) bool {
-				records, err := noderunner.List(dir)
-				return err == nil && !slices.ContainsFunc(records, func(entry noderunner.Entry) bool {
-					return entry.Kind == kind && entry.At.UnixNano() == born && entry.Alive
-				})
+				return noderunner.Gone(dir, kind, born)
+			},
+			ListedOwner: func(id string) int64 {
+				if owner := rh.reg.ownerOf(id); owner != nil {
+					if rec := owner.runnerRecord(); rec != nil {
+						return rec.At.UnixNano()
+					}
+				}
+				return 0
 			},
 			OnMoved: func(id string, from, to runnergen.Runner) { rh.reg.moved(id, from.(genRunner).h, to.(genRunner).h) },
 			OnBatchMoved: func(ids []string, from, to runnergen.Runner) {
@@ -742,6 +753,7 @@ func (rh *RuntimeHost) coordinator() *runnergen.Coordinator {
 			}}
 		rh.reg.mu.Lock()
 		rh.reg.moving = moves.Moving
+		rh.reg.committed = moves.Owner
 		rh.reg.mu.Unlock()
 	})
 	return rh.gens
@@ -812,6 +824,11 @@ func (g genRunner) SetDrain(role runnergen.DrainState) {
 }
 
 func (g genRunner) Call(ctx context.Context, method string, params, out any) error {
+	if method == "runtime.prepare_release" || method == "runtime.prepare_adopt" {
+		if !g.h.declaration().OwnershipEpoch {
+			return &rpc.Error{Code: "unsupported"}
+		}
+	}
 	return g.h.peer.Call(ctx, method, params, out)
 }
 

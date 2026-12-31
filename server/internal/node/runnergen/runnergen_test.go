@@ -2,6 +2,8 @@ package runnergen
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -26,6 +28,9 @@ func TestPlanDrainsAllButTheInstalledBuildsNewestRunner(t *testing.T) {
 		{"kinds are apart", []Conn{{Serial: 1, Kind: "codex", Outdated: true, Drain: Serving}, {Serial: 2, Kind: "claude", Outdated: false, Drain: Serving}}, nil, nil, 1},
 	}
 	for _, c := range cases {
+		for i := range c.conns {
+			c.conns[i].Born = time.Unix(int64(i+1), 0)
+		}
 		drain, undrain := Plan(c.conns)
 		if !slices.Equal(drain, c.drain) || !slices.Equal(undrain, c.undrain) {
 			t.Errorf("%s: drain %v undrain %v, want %v %v", c.name, drain, undrain, c.drain, c.undrain)
@@ -83,5 +88,30 @@ func TestCurrentIsTheLatestRegistered(t *testing.T) {
 	}
 	if drain, _ := Plan([]Conn{older, newer}); !slices.Equal(drain, []int{2}) {
 		t.Fatalf("drain %v", drain)
+	}
+}
+
+func TestPreparedTransferIsInvisibleToLegacyReleaseReplay(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "epochs")
+	m := Open(path)
+	if err := m.storeLive("s", &Pending{Kind: "agy", Epoch: 1, From: 1, To: 2, Record: json.RawMessage(`{}`)}, false); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old map[string]struct {
+		Pending *Pending `json:"pending"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old["s"].Pending != nil {
+		t.Fatalf("legacy host would replay a prepared record: %s", raw)
+	}
+	if err := os.WriteFile(path, []byte(`{"s":{"pending":{"kind":"agy","from":1,"record":{}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !Open(path).Parked("s") {
+		t.Fatal("legacy release cannot be recovered")
 	}
 }

@@ -147,7 +147,7 @@ func (n *Node) runtimeLauncherModes(ctx context.Context, id, launcher, from, mod
 	if launcher == row.Launcher {
 		n.putPendingSwitch(id, nil)
 		if h.builtin == "codex" && current.PendingSwitch != nil && model == "" && mode == "" && effort == "" {
-			return true, h.peer.Call(ctx, "session.modes", map[string]string{"session_id": id}, nil)
+			return true, h.Call(ctx, "session.modes", map[string]any{"session_id": id}, nil)
 		}
 		return model == "" && mode == "" && effort == "", nil
 	}
@@ -155,7 +155,7 @@ func (n *Node) runtimeLauncherModes(ctx context.Context, id, launcher, from, mod
 		if err := validModes(mode, ""); err != nil {
 			return true, err
 		}
-		if err := h.peer.Call(ctx, "session.modes", map[string]string{"session_id": id, "permission_mode": mode}, nil); err != nil {
+		if err := h.Call(ctx, "session.modes", map[string]any{"session_id": id, "permission_mode": mode}, nil); err != nil {
 			return true, err
 		}
 	}

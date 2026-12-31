@@ -95,25 +95,27 @@ until one does the older generation serves. The host (`node/runnergen`) then:
 
 - makes the installed build's newest runner of each kind current, or the newest there is while none of it runs. Which
   runner is newer is when it registered, so a host that starts again decides the same;
-- tells every other runner of the kind to drain (`runtime.drain`): it starts no session and writes no state file;
-- moves each of a draining runner's sessions to the current one when it is quiet (`runtime.release` gives the
-  session's record, `runtime.adopt` takes it at the next epoch): an idle one at once, a working one at its turn's end,
-  and one a message is about to wake before that message is delivered. A turn is never cut for a move. Until it has
-  moved, the older runner answers for it: a runner that starts beside another lists the sessions it restores as
-  offline and calls no turn of theirs lost, unless that one ends without handing them over (it crashed): then their
-  turns ended with it. Whatever brings an existing conversation a message asks who has it (`runtimeFor`); the
-  launcher's runner is the current one and only starts new ones. Where two draining runners both claim a session, the
-  newer build's has it. A session the current runner has at work already has moved, and its refusal to adopt the older
-  record ends the move. A runner that was passed over twice may still keep a copy of a session from before the last
-  one took it: a record older than the state file's row is dropped, in whatever order they come. For the same reason a
-  runner that drains hands on only what it served itself, and each row in the state file names the generation that
-  wrote it;
-- keeps each session's epoch (`run/runners/session-epochs.json`, the host its only writer) and a released record until
-  its adoption. The next host resumes an interrupted move. Transient failures back off. A record the runner cannot
-  list waits for rediscovery, a different generation or explicit recovery. An invalid record waits for explicit
-  recovery. These waits survive reconnects and do not count as moves in progress. Eight consecutive failures of an
+- confirms the current runner is serving before draining any predecessor of that kind. A draining runner
+  starts no session and writes no state file. The installed runner starts new conversations. Existing
+  conversations follow their committed owner even when older connections reappear in a different order.
+- moves a live session only at a quiet boundary. A driver advertising `ownership_epoch` snapshots the
+  session without stopping it. The successor validates that snapshot. The host journals it, seals the
+  unchanged source against native writes, commits the successor registration and epoch, and verifies
+  adoption before releasing the predecessor. A driver without the capability retains its live turns.
+  Processless sessions can move through the offline batch protocol.
+- keeps each session's epoch and unfinished record in `run/runners/session-epochs.json`. The host alone
+  writes it. An interrupted move resumes at its recorded phase on the same registration. A lost adoption
+  reply requires its epoch receipt. A different target needs proof the recorded one exited. An invalid
+  record waits for explicit recovery. An unlistable record waits for discovery, a different generation or
+  explicit recovery. These waits survive reconnects. Eight consecutive failures of an
   automatic move pause it for the same generation pair and session epoch. A later quiet boundary or explicit input
   can try again.
+
+**Rule.** Stamp native commands at dispatch and check their epoch again in the driver. A command
+admitted before a seal must finish first. Keep calls fenced while a transfer remains unresolved.
+**Reject** routing on a wait timeout, choosing a writer by reconnect order, releasing before durable
+commit, or treating a busy response as proof of an adoption. See the
+[transfer fault cases](../../server/internal/node/runner_transfer_test.go).
 
 **Rule.** A runner keeps its drain state across host changes. A verified runner reports it in
 `runtime.hello`. When it disagrees with the election, is missing or a drain reply was lost, confirm the

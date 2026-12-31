@@ -14,7 +14,6 @@
 package runnergen
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 	"time"
@@ -34,7 +33,7 @@ const (
 
 // Conn is a runner's connection as the host sees it.
 type Conn struct {
-	Serial   int       // the connection's, after Born in telling the newer runner
+	Serial   int       // identifies a connection, never the writer
 	Born     time.Time // when the runner registered (noderunner.Record.At)
 	Kind     string
 	Outdated bool // its build is no longer the installed one
@@ -75,10 +74,7 @@ func Current(conns []Conn) (Conn, bool) {
 func newestFirst(conns []Conn) []Conn {
 	out := slices.Clone(conns)
 	slices.SortFunc(out, func(a, b Conn) int {
-		if c := b.Born.Compare(a.Born); c != 0 {
-			return c
-		}
-		return cmp.Compare(b.Serial, a.Serial)
+		return b.Born.Compare(a.Born)
 	})
 	return out
 }

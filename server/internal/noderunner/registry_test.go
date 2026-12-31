@@ -219,3 +219,26 @@ func TestARunnerWhoseRecordCannotBeWrittenLetsGo(t *testing.T) {
 	}
 	lease.Close()
 }
+
+func TestGoneRequiresCompleteLeaseEvidence(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lease, err := Register(dir, Record{Kind: "codex", Gen: "v2", Instance: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	born := Find(dir, "codex", "fixture").At.UnixNano()
+	if Gone(dir, "codex", born) || !Gone(dir, "codex", born-1) {
+		t.Fatal("wrong generation")
+	}
+	if err := os.Remove(lease.path + ".json"); err != nil {
+		t.Fatal(err)
+	}
+	if Gone(dir, "codex", born) {
+		t.Fatal("missing record counted as a release")
+	}
+	lease.Close()
+	if !Gone(dir, "codex", born) {
+		t.Fatal("released registration still present")
+	}
+}

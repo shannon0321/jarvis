@@ -1131,7 +1131,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	}
 	if method == "session.speed" {
 		if h, _, _ := n.runtimes.belongs(p.SessionID); h != nil && h.builtin != "" {
-			return runtimePeerCall(ctx, h, method, map[string]string{"session_id": p.SessionID, "service_tier": p.ServiceTier})
+			return runtimePeerCall(ctx, h, method, map[string]any{"session_id": p.SessionID, "service_tier": p.ServiceTier})
 		}
 		return ok(n.setCodexSpeed(ctx, p.SessionID, p.ServiceTier))
 	}
@@ -1807,7 +1807,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case assistantwire.DeviceSessionPrepareTools:
 		if n.peer != nil {
 			if driver, _, _ := n.runtimes.belongs(p.SessionID); driver != nil {
-				return sessiontools.Prepare(ctx, driver.peer, n.peer, params, n.guestOf(p.SessionID) != nil, driver.toolPreparation(), &driver.catalogEpoch)
+				return sessiontools.Prepare(ctx, driver, n.peer, params, n.guestOf(p.SessionID) != nil, driver.toolPreparation(), &driver.catalogEpoch)
 			}
 			if agent, live := n.agent(p.SessionID); live && agent.PaneID != "" {
 				return sessiontools.PrepareTerminal(ctx, n.peer, n.sessionFor(p.SessionID, agent), n.guestOf(p.SessionID) != nil)
@@ -2007,7 +2007,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if n.isAssistantSession(p.SessionID) {
 			if h, _, _ := n.runtimes.belongs(p.SessionID); h != nil && h.builtin != "" {
 				n.cancelAssistantInput(p.SessionID)
-				out, err := runtimePeerCall(ctx, h, method, map[string]string{"session_id": p.SessionID})
+				out, err := runtimePeerCall(ctx, h, method, map[string]any{"session_id": p.SessionID})
 				return withFlag(okResult(err), out, "settled"), err
 			}
 			return ok(n.assistantInterrupt(p.SessionID))

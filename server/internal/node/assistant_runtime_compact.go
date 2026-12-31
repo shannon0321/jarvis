@@ -56,7 +56,7 @@ func (n *Node) assistantCompactRuntime(ctx context.Context, id string, onlyRunni
 	var reply struct {
 		Queued bool `json:"queued"`
 	}
-	if err := host.peer.Call(callCtx, "session.send", params, &reply); err != nil {
+	if err := host.Call(callCtx, "session.send", params, &reply); err != nil {
 		n.finishRuntimeCompaction(id, compaction, err.Error())
 		return err
 	}
@@ -163,7 +163,7 @@ func (n *Node) assistantHandoffRuntime(ctx context.Context, id string) (Handoff,
 		Items []proto.Item `json:"items"`
 	}
 	params := map[string]any{"session_id": id, "limit": assistantrt.HandoffPageLimit}
-	if err := host.peer.Call(ctx, "session.items", params, &page); err != nil {
+	if err := host.Call(ctx, "session.items", params, &page); err != nil {
 		return Handoff{}, err
 	}
 	return handoffResult(assistantrt.ProjectHandoff("", page.Items, 0)), nil

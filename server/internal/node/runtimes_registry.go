@@ -57,6 +57,7 @@ type runtimeRegistry struct {
 	started     map[string]startedSession
 	compactions map[string]*runtimeCompaction
 	moving      func(string) bool
+	committed   func(string) int64
 }
 
 // startedSession is who started a session for the hub, and when (runtimeRegistry.started).
@@ -264,6 +265,13 @@ func (b *runtimeRegistry) byRuntime(rt string) *runtimeConn {
 		h.mu.Unlock()
 	}
 	if current, ok := runnergen.Current(runners); ok {
+		if current.Drain != runnergen.Serving {
+			for _, runner := range runners {
+				if runner.Drain == runnergen.Serving {
+					return b.conns[runner.Serial]
+				}
+			}
+		}
 		return b.conns[current.Serial]
 	}
 	return newest
@@ -518,15 +526,28 @@ func (b *runtimeRegistry) remove(h *runtimeConn) string {
 // of the newer build, for a conversation moves only that way and the other one's is a copy. Callers hold b.mu.
 func (b *runtimeRegistry) recomputeOwners() {
 	type claim struct {
-		h        *runtimeConn
-		has      int  // 2: at work on it, 1: open, 0: offline
-		draining bool // a runner that drains answers for a session only while it has more of it than the current one (runnergen)
+		h         *runtimeConn
+		has       int // 2: at work on it, 1: open, 0: offline
+		committed bool
+		draining  bool // a runner that drains answers for a session only while it has more of it than the current one (runnergen)
 	}
 	newer := func(c, o *runtimeConn) bool {
-		if c.runner != nil && o.runner != nil && !c.runner.At.Equal(o.runner.At) {
+		if c.runner != nil && o.runner != nil {
 			return c.runner.At.After(o.runner.At)
 		}
 		return c.serial > o.serial
+	}
+	wins := func(c, o claim) bool {
+		switch {
+		case c.committed != o.committed:
+			return c.committed
+		case c.has != o.has:
+			return c.has > o.has
+		case c.draining != o.draining:
+			return !c.draining
+		default:
+			return newer(c.h, o.h)
+		}
 	}
 	best := map[string]claim{}
 	for _, h := range b.conns {
@@ -539,8 +560,11 @@ func (b *runtimeRegistry) recomputeOwners() {
 			case s.Status != proto.StatusOffline:
 				c.has = 1
 			}
+			if b.committed != nil && h.runner != nil {
+				c.committed = b.committed(s.SessionID) == h.runner.At.UnixNano()
+			}
 			o, seen := best[s.SessionID]
-			if !seen || c.has > o.has || c.has == o.has && (o.draining && !c.draining || c.draining == o.draining && newer(h, o.h)) {
+			if !seen || wins(c, o) {
 				best[s.SessionID] = c
 			}
 		}

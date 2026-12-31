@@ -1,13 +1,12 @@
 package runnergen
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -19,30 +18,37 @@ import (
 // and an answer for another epoch is not applied. A call about a session waits while it moves (Wait), so its next
 // message reaches the generation it moved to.
 type Moves struct {
-	path   string
-	write  func(string, []byte, os.FileMode) error
-	mu     sync.Mutex
-	epochs map[string]epoch
-	moving map[string]chan struct{}
+	path    string
+	invalid bool // a damaged journal cannot establish ownership
+	write   func(string, []byte, os.FileMode) error
+	journal sync.Mutex // serializes disk snapshots, independent of admission
+	mu      sync.Mutex
+	epochs  map[string]epoch
+	moving  map[string]chan struct{}
 }
 
 type epoch struct {
-	N  int64     `json:"n"`
-	At time.Time `json:"at"`
-	// Pending is a move cut between the release and the adoption (the host went away, or the new runner refused and
-	// the old one could not take it back): the record a pass gives the current runner of its kind.
-	Pending *Pending      `json:"pending,omitempty"`
+	Live bool      `json:"live,omitempty"`
+	N    int64     `json:"n"`
+	At   time.Time `json:"at"`
+	// Pending survives a lost reply or a host exit at any phase.
+	Pending *Pending      `json:"transfer,omitempty"`
+	Legacy  *Pending      `json:"pending,omitempty"`
 	Handoff *handoff      `json:"handoff,omitempty"`
 	Wait    *adoptionWait `json:"adoption_wait,omitempty"`
 }
 
 // Pending keeps the source record until the handover is confirmed.
 type Pending struct {
-	From    int64           `json:"from,omitempty"`
-	Kind    string          `json:"kind"`
-	Record  json.RawMessage `json:"record"`
-	Offline bool            `json:"offline,omitempty"`
-	Before  *string         `json:"before,omitempty"`
+	// Epoch pins a live transfer to To. Zero is an offline or legacy record.
+	SourceEpoch int64           `json:"source_epoch,omitempty"`
+	Epoch       int64           `json:"epoch,omitempty"`
+	To          int64           `json:"to,omitempty"`
+	From        int64           `json:"from,omitempty"`
+	Kind        string          `json:"kind"`
+	Record      json.RawMessage `json:"record"`
+	Offline     bool            `json:"offline,omitempty"`
+	Before      *string         `json:"before,omitempty"`
 }
 
 // An adoption refusal belongs to the released epoch. Keep it across host
@@ -62,27 +68,34 @@ func (m *Moves) waitForAdoption(id string) *adoptionWait {
 // Wait snapshots are immutable. A concurrent explicit move invalidates a
 // background observation of the prior wait, even before its epoch advances.
 func (m *Moves) setAdoptionWait(id string, expected, next *adoptionWait) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	e := m.epochs[id]
-	if e.Wait != expected || sameWait(expected, next) {
-		return nil
-	}
-	e.Wait = next
-	m.epochs[id] = e
-	return m.saveLocked()
+	return m.update(func(rows map[string]epoch) bool {
+		e := rows[id]
+		if e.Wait != expected || sameWait(expected, next) {
+			return false
+		}
+		e.Wait = next
+		rows[id] = e
+		return true
+	})
 }
 
 func sameWait(a, b *adoptionWait) bool { return a == b || a != nil && b != nil && *a == *b }
-
-// KeepEpochs bounds how many sessions' epochs are kept: the least recently moved go first.
-const KeepEpochs = 4096
 
 // Open is the moves kept at path ("": not kept).
 func Open(path string) *Moves {
 	m := &Moves{path: path, write: managerconf.WriteFileAtomic, epochs: map[string]epoch{}, moving: map[string]chan struct{}{}}
 	if raw, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(raw, &m.epochs)
+		if err := json.Unmarshal(raw, &m.epochs); err != nil || m.epochs == nil {
+			m.invalid = true
+		}
+		for id, e := range m.epochs {
+			if e.Legacy != nil {
+				e.Pending, e.Legacy = e.Legacy, nil
+				m.epochs[id] = e
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		m.invalid = true
 	}
 	return m
 }
@@ -106,63 +119,84 @@ func (m *Moves) pending(id string) *Pending {
 func (m *Moves) begin(id string, pending *Pending) (int64, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.moving[id] != nil || m.epochs[id].Pending != pending {
+	if m.invalid || m.moving[id] != nil || m.epochs[id].Pending != pending {
 		return 0, false
 	}
 	m.moving[id] = make(chan struct{})
 	return m.epochs[id].N, true
 }
 
-// Released keeps the record of id, which its runner let go, until a runner adopts it (End) or it goes back (Back).
-func (m *Moves) Released(id, kind string, record json.RawMessage, from int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.releasedLocked(id, &Pending{Kind: kind, Record: record, From: from})
-	return m.saveLocked()
-}
-
-func (m *Moves) releasedLocked(id string, p *Pending) {
-	e := m.epochs[id]
-	e.Pending = p
-	e.Handoff = nil
-	m.epochs[id] = e
-}
-
-func (m *Moves) releaseBatch(entries []OfflineMove, source Conn) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	before := make(map[string]epoch, len(entries))
-	for _, e := range entries {
-		before[e.ID] = m.epochs[e.ID]
-		m.releasedLocked(e.ID, &Pending{Kind: source.Kind, Record: e.Record, From: registration(source), Offline: true, Before: e.Before})
-	}
-	if err := m.saveLocked(); err != nil {
-		for id, e := range before {
-			if e == (epoch{}) {
-				delete(m.epochs, id)
-			} else {
-				m.epochs[id] = e
-			}
+func (m *Moves) releaseBatch(entries []OfflineMove, source Conn, to int64) error {
+	return m.update(func(rows map[string]epoch) bool {
+		for _, e := range entries {
+			next := rows[e.ID]
+			next.Pending = &Pending{Kind: source.Kind, From: registration(source), To: to, Record: e.Record, Offline: true, Before: e.Before}
+			rows[e.ID] = next
 		}
+		return true
+	})
+}
+
+// storeLive persists each transition before it becomes observable. A
+// failed write leaves the preceding phase authoritative on disk and in memory.
+func (m *Moves) storeLive(id string, pending *Pending, commit bool) error {
+	return m.persist(id, func(next *epoch) {
+		next.Pending = pending
+		if commit {
+			next.assign(pending.Epoch, handoff{Kind: pending.Kind, From: pending.From, To: pending.To})
+		}
+	})
+}
+
+func (e *epoch) assign(n int64, pair handoff) {
+	e.N, e.Live, e.At, e.Handoff, e.Wait = n, true, time.Now().UTC(), &pair, nil
+}
+
+func (m *Moves) persist(id string, change func(*epoch)) error {
+	return m.update(func(rows map[string]epoch) bool {
+		next := rows[id]
+		change(&next)
+		rows[id] = next
+		return true
+	})
+}
+
+// update serializes journal writers without holding the admission mutex
+// during disk I/O. Only a successful atomic write publishes the next view.
+func (m *Moves) update(change func(map[string]epoch) bool) error {
+	m.journal.Lock()
+	defer m.journal.Unlock()
+	m.mu.Lock()
+	snapshot := maps.Clone(m.epochs)
+	m.mu.Unlock()
+	if !change(snapshot) {
+		return nil
+	}
+	if err := m.save(snapshot); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	m.epochs = snapshot
+	m.mu.Unlock()
 	return nil
 }
 
-// Back forgets id's pending record: the runner it left took it back.
-func (m *Moves) Back(id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	e, ok := m.epochs[id]
-	if !ok || e.Pending == nil {
-		return nil
+// reserve includes the durable owner check in the admission decision. A
+// different inventory cannot substitute for an absent generation.
+func (c *Coordinator) reserve(id string, source, target Conn) (int64, bool) {
+	epoch, ok := c.Moves.Begin(id)
+	if !ok {
+		return 0, false
 	}
-	e.Pending = nil
-	m.epochs[id] = e
-	return m.saveLocked()
+	owner := c.Moves.Owner(id)
+	if owner != 0 && owner != registration(source) && owner != registration(target) && (c.SourceGone == nil || !c.SourceGone(source.Kind, owner)) {
+		c.Moves.End(id, false)
+		return 0, false
+	}
+	return epoch, true
 }
 
-// Unfinished are the moves cut after their release (Released), by session.
+// Unfinished returns the durable transfer records to reconcile.
 func (m *Moves) Unfinished() map[string]*Pending {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -179,48 +213,43 @@ func (m *Moves) Unfinished() map[string]*Pending {
 func (m *Moves) End(id string, moved bool) error { return m.end(id, moved, 0) }
 
 func (m *Moves) end(id string, moved bool, to int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.closeLocked(id)
+	defer func() { m.mu.Lock(); m.closeLocked(id); m.mu.Unlock() }()
 	if !moved {
 		return nil
 	}
-	m.advanceLocked(id, to, time.Now().UTC())
-	m.pruneLocked()
-	return m.saveLocked()
+	return m.update(func(rows map[string]epoch) bool { advance(rows, id, to); return true })
 }
 
-// ApplyBatch advances the confirmed epochs and releases every reservation.
-// A changed source can start a fresh handover from its current record.
+// ApplyBatch advances confirmed epochs before releasing reservations.
+// Changing records must start again at the source's current snapshot.
 func (m *Moves) ApplyBatch(entries []OfflineMove, moved, renewed []string, waits map[string]*adoptionWait, to int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, e := range entries {
-		m.closeLocked(e.ID)
-	}
-	changed := false
-	for id, wait := range waits {
-		e := m.epochs[id]
-		if !sameWait(e.Wait, wait) {
-			e.Wait = wait
-			m.epochs[id] = e
-			changed = true
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, e := range entries {
+			m.closeLocked(e.ID)
 		}
-	}
-	for _, id := range renewed {
-		e := m.epochs[id]
-		e.Pending, e.Wait = nil, nil
-		m.epochs[id] = e
-	}
-	if len(moved) == 0 && len(renewed) == 0 && !changed {
-		return nil
-	}
-	now := time.Now().UTC()
-	for _, id := range moved {
-		m.advanceLocked(id, to, now)
-	}
-	m.pruneLocked()
-	return m.saveLocked()
+	}()
+	return m.update(func(rows map[string]epoch) bool {
+		changed := false
+		for id, wait := range waits {
+			e := rows[id]
+			if !sameWait(e.Wait, wait) {
+				e.Wait = wait
+				rows[id] = e
+				changed = true
+			}
+		}
+		for _, id := range renewed {
+			e := rows[id]
+			e.Pending, e.Wait = nil, nil
+			rows[id] = e
+		}
+		for _, id := range moved {
+			advance(rows, id, to)
+		}
+		return changed || len(renewed)+len(moved) > 0
+	})
 }
 
 func (m *Moves) closeLocked(id string) {
@@ -230,35 +259,20 @@ func (m *Moves) closeLocked(id string) {
 	}
 }
 
-func (m *Moves) advanceLocked(id string, to int64, at time.Time) {
-	old := m.epochs[id]
-	next := epoch{N: old.N + 1, At: at}
-	if p := old.Pending; p != nil && p.From != 0 && to != 0 && p.From != to {
-		next.Handoff = &handoff{Kind: p.Kind, From: p.From, To: to}
+func advance(rows map[string]epoch, id string, to int64) {
+	old := rows[id]
+	next := epoch{N: old.N + 1, At: time.Now().UTC()}
+	if p := old.Pending; p != nil && to != 0 {
+		next.assign(next.N, handoff{Kind: p.Kind, From: p.From, To: to})
 	}
-	m.epochs[id] = next
+	rows[id] = next
 }
 
-func (m *Moves) pruneLocked() {
-	if len(m.epochs) > KeepEpochs {
-		ids := make([]string, 0, len(m.epochs))
-		for k, e := range m.epochs {
-			if e.Pending == nil && m.moving[k] == nil {
-				ids = append(ids, k)
-			}
-		}
-		slices.SortFunc(ids, func(a, b string) int { return cmp.Or(m.epochs[a].At.Compare(m.epochs[b].At), cmp.Compare(a, b)) })
-		for _, k := range ids[:max(0, len(ids)-KeepEpochs*3/4)] {
-			delete(m.epochs, k)
-		}
-	}
-}
-
-func (m *Moves) saveLocked() error {
+func (m *Moves) save(snapshot map[string]epoch) error {
 	if m.path == "" {
 		return nil
 	}
-	raw, err := json.Marshal(m.epochs)
+	raw, err := json.Marshal(snapshot)
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(m.path), 0o700)
 	}
@@ -282,7 +296,14 @@ func (m *Moves) Moving(id string) bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.moving[id] != nil
+	return m.moving[id] != nil || m.epochs[id].Pending != nil
+}
+
+// Parked means no pass owns the unfinished transfer.
+func (m *Moves) Parked(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.moving[id] == nil && m.epochs[id].Pending != nil
 }
 
 // ErrMoving: id still moved when the wait ran out.
@@ -294,12 +315,18 @@ func (m *Moves) Wait(ctx context.Context, id string, within time.Duration) error
 	done := m.moving[id]
 	m.mu.Unlock()
 	if done == nil {
+		if m.invalid || m.pending(id) != nil {
+			return ErrMoving
+		}
 		return nil
 	}
 	t := time.NewTimer(within)
 	defer t.Stop()
 	select {
 	case <-done:
+		if m.Moving(id) {
+			return ErrMoving
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -331,10 +358,46 @@ func (m *Moves) confirmed(id string, pair handoff) bool {
 
 // An observed turn on the predecessor makes its next quiet row new work.
 func (m *Moves) active(id string, born time.Time) {
+	m.journal.Lock()
+	defer m.journal.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e := m.epochs[id]; e.Handoff != nil && e.Handoff.From == born.UnixNano() {
+	if e := m.epochs[id]; !e.Live && e.Handoff != nil && e.Handoff.From == born.UnixNano() {
 		e.Handoff = nil
 		m.epochs[id] = e
 	}
+}
+
+// Owner is the registration with the committed receipt, independent of
+// connection order and inventory refreshes.
+func (m *Moves) Owner(id string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.epochs[id]; e.Live {
+		return e.Handoff.To
+	}
+	return 0
+}
+
+// Writer checks the durable receipt at dispatch, including for callers that
+// captured a connection before the move started.
+func (c *Coordinator) Writer(ctx context.Context, id string, r Runner) (int64, error) {
+	conn := r.Conn()
+	m := c.Moves
+	m.mu.Lock()
+	e := m.epochs[id]
+	moving := m.invalid || m.moving[id] != nil || e.Pending != nil
+	m.mu.Unlock()
+	if moving {
+		return 0, ErrMoving
+	}
+	if c.ListedOwner != nil {
+		if owner := c.ListedOwner(id); owner != 0 && owner != registration(conn) {
+			return 0, ErrMoving
+		}
+	}
+	if h := e.Handoff; e.Live && h.To != registration(conn) {
+		return c.restore(ctx, r, id, e)
+	}
+	return e.N, nil
 }

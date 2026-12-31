@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -67,24 +68,55 @@ func (f *fakeRunner) Call(_ context.Context, method string, params, out any) err
 	}
 	_ = json.Unmarshal(raw, &p)
 	f.calls = append(f.calls, method+" "+p.ID)
+	reply := map[string]any{"session_id": p.ID, "epoch": p.Epoch}
 	switch method {
-	case "runtime.release":
+	case "runtime.prepare_release":
 		if f.sessions[p.ID] {
 			return errors.New("agent_busy")
 		}
+		reply["record"] = map[string]string{"session": p.ID}
+	case "runtime.release":
 		delete(f.sessions, p.ID)
-		answer, _ := json.Marshal(map[string]any{"epoch": p.Epoch, "record": map[string]string{"session": p.ID}})
-		return json.Unmarshal(answer, out)
-	case "runtime.adopt":
+	case "runtime.prepare_adopt", "runtime.adopt":
 		if f.adoptErr != nil {
 			return f.adoptErr
 		}
 		if f.refuse {
 			return errors.New("cannot")
 		}
-		f.sessions[p.ID] = false
+		if method == "runtime.adopt" {
+			f.sessions[p.ID] = false
+		}
+	case "runtime.ownership":
+		if !f.sessions[p.ID] {
+			return errors.New("not adopted")
+		}
 	}
-	return nil
+	if out == nil {
+		return nil
+	}
+	answer, _ := json.Marshal(reply)
+	return json.Unmarshal(answer, out)
+}
+
+func (f *fakeRunner) adoptions() int {
+	n := 0
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "runtime.adopt ") {
+			n++
+		}
+	}
+	return n
+}
+
+// cutMove seeds a record written by a host that released before adoption.
+func cutMove(t *testing.T, m *Moves, source *fakeRunner, id string) {
+	t.Helper()
+	delete(source.sessions, id)
+	if err := m.storeLive(id, &Pending{Kind: source.conn.Kind, Record: json.RawMessage(`{"session":"` + id + `"}`), From: registration(source.conn)}, false); err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 func TestPassDrainsTheOlderRunnerAndMovesItsQuietSessions(t *testing.T) {
@@ -123,12 +155,7 @@ func TestMoveGivesASessionBackWhenTheNewRunnerRefusesIt(t *testing.T) {
 func TestACutMoveIsFinishedByTheNextHost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "epochs.json")
 	old := &fakeRunner{conn: Conn{Serial: 1, Kind: "codex", Outdated: true, Drain: Draining}, sessions: map[string]bool{"s": false}}
-	gone := &fakeRunner{conn: Conn{Serial: 2, Kind: "codex"}, sessions: map[string]bool{}, refuse: true}
-	old.refuse = true // nor can the old runner take it back: the host is going away
-	c := &Coordinator{Moves: Open(path)}
-	if err := c.Move(context.Background(), old, gone, "s"); err == nil {
-		t.Fatal("a cut move counted")
-	}
+	cutMove(t, Open(path), old, "s")
 	next := &Coordinator{Moves: Open(path)} // the next host
 	cur := &fakeRunner{conn: Conn{Serial: 3, Kind: "codex"}, sessions: map[string]bool{}}
 	next.Pass(context.Background(), []Runner{cur})
@@ -158,12 +185,12 @@ func TestRepeatedLegacyInventoryDoesNotRepeatHandover(t *testing.T) {
 		old.conn.Serial += 2
 		cur.conn.Serial += 2
 		c.Pass(t.Context(), runners)
-		if pass == 0 && len(cur.calls) != 240 {
-			t.Fatalf("first pass: %d", len(cur.calls))
+		if pass == 0 && cur.adoptions() != 240 {
+			t.Fatalf("first pass: %d", cur.adoptions())
 		}
 	}
-	t.Logf("240 rows + 10 repeated snapshots: %d adoptions", len(cur.calls))
-	if len(cur.calls) != 240 || c.Moves.Epoch("0") != 1 || len(old.sessions) != 240 {
+	t.Logf("240 rows + 10 repeated snapshots: %d adoptions", cur.adoptions())
+	if cur.adoptions() != 240 || c.Moves.Epoch("0") != 1 || len(old.sessions) != 240 {
 		t.Fatal("duplicate moves or fabricated retirement")
 	}
 	delete(cur.sessions, "0")
@@ -171,8 +198,16 @@ func TestRepeatedLegacyInventoryDoesNotRepeatHandover(t *testing.T) {
 	if c.Moves.Epoch("0") != 2 {
 		t.Fatal("missing target did not recover")
 	}
+	departed := registration(cur.conn)
 	cur.conn.Born = cur.conn.Born.Add(time.Hour)
 	c.Pass(t.Context(), runners)
+	if c.Moves.Epoch("1") != 1 {
+		t.Fatal("a disconnected writer was replaced without evidence")
+	}
+	c.SourceGone = func(_ string, reg int64) bool { return reg == departed }
+	if err := c.Move(t.Context(), old, cur, "1"); err != nil {
+		t.Fatal(err)
+	}
 	if c.Moves.Epoch("1") != 2 {
 		t.Fatal("a new generation was suppressed")
 	}
@@ -207,8 +242,8 @@ func TestFailedTransfersBackOffButNewOwnersAndInputProceed(t *testing.T) {
 		old.sessions["s"] = false
 		c.Active(old.conn.Born, "s")
 		pass()
-		if c.Moves.Epoch("s") != 2 {
-			t.Fatal("ignored new work on the old generation")
+		if c.Moves.Epoch("s") != 1 || c.Moves.Owner("s") != registration(cur.Conn()) {
+			t.Fatal("a stale activity report displaced the committed writer")
 		}
 	})
 }
@@ -239,7 +274,7 @@ func TestConfirmedMoveSurvivesHostChangeAndDoesNotWriteAgain(t *testing.T) {
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatal("rewrote durable handoff", err)
 	}
-	if len(cur.calls) != 1 || Open(path).Epoch("s") != 1 {
+	if cur.adoptions() != 1 || Open(path).Epoch("s") != 1 {
 		t.Fatal("replayed an acknowledged epoch")
 	}
 }
@@ -249,6 +284,7 @@ func TestUnfinishedHandoffCannotBeOverwrittenByAStaleList(t *testing.T) {
 	old := &fakeRunner{conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Drain: Draining}, sessions: map[string]bool{"s": false}, refuse: true}
 	cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Unix(2, 0), Kind: "agy"}, sessions: map[string]bool{}, refuse: true}
 	c := &Coordinator{Moves: Open("")}
+	cutMove(t, c.Moves, old, "s")
 	if err := c.Move(t.Context(), old, cur, "s"); err == nil {
 		t.Fatal("expected interrupted move")
 	}
@@ -275,6 +311,7 @@ func TestUnlistableAdoptionWaitsForDiscoveryOrGeneration(t *testing.T) {
 				cur := &fakeRunner{conn: Conn{Serial: 2, Born: time.Now().Add(time.Hour), Kind: "codex"}, sessions: map[string]bool{}, adoptErr: errors.New("codex: adopt s: not a session to list")}
 				logs := 0
 				c := &Coordinator{Moves: Open(""), Logf: func(string, ...any) { logs++ }}
+				cutMove(t, c.Moves, old, "s")
 				pass := func() { c.Pass(t.Context(), []Runner{old, cur}) }
 				pass()
 				cur.adoptErr = nil
@@ -314,6 +351,7 @@ func TestAdoptionWaitSurvivesReconnectAndRequiresNewEvidence(t *testing.T) {
 			cur.adoptErr = errors.New("claude: adopt s: the record is another's")
 		}
 		c := &Coordinator{Moves: Open(path)}
+		cutMove(t, c.Moves, old, "s")
 		pass := func() { c.Pass(t.Context(), []Runner{old, cur}) }
 		pass()
 		cur.conn.Serial++
@@ -362,7 +400,7 @@ func TestASessionAtWorkOnTheCurrentRunnerHasMoved(t *testing.T) {
 			c.Pass(t.Context(), []Runner{old, cur})
 			time.Sleep(time.Second)
 		}
-		if want := []string{"runtime.drain ", "runtime.release main"}; !slices.Equal(old.calls, want) {
+		if want := []string{"runtime.drain ", "runtime.prepare_release main", "runtime.seal main", "runtime.release main"}; !slices.Equal(old.calls, want) {
 			t.Fatalf("the older runner was asked %d times in ten minutes: %v, want %v", len(old.calls), old.calls, want)
 		}
 		if !slices.Equal(moved, []string{"main"}) || c.Moves.Epoch("main") != 1 || len(c.Moves.Unfinished()) != 0 {
@@ -403,11 +441,7 @@ func TestAHostAboutToBeReplacedStartsNoMove(t *testing.T) {
 	if err := c.Move(t.Context(), old, cur, "s029"); err != nil || !cur.Owns("s029") {
 		t.Fatalf("a message did not move its session: %v", err)
 	}
-	old.refuse, cur.refuse = true, true
-	if err := c.Move(t.Context(), old, cur, "s028"); err == nil {
-		t.Fatal("a move both runners refused counted")
-	}
-	old.refuse, cur.refuse = false, false
+	cutMove(t, c.Moves, old, "s028")
 	c.Pass(t.Context(), runners)
 	if len(c.Moves.Unfinished()) != 1 {
 		t.Fatal("a host about to go finished a cut move")
@@ -437,7 +471,7 @@ type offlineFakeRunner struct {
 func (r *offlineFakeRunner) AllOffline() bool { return r.offline }
 
 func (r *offlineFakeRunner) Call(ctx context.Context, method string, params, out any) error {
-	if r.releaseBusy && method == "runtime.release" {
+	if r.releaseBusy && method == "runtime.prepare_release" {
 		return &rpc.Error{Code: codeBusy, Message: "the session is at work"}
 	}
 	return r.fakeRunner.Call(ctx, method, params, out)

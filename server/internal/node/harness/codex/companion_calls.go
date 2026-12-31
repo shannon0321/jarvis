@@ -21,7 +21,8 @@ import (
 )
 
 type runtimeParams struct {
-	Skills []proto.RuntimeSkill `json:"selected_skills"`
+	OwnershipEpoch *int64               `json:"ownership_epoch"`
+	Skills         []proto.RuntimeSkill `json:"selected_skills"`
 
 	ContextBinding   *proto.LaunchBinding `json:"context_binding"`
 	answer           bool                 // internal reply to an async question, never decoded from the wire
@@ -126,6 +127,13 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 			return nil, &rpc.Error{Code: "draining"} // the host starts it on the current generation
 		}
 	}
+	if id := p.SessionID; id != "" && method != "session.start" && method != "session.resume" && harness.NativeMutation(method) {
+		done, err := r.Admit(id, p.OwnershipEpoch)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+	}
 	switch method {
 	case assistantwire.DeviceSessionPrepareTools:
 		return r.bridge.PrepareManagedTools(ctx, raw)
@@ -220,7 +228,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		r.mu.Unlock()
 		s.op.Unlock()
 		if resume {
-			if _, err := r.start(ctx, runtimeParams{ResumeID: p.SessionID, Model: p.Model, Effort: p.Effort}, ""); err != nil {
+			if _, err := r.start(ctx, runtimeParams{ResumeID: p.SessionID, OwnershipEpoch: p.OwnershipEpoch, Model: p.Model, Effort: p.Effort}, ""); err != nil {
 				return nil, rpc.NotSent(err)
 			}
 			r.mu.Lock()
@@ -357,6 +365,13 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		r.mu.Unlock()
 	}
 	if key != "" {
+		if forkOf == "" {
+			done, err := r.Admit(key, p.OwnershipEpoch)
+			if err != nil {
+				return nil, err
+			}
+			defer done()
+		}
 		var release func()
 		var err error
 		ctx, release, err = r.lockStart(ctx, key)
@@ -410,6 +425,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		for _, existing := range r.sessions {
 			if existing.row.SessionID != p.ResumeID && existing.row.SourceThreadID != p.ResumeID {
 				continue
+			}
+			if existing.row.SessionID != key {
+				r.mu.Unlock()
+				return nil, harness.ErrBusy
 			}
 			if existing.row.IsSubagent || existing.row.Archived {
 				r.mu.Unlock()

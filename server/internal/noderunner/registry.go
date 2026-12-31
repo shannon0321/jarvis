@@ -262,3 +262,34 @@ func SaveEpochs(path string, epochs map[string]sessiontools.EpochState) {
 		_ = os.Rename(path+".tmp", path)
 	}
 }
+
+// Gone verifies that no runner of kind still holds the named registration.
+// List is a best-effort inventory. A missing or unreadable record beside a
+// held lease cannot authorize a new writer.
+func Gone(dir, kind string, born int64) bool {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, file := range files {
+		name := file.Name()
+		if !strings.HasPrefix(name, kind+"-") || !strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		f, err := link.LockFileHandle(path, false)
+		if err == nil {
+			f.Close()
+			continue
+		}
+		if !errors.Is(err, link.ErrLocked) {
+			return false
+		}
+		raw, err := os.ReadFile(strings.TrimSuffix(path, ".lock") + ".json")
+		var r Record
+		if err != nil || json.Unmarshal(raw, &r) != nil || r.At.IsZero() || r.Kind != kind || r.Kind+"-"+r.Gen+".lock" != name || r.At.UnixNano() == born {
+			return false
+		}
+	}
+	return true
+}

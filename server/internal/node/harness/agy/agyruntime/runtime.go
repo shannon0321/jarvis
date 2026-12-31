@@ -76,6 +76,7 @@ type RuntimeConfig struct {
 }
 
 type Runtime struct {
+	harness.Ownership
 	bridge         harness.Bridge
 	cfg            RuntimeConfig
 	ctx            context.Context
@@ -108,7 +109,8 @@ type Runtime struct {
 }
 
 type parameters struct {
-	Skills []proto.RuntimeSkill `json:"selected_skills"`
+	OwnershipEpoch *int64               `json:"ownership_epoch"`
+	Skills         []proto.RuntimeSkill `json:"selected_skills"`
 
 	ContextBinding *proto.LaunchBinding `json:"context_binding"`
 	ID             string               `json:"session_id"`
@@ -223,11 +225,11 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		}),
 	}
 	_, draining := r.Held()
-	if err := peer.Call(ctx, "runtime.hello", map[string]any{
+	if err := r.Hello(ctx, peer, map[string]any{
 		"draining": draining,
 		"runtime":  "agy", "name": r.cfg.Profile.DisplayName, "agent": "agy", "version": "acp",
 		"instance": r.cfg.Instance, "launcher": "agy", "caps": caps, "launchers": []any{r.launcher(Catalog{})},
-	}, nil); err != nil {
+	}); err != nil {
 		return err
 	}
 	// Not in Serve itself: what it asks a host that goes away only the next host answers, and a runner dials that one
@@ -609,6 +611,11 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 		if err != nil {
 			return s, err
 		}
+		done, err := r.Admit(s.SessionID, p.OwnershipEpoch)
+		if err != nil {
+			return s, err
+		}
+		defer done()
 		if p.ContextBinding != nil && !contextpolicy.Equal(p.ContextBinding, contextpolicy.Binding(proto.Session(s.sessionRow))) {
 			release, err := r.reserveSetup(ctx, s.SessionID, nil)
 			if err != nil {
@@ -641,6 +648,13 @@ func (r *Runtime) start(ctx context.Context, p parameters) (row, error) {
 			return s, err
 		}
 		return r.lookup(ctx, s.SessionID)
+	}
+	if p.ID != "" {
+		done, err := r.Admit(p.ID, p.OwnershipEpoch)
+		if err != nil {
+			return row{}, err
+		}
+		defer done()
 	}
 	if !filepath.IsAbs(p.Cwd) {
 		return row{}, errors.New("Antigravity requires an absolute workspace")
@@ -942,6 +956,11 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 	case proto.MethodRuntimeInputPermission:
 		return proto.RuntimeInputPermission{Mode: r.inputPermission(p.ID)}, nil
 	case assistantwire.DeviceSessionPrepareTools:
+		done, err := r.Admit(p.ID, p.OwnershipEpoch)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		return r.bridge.PrepareManagedTools(ctx, raw)
 	case "launchers.models", "launchers.check":
 		name := cmp.Or(p.Launcher, p.Name)
@@ -965,6 +984,13 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 	s, err := r.lookup(ctx, p.ID)
 	if err != nil {
 		return nil, err
+	}
+	if harness.NativeMutation(method) {
+		done, err := r.Admit(s.SessionID, p.OwnershipEpoch)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 	}
 	switch method {
 	case proto.MethodSessionCatalog:

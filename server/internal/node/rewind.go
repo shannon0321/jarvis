@@ -184,7 +184,7 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		if o.PromptsAfter != nil {
 			params["prompts_after"] = *o.PromptsAfter
 		}
-		err := h.peer.Call(cctx, "session.rewind", params, &res)
+		err := h.Call(cctx, "session.rewind", params, &res)
 		return res, err
 	}
 	if _, known := n.codexSource(id); known {

@@ -5,14 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // Runner is a runner's connection as the host hands it to the Coordinator.
@@ -42,6 +39,8 @@ type offlineRunner interface {
 type Coordinator struct {
 	Moves *Moves
 	Logf  func(string, ...any)
+	// ListedOwner identifies an active third runner when retiring a stale copy.
+	ListedOwner func(string) int64
 	// OnMoved tells the host a session moved, before either runner lists it so: its calls go to the new one at once.
 	OnMoved func(id string, from, to Runner)
 	// OnBatchMoved switches an offline batch's routing before any of its move reservations are released.
@@ -78,7 +77,22 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	}
 	previous := c.retries
 	c.retries = nil
+	unfinished := c.Moves.Unfinished()
+	// Keep the journaled target as the state writer through adoption,
+	// even when the installed build changes during a rollback.
+	for _, id := range slices.Sorted(maps.Keys(unfinished)) {
+		p := unfinished[id]
+		if p.To == 0 || !slices.ContainsFunc(conns, func(r Conn) bool { return r.Kind == p.Kind && registration(r) == p.To }) {
+			continue
+		}
+		for i, r := range conns {
+			if r.Kind == p.Kind {
+				conns[i].Outdated = registration(r) != p.To
+			}
+		}
+	}
 	drain, undrain := Plan(conns)
+	blocked := map[string]bool{}
 	for _, list := range []struct {
 		serials []int
 		role    DrainState
@@ -87,8 +101,14 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 		for _, serial := range list.serials {
 			r := bySerial[serial]
 			conn := r.Conn()
+			if on && blocked[conn.Kind] {
+				continue
+			}
 			if err := c.call(ctx, r, "runtime.drain", map[string]bool{"draining": on}, nil); err != nil {
 				r.SetDrain(Unconfirmed)
+				if !on {
+					blocked[conn.Kind] = true
+				}
 				c.logf("runner %d (%s): drain %v: %v", serial, conn.Kind, on, err)
 				continue
 			}
@@ -110,7 +130,6 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 		x, y := a.Conn(), b.Conn()
 		return cmp.Or(cmp.Compare(x.Kind, y.Kind), y.Born.Compare(x.Born), cmp.Compare(y.Serial, x.Serial))
 	})
-	unfinished := c.Moves.Unfinished()
 	batch := newBatchPeers(ctx)
 	c.finish(ctx, conns, bySerial, previous, unfinished, batch, false)
 	type drainPass struct {
@@ -228,7 +247,7 @@ func (c *Coordinator) moveQuiet(ctx context.Context, source, target Runner, ids 
 		if c.leaving() {
 			break
 		}
-		if c.Moves.confirmed(id, pair) && target.Owns(id) || c.deferred(id, pair, previous, source, target) {
+		if c.Moves.Moving(id) || c.Moves.confirmed(id, pair) && target.Owns(id) || c.deferred(id, pair, previous, source, target) {
 			continue
 		}
 		if err := c.move(ctx, source, target, id); err != nil {
@@ -241,10 +260,9 @@ func (c *Coordinator) moveQuiet(ctx context.Context, source, target Runner, ids 
 	return moved
 }
 
-// Move moves session id from one runner to another: released by from at its epoch, adopted by to at the next. A
-// session that works is refused (agent_busy) and stays; one the new runner does not take goes back to from.
+// Move bypasses background waits for explicit input. A pending transfer
+// resumes at the journaled phase, including after a host replacement.
 func (c *Coordinator) Move(ctx context.Context, from, to Runner, id string) error {
-	// Explicit input bypasses background waits. Never release a pending record twice.
 	if p := c.Moves.pending(id); p != nil {
 		if p.Kind != to.Conn().Kind {
 			return ErrMoving
@@ -254,63 +272,61 @@ func (c *Coordinator) Move(ctx context.Context, from, to Runner, id string) erro
 	return c.move(ctx, from, to, id)
 }
 
-func (c *Coordinator) move(ctx context.Context, from, to Runner, id string) error {
-	source, target := from.Conn(), to.Conn()
-	epoch, ok := c.Moves.Begin(id)
-	if !ok {
-		return nil // another pass moves it
-	}
-	moved := false
-	defer func() {
-		if err := c.Moves.end(id, moved, registration(target)); err != nil {
-			c.logf("keep the epoch of %s: %v", id, err)
-		}
-	}()
-	var released struct {
-		Epoch  int64           `json:"epoch"`
-		Record json.RawMessage `json:"record"`
-	}
-	if err := c.call(ctx, from, "runtime.release", map[string]any{"session_id": id, "epoch": epoch}, &released); err != nil {
-		return err
-	}
-	if released.Epoch != epoch {
-		return fmt.Errorf("released at epoch %d, asked at %d", released.Epoch, epoch)
-	}
-	// Kept before the adoption: a host that goes away meanwhile leaves the record to the next one (finish).
-	if err := c.Moves.Released(id, source.Kind, released.Record, registration(source)); err != nil {
-		c.logf("keep the record of %s: %v", id, err)
-	}
-	if err := c.adopt(ctx, to, id, epoch+1, released.Record); err != nil {
-		back := c.adopt(context.WithoutCancel(ctx), from, id, epoch, released.Record)
-		c.adoptionFailed(id, handoff{Kind: source.Kind, From: registration(source), To: registration(target)}, from, to, err)
-		if back != nil {
-			return fmt.Errorf("adopt: %w; and taking it back: %v", err, back)
-		}
-		_ = c.Moves.Back(id)
-		return fmt.Errorf("adopt: %w (taken back)", err)
-	}
-	moved = true
-	c.logf("session %s moved from runner %d to %d (epoch %d)", id, from.Conn().Serial, to.Conn().Serial, epoch+1)
-	if c.OnMoved != nil {
-		c.OnMoved(id, from, to)
-	}
-	return nil
-}
-
 // codeBusy is a driver's refusal to release or adopt a session that works there (harness.ErrBusy).
 const codeBusy = "agent_busy"
 
-// adopt gives a released session's record to runner r. One that refuses it as busy and answers for the session has it
-// at work already, started there by a message that came before the move: the session is where it belongs and the record
-// is the older one. Offered again it would be refused for as long as that runner keeps the session, which for the
-// owner's main conversation is for good, and the older generation would never end.
+// adopt recovers legacy released records. Busy alone proves no epoch.
 func (c *Coordinator) adopt(ctx context.Context, r Runner, id string, epoch int64, record json.RawMessage) error {
-	err := c.call(ctx, r, "runtime.adopt", map[string]any{"session_id": id, "epoch": epoch, "record": record}, nil)
-	var refused *rpc.Error
-	if errors.As(err, &refused) && refused.Code == codeBusy && r.Owns(id) {
+	return c.confirm(ctx, r, "runtime.adopt", id, epoch, record)
+}
+
+// Resume lets explicit input reconcile a parked handoff. A concurrent
+// move still owns its reservation, so Wait must complete before routing.
+func (c *Coordinator) Resume(ctx context.Context, id string, runners []Runner) error {
+	p := c.Moves.pending(id)
+	if p == nil {
 		return nil
 	}
-	return err
+	var conns []Conn
+	bySerial := make(map[int]Runner)
+	for _, r := range runners {
+		conn := r.Conn()
+		conns = append(conns, conn)
+		bySerial[conn.Serial] = r
+	}
+	source, target := recoveryPeers(p, conns, bySerial)
+	if target == nil {
+		return ErrMoving
+	}
+	return c.recover(ctx, id, p, source, target)
+}
+
+func recoveryPeers(p *Pending, conns []Conn, bySerial map[int]Runner) (Runner, Runner) {
+	var kind []Conn
+	var source, target Runner
+	for _, conn := range conns {
+		if conn.Kind != p.Kind {
+			continue
+		}
+		kind = append(kind, conn)
+		if p.To != 0 && registration(conn) == p.To {
+			target = bySerial[conn.Serial]
+		}
+		if registration(conn) == p.From {
+			source = bySerial[conn.Serial]
+		}
+	}
+	if target == nil {
+		cur, found := Current(kind)
+		if !found {
+			return nil, nil
+		}
+		target = bySerial[cur.Serial]
+	}
+	if target.Conn().Drain != Serving || source != nil && source.Conn().Serial != target.Conn().Serial && source.Conn().Drain != Draining {
+		return nil, nil
+	}
+	return source, target
 }
 
 // finish gives each move cut after its release (Moves.Unfinished) to the current runner of its kind.
@@ -325,26 +341,16 @@ func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int
 		if c.leaving() {
 			return
 		}
-		var kind []Conn
-		var source Runner
-		for _, conn := range conns {
-			if conn.Kind == p.Kind {
-				kind = append(kind, conn)
-				if registration(conn) == p.From {
-					source = bySerial[conn.Serial]
-				}
-			}
-		}
-		cur, found := Current(kind)
-		if !found || cur.Drain != Serving {
+		source, target := recoveryPeers(p, conns, bySerial)
+		if target == nil {
 			continue
 		}
+		cur := target.Conn()
 		pair := handoff{Kind: p.Kind, From: p.From, To: registration(cur)}
-		target := bySerial[cur.Serial]
 		if c.deferred(id, pair, previous, source, target) {
 			continue
 		}
-		if p.Offline && batch(target) != nil {
+		if p.Offline && (p.To == 0 || p.To == pair.To) && batch(target) != nil {
 			groups[pair] = append(groups[pair], id)
 			peers[pair] = [2]Runner{source, target}
 			continue
@@ -370,16 +376,35 @@ func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int
 }
 
 func (c *Coordinator) recover(ctx context.Context, id string, p *Pending, source, target Runner) error {
-	if p.Offline && source != nil && registration(source.Conn()) != p.From {
+	if target.Conn().Drain != Serving {
+		return ErrMoving
+	}
+	if (p.Offline || p.Epoch != 0) && source != nil && registration(source.Conn()) != p.From {
 		return ErrMoving
 	}
 	epoch, ok := c.Moves.begin(id, p)
 	if !ok {
 		return ErrMoving
 	}
+	if p.Epoch != 0 {
+		defer c.Moves.End(id, false)
+		return c.transfer(ctx, id, p, source, target)
+	}
 	cur := target.Conn()
 	pair := handoff{Kind: p.Kind, From: p.From, To: registration(cur)}
 	if p.Offline {
+		if p.To != 0 && p.To != pair.To {
+			if c.SourceGone == nil || !c.SourceGone(p.Kind, p.To) {
+				c.Moves.End(id, false)
+				return ErrMoving
+			}
+			next := *p
+			next.To = pair.To
+			if err := c.Moves.storeLive(id, &next, false); err != nil {
+				c.Moves.End(id, false)
+				return err
+			}
+		}
 		batch := newBatchPeers(ctx)
 		var from OfflineRunner
 		if source != nil && source.Conn().Serial != cur.Serial {
@@ -393,7 +418,7 @@ func (c *Coordinator) recover(ctx context.Context, id string, p *Pending, source
 			if to := batch(target); to != nil {
 				reply, failure := offlineCall(ctx, to.AdoptOffline, released)
 				err = failure
-				if err == nil && reply[0].Err != nil && (reply[0].Err.Code != codeBusy || !target.Owns(id)) {
+				if err == nil && reply[0].Err != nil {
 					err = reply[0].Err
 				}
 			} else {
@@ -450,7 +475,7 @@ func adoptionWaiting(id string, pair handoff, source, target Runner, err error) 
 	return nil
 }
 
-// Active invalidates the old sender's receipt even when it is busy between two passes.
+// Active invalidates a legacy inventory hint. Only a committed transfer can replace a live owner.
 func (c *Coordinator) Active(born time.Time, id string) { c.Moves.active(id, born) }
 
 // CallWait bounds each call to a runner: one that does not answer holds no other kind's generations back.

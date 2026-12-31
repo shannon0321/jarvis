@@ -119,7 +119,7 @@ func (n *Node) stopWithCause(ctx context.Context, id string, retire bool, cause 
 			n.restarting(id) || n.stopCause(id) == proto.StopUser {
 			return false, nil
 		}
-		if err := h.peer.Call(ctx, "session.close", map[string]any{"session_id": id, "only_idle": true}, nil); err != nil {
+		if err := h.Call(ctx, "session.close", map[string]any{"session_id": id, "only_idle": true}, nil); err != nil {
 			return false, err
 		}
 		if _, known := n.state.Get(id); !known {
@@ -139,7 +139,7 @@ func (n *Node) stopWithCause(ctx context.Context, id string, retire bool, cause 
 		if h == nil || h.builtin != companion {
 			return false, errRuntimeAway("Codex")
 		}
-		err := h.peer.Call(ctx, "session.stop", map[string]any{"session_id": id}, nil)
+		err := h.Call(ctx, "session.stop", map[string]any{"session_id": id}, nil)
 		return err == nil, err
 	}
 	if h != nil && h.builtinAgy || strings.HasPrefix(id, "agy-") && uuidRe.MatchString(strings.TrimPrefix(id, "agy-")) {
@@ -152,7 +152,7 @@ func (n *Node) stopWithCause(ctx context.Context, id string, retire bool, cause 
 		if h == nil || !h.builtinAgy {
 			return false, errRuntimeAway("Antigravity")
 		}
-		err := h.peer.Call(ctx, "session.stop", map[string]any{"session_id": id, "retire": retire}, nil)
+		err := h.Call(ctx, "session.stop", map[string]any{"session_id": id, "retire": retire}, nil)
 		return err == nil, err
 	}
 	unlock, a, ok, err := n.stoppable(id, retire)

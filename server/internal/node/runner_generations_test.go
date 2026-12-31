@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,29 +30,38 @@ import (
 // fakeDriver answers a runner's handover calls as a driver does (harness.Generation): it lets a quiet session go
 // with its record and adopts one.
 type fakeDriver struct {
-	mu       sync.Mutex
-	draining bool
-	busy     map[string]bool
-	calls    []string
-	release  chan struct{} // a release waits for one (nil: none does)
+	mu             sync.Mutex
+	draining       bool
+	busy           map[string]bool
+	refuseAdoption bool
+	toolEpoch      int
+	ownership      int64
+	calls          []string
+	release        chan struct{} // a release waits for one (nil: none does)
 }
 
 func (f *fakeDriver) serve(t *testing.T, c net.Conn) {
 	peer := rpc.New("runner", c)
 	peer.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 		var p struct {
-			ID       string `json:"session_id"`
-			Epoch    int64  `json:"epoch"`
-			Draining bool   `json:"draining"`
+			ID        string `json:"session_id"`
+			Epoch     int64  `json:"epoch"`
+			Draining  bool   `json:"draining"`
+			Ownership int64  `json:"ownership_epoch"`
 		}
 		_ = json.Unmarshal(raw, &p)
-		if method == "runtime.release" && f.release != nil {
+		if method == "runtime.prepare_release" && f.release != nil {
 			<-f.release
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.calls = append(f.calls, method+" "+p.ID)
+		if method == "runtime.adopt" && f.refuseAdoption {
+			return nil, &rpc.Error{Code: "try_later"}
+		}
 		switch method {
+		case assistantwire.DeviceSessionPrepareTools:
+			f.toolEpoch, f.ownership = int(p.Epoch), p.Ownership
 		case "session.start":
 			if f.draining {
 				return nil, &rpc.Error{Code: "draining"}
@@ -59,11 +69,13 @@ func (f *fakeDriver) serve(t *testing.T, c net.Conn) {
 			return map[string]any{"session": proto.Session{SessionID: p.ID, Status: proto.StatusIdle}}, nil
 		case "runtime.drain":
 			f.draining = p.Draining
-		case "runtime.release":
+		case "runtime.prepare_release":
 			if f.busy[p.ID] {
 				return nil, &rpc.Error{Code: "agent_busy"}
 			}
-			return map[string]any{"epoch": p.Epoch, "record": map[string]string{"session": p.ID}}, nil
+			return map[string]any{"session_id": p.ID, "epoch": p.Epoch, "record": map[string]string{"session": p.ID}}, nil
+		case "runtime.seal", "runtime.prepare_adopt", "runtime.adopt", "runtime.release":
+			return map[string]any{"session_id": p.ID, "epoch": p.Epoch}, nil
 		}
 		return map[string]any{}, nil
 	}
@@ -109,7 +121,7 @@ func TestRunnerGenerationsDrainToTheInstalledBuild(t *testing.T) {
 	if row, _, ok := rh.reg.rowOf("idle"); !ok || row.Status != proto.StatusOffline || row.Capabilities.StopCause != proto.StopIdle {
 		t.Fatal("the handover lost its idle boundary")
 	}
-	if h, _, _ := rh.reg.belongs("working"); h != old || slices.Contains(oldDriver.calls, "runtime.release working") {
+	if h, _, _ := rh.reg.belongs("working"); h != old || slices.Contains(oldDriver.calls, "runtime.prepare_release working") {
 		t.Fatal("the working session was asked to leave its runner mid-turn")
 	}
 	if owners := rh.reg.launcherOwners(); len(owners) > 0 {
@@ -147,7 +159,7 @@ func connectRunner(t *testing.T, rh *RuntimeHost, kind, gen, exe string, d *fake
 	go func() { _ = peer.Serve(t.Context(), host) }()
 	h := rh.reg.add(peer)
 	h.pid = os.Getpid()
-	if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: kind, Instance: "runner-" + gen}); err != nil {
+	if err := rh.registerRuntime(t.Context(), h, runtimeHello{Runtime: kind, Instance: "runner-" + gen, OwnershipEpoch: true}); err != nil {
 		t.Fatalf("hello of %s: %v", gen, err)
 	}
 	return h
@@ -197,7 +209,13 @@ func TestAnUpdateWaitsForNoRunnersSession(t *testing.T) {
 	rh.generationPass(t.Context())
 	driver.mu.Lock()
 	defer driver.mu.Unlock()
-	if moved := len(driver.calls) - 1; moved > 3 || slices.Contains(driver.calls, "runtime.release working") { // the drain is one call
+	moved := 0
+	for _, call := range driver.calls {
+		if strings.HasPrefix(call, "runtime.prepare_release ") {
+			moved++
+		}
+	}
+	if moved > 3 || slices.Contains(driver.calls, "runtime.prepare_release working") {
 		t.Fatalf("%d sessions were moved before the update", moved)
 	}
 }
@@ -456,4 +474,52 @@ func TestAsyncRunnerDrainRecordsAVisibleRefusal(t *testing.T) {
 			t.Fatalf("starting=%v code=%q error=%q", failed.Starting, failed.StartErrorCode, failed.StartError)
 		}
 	})
+}
+
+func TestRuntimeForRefusesAnExpiredMove(t *testing.T) {
+	shortHome(t)
+	rh := NewRuntimeHost("fixture", RuntimeSocketPath())
+	n := &Node{runtimeHost: rh, runtimes: rh.reg}
+	h := rh.reg.add(rpc.New("fixture", nil))
+	rh.reg.setSessions(h, []proto.Session{{SessionID: "moving", Status: proto.StatusIdle}})
+	moves := rh.coordinator().Moves
+	moves.Begin("moving")
+	defer moves.End("moving", false)
+	prior := runtimeClaimTimeout
+	runtimeClaimTimeout = 0
+	defer func() { runtimeClaimTimeout = prior }()
+	if got, err := n.runtimeFor(t.Context(), "session.send", "moving"); got != nil || !errors.Is(err, runnergen.ErrMoving) {
+		t.Fatalf("routed=%v err=%v", got != nil, err)
+	}
+}
+
+func TestExplicitSendFinishesParkedMoveAndStampsToolReadiness(t *testing.T) {
+	shortHome(t)
+	t.Setenv(noderunner.Env, "codex")
+	rh := NewRuntimeHost("fixture", RuntimeSocketPath())
+	rh.EnableAutoCompanions()
+	old := connectRunner(t, rh, "codex", "v1", "earlier", &fakeDriver{})
+	driver := &fakeDriver{refuseAdoption: true}
+	target := connectRunner(t, rh, "codex", "v2", noderunner.Installed(), driver)
+	rh.reg.setSessions(old, []proto.Session{{SessionID: "s", Status: proto.StatusIdle}})
+	rh.generationPass(t.Context())
+	if !rh.coordinator().Moves.Parked("s") {
+		t.Fatal("no recoverable transfer")
+	}
+	driver.mu.Lock()
+	driver.refuseAdoption = false
+	driver.mu.Unlock()
+	n := &Node{runtimeHost: rh, runtimes: rh.reg}
+	got, err := n.runtimeFor(t.Context(), "session.send", "s")
+	if err != nil || got != target {
+		t.Fatalf("parked transfer: target %t err %v", got == target, err)
+	}
+	if err := got.Call(t.Context(), assistantwire.DeviceSessionPrepareTools, assistantwire.PrepareToolsRequest{SessionID: "s", Epoch: 7}, nil); err != nil {
+		t.Fatal(err)
+	}
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	if driver.ownership != 1 || driver.toolEpoch != 7 {
+		t.Fatalf("ownership %d catalog %d", driver.ownership, driver.toolEpoch)
+	}
 }

@@ -836,3 +836,30 @@ func TestATurnThatDiedWithItsOlderRunnerIsToldAsLost(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerationRejectsStaleNativeWrites(t *testing.T) {
+	t.Parallel()
+	r := newTestRuntime(t, RuntimeConfig{State: filepath.Join(t.TempDir(), "state")})
+	const id = "a1234567-1234-4234-8234-123456789abc"
+	record := map[string]string{"session_id": id, "thread": "thread", "agy_conversation": "conversation", "title": "kept"}
+	raw, _ := json.Marshal(map[string]any{"session_id": id, "epoch": 4, "record": record})
+	if _, err := harness.GenerationCall(r, "runtime.adopt", raw); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.request(t.Context(), "session.rename", json.RawMessage(`{"session_id":"agy-conversation","ownership_epoch":3,"title":"wrong"}`))
+	var stale *rpc.Error
+	if !errors.As(err, &stale) || stale.Code != "stale_epoch" {
+		t.Fatalf("alias bypass: %v", err)
+	}
+	for _, epoch := range []int{3, 4} {
+		raw, _ = json.Marshal(map[string]any{"session_id": id, "resume_session_id": "unrelated", "ownership_epoch": epoch, "title": "edit"})
+		_, err := r.request(t.Context(), "session.rename", raw)
+		var refused *rpc.Error
+		if epoch == 3 && (!errors.As(err, &refused) || refused.Code != "stale_epoch") || epoch == 4 && err != nil {
+			t.Errorf("rename at %d: %v", epoch, err)
+		}
+	}
+	if _, err := harness.GenerationCall(r, "runtime.release", json.RawMessage(`{"session_id":"`+id+`","epoch":3}`)); err == nil {
+		t.Fatal("stale release succeeded")
+	}
+}

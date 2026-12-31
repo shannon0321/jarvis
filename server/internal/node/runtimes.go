@@ -63,7 +63,8 @@ type runtimeHello struct {
 	// Empty from older runtimes.
 	Instance string `json:"instance,omitempty"`
 	// Verified runners report the role they kept when the host went away.
-	Draining *bool `json:"draining,omitempty"`
+	Draining       *bool `json:"draining,omitempty"`
+	OwnershipEpoch bool  `json:"ownership_epoch,omitempty"`
 	// Launcher, when set, is offered in the new-session form; session.start with it goes to this runtime.
 	Launcher string `json:"launcher,omitempty"`
 	// LauncherModel is what the form shows next to the launcher (e.g. the runtime's default model).
@@ -182,6 +183,7 @@ type runtimeConn struct {
 	connectedAt  uint32
 	peer         *rpc.Peer
 	catalogEpoch sessiontools.Epochs
+	coordinator  *runnergen.Coordinator
 
 	// out sends the manager what this runtime says, in order, without holding up its reader (hook_outbox.go).
 	out outbox

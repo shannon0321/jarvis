@@ -10,24 +10,21 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// A built-in driver run in a runner (noderunner) hands its sessions from one generation to the next: once the
-// installed build's runner says hello, the host tells the older one to drain (runtime.drain), and at each of its
-// sessions' turn boundaries moves the session over: runtime.release takes it from the old runner with what the
-// driver keeps of it (its record in the driver's state file), runtime.adopt gives that record to the new one, which
-// resumes the conversation on its next message. A turn is never cut for it (AGENTS/operations/node-runners.md).
-//
-// While it drains, a runner keeps only the sessions it runs and writes no state file: the current generation does,
-// and a record it would write over is that generation's to keep. The epoch each call carries is the host's count of
-// the session's moves; a runner gives it back, so the host applies an answer only to the move it asked for.
+// The host journals a quiet snapshot and seals its source before committing
+// the next ownership epoch. A runner retains its fence across host changes.
+// See AGENTS/operations/node-runners.md for the recovery protocol.
 
 // Generation is a driver's side of the handover.
 type Generation interface {
+	Fences() *Ownership
+	Snapshot(id string) (json.RawMessage, error)
+	PrepareAdopt(id string, record json.RawMessage) error
 	// Drain starts (true) or ends (false: the newer generation failed, and this one is current again) draining.
 	Drain(on bool)
 	// Release lets session id go: it runs no turn and holds no question (else ErrBusy), and its process is stopped.
-	// The record is what the next generation adopts.
+	// A live release is authorized only after the successor has adopted the snapshot.
 	Release(id string) (record json.RawMessage, err error)
-	// Adopt takes a session another generation released, not running, to resume on its next message.
+	// Adopt installs a quiet snapshot to resume on the next message.
 	Adopt(id string, record json.RawMessage) error
 	// Held is how many sessions it keeps, and whether it drains: a draining runner that keeps none steps aside.
 	Held() (sessions int, draining bool)
@@ -68,7 +65,7 @@ func (e *OfflineTransfer) Refuse(err error) {
 }
 
 // ReleaseOffline collects the prepared records or the IDs the driver removed after adoption.
-func ReleaseOffline(entries []OfflineTransfer, commit bool, release func(string, bool, json.RawMessage) (json.RawMessage, error)) map[string]bool {
+func ReleaseOffline(entries []OfflineTransfer, commit bool, release func(string, bool, bool, json.RawMessage) (json.RawMessage, error)) map[string]bool {
 	var ids map[string]bool
 	if commit {
 		ids = make(map[string]bool, len(entries))
@@ -79,7 +76,7 @@ func ReleaseOffline(entries []OfflineTransfer, commit bool, release func(string,
 		if commit {
 			expected = e.Record
 		}
-		record, err := release(e.SessionID, true, expected)
+		record, err := release(e.SessionID, true, commit, expected)
 		e.Record = nil
 		if err != nil {
 			e.Refuse(err)
@@ -127,7 +124,7 @@ func SessionWorkBlocker(s *proto.Session) string {
 // GenerationMethod reports whether method is a handover call (GenerationCall answers it).
 func GenerationMethod(method string) bool {
 	switch method {
-	case "runtime.drain", "runtime.release", "runtime.adopt", "runtime.generation_capabilities", "runtime.offline_sessions", "runtime.offline_records", "runtime.release_batch", "runtime.adopt_batch":
+	case "runtime.drain", "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.release", "runtime.adopt", "runtime.generation_capabilities", "runtime.offline_sessions", "runtime.offline_records", "runtime.release_batch", "runtime.adopt_batch":
 		return true
 	}
 	return false
@@ -170,15 +167,17 @@ func GenerationCall(g Generation, method string, raw json.RawMessage) (any, erro
 			}
 			seen[e.SessionID] = true
 		}
-		if method == "runtime.adopt_batch" {
-			if err := batch.AdoptOffline(entries); err != nil {
+		if method == "runtime.adopt_batch" || request.Commit {
+			if err := g.Fences().batch(batch, entries, request.Commit); err != nil {
 				return nil, err
 			}
+		} else if err := batch.ReleaseOffline(entries, false); err != nil {
+			return nil, err
+		}
+		if method == "runtime.adopt_batch" {
 			for i := range entries {
 				entries[i].Record = nil
 			}
-		} else if err := batch.ReleaseOffline(entries, request.Commit); err != nil {
-			return nil, err
 		}
 		if method == "runtime.offline_records" {
 			for i := range entries {
@@ -204,20 +203,11 @@ func GenerationCall(g Generation, method string, raw json.RawMessage) (any, erro
 		g.Drain(p.Draining)
 		held, _ := g.Held()
 		return map[string]any{"held": held}, nil
-	case "runtime.release":
-		record, err := g.Release(p.SessionID)
-		if err != nil {
-			return nil, err
+	case "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.release", "runtime.adopt":
+		if !proto.ValidLifecycleSession(p.SessionID) || p.Epoch < 0 {
+			return nil, &rpc.Error{Code: "invalid_request"}
 		}
-		return map[string]any{"session_id": p.SessionID, "epoch": p.Epoch, "record": record}, nil
-	case "runtime.adopt":
-		if len(p.Record) == 0 {
-			return nil, errors.New("runtime.adopt: no record")
-		}
-		if err := g.Adopt(p.SessionID, p.Record); err != nil {
-			return nil, err
-		}
-		return map[string]any{"session_id": p.SessionID, "epoch": p.Epoch}, nil
+		return g.Fences().transition(g, method, p.SessionID, p.Epoch, p.Record)
 	}
 	return nil, errors.New("not a handover call: " + method)
 }

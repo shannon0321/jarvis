@@ -67,6 +67,7 @@ type Config struct {
 }
 
 type Runtime struct {
+	harness.Ownership
 	cfg Config
 	// live: a runner's driver (Live), whose one connection outlives each host connection; nil in the host.
 	live      *connection
@@ -212,9 +213,9 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 			"agent": "claude", "model": l.Model, "models": l.Models, "prompt_optional": true})
 	}
 	_, draining := r.Held()
-	if err := peer.Call(ctx, "runtime.hello", map[string]any{
+	if err := r.Hello(ctx, peer, map[string]any{
 		"draining": draining, "runtime": "claude", "agent": "claude", "name": "Claude Code",
-		"instance": r.cfg.Instance, "caps": caps, "launchers": launchers}, nil); err != nil {
+		"instance": r.cfg.Instance, "caps": caps, "launchers": launchers}); err != nil {
 		return err
 	}
 	c.publish()
@@ -334,7 +335,8 @@ func (c *connection) publish() {
 }
 
 type params struct {
-	Skills []proto.RuntimeSkill `json:"selected_skills"`
+	OwnershipEpoch *int64               `json:"ownership_epoch"`
+	Skills         []proto.RuntimeSkill `json:"selected_skills"`
 
 	ContextBinding   *proto.LaunchBinding `json:"context_binding"`
 	CancelQueued     bool                 `json:"cancel_queued"`
@@ -395,6 +397,13 @@ func (c *connection) request(ctx context.Context, method string, raw json.RawMes
 			c.publish()
 		}
 		return out, err
+	}
+	if id := harness.MutationID(method, p.ID, p.ResumeID); id != "" && harness.NativeMutation(method) {
+		done, err := c.Admit(id, p.OwnershipEpoch)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 	}
 	switch method {
 	case assistantwire.DeviceSessionPrepareTools:

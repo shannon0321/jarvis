@@ -160,7 +160,7 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 		Session json.RawMessage `json:"session"`
 	}
 	assistant := n.runtimeAssistant(source.SessionID)
-	if err := h.peer.Call(ctx, "session.fork", map[string]any{"session_id": source.SessionID, "at_item_id": at, "assistant": assistant}, &out); err != nil {
+	if err := h.Call(ctx, "session.fork", map[string]any{"session_id": source.SessionID, "at_item_id": at, "assistant": assistant}, &out); err != nil {
 		return "", err
 	}
 	var row *proto.Session

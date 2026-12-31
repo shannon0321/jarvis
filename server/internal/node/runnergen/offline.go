@@ -58,7 +58,7 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 		if c.deferred(id, pair, previous, source, target) {
 			continue
 		}
-		if epoch, ok := c.Moves.Begin(id); ok {
+		if epoch, ok := c.reserve(id, src, dst); ok {
 			entries = append(entries, OfflineMove{ID: id, Epoch: epoch})
 		}
 	}
@@ -119,7 +119,7 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 	if len(released) == 0 {
 		return working
 	}
-	if err := c.Moves.releaseBatch(released, src); err != nil {
+	if err := c.Moves.releaseBatch(released, src, pair.To); err != nil {
 		c.batchFailed("keep released records", pair, released, previous, err)
 		return true
 	}
@@ -163,7 +163,7 @@ func (c *Coordinator) transferOffline(ctx context.Context, source, target Runner
 		return nil, changed, nil
 	}
 	for _, e := range reply {
-		if e.Err == nil || e.Err.Code == codeBusy && target.Owns(e.ID) {
+		if e.Err == nil {
 			moved = append(moved, e.ID)
 		} else {
 			if waits == nil {
@@ -209,6 +209,18 @@ func (c *Coordinator) commitOffline(ctx context.Context, source, target Runner, 
 	for i, e := range reply {
 		switch {
 		case e.Err == nil || e.Err.Code == proto.CodeNotFound:
+			// Releasing an old inventory copy must not advance the epoch
+			// of a third runner that is still serving this session.
+			if c.Moves.Owner(e.ID) == pair.To && pair.To != 0 {
+				changed = append(changed, e.ID)
+				continue
+			}
+			if c.ListedOwner != nil {
+				if owner := c.ListedOwner(e.ID); owner != 0 && owner != pair.From && owner != pair.To {
+					changed = append(changed, e.ID)
+					continue
+				}
+			}
 			released = append(released, entries[i])
 		case e.Err.Code == codeBusy:
 			changed = append(changed, e.ID)

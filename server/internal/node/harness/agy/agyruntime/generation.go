@@ -107,7 +107,11 @@ func (r *Runtime) elderGone() {
 
 // Release stops the session's server once nothing of it runs or waits, and gives its row.
 func (r *Runtime) Release(id string) (json.RawMessage, error) {
-	return r.release(id, false, nil)
+	return r.release(id, false, true, nil)
+}
+
+func (r *Runtime) Snapshot(id string) (json.RawMessage, error) {
+	return r.release(id, false, false, nil)
 }
 
 func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool) error {
@@ -134,7 +138,7 @@ func (r *Runtime) OfflineSessions() []string {
 	return ids
 }
 
-func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (json.RawMessage, error) {
+func (r *Runtime) release(id string, offline, commit bool, expected json.RawMessage) (json.RawMessage, error) {
 	var unlock func()
 	if offline {
 		var ok bool
@@ -165,7 +169,7 @@ func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (js
 	}
 	n := r.natives[id]
 	record, err := r.releaseRecordLocked(id, s)
-	if err != nil || offline && expected == nil {
+	if err != nil || !commit {
 		r.mu.Unlock()
 		return record, err
 	}
@@ -216,6 +220,13 @@ func (r *Runtime) finishReleaseLocked(ids map[string]bool) {
 	}
 }
 
+func (r *Runtime) PrepareAdopt(id string, record json.RawMessage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.adoptLocked(id, record, false, nil, true)
+	return err
+}
+
 // Adopt lists a released session, not running: its next input starts a server on its conversation here. A record from
 // before State's row as this runner found it is a copy that a runner kept when another one took the session over: that
 // runner is rid of it, and nothing changes here. Taken for the session, it brought back the model, the mode and the
@@ -255,7 +266,7 @@ func (r *Runtime) adoptAndSave(entries []harness.OfflineTransfer, offline bool) 
 	}
 	for i := range entries {
 		e := &entries[i]
-		ok, err := r.adoptLocked(e.SessionID, e.Record, offline, e.Before)
+		ok, err := r.adoptLocked(e.SessionID, e.Record, offline, e.Before, false)
 		if err != nil {
 			e.Refuse(err)
 		} else {
@@ -292,7 +303,7 @@ func (r *Runtime) adoptAndSave(entries []harness.OfflineTransfer, offline bool) 
 	return nil
 }
 
-func (r *Runtime) adoptLocked(id string, record json.RawMessage, offline bool, before *string) (bool, error) {
+func (r *Runtime) adoptLocked(id string, record json.RawMessage, offline bool, before *string, prepare bool) (bool, error) {
 	var s row
 	if err := json.Unmarshal(record, &s); err != nil {
 		return false, err
@@ -305,6 +316,9 @@ func (r *Runtime) adoptLocked(id string, record json.RawMessage, offline bool, b
 	}
 	if r.natives[id] != nil || !r.quietLocked(id, s) {
 		return false, harness.ErrBusy // never two servers for one conversation
+	}
+	if prepare {
+		return false, nil
 	}
 	if old, ok := r.sessions[id]; offline && ok && !old.discovered {
 		if _, elder := r.elders[id]; !elder {

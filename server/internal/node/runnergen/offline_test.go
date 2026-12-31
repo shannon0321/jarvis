@@ -118,7 +118,7 @@ func TestOfflineBatchFollowsEveryLiveHandover(t *testing.T) {
 	var batchStart time.Time
 	var batchElapsed time.Duration
 	m := Open(filepath.Join(t.TempDir(), "epochs.json"))
-	if err := m.Released("interrupted-live", "codex", json.RawMessage(`{"session_id":"interrupted-live"}`), registration(legacy.Conn())); err != nil {
+	if err := m.storeLive("interrupted-live", &Pending{Kind: "codex", Record: json.RawMessage(`{"session_id":"interrupted-live"}`), From: registration(legacy.Conn())}, false); err != nil {
 		t.Fatal(err)
 	}
 	write := m.write
@@ -159,7 +159,7 @@ func TestOfflineBatchFollowsEveryLiveHandover(t *testing.T) {
 		t.Fatalf("releases=%d adoptions=%d accepted=%d target=%d live on source=%d legacy target=%d",
 			old.releases, target.adopts, adopted, len(target.sessions), len(old.sessions), len(legacyTarget.sessions))
 	}
-	if writes-beforeBatch != 4 || m.Epoch("history-0999") != 1 || m.Epoch("history-0000") != 0 || m.Busy() || len(m.Unfinished()) != 0 {
+	if writes-beforeBatch != 5 || m.Epoch("history-0999") != 1 || m.Epoch("history-0000") != 0 || m.Busy() || len(m.Unfinished()) != 0 {
 		t.Fatalf("offline writes=%d including legacy row; unfinished=%d", writes-beforeBatch, len(m.Unfinished()))
 	}
 	t.Logf("10 live handovers first. 999/1000 offline adopted in one batch with two journal writes. One new turn held. Offline batch %s.", batchElapsed)
@@ -255,5 +255,50 @@ func TestNewWorkRefusalPreventsRetirementOnAStaleOfflineInventory(t *testing.T) 
 	c.Pass(t.Context(), []Runner{old, target})
 	if old.releases != 1 || !old.sessions["session"] || len(c.wedged) != 0 {
 		t.Fatalf("release=%d active=%v pending retirements=%d", old.releases, old.sessions, len(c.wedged))
+	}
+}
+
+func TestOfflineWriterSurvivesPruningAndUnobservedReconnect(t *testing.T) {
+	t.Parallel()
+	a := &batchFixture{fakeRunner: fixtureRunner("agy", 1, true)}
+	b := &batchFixture{fakeRunner: fixtureRunner("agy", 2, false)}
+	c := &batchFixture{fakeRunner: fixtureRunner("agy", 3, false)}
+	for i := range 4097 {
+		id := fmt.Sprint(i)
+		a.sessions[id], a.offline[id] = false, true
+	}
+	coord := &Coordinator{Moves: Open("")}
+	coord.Pass(t.Context(), []Runner{a, b})
+	for i := range 4097 {
+		if epoch, err := coord.Writer(t.Context(), fmt.Sprint(i), b); err != nil || epoch != 1 {
+			t.Fatalf("row %d lost epoch: %d %v", i, epoch, err)
+		}
+	}
+	a.sessions["1"], a.offline["1"] = false, true
+	a.sessions["2"], a.offline["2"] = false, false
+	coord.Pass(t.Context(), []Runner{a, c})
+	if c.Owns("1") || c.Owns("2") || !a.Owns("1") || !a.Owns("2") {
+		t.Fatal("stale rows displaced a disconnected committed writer")
+	}
+}
+
+func TestOfflineLostReplyStaysPinnedToOriginalTarget(t *testing.T) {
+	t.Parallel()
+	a := &batchFixture{fakeRunner: fixtureRunner("codex", 1, true)}
+	b := &batchFixture{fakeRunner: fixtureRunner("codex", 2, false), loseReply: true}
+	c := &batchFixture{fakeRunner: fixtureRunner("codex", 3, false)}
+	a.sessions["s"], a.offline["s"] = false, true
+	path := filepath.Join(t.TempDir(), "epochs")
+	coord := &Coordinator{Moves: Open(path)}
+	coord.Pass(t.Context(), []Runner{a, b})
+	coord = &Coordinator{Moves: Open(path)}
+	coord.Pass(t.Context(), []Runner{a, c})
+	if c.adopts != 0 || !coord.Moves.Parked("s") {
+		t.Fatal("replayed the same epoch onto a different runner")
+	}
+	b.loseReply = false
+	coord.Pass(t.Context(), []Runner{a, b, c})
+	if !b.Owns("s") || c.Owns("s") || coord.Moves.Owner("s") != registration(b.Conn()) {
+		t.Fatal("lost the pinned owner")
 	}
 }

@@ -12,7 +12,9 @@ import (
 )
 
 // Call preserves a runtime's coded refusals and labels transport failures.
-func Call(ctx context.Context, peer *rpc.Peer, timeout time.Duration, label, method string, params any) (json.RawMessage, error) {
+func Call(ctx context.Context, peer interface {
+	Call(context.Context, string, any, any) error
+}, timeout time.Duration, label, method string, params any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var out json.RawMessage

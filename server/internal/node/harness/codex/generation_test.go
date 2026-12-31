@@ -39,7 +39,7 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 		t.Fatalf("drain: held %d, %v", drained.Held, err)
 	}
 	var coded *rpc.Error
-	if err := old.node.Call(old.ctx, "runtime.release", map[string]any{"session_id": id, "epoch": 3}, nil); !errors.As(err, &coded) || coded.Code != "agent_busy" {
+	if err := old.node.Call(old.ctx, "runtime.prepare_release", map[string]any{"session_id": id, "epoch": 3}, nil); !errors.As(err, &coded) || coded.Code != "agent_busy" {
 		t.Fatalf("a session was released mid-turn: %v", err)
 	}
 	if err := old.node.Call(old.ctx, "session.start", map[string]any{"launcher": "codex", "cwd": "/work/other"}, nil); !errors.As(err, &coded) || coded.Code != "draining" {
@@ -57,8 +57,13 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 		Epoch  int64           `json:"epoch"`
 		Record json.RawMessage `json:"record"`
 	}
-	if err := old.node.Call(old.ctx, "runtime.release", map[string]any{"session_id": id, "epoch": 3}, &released); err != nil || released.Epoch != 3 {
+	if err := old.node.Call(old.ctx, "runtime.prepare_release", map[string]any{"session_id": id, "epoch": 3}, &released); err != nil || released.Epoch != 3 {
 		t.Fatalf("release: %+v, %v", released, err)
+	}
+	for _, method := range []string{"runtime.seal", "runtime.release"} {
+		if err := old.node.Call(old.ctx, method, map[string]any{"session_id": id, "epoch": 3, "record": released.Record}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if now, _ := os.ReadFile(state); !bytes.Equal(now, kept) {
 		t.Fatalf("a draining runner wrote State:\n%s\nwas\n%s", now, kept)
@@ -75,7 +80,7 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 		t.Fatalf("adopted turn: cause %q, error %q", off.Capabilities.StopCause, off.TurnError)
 	}
 	go func() {
-		_ = next.node.Call(next.ctx, "session.send", map[string]string{"session_id": id, "text": "Go on"}, nil)
+		_ = next.node.Call(next.ctx, "session.send", map[string]any{"session_id": id, "text": "Go on", "ownership_epoch": 4}, nil)
 	}()
 	resumed := next.spawned()
 	if envOf(resumed.launch, "PERSONA_SESSION_ID") != id {
@@ -190,5 +195,32 @@ func TestReleaseReportsAppServerWorkBlockers(t *testing.T) {
 				t.Fatalf("handoff diagnostic = %q, want %q", diagnostic, want)
 			}
 		})
+	}
+}
+
+func TestGenerationRejectsStaleNativeWrites(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{})
+	const id = "a1234567-1234-4234-8234-123456789abc"
+	record := map[string]string{"session_id": id, "thread": "thread", "agy_conversation": "conversation", "title": "kept"}
+	raw, _ := json.Marshal(map[string]any{"session_id": id, "epoch": 4, "record": record})
+	if _, err := harness.GenerationCall(r, "runtime.adopt", raw); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.request(t.Context(), "session.resume", json.RawMessage(`{"resume_session_id":"thread","ownership_epoch":3}`))
+	var stale *rpc.Error
+	if !errors.As(err, &stale) || stale.Code != "stale_epoch" {
+		t.Fatalf("thread bypass: %v", err)
+	}
+	for _, epoch := range []int{3, 4} {
+		raw, _ = json.Marshal(map[string]any{"session_id": id, "resume_session_id": "unrelated", "ownership_epoch": epoch})
+		_, err := r.request(t.Context(), "session.close", raw)
+		var refused *rpc.Error
+		if epoch == 3 && (!errors.As(err, &refused) || refused.Code != "stale_epoch") || epoch == 4 && err != nil {
+			t.Errorf("close at %d: %v", epoch, err)
+		}
+	}
+	if _, err := harness.GenerationCall(r, "runtime.release", json.RawMessage(`{"session_id":"`+id+`","epoch":3}`)); err == nil {
+		t.Fatal("stale release succeeded")
 	}
 }

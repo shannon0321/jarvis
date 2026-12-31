@@ -42,7 +42,11 @@ func (r *Runtime) Drain(on bool) {
 // Release ends the session's app-server once it works no more (the threads it spawned end with it), and gives its
 // record.
 func (r *Runtime) Release(id string) (json.RawMessage, error) {
-	return r.release(id, false, nil)
+	return r.release(id, false, true, nil)
+}
+
+func (r *Runtime) Snapshot(id string) (json.RawMessage, error) {
+	return r.release(id, false, false, nil)
 }
 
 func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool) error {
@@ -55,7 +59,7 @@ func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool)
 	return nil
 }
 
-func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (json.RawMessage, error) {
+func (r *Runtime) release(id string, offline, commit bool, expected json.RawMessage) (json.RawMessage, error) {
 	r.mu.Lock()
 	s := r.sessions[id]
 	r.mu.Unlock()
@@ -88,7 +92,7 @@ func (r *Runtime) release(id string, offline bool, expected json.RawMessage) (js
 		return nil, harness.ErrBusy
 	}
 	record, err := json.Marshal(s.record())
-	if err != nil || offline && expected == nil {
+	if err != nil || !commit {
 		r.mu.Unlock()
 		return record, err
 	}
@@ -118,6 +122,18 @@ func (r *Runtime) finishReleaseLocked(ids map[string]bool, app *companion) {
 	r.publishLocked()
 }
 
+func (r *Runtime) PrepareAdopt(id string, record json.RawMessage) error {
+	if _, err := r.adoption(id, record); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.adoptionBusyLocked(id) {
+		return harness.ErrBusy
+	}
+	return nil
+}
+
 // Adopt lists a released session, not running: its next message resumes its thread here.
 func (r *Runtime) Adopt(id string, record json.RawMessage) error {
 	s, err := r.adoption(id, record)
@@ -129,8 +145,10 @@ func (r *Runtime) Adopt(id string, record json.RawMessage) error {
 	if r.adoptionBusyLocked(id) {
 		return harness.ErrBusy
 	}
+	if err := r.saveLocked(s); err != nil {
+		return err
+	}
 	r.sessions[id] = s
-	r.keepLocked()
 	r.publishLocked()
 	return nil
 }

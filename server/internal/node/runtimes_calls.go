@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
@@ -19,8 +22,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
 	"github.com/shannon0321/jarvis/server/internal/node/hookengine"
+	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -60,12 +65,27 @@ func (n *Node) runtimeFor(ctx context.Context, method, id string) (*runtimeConn,
 		return nil, nil
 	}
 	if rh := n.runtimeHost; rh != nil { // moving between runner generations: the call goes where it lands (runnergen)
-		_ = rh.coordinator().Moves.Wait(ctx, id, runtimeClaimTimeout)
+		c := rh.coordinator()
+		if (method == "session.send" || method == proto.MethodSessionSendUnseen) && c.Moves.Parked(id) {
+			var runners []runnergen.Runner
+			for _, h := range rh.reg.runners() {
+				runners = append(runners, genRunner{h, rh.reg})
+			}
+			if err := c.Resume(ctx, id, runners); err != nil {
+				return nil, err
+			}
+		}
+		if err := c.Moves.Wait(ctx, id, runtimeClaimTimeout); err != nil {
+			return nil, err
+		}
 	}
 	h, label, known := n.runtimes.belongs(id)
 	if h != nil && (method == "session.send" || method == proto.MethodSessionSendUnseen) && h.isDraining() &&
 		n.runtimeHost != nil && n.runtimeHost.moveNow(ctx, h, id) {
 		h, label, known = n.runtimes.belongs(id) // its next turn runs on the current generation
+	}
+	if n.runtimeHost != nil && n.runtimeHost.coordinator().Moves.Moving(id) {
+		return nil, runnergen.ErrMoving
 	}
 	if h != nil {
 		return h, nil
@@ -711,7 +731,7 @@ func runtimePeerCall(ctx context.Context, h *runtimeConn, method string, params 
 }
 
 func runtimePeerCallTimeout(ctx context.Context, h *runtimeConn, timeout time.Duration, method string, params any) (json.RawMessage, error) {
-	return runtime.Call(ctx, h.peer, timeout, h.label(), method, params)
+	return runtime.Call(ctx, h, timeout, h.label(), method, params)
 }
 
 func (n *Node) runtimeStatus(h *runtimeConn, id string) string {
@@ -832,5 +852,55 @@ func (n *Node) stopRuntimeBackgroundTask(ctx context.Context, p proto.Background
 	if h == nil {
 		return nil, &rpc.Error{Code: proto.CodeNotFound}
 	}
-	return runtimePeerCall(ctx, h, proto.MethodBackgroundTaskStop, p)
+	return runtimePeerCall(ctx, h, proto.MethodBackgroundTaskStop, map[string]any{"session_id": p.SessionID, "task_id": p.TaskID})
+}
+
+// Call stamps commands for verified runner connections at the last host
+// boundary. Avoid changing a caller's arguments when a launch is retried.
+func (h *runtimeConn) Call(ctx context.Context, method string, params, out any) error {
+	if h.coordinator != nil && harness.NativeMutation(method) {
+		var id string
+		switch request := params.(type) {
+		case map[string]any:
+			session, _ := request["session_id"].(string)
+			resume, _ := request["resume_session_id"].(string)
+			id = harness.MutationID(method, session, resume)
+		case assistantwire.PrepareToolsRequest:
+			id = request.SessionID
+		default:
+			return &rpc.Error{Code: "invalid_request"}
+		}
+		if id != "" {
+			h.mu.Lock()
+			enabled := h.hello.OwnershipEpoch
+			if _, listed := h.rowIndex[id]; !listed {
+				for i := range h.sessions {
+					row := &h.sessions[i]
+					if slices.Contains(row.Aliases(), id) || h.codexThreads[row.SessionID] == id {
+						id = row.SessionID
+						break
+					}
+				}
+			}
+			h.mu.Unlock()
+			epoch, err := h.coordinator.Writer(ctx, id, genRunner{h: h})
+			if err != nil {
+				return rpc.NotSent(err)
+			}
+			if enabled {
+				switch request := params.(type) {
+				case map[string]any:
+					fields := maps.Clone(request)
+					fields["ownership_epoch"] = epoch
+					params = fields
+				case assistantwire.PrepareToolsRequest:
+					params = struct {
+						assistantwire.PrepareToolsRequest
+						Ownership int64 `json:"ownership_epoch"`
+					}{request, epoch}
+				}
+			}
+		}
+	}
+	return h.peer.Call(ctx, method, params, out)
 }

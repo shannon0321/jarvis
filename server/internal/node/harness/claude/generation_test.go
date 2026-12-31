@@ -46,7 +46,7 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 		t.Fatalf("a draining runner let its running session go: held %d", drained.Held)
 	}
 	var coded *rpc.Error
-	if err := old.peer.Call(old.ctx, "runtime.release", map[string]any{"session_id": sid, "epoch": 1}, nil); err == nil ||
+	if err := old.peer.Call(old.ctx, "runtime.prepare_release", map[string]any{"session_id": sid, "epoch": 1}, nil); err == nil ||
 		!errors.As(err, &coded) || coded.Code != "agent_busy" {
 		t.Fatalf("a session was released mid-turn: %v", err)
 	}
@@ -66,10 +66,13 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 		Epoch  int64           `json:"epoch"`
 		Record json.RawMessage `json:"record"`
 	}
-	old.call(t, "runtime.release", map[string]any{"session_id": sid, "epoch": 1}, &released)
+	old.call(t, "runtime.prepare_release", map[string]any{"session_id": sid, "epoch": 1}, &released)
 	if released.Epoch != 1 || !strings.Contains(string(released.Record), sid) {
 		t.Fatalf("release = %+v", released)
 	}
+	transfer := map[string]any{"session_id": sid, "epoch": 1, "record": released.Record}
+	old.call(t, "runtime.seal", transfer, nil)
+	old.call(t, "runtime.release", transfer, nil)
 	old.next(t, "runtime.sessions", func(raw json.RawMessage) bool { return !strings.Contains(string(raw), sid) })
 	if after := readStored(t, state); len(after) != 1 || after[0].Session != sid {
 		t.Fatalf("a draining runner wrote State: %+v", after)
@@ -96,7 +99,7 @@ func TestGenerationHandoverMovesASessionAtItsTurnsEnd(t *testing.T) {
 		}
 		return true
 	})
-	next.call(t, "session.send", map[string]any{"session_id": sid, "text": "Go on"}, nil)
+	next.call(t, "session.send", map[string]any{"session_id": sid, "text": "Go on", "ownership_epoch": 2}, nil)
 	child := take(t, next.ctx, next.process)
 	if argv := strings.Join(child.spec.Args, " "); !strings.Contains(argv, "--resume "+sid) {
 		t.Fatalf("the adopted session did not resume its Claude session: %q", argv)
@@ -273,4 +276,34 @@ func TestOfflineSessionWithStaleWorkStillReleasesAndDrains(t *testing.T) {
 	if held, draining := r.Held(); held != 0 || !draining {
 		t.Fatalf("after release: held=%d draining=%v; want 0, true", held, draining)
 	}
+}
+
+func TestGenerationRejectsStaleNativeWrites(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{})
+	const id = "a1234567-1234-4234-8234-123456789abc"
+	record := map[string]string{"session_id": id, "thread": "thread", "agy_conversation": "conversation", "title": "kept"}
+	raw, _ := json.Marshal(map[string]any{"session_id": id, "epoch": 4, "record": record})
+	if _, err := harness.GenerationCall(r, "runtime.adopt", raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, epoch := range []int{3, 4} {
+		raw, _ = json.Marshal(map[string]any{"session_id": id, "resume_session_id": "unrelated", "ownership_epoch": epoch, "title": "edit"})
+		_, err := r.newConnection(t.Context()).request(t.Context(), "session.rename", raw)
+		var refused *rpc.Error
+		if epoch == 3 && (!errors.As(err, &refused) || refused.Code != "stale_epoch") || epoch == 4 && err != nil {
+			t.Errorf("rename at %d: %v", epoch, err)
+		}
+	}
+	if _, err := harness.GenerationCall(r, "runtime.release", json.RawMessage(`{"session_id":"`+id+`","epoch":3}`)); err == nil {
+		t.Fatal("stale release succeeded")
+	}
+}
+
+func TestLegacyHostCanUseAnAdoptedSession(t *testing.T) {
+	t.Parallel()
+	f := connect(t)
+	_ = take(t, f.ctx, f.hello)
+	f.call(t, "runtime.adopt", map[string]any{"session_id": sid, "epoch": 5, "record": stored{Session: sid, Launcher: "wrapped", Cwd: t.TempDir()}}, nil)
+	f.call(t, "session.rename", map[string]any{"session_id": sid, "title": "legacy"}, nil)
 }

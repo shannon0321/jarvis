@@ -457,7 +457,7 @@ func (n *Node) runtimeSwitch(ctx context.Context, source *runtimeConn, row proto
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), switchBudget)
 	defer cancel()
-	if err := source.peer.Call(wctx, "session.close", map[string]any{"session_id": id, "only_idle": true}, nil); err != nil {
+	if err := source.Call(wctx, "session.close", map[string]any{"session_id": id, "only_idle": true}, nil); err != nil {
 		if rpcCode(err) == "agent_busy" {
 			return source, id, originalText, nil
 		}

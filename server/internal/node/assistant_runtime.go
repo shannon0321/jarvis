@@ -315,7 +315,7 @@ func (n *Node) assistantInterruptRuntime(ctx context.Context, id string) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
-	return h.peer.Call(cctx, "session.interrupt", map[string]any{"session_id": id}, nil)
+	return h.Call(cctx, "session.interrupt", map[string]any{"session_id": id}, nil)
 }
 
 // runtimeStartWith starts a session on h with params (cwd and the rest) and lists it right away (runtimeStart).
@@ -329,7 +329,7 @@ func (n *Node) runtimeStartWith(ctx context.Context, h *runtimeConn, params map[
 	if method == "session.start" && h.drainState() != runnergen.Serving {
 		return nil, refusal("draining", i18n.T(i18n.From(ctx), "rpc-errors.draining"), nil)
 	}
-	if err := h.peer.Call(cctx, method, params, &res); err != nil {
+	if err := h.Call(cctx, method, params, &res); err != nil {
 		return nil, err
 	}
 	var row proto.Session
