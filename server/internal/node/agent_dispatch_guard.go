@@ -13,6 +13,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/files"
 	"github.com/shannon0321/jarvis/server/internal/node/folderaccess"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -127,7 +128,7 @@ func (n *Node) awaitAgentInput(session *proto.Session) {
 
 // claimFirstAgentInput lets only one pending send carry the role at a time.
 func (n *Node) claimFirstAgentInput(ctx context.Context, id, text string, images int) (func(bool), error) {
-	if images == 0 && (strings.TrimSpace(text) == "" || runtimeCommandOnly(text, images)) {
+	if images == 0 && (strings.TrimSpace(text) == "" || harness.CommandOnly(text, images)) {
 		return nil, nil
 	}
 	if st, _ := n.state.Get(id); !st.AwaitingFirstMessage || n.isAssistantSession(id) {

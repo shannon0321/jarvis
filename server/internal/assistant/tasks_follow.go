@@ -149,6 +149,7 @@ func (s *Service) agentWorks(ctx context.Context, t Todo, mid, sid string, at ti
 	}
 	s.supervise.mu.Unlock()
 	if t.Supervision != nil {
+		s.resumeReportedWorker(ctx, t.ID, mid, sid, at)
 		go s.retractWorkerStops(t.ID, mid, sid, time.Now())
 	}
 	s.taskWorks(ctx, t, at)

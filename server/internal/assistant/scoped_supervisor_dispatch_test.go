@@ -134,6 +134,7 @@ func TestScopedSupervisorDispatch(t *testing.T) {
 	}
 	for _, id := range []string{child.ID, grouped.ID, reused.ID} {
 		waitFor(t, "the worker link", func() bool { return len(todoNow(s, id).Agents) == 1 })
+		workerReportedDone(t, s, id)
 		if res := leadCall(s, lead, "task_review", acceptEveryCriterion(todoNow(s, id))); res.IsError {
 			t.Fatal(resultText(res))
 		}

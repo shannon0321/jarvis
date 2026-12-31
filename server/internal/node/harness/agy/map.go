@@ -168,7 +168,6 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				continue
 			}
 			h.usage.turns++
-			h.usage.echoStep = 0
 			if settings := settingsChange.FindStringSubmatch(step.Content); settings != nil {
 				it := add("settings", "system", proto.KindNotice, settings[1])
 				model, _ := strings.CutPrefix(settings[1], "Model changed to ")
@@ -182,6 +181,9 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 					text = harness.WithAttachedImages(text, paths)
 					attached = AttachedImagePaths(text)
 				}
+			}
+			if !harness.CommandOnly(text, len(attached)) {
+				h.usage.echoStep = 0
 			}
 			if text != "" {
 				it := add("0", "user", proto.KindText, withRolloverCheckpoint(step.Content, text))

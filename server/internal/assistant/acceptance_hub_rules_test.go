@@ -247,6 +247,7 @@ func TestAHubAcceptanceIsRecordedAsTheHubsAndNotAsTheSupervisors(t *testing.T) {
 	if _, err := declareChecks(s, todo.ID, bothTyped); err != nil {
 		t.Fatal(err)
 	}
+	workerReportedDone(t, s, todo.ID)
 	got := hubRuns(t, s, todo.ID)
 	if !got.AwaitingMain() {
 		t.Fatalf("not submitted: %+v", got.Supervision)

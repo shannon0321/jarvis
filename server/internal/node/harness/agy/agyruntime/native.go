@@ -66,6 +66,7 @@ type native struct {
 	initialContext    agy.ContextSnapshot
 	contextExport     int // newest exported sequence applied, under Runtime.mu
 	contextCycles     int // checkpoint count in that export
+	correctedStep     int // last echo addressed by an accepted prompt, serialized by the session input lease
 	a2a               bool
 	// unlisted: the reply that opened the conversation named no model (startListed).
 	unlisted bool

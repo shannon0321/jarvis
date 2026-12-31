@@ -83,6 +83,7 @@ func TestTodoUpdateRequiresTaskReviewToCloseSupervisedWork(t *testing.T) {
 	if _, err := runJSON(t, s, "conv1", "todo_update", args); err == nil || !strings.Contains(err.Error(), "state change goes alone") {
 		t.Fatalf("completion with scope edits: %v", err)
 	}
+	workerReportedDone(t, s, todo.ID)
 	if out, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1, 2)); err != nil ||
 		!strings.Contains(out, "accepted and closed") {
 		t.Fatalf("task_review: %s %v", out, err)

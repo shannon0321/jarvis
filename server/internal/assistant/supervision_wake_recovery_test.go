@@ -825,6 +825,11 @@ func TestStaleDoneReportFromEarlierStretchDoesNotAffectNewReactiveStretch(t *tes
 		t.Fatal("missing prior report in the ledger")
 	}
 
+	lead := TodoAgent{MachineID: "box", SessionID: fx.lead.SessionID}
+	if review := leadCall(fx.s, lead, "task_review", acceptEveryCriterion(fx.todo)); !review.IsError || !strings.Contains(resultText(review), "report_to_supervisor") {
+		t.Fatalf("stale report accepted on a resumed turn: %s", resultText(review))
+	}
+
 	fx.worker.Status, fx.worker.State = proto.StatusIdle, proto.StateIdle
 	fx.worker.LastText = "Stretch 2 real output."
 	fx.syncSessions()
@@ -1025,6 +1030,7 @@ func TestMainCloseoutRecoversFromLedgerBeforeOutboxAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, f := restartedOn(t, store)
+	f.setSessions("box", fx.worker)
 	setSettings(t, s, func(v *Settings) { v.Main = "" })
 	s.superviseWatch(ctx, time.Now())
 	s.sendDigest(ctx)

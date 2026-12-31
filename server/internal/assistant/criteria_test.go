@@ -228,6 +228,7 @@ func TestAcceptedReviewRequiresCompleteCurrentCriteria(t *testing.T) {
 					}
 				})
 			}
+			workerReportedDone(t, s, todo.ID)
 			if res, err := reviewErr(s, todo.ID, acceptEveryCriterion(before)); err != nil ||
 				!strings.Contains(res, "accepted and closed") || todoNow(s, todo.ID).DoneAt == nil {
 				t.Fatalf("complete acceptance: %s, %v", res, err)
@@ -288,6 +289,7 @@ func TestAcceptedReviewUsesCurrentCriteriaAfterScopeChange(t *testing.T) {
 	if current.DoneAt != nil || len(current.Supervision.Reviews) != 0 {
 		t.Fatalf("the stale acceptance wrote the task: %+v %+v", current, current.Supervision)
 	}
+	workerReportedDone(t, s, todo.ID)
 	if res, err := reviewErr(s, todo.ID, acceptEveryCriterion(current)); err != nil ||
 		!strings.Contains(res, "accepted and closed") {
 		t.Fatalf("accepted the current criteria: %s, %v", res, err)

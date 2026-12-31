@@ -189,6 +189,7 @@ func TestTaskReviewUsesMainAuthorityWhenItsSessionAlsoHasALeaderLink(t *testing.
 		t.Fatal(err)
 	}
 	task := onBoxTask(t, s, "review-worker", "conv1", false, "Verify the worker result")
+	workerReportedDone(t, s, task.ID)
 	result := s.mcpCall(ctx, "server", "conv1", "task_review", mustJSON(acceptEveryCriterion(todoNow(s, task.ID))), true)
 	current := todoNow(s, task.ID)
 	if result.IsError || current.DoneAt == nil || current.DoneBy != managerstore.DoneByReview || current.AwaitingMain() {
@@ -275,6 +276,7 @@ func TestTaskReviewUsesTheActiveLogicalMainAfterRollover(t *testing.T) {
 	if res := review(conversation.MachineID, conversation.SessionID); !res.IsError || todoNow(s, task.ID).DoneAt != nil {
 		t.Fatalf("retired segment could review: %s", resultText(res))
 	}
+	workerReportedDone(t, s, task.ID)
 	result := review(active.MachineID, active.SessionID)
 	current := todoNow(s, task.ID)
 	if result.IsError || current.DoneAt == nil || current.AwaitingMain() {

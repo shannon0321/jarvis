@@ -209,6 +209,7 @@ func TestEveryCloseEndsWhereTheTodoStood(t *testing.T) {
 			return err
 		}},
 		"accepted": {reviewAccepted, func(t *testing.T, s *Service, id string) error {
+			workerReportedDone(t, s, id)
 			_, err := runJSON(t, s, "conv1", "task_review", acceptEveryCriterion(todoNow(s, id)))
 			return err
 		}},

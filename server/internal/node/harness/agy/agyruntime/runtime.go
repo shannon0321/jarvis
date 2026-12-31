@@ -818,12 +818,19 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if p.Context != "" {
 		text = p.Context + "\n\n" + text
 	}
-	if r.cfg.ContextHistory != nil && r.cfg.ContextHistory(s.Conversation).PromptEcho {
-		text = prompts.RenderReplyCorrection() + "\n\n" + text
-	}
-	notice, mediaLevel := r.conversationMediaNotice(s)
-	if notice != "" {
-		text = notice + "\n\n" + text
+	echo, mediaLevel := 0, s.MediaNotice
+	if !harness.CommandOnly(text, len(p.Images)) {
+		if r.cfg.ContextHistory != nil {
+			echo = r.cfg.ContextHistory(s.Conversation).EchoStep
+			if echo > n.correctedStep {
+				text = prompts.RenderReplyCorrection() + "\n\n" + text
+			}
+		}
+		notice, level := r.conversationMediaNotice(s)
+		mediaLevel = level
+		if notice != "" {
+			text = notice + "\n\n" + text
+		}
 	}
 	var blocks []acp.ContentBlock
 	if text != "" {
@@ -854,7 +861,11 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if _, accepted := r.turnAccepted(before, s, flight, sentAt); !accepted {
 		return nativeSendFailure(context.Canceled)
 	}
-	return r.prompt(ctx, s.SessionID, n, cursor, blocks)
+	if err := r.prompt(ctx, s.SessionID, n, cursor, blocks); err != nil {
+		return err
+	}
+	n.correctedStep = max(n.correctedStep, echo)
+	return nil
 }
 
 // turnRefused withdraws an input the CLI did not take.

@@ -312,6 +312,7 @@ func TestTaskSeatRespectsPrerequisitesOfFinishedCard(t *testing.T) {
 	if _, err := s.editTodo(ctx, task.ID, managerstore.TodoEdit{After: &[]string{dependency.ID}}); err != nil {
 		t.Fatal(err)
 	}
+	workerReportedDone(t, s, task.ID)
 	if _, err := reviewErr(s, task.ID, acceptEveryCriterion(task)); err != nil {
 		t.Fatal(err)
 	}

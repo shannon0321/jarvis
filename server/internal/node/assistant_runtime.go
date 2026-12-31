@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/filemeta"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harnesscaps"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
@@ -180,7 +181,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	// A message that is only a slash command goes on its own: with the context block in front, an agent that runs its own
 	// commands (Antigravity's /compact) takes the line for plain text, records it as `/compact/compact` and runs nothing.
 	// Notices and recovery wait for the next message. The first message keeps any gated CLI mapping.
-	command := runtimeCommandOnly(text, len(images)) && !st.AwaitingFirstMessage
+	command := harness.CommandOnly(text, len(images)) && !st.AwaitingFirstMessage
 	turnPrefix, commit := "", func() {}
 	if !command {
 		if ref := h.agyOf(id); ref.Conversation != "" && !startedNew { // a compaction agy made since the last look (agyCheckpointed)
@@ -226,7 +227,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	params := input.Arguments()
 	sessiontools.SetRuntimeRole(params, "assistant", h.toolPreparation())
-	compactCommand := command && assistantrt.CommandWord(text) == "/compact"
+	compactCommand := command && harness.CommandWord(text) == "/compact"
 	var beforeSend *proto.Session
 	if !h.builtinAgy && h.agent() == "agy" && (!command || compactCommand) && hasRow {
 		r := row
@@ -279,10 +280,6 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	n.publishSessionsSoon()
 	return id, nil
-}
-
-func runtimeCommandOnly(text string, images int) bool {
-	return assistantrt.CommandOnly(text, images)
 }
 
 type clientMsgIDKey struct{}

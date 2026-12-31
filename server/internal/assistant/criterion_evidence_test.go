@@ -78,6 +78,7 @@ func TestTodoReviewReusesIndependentEvidenceAfterReload(t *testing.T) {
 		t.Fatalf("different fingerprint was accepted: %v", err)
 	}
 	accept["verification"] = []map[string]string{{"criterion_id": id, "subject_fingerprint": fingerprint}}
+	workerReportedDone(t, s, todo.ID)
 	if result, err := runJSON(t, s, "conv1", "task_review", accept); err != nil || !strings.Contains(result, "accepted and closed") {
 		t.Fatalf("cached acceptance: %s, %v", result, err)
 	}

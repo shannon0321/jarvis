@@ -106,6 +106,7 @@ func TestABlockedReportRecordsWhetherItsWorkerMovedOn(t *testing.T) {
 // A verdict the main conversation gives is not a supervisor Agent's: it reads the task as it is, and nothing is recorded.
 func TestAMainVerdictRecordsNoWorkerTurn(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
+	workerReportedDone(t, s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1, 2)); err != nil {
 		t.Fatal(err)
 	}

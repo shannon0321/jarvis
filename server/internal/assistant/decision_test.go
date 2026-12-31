@@ -70,6 +70,7 @@ func acceptTodoErr(s *Service, id string) (string, error) {
 // acceptTodo is acceptTodoErr that fails the test on an error.
 func acceptTodo(t *testing.T, s *Service, id string) string {
 	t.Helper()
+	workerReportedDone(t, s, id)
 	res, err := acceptTodoErr(s, id)
 	if err != nil {
 		t.Fatalf("accept %s: %v", id, err)

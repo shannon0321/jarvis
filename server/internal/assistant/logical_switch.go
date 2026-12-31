@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/harnesswire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -699,7 +700,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		if logicalNotTaken(sendErr) {
 			// Concurrent admissions can both see an empty queue. A busy
 			// successor took nothing, so keep the claim in order for idle.
-			if code, _ := relayErrCode(sendErr); code == assistantwire.CodeConversationBusy {
+			if code, _ := relayErrCode(sendErr); harnesswire.SendRefusalOf(code) == harnesswire.HoldSend {
 				return st.RequeueConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, "")
 			}
 			outcome = "rejected"

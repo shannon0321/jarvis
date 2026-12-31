@@ -39,10 +39,11 @@ type DeliveryReceipt struct {
 
 // DoneReport binds a worker's completion evidence to the stretch it reported on.
 type DoneReport struct {
-	At       time.Time `json:"at"`
-	Turn     string    `json:"turn,omitempty"`
-	Text     string    `json:"text,omitempty"`
-	Evidence []string  `json:"evidence,omitempty"`
+	ResumedAt time.Time `json:"resumed_at,omitzero"`
+	At        time.Time `json:"at"`
+	Turn      string    `json:"turn,omitempty"`
+	Text      string    `json:"text,omitempty"`
+	Evidence  []string  `json:"evidence,omitempty"`
 }
 
 // WorkerInput is the question or blocker a worker reported, open until its supervisor replies. Turn is the causal

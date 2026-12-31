@@ -220,6 +220,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssues(t *testing.T) {
 		forge.mu.Lock()
 		forge.issueStates["o/r#42"] = "closed"
 		forge.mu.Unlock()
+		workerReportedDone(t, s, todo.ID)
 		if _, err := acceptReview(s, todo.ID, nil); err != nil {
 			t.Fatalf("closed issue still blocked acceptance: %v", err)
 		}
@@ -239,6 +240,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssues(t *testing.T) {
 		linkTodo(t, st, roTodo.ID, "https://github.com/o/r/issues/42")
 		s.issueForge = &fakeIssueForge{issueStates: map[string]string{"o/r#42": "open"}}
 
+		workerReportedDone(t, s, roTodo.ID)
 		if _, err := s.review(ctx, "conv1", reviewRequest{TodoID: roTodo.ID, Verdict: reviewAccepted, Outcome: outcomeDone,
 			Checks: []ReviewCheck{{Number: 1, Met: true, Evidence: "the root cause is named"}}}); err != nil {
 			t.Fatalf("read-only task was blocked under default merged: %v", err)
@@ -295,6 +297,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssues(t *testing.T) {
 
 		// Under merged, unconfigured GitHub issue check degrades to a non-blocking reply note.
 		setDeliveryGate(t, s, deliveryGateMerged)
+		workerReportedDone(t, s, todo.ID)
 		res, err := acceptReview(s, todo.ID, nil)
 		if err != nil {
 			t.Fatalf("merged gate blocked unconfigured GitHub issue: %v", err)
@@ -339,6 +342,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssues(t *testing.T) {
 		st.mu.Lock()
 		st.todoReposErr = nil
 		st.mu.Unlock()
+		workerReportedDone(t, s, todo.ID)
 		if _, err := acceptReview(s, todo.ID, nil); err != nil {
 			t.Fatalf("acceptance failed after repository store recovery: %v", err)
 		}

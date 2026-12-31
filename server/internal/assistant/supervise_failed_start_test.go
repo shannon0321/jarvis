@@ -243,6 +243,7 @@ func TestReviewedFailedStartAndLateAgentWork(t *testing.T) {
 		if err := s.failTodo(context.Background(), todo.ID, "synthetic start failure"); err != nil {
 			t.Fatal(err)
 		}
+		f.setSessions("box", workerRow(todo.Agents[0], proto.StatusOffline, time.Now()))
 		if _, err := acceptTodoErr(s, todo.ID); err != nil {
 			t.Fatal(err)
 		}

@@ -509,6 +509,7 @@ func TestP05TaskReviewIdempotencyReportSchemaAndCompactRecoverySlim(t *testing.T
 		t.Fatalf("initial probe record: %v", err)
 	}
 	// Submit BOTH accept.evidence covering criteria 1 & 2 AND full identical verification probe for criterion 1.
+	workerReportedDone(t, s, todo.ID)
 	accept := acceptByNumbers(todo.ID, 1, 2)
 	accept["verification"] = []map[string]any{probe}
 	if out, err := runJSON(t, s, "conv1", "task_review", accept); err != nil || !strings.Contains(out, "accepted and closed") {

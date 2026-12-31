@@ -1,10 +1,12 @@
 package assistant
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
 	"github.com/shannon0321/jarvis/server/internal/assistant/supervision"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/todorecord"
@@ -15,12 +17,17 @@ import (
 func workerReportedDone(t *testing.T, s *Service, id string) {
 	t.Helper()
 	task := todoNow(s, id)
-	for _, row := range s.taskAgents(t.Context(), task) {
-		if supervision.LiveSession(row) {
-			s.keepDoneReport(t.Context(), task, row.MachineID, row.SessionID, todorecord.DoneReport{
-				Turn: s.workerTurnKey(task, row), At: time.Now().UTC(), Text: "Ready for review.",
-			})
+	for link := range s.activeTaskLinks(task) {
+		if link.Supervisor {
+			continue
 		}
+		row, listed := s.session(t.Context(), link.Machine, link.Session)
+		if listed && !supervision.LiveSession(row) {
+			continue
+		}
+		s.keepDoneReport(t.Context(), task, link.Machine, link.Session, todorecord.DoneReport{
+			Turn: s.workerTurnKey(task, row), At: time.Now().UTC(), Text: "Ready for review.",
+		})
 	}
 }
 
@@ -39,6 +46,44 @@ func TestRunningWorkerMustReportBeforeManualAcceptance(t *testing.T) {
 	}
 	if _, err := acceptReview(s, task.ID, nil); err != nil || todoNow(s, task.ID).DoneAt == nil {
 		t.Fatalf("manual acceptance after completion report: %v", err)
+	}
+}
+
+func TestWorkerAcceptanceRequiresObservedOrReportedCompletion(t *testing.T) {
+	s, f, task := newSupervisedService(t)
+	w := task.Agents[0]
+	f.setSessions(w.MachineID)
+	if _, err := acceptReview(s, task.ID, nil); err == nil {
+		t.Fatal("missing inventory became completion proof")
+	}
+	row := workerRow(w, proto.StatusWorking, time.Now())
+	row.Facets = &proto.SessionFacets{Turn: &proto.TurnState{ID: "first", Open: true}}
+	f.setSessions(w.MachineID, row)
+	memberReport(t, s, w.MachineID, w.SessionID, "done", "Finished")
+	// A different worker starting later advances the shared task clock.
+	s.tasks.mu.Lock()
+	s.tasks.working[task.ID] = time.Now().Add(time.Second)
+	s.tasks.mu.Unlock()
+	if _, err := acceptReview(s, task.ID, nil); err != nil {
+		t.Fatalf("another worker invalidated this worker's report: %v", err)
+	}
+}
+
+func TestWorkerStartsDuringDeliveryCheck(t *testing.T) {
+	st := newMemRepoStore()
+	s, f, task := newSupervisedServiceOn(t, st)
+	w := task.Agents[0]
+	f.setSessions(w.MachineID, workerRow(w, proto.StatusIdle, time.Now()))
+	bindRepos(st, task.ID, "o/r")
+	if _, err := st.SetTodoRepositoryLinks(t.Context(), task.ID, "repo_o_r", repository.LinksInput{Links: []repository.LinkInput{{URL: "https://github.com/o/r/issues/9"}}}); err != nil {
+		t.Fatal(err)
+	}
+	s.issueForge = testIssueState(func(context.Context, string, int) (string, error) {
+		f.setSessions(w.MachineID, workerRow(w, proto.StatusWorking, time.Now()))
+		return "closed", nil
+	})
+	if _, err := acceptReview(s, task.ID, nil); err == nil || !strings.Contains(err.Error(), "report_to_supervisor") || todoNow(s, task.ID).DoneAt != nil {
+		t.Fatalf("accepted work that resumed during delivery verification: %v", err)
 	}
 }
 

@@ -111,6 +111,7 @@ func TestReviewLeftWaitingByASideConversationGoesToTheMainConversation(t *testin
 		t.Fatalf("told the main conversation %d time(s) and the side conversation %d: want once each", n, m)
 	}
 
+	workerReportedDone(t, s, todo.ID)
 	if _, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1)); err != nil {
 		t.Fatal(err)
 	}

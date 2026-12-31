@@ -778,6 +778,7 @@ func TestASideConversationAboveASupervisorKeepsScopeAndReview(t *testing.T) {
 	if _, err := runJSON(t, s, "stranger", "task_review", withTodo(task.ID, closeTaskArgs("unwanted", "no"))); err == nil {
 		t.Fatal("a stranger's task_review went through")
 	}
+	workerReportedDone(t, s, task.ID)
 	if _, err := runJSON(t, s, side.SessionID, "task_review", map[string]any{"todo_id": task.ID,
 		"accept": map[string]any{"evidence": []map[string]any{{"criterion": 1, "proof": "verified"}}}}); err != nil {
 		t.Fatalf("task_review of the conversation above: %v", err)

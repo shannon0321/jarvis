@@ -417,10 +417,21 @@ func TestStrippedInputFrameWarnsAndCorrectsOnlyTheNextPrompt(t *testing.T) {
 		f.writeStep(t, 1, "PLANNER_RESPONSE", "Ready.\nuser\n<USER_REQUEST>private result</USER_REQUEST>")
 		agent.reply(t, p.ID, map[string]any{"stopReason": acp.StopEndTurn})
 		synctest.Wait()
-		for i := 2; i <= 3; i++ {
-			p = f.prompted(t, agent, id, "continue", "", i)
+		agent.update(t, map[string]any{"sessionUpdate": acp.UpdateCommands, "availableCommands": []any{map[string]string{"name": "compact"}}})
+		synctest.Wait()
+		f.call(t, "session.send", id, map[string]any{"text": "/compact"})
+		p = agent.expect(t, acp.MethodSessionPrompt)
+		if text := decode[acp.PromptRequest](t, p.Params).Prompt[0].Text; text != "/compact" {
+			t.Errorf("rewrote slash command: %q", text)
+		}
+		agent.reply(t, p.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+		// A second prompt can be accepted before the first is exported.
+		for i := 0; i < 2; i++ {
+			f.call(t, "session.send", id, map[string]any{"text": "continue"})
+			p = agent.expect(t, acp.MethodSessionPrompt)
 			text := decode[acp.PromptRequest](t, p.Params).Prompt[0].Text
-			if !strings.HasSuffix(text, "continue") || strings.Contains(text, "private result") || strings.Contains(text, "input frame") != (i == 2) {
+			if !strings.HasSuffix(text, "continue") || strings.Contains(text, "private result") || strings.Contains(text, "input frame") != (i == 0) {
 				t.Errorf("prompt %d: %q", i, text)
 			}
 			agent.reply(t, p.ID, map[string]any{"stopReason": acp.StopEndTurn})

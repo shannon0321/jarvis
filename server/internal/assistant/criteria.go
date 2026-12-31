@@ -15,6 +15,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 // criterionReport is an agent's reading of one criterion by its number (criteria.Report).
@@ -174,12 +175,33 @@ func ranOf(t Todo) acceptance.Ran {
 	return r
 }
 
+// acceptanceWorkers reads the installed fleet at the ledger guard. With a
+// remote inventory, take the snapshot after hooks and outside the ledger lock.
+func (s *Service) acceptanceWorkers(ctx context.Context, t Todo) func(string, string) (proto.Session, bool) {
+	if s.devs != nil {
+		return s.rawNodeSession
+	}
+	workers := s.taskAgents(ctx, t)
+	return func(machine, session string) (proto.Session, bool) {
+		for _, row := range workers {
+			if row.MachineID == machine && row.SessionID == session {
+				return row, true
+			}
+		}
+		return proto.Session{}, false
+	}
+}
+
 // acceptGuard is the check the write of an acceptance makes against t as it is then (updateSupervisionGuarded): a
 // closed to-do, a pending decision, or a hub acceptance whose evidence is stale. It says why in refused.
 func (s *Service) acceptGuard(ctx context.Context, was Todo, a reviewRequest, waiting func(Todo) error, refused *error) func(Todo) bool {
 	ran, hub := ctx.Value(hubActingKey{}).(acceptance.Ran)
 	if !hub && a.lead == nil && a.Verdict != reviewAccepted {
 		return nil
+	}
+	var observe func(string, string) (proto.Session, bool)
+	if a.Verdict == reviewAccepted && was.Supervision != nil && was.DoneAt == nil {
+		observe = s.acceptanceWorkers(ctx, was)
 	}
 	return func(cur Todo) bool {
 		switch {
@@ -190,11 +212,34 @@ func (s *Service) acceptGuard(ctx context.Context, was Todo, a reviewRequest, wa
 		default:
 			if a.Verdict == reviewAccepted {
 				*refused = waiting(cur)
+				if *refused == nil && observe != nil {
+					*refused = s.waitForWorkers(cur, observe)
+				}
 			}
 			return *refused == nil
 		}
 		return false
 	}
+}
+
+// A report belongs to its worker. A sibling starting a turn changes the
+// task's work timestamp but cannot supersede this worker's native turn.
+func (s *Service) waitForWorkers(t Todo, observe func(string, string) (proto.Session, bool)) error {
+	for link := range s.activeTaskLinks(t) {
+		if link.Supervisor {
+			continue
+		}
+		row, listed := observe(link.Machine, link.Session)
+		if listed && !supervision.LiveSession(row) {
+			continue
+		}
+		report, done := t.FinishedBy(link.Machine, link.Session, row)
+		turn := workerTurn(row)
+		if !done || turn != nil && turn.ID != "" && !supervision.SameNativeTurn(report.Turn, turn.ID) {
+			return fmt.Errorf("task %s: wait for worker %s to report completion with report_to_supervisor(kind=done) before accepting", t.ID, link.Session)
+		}
+	}
+	return nil
 }
 
 // todoAcceptanceWait keeps an open question with whoever can settle it.

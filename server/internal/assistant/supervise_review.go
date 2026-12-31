@@ -282,13 +282,6 @@ func (s *Service) review(ctx context.Context, self string, a reviewRequest) (str
 			return "", err
 		}
 		if t.Supervision != nil && a.Outcome != outcomeCannot {
-			for _, worker := range s.taskAgents(ctx, t) {
-				if supervision.LiveSession(worker) {
-					if _, ok := s.reportedTurn(t, worker, s.workerTurnKey(t, worker)); !ok {
-						return "", fmt.Errorf("task %s: wait for running worker %s to report completion with report_to_supervisor(kind=done) before accepting", t.ID, worker.SessionID)
-					}
-				}
-			}
 			if err := criteria.Complete(t.Supervision.DoneWhen, verification.Checks); err != nil {
 				return "", err
 			}

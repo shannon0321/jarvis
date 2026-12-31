@@ -31,6 +31,7 @@ func TestLongCriteriaSurvivePlanningScopeAndReview(t *testing.T) {
 		if _, err := runJSON(t, s, "conv1", "todo_get", map[string]any{"id": task.ID}); err != nil {
 			t.Fatal(err)
 		}
+		workerReportedDone(t, s, task.ID)
 		if _, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(task.ID, 1, 2)); err != nil {
 			t.Fatal(err)
 		}
@@ -60,6 +61,7 @@ func TestTaskReviewChecksByNumber(t *testing.T) {
 	if cur := todoNow(s, todo.ID); cur.DoneAt != nil || len(cur.Supervision.Reviews) != 0 {
 		t.Fatalf("a refused review changed the task: %+v", cur.Supervision)
 	}
+	workerReportedDone(t, s, todo.ID)
 	res, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1, 2))
 	if err != nil || !strings.Contains(res, "accepted and closed") || !strings.Contains(res, "Against its brief: 2 of 2 met.") || strings.Contains(res, "浅色 / 深色截图贴进 PR") {
 		t.Fatalf("accept by number: %s %v", res, err)

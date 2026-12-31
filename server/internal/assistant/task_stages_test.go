@@ -204,6 +204,7 @@ func TestTaskStageReviewVerdict(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			workerReportedDone(t, s, todo.ID)
 			args := acceptEveryCriterion(todoNow(s, todo.ID))
 			if tc.outcome == "cannot" {
 				args = map[string]any{"todo_id": todo.ID, "close": map[string]any{"outcome": "cannot", "why": "Review complete"}}

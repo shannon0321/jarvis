@@ -238,17 +238,17 @@ func (h *Projection) ContextWindow() int { return h.usage.contextWindow }
 
 // ContextSnapshot contains the checkpoint and occupation in one native export.
 type ContextSnapshot struct {
-	PromptEcho bool
-	Sequence   int
-	Cycles     int
-	Used       int
-	Pre        int
-	Model      string
-	Window     int
+	EchoStep int
+	Sequence int
+	Cycles   int
+	Used     int
+	Pre      int
+	Model    string
+	Window   int
 }
 
 func (h *Projection) NativeContext() ContextSnapshot {
-	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions, PromptEcho: h.usage.echoStep != 0,
+	return ContextSnapshot{Sequence: h.seq, Cycles: h.usage.compactions, EchoStep: h.usage.echoStep,
 		Used: h.usage.contextTokens, Pre: h.usage.checkpointPreTokens, Model: h.usage.model, Window: h.usage.contextWindow}
 }
 

@@ -71,7 +71,7 @@ func (t Todo) FinishedBy(machine, session string, row proto.Session) (todorecord
 	}
 	r, ok := t.Supervision.Control.Reported[machine+"/"+session]
 	switch {
-	case !ok || !t.HeldBy(machine, session, r.At),
+	case !ok || !r.ResumedAt.IsZero() || !t.HeldBy(machine, session, r.At),
 		t.Supervision.ReworkedAfter(r.At),
 		row.Facets != nil && row.Facets.Turn != nil && row.Facets.Turn.StartedAt.After(r.At):
 		return todorecord.DoneReport{}, false

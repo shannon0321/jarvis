@@ -120,6 +120,7 @@ func TestSpecEditWaitsForNaturalWakeAndExplicitRead(t *testing.T) {
 	if got := s.renderQueuedDigest(ctx, "conv1", entries); strings.Contains(got, "Specification updated") {
 		t.Fatalf("the acknowledged revision was repeated:\n%s", got)
 	}
+	workerReportedDone(t, s, todo.ID)
 	if out, err := runJSON(t, s, "conv1", "task_review", acceptByNumbers(todo.ID, 1)); err != nil || !strings.Contains(out, "accepted and closed") {
 		t.Fatalf("fresh accept: %q, %v", out, err)
 	}

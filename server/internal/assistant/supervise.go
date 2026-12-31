@@ -554,6 +554,21 @@ func (s *Service) changeReports(ctx context.Context, id string, change func(Todo
 	return true
 }
 
+// A reactive wake can reuse a native turn ID. Keep the evidence, but
+// retire its completion claim when that same worker resumes work.
+func (s *Service) resumeReportedWorker(ctx context.Context, id, machine, session string, at time.Time) {
+	ref := s.sessionKey(machine, session)
+	s.changeReports(ctx, id, func(_ Todo, c *todorecord.Control) bool {
+		report, ok := c.Reported[ref]
+		if !ok || !report.ResumedAt.IsZero() || report.At.After(at) {
+			return false
+		}
+		report.ResumedAt = at.UTC()
+		c.Reported[ref] = report
+		return true
+	})
+}
+
 func (s *Service) keepDoneReport(ctx context.Context, t Todo, machine, session string, report todorecord.DoneReport) {
 	ref := s.sessionKey(machine, session)
 	s.changeReports(ctx, t.ID, func(_ Todo, c *todorecord.Control) bool {

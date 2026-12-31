@@ -292,7 +292,7 @@ func TestRacingDigestSurvivesBusySuccessor(t *testing.T) {
 			return c
 		}
 		var received []string
-		busy := false
+		refusal := ""
 		h.f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
 			var p struct {
 				ID   string `json:"once_id"`
@@ -301,14 +301,13 @@ func TestRacingDigestSurvivesBusySuccessor(t *testing.T) {
 			if err := json.Unmarshal(raw, &p); err != nil {
 				return nil, err
 			}
-			if busy {
-				return nil, logicalRefusal(ctx, "busy")
+			if refusal != "" {
+				return nil, &rpc.Error{Code: refusal, Data: json.RawMessage(`{"delivered":"none"}`)}
 			}
 			if !strings.HasSuffix(p.Text, p.ID) {
 				t.Fatalf("lost digest %q: %q", p.ID, p.Text)
 			}
 			received = append(received, p.ID)
-			busy = true
 			return map[string]bool{"ok": true}, nil
 		})
 		// An existing claim holds later relay work. A second digest can
@@ -334,14 +333,16 @@ func TestRacingDigestSurvivesBusySuccessor(t *testing.T) {
 		if c.Switch != nil || len(received) != 1 {
 			t.Fatalf("first delivery: %v, switch=%+v", received, c.Switch)
 		}
-		if err := h.s.drainLogicalInput(ctx, h.store, c); err != nil {
-			t.Fatal(err)
+		for _, code := range []string{assistantwire.CodeConversationBusy, proto.CodeInteractionPending, "compacting", "adapter_busy"} {
+			refusal = code
+			if err := h.s.drainLogicalInput(ctx, h.store, c); err != nil {
+				t.Fatal(err)
+			}
+			if pending, err := h.store.ConversationInputPending(ctx, "server", handoverMain); err != nil || !pending {
+				t.Fatalf("%s lost the second digest: pending=%v err=%v", code, pending, err)
+			}
 		}
-		pending, err := h.store.ConversationInputPending(ctx, "server", handoverMain)
-		if err != nil || !pending {
-			t.Fatalf("busy successor lost the second digest: pending=%v err=%v", pending, err)
-		}
-		busy = false
+		refusal = ""
 		for range 2 {
 			if err := h.s.drainLogicalInput(ctx, h.store, load()); err != nil {
 				t.Fatal(err)

@@ -223,6 +223,28 @@ func (a *Native) SubmitTerminal(p TerminalSubmission) error {
 	return nil
 }
 
+// CommandOnly: text is one line that is a slash command, with or without arguments ("/compact", "/model opus"),
+// and no picture goes with it. A path ("/data/logs") or a message of several lines is not.
+func CommandOnly(text string, images int) bool {
+	return images == 0 && !strings.ContainsAny(strings.TrimSpace(text), "\r\n") && CommandWord(text) != ""
+}
+
+// CommandWord is the lower-cased command at the start of text ("/compact"), "" when text does not start with one.
+func CommandWord(text string) string {
+	word, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	if len(word) < 2 || word[0] != '/' || !isASCIILetter(rune(word[1])) {
+		return ""
+	}
+	for _, r := range word[2:] {
+		if !isASCIILetter(r) && (r < '0' || r > '9') && r != '_' && r != '-' && r != ':' {
+			return ""
+		}
+	}
+	return strings.ToLower(word)
+}
+
+func isASCIILetter(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' }
+
 // TerminalOnlyCommand protects manual input as well as picker selections.
 // Only the current driver can make a terminal command invocable as a prompt.
 func TerminalOnlyCommand(agent, text string, commands []proto.SlashCommand) bool {

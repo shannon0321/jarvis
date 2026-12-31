@@ -78,6 +78,7 @@ func TestEveryCriterionTypedAndMetStillRequiresMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	freezeDigestTimers(t.Context(), s) // send one digest below after the checks and the worker stop
+	workerReportedDone(t, s, todo.ID)
 	reviewWaits(t, s, todo.ID)
 	s.tasks.outcomeRuns.Wait()
 	got := todoNow(s, todo.ID)
@@ -216,6 +217,7 @@ func TestAReviewByNumberIsRefusedWhenTheListChangedDuringTheCall(t *testing.T) {
 		}
 		return "closed", nil
 	})
+	workerReportedDone(t, s, todo.ID)
 	_, err := s.toolTaskReview(context.Background(), "conv1", json.RawMessage(`{"todo_id":"`+todo.ID+`","accept":{
 		"evidence":[{"criterion":1,"proof":"merged"},{"criterion":2,"proof":"seen"}]}}`))
 	if !errors.Is(err, criteria.ErrChanged) {
@@ -246,6 +248,7 @@ func TestTheHubsAcceptanceAndAReviewersOwnTakeEffectOnce(t *testing.T) {
 	if _, err := declareChecks(s, todo.ID, bothTyped); err != nil {
 		t.Fatal(err)
 	}
+	workerReportedDone(t, s, todo.ID)
 	reviewWaits(t, s, todo.ID) // the hub's run starts and waits at the forge
 	var wg sync.WaitGroup
 	var reviewerErr error
