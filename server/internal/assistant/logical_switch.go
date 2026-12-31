@@ -643,6 +643,9 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		if err != nil {
 			return err
 		}
+		if c == nil {
+			return nil
+		}
 		if active, ok := c.Active(); ok && (active.MachineID != targetSeg.MachineID || active.SessionID != targetSeg.SessionID) {
 			s.historySegmentChanged(active.MachineID, active.SessionID)
 		}

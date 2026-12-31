@@ -43,6 +43,11 @@ type historySynced struct {
 	lastTextHash uint64
 }
 
+type historyResume struct {
+	after   int
+	syncGen uint64
+}
+
 type conversationHistoryBook struct {
 	mu                      sync.Mutex
 	wake                    chan struct{}
@@ -50,6 +55,7 @@ type conversationHistoryBook struct {
 	probed                  map[historyKey]time.Time
 	probedGen               map[historyKey]uint64
 	syncGen                 map[string]uint64
+	resume                  map[historyKey]historyResume
 	synced                  map[historyKey]historySynced
 	syncedEvictAt           time.Time
 	observeReq, observeDone map[historyKey]uint64
@@ -101,6 +107,11 @@ func (s *Service) historyMachineReconnected(machine string) {
 			delete(s.history.retry, k)
 		}
 	}
+	for k := range s.history.resume {
+		if slices.Contains(aliases, k.machine) {
+			delete(s.history.resume, k)
+		}
+	}
 	s.history.mu.Unlock()
 }
 
@@ -122,6 +133,7 @@ func (s *Service) historySegmentChanged(machine, session string) {
 		delete(s.history.synced, k)
 		delete(s.history.probed, k)
 		delete(s.history.probedGen, k)
+		delete(s.history.resume, k)
 		delete(s.history.retry, k)
 	}
 	s.history.mu.Unlock()
@@ -212,6 +224,7 @@ func (s *Service) recordHistorySynced(k historyKey, change, syncGen uint64, prob
 	} else {
 		delete(s.history.synced, k)
 	}
+	delete(s.history.resume, k)
 	delete(s.history.retry, k)
 }
 
@@ -274,6 +287,16 @@ func (s *Service) pruneHistoryMachine(machine string, seen map[historyKey]bool) 
 		if slices.Contains(aliases, k.machine) && !seen[k] && s.history.changes[k] == s.history.checked[k] {
 			delete(s.history.changes, k)
 			delete(s.history.checked, k)
+		}
+	}
+	for k := range s.history.resume {
+		if slices.Contains(aliases, k.machine) && !seen[k] {
+			delete(s.history.resume, k)
+		}
+	}
+	for k, r := range s.history.retry {
+		if !r.Deleted && slices.Contains(aliases, k.machine) && !seen[k] {
+			delete(s.history.retry, k)
 		}
 	}
 	s.history.mu.Unlock()
@@ -725,6 +748,7 @@ func (s *Service) historySweep(ctx context.Context, st conversationHistoryStore)
 					delete(s.history.checked, k)
 					delete(s.history.probed, k)
 					delete(s.history.probedGen, k)
+					delete(s.history.resume, k)
 					delete(s.history.synced, k)
 					delete(s.history.observeReq, k)
 					delete(s.history.observeDone, k)
@@ -753,6 +777,7 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 	moved := change != s.history.checked[k]
 	probedAt := s.history.probed[k]
 	probedGen := s.history.probedGen[k]
+	resume, hasResume := s.history.resume[k]
 	synced, hasSynced := s.history.synced[k]
 	obsReq := s.history.observeReq[k]
 	obsDone := s.history.observeDone[k]
@@ -764,7 +789,7 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 	if err := s.conversationAvailable(ctx, machine, c.SessionID); err != nil {
 		return err
 	}
-	reconnected := !probedAt.IsZero() && probedGen != syncGen
+	reconnected := probedGen != syncGen
 	observePending := obsReq != obsDone
 	probeInterval := historyQuietInterval(k)
 	if historySessionActive(c, now) {
@@ -776,6 +801,7 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 	if !force && !observePending && hasSynced && synced.rev == c.Rev {
 		return nil
 	}
+	fullRescan := c.Rev == 0 && (reconnected || zeroRevMoved)
 	read := 0 // the last line this sync read
 	for i := range 8 {
 		if s.historyDB(ctx) == nil {
@@ -791,9 +817,8 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 			return err
 		}
 		revision := c.Rev
-		if !force && h != nil && h.Revision == revision && h.TailSeq != nil &&
-			conversationlog.Covers(h.Coverage, 0, *h.TailSeq) && h.SummaryKnown &&
-			(revision > 0 || !probedAt.IsZero()) {
+		if !force && h != nil && revision > 0 && h.Revision == revision && h.TailSeq != nil &&
+			conversationlog.Covers(h.Coverage, 0, *h.TailSeq) && h.SummaryKnown {
 			if observePending {
 				if err := s.observeLogicalHistory(ctx, k, obsReq, machine, c.SessionID, h.History, c.Rev, true); err != nil {
 					return err
@@ -813,10 +838,15 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 		}
 		// A row of the last exchange changes after it was stored (a tool's result, a corrected line): a transcript that
 		// moved is read again from there, not only after its stored end. On a rev=0 reconnect or metadata change,
-		// re-read from seq 0 so a same-sequence edit is never masked by after_seq=tail.
+		// re-read from seq 0 (continuing from a yielded multi-sweep cursor for the same syncGen) so a same-sequence
+		// edit is never masked by after_seq=tail.
 		if i == 0 && after > 0 {
-			if c.Rev == 0 && (reconnected || zeroRevMoved) {
-				after = 0
+			if fullRescan {
+				if hasResume && resume.syncGen == syncGen && resume.after > 0 && resume.after <= after {
+					after = resume.after
+				} else {
+					after = 0
+				}
 			} else if moved || h.Revision != c.Rev {
 				if after, err = history.ExchangeStart(ctx, st, h, after); err != nil {
 					return err
@@ -921,6 +951,16 @@ func (s *Service) historySync(ctx context.Context, st conversationHistoryStore, 
 			s.recordHistorySynced(k, change, syncGen, s.historyNow(), c, complete)
 			return nil
 		}
+	}
+	if fullRescan && read > 0 {
+		s.history.mu.Lock()
+		if s.history.syncGen[machine] == syncGen {
+			if s.history.resume == nil {
+				s.history.resume = map[historyKey]historyResume{}
+			}
+			s.history.resume[k] = historyResume{after: read, syncGen: syncGen}
+		}
+		s.history.mu.Unlock()
 	}
 	s.historyWake() // more legacy pages remain; continue in the next bounded sweep
 	return nil

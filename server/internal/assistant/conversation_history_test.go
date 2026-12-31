@@ -994,18 +994,151 @@ func TestHistorySyncedOverflow4097DoesNotEvictProbedOrThrashRPCs(t *testing.T) {
 		t.Fatalf("probed evicted on synced cap: len=%d first=%v overflow=%v overflowZero=%v", probedLen, firstStillProbed, overflowProbed, overflowZeroProbed)
 	}
 
-	// Subsequent ticks across cached and overflow (both rev>0 and rev=0) quiet rows must issue ZERO RPCs.
+	// Subsequent ticks across cached and rev>0 overflow quiet rows must issue ZERO RPCs.
 	reads.Store(0)
 	now = now.Add(31 * time.Second)
 	for range 3 {
-		for _, row := range []proto.Session{first, overflow, overflowZero} {
+		for _, row := range []proto.Session{first, overflow} {
 			if err := s.historySync(ctx, st, "server", row); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	if got := reads.Load(); got != 0 {
-		t.Fatalf("4097+ quiet sessions thrashed with %d RPCs, want 0", got)
+		t.Fatalf("4097+ rev>0 quiet sessions thrashed with %d RPCs, want 0", got)
+	}
+
+	// Overflowed rev=0 (!hasSynced) must NOT take the DB shortcut, so a LastText edit is detected.
+	overflowZero.LastText = "edited while overflowed"
+	reads.Store(0)
+	if err := s.historySync(ctx, st, "server", overflowZero); err != nil {
+		t.Fatal(err)
+	}
+	if got := reads.Load(); got == 0 {
+		t.Fatal("overflowed rev=0 (!hasSynced) took DB shortcut and missed LastText edit")
+	}
+}
+
+func TestHistoryReconnectRevZeroMultiPage4001CompletesWithoutLooping(t *testing.T) {
+	s, f, database, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+	const machine, id = "server", "main-chat"
+	k := historyKey{machine, id}
+
+	// Build a 4,001-item conversation (> 8 pages * 500 items per sweep).
+	items := make([]proto.Item, 4001)
+	for i := range items {
+		seq := i + 1
+		items[i] = proto.Item{ID: fmt.Sprintf("it-%d", seq), Seq: seq, Role: "assistant", Kind: proto.KindText, Text: fmt.Sprintf("line %d", seq)}
+	}
+	rt.mu.Lock()
+	rt.items = items
+	rt.mu.Unlock()
+	row := proto.Session{SessionID: id, Assistant: true, Status: proto.StatusIdle, Rev: 0, UpdatedAt: now.Add(-time.Hour), LastText: "line 4001"}
+	f.setSessions(machine, row)
+
+	// Initial sync takes 2 bounded sweeps (8 pages + 1 final page).
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit seq 4001 in place (beyond the 8-page yield boundary) and trigger a reconnect.
+	rt.mu.Lock()
+	rt.items[4000].Text = "line 4001 edited across reconnect"
+	rt.after = nil
+	rt.mu.Unlock()
+	s.historyMachineReconnected(machine)
+
+	// Sweep 1 covers pages 1..8 (after_seq 0..3500) and stores resume cursor at 4000.
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	s.history.mu.Lock()
+	res, hasRes := s.history.resume[k]
+	s.history.mu.Unlock()
+	if !hasRes || res.after != 4000 {
+		t.Fatalf("after 8-page yield: resume=%+v has=%v, want after=4000", res, hasRes)
+	}
+
+	// Sweep 2 resumes at after_seq=4000 (NOT 0!), completes page 9, clears resume, and updates item 4001.
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	afterSeqs := slices.Clone(rt.after)
+	rt.mu.Unlock()
+	if len(afterSeqs) != 9 || afterSeqs[0] != 0 || afterSeqs[8] != 4000 {
+		t.Fatalf("multi-sweep rev=0 reconnect cursors = %v, want 9 reads starting 0..4000", afterSeqs)
+	}
+	s.history.mu.Lock()
+	_, stillRes := s.history.resume[k]
+	probedGen, syncGen := s.history.probedGen[k], s.history.syncGen[machine]
+	s.history.mu.Unlock()
+	if stillRes || probedGen != syncGen {
+		t.Fatalf("post-completion state: resume=%v probedGen=%d syncGen=%d", stillRes, probedGen, syncGen)
+	}
+	stored, err := database.ConversationItem(ctx, machine, id, "h1", "it-4001")
+	if err != nil || stored == nil || stored.Item.Text != "line 4001 edited across reconnect" {
+		t.Fatalf("item 4001 not updated past page 8: %+v %v", stored, err)
+	}
+
+	// Sweep 3 must now be completely quiet (0 RPCs, no infinite loop).
+	rt.mu.Lock()
+	rt.after = nil
+	rt.mu.Unlock()
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	extraReads := len(rt.after)
+	rt.mu.Unlock()
+	if extraReads != 0 {
+		t.Fatalf("settled post-reconnect sweep issued %d reads, want 0", extraReads)
+	}
+}
+
+type nilAfterActivateStore struct {
+	*managerstore.Store
+	activated atomic.Bool
+}
+
+func (w *nilAfterActivateStore) ActivateConversationSegment(ctx context.Context, machine, session, op string, epoch int64) error {
+	if err := w.Store.ActivateConversationSegment(ctx, machine, session, op, epoch); err != nil {
+		return err
+	}
+	w.activated.Store(true)
+	return nil
+}
+
+func (w *nilAfterActivateStore) LogicalConversation(ctx context.Context, machine, session string) (*managerstore.LogicalConversation, error) {
+	if w.activated.Load() {
+		return nil, nil // simulate root deleted concurrently before post-activation reload
+	}
+	return w.Store.LogicalConversation(ctx, machine, session)
+}
+
+func TestAdvanceLogicalConversationNilRootAfterActivationDoesNotPanic(t *testing.T) {
+	s, f, database, _ := logicalPair(t, "codex")
+	ctx := t.Context()
+	f.answerNode("assistant.segment.retire", func(string, json.RawMessage) (any, error) {
+		return map[string]bool{"ok": true}, nil
+	})
+	c, err := database.LogicalConversation(ctx, "server", "side-chat")
+	if err != nil || c == nil || c.Switch == nil {
+		t.Fatalf("prepared logical conversation: %+v %v", c, err)
+	}
+	wrapped := &nilAfterActivateStore{Store: database}
+	if err := s.advanceLogicalConversation(ctx, wrapped, c); err != nil {
+		t.Fatalf("nil root after activation returned error: %v", err)
+	}
+	if !wrapped.activated.Load() {
+		t.Fatal("activation did not run")
 	}
 }
 
