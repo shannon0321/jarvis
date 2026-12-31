@@ -350,3 +350,25 @@ func TestStaleModelKeyKeepsErrorWhenContinuationIsRefused(t *testing.T) {
 		f.close()
 	})
 }
+
+func TestStaleModelKeyCannotContinueOnAnUnknownDefault(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id := "agy-" + fixtureCascade
+		start := f.call(t, "session.start", id, map[string]any{"cwd": f.cwd, "is_main": true, "assistant": true})
+		a := f.agent(t)
+		a.openUnlisted(t, acp.MethodSessionNew)
+		if err := start.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		f.stored(t)
+		prompt := f.prompted(t, a, id, "hello", "input-1", 0)
+		a.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+		a.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		if len(f.agents) != 0 || stopped(a) || f.session(id).TurnErrorKind != proto.TurnErrorTransient {
+			t.Fatal("a default without a native ID cannot be resumed on a different server")
+		}
+	})
+}

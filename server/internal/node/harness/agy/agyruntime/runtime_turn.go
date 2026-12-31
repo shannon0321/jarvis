@@ -143,7 +143,7 @@ func (r *Runtime) continueAfterCatalogFailure(failed row, n *native) {
 	quiet := r.natives[id] == n && r.quietBlockerLocked(id, r.sessions[id], flight) == ""
 	r.mu.Unlock()
 	if !quiet || s.Archived || s.UpdatedAt != failed.UpdatedAt || s.TurnErrorCode != modelCatalogUnavailable ||
-		s.Model != n.appliedModel() || s.PermissionMode != failed.PermissionMode || !hasNativeStore(r.dataFor(n.conversation), n.conversation) {
+		s.Model == "" || s.Model != n.appliedModel() || s.PermissionMode != failed.PermissionMode || !hasNativeStore(r.dataFor(n.conversation), n.conversation) {
 		return
 	}
 	if err := r.sendTurn(ctx, s, flight, parameters{Text: prompts.RenderModelRetry(), Assistant: true}); err != nil && r.cfg.Logf != nil {
