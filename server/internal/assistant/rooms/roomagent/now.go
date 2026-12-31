@@ -168,7 +168,7 @@ func (d *Domain) publish(ctx context.Context, session, room, id, line, text stri
 	if strings.TrimSpace(text) == "" {
 		text = i18n.T(d.deps.Lang(ctx), "assistant-roomagent.failed", i18n.Args{"name": i18n.Verbatim(view.Me.Assistant)})
 	}
-	text, err = d.deps.Outgoing(ctx, session, room, text)
+	text, err = d.outgoing(ctx, session, room, text)
 	if err != nil {
 		// A policy refusal settles this delivery.
 		d.deps.Logf("rooms: %s: outgoing reply refused", room)

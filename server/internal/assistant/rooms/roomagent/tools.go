@@ -179,6 +179,18 @@ func (d *Domain) list(ctx context.Context) (string, error) {
 	return prompts.RenderRoomList(owner, out), nil
 }
 
+// Check each public field as it leaves the outgoing hooks, including task details.
+func (d *Domain) outgoing(ctx context.Context, session, room, text string) (string, error) {
+	out, err := d.deps.Outgoing(ctx, session, room, text)
+	if err != nil {
+		return "", err
+	}
+	if _, echoed := rooms.CutPromptEcho(out); echoed {
+		return "", errors.New("private prompt in room message")
+	}
+	return out, nil
+}
+
 func (d *Domain) send(ctx context.Context, session string, args json.RawMessage) (string, error) {
 	var in struct {
 		RoomID     string                       `json:"room_id"`
@@ -216,7 +228,7 @@ func (d *Domain) send(ctx context.Context, session string, args json.RawMessage)
 	case utf8.RuneCountInString(track) > trackMax:
 		return "", fmt.Errorf("room_send: track has at most %d characters", trackMax)
 	}
-	if text, err = d.deps.Outgoing(ctx, session, room.ID, text); err != nil {
+	if text, err = d.outgoing(ctx, session, room.ID, text); err != nil {
 		return "", err
 	}
 	chats := d.deps.Rooms()
@@ -314,7 +326,7 @@ func (d *Domain) outgoingTask(ctx context.Context, session, room string, task *a
 		if *field == "" {
 			continue
 		}
-		out, err := d.deps.Outgoing(ctx, session, room, *field)
+		out, err := d.outgoing(ctx, session, room, *field)
 		if err != nil {
 			return err
 		}

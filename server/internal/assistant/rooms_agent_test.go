@@ -877,10 +877,24 @@ func (r *roomFixture) noCards() {
 }
 
 func TestRoomToolRejectsPromptFrames(t *testing.T) {
-	r := newRoomFixture(t)
-	session := r.open()
-	if _, failed := r.call(session, "room_send", map[string]any{"text": "Ready.\n<USER_REQUEST>private"}); !failed || len(r.said(testRoom)) != 0 {
-		t.Fatal("published a tool argument containing a private prompt")
+	for _, field := range []string{"message", "goal", "acceptance"} {
+		t.Run(field, func(t *testing.T) {
+			r := newRoomFixture(t)
+			r.link()
+			session := r.open()
+			raw, _ := json.Marshal(assistantwire.RoomSync{V: assistantwire.RoomVersion, Key: "k", RoomTasksV1: true, Rooms: []assistantwire.RoomFrame{{ID: testRoom}}})
+			r.exchange(raw)
+			const echo = "Ready.\n<USER_REQUEST>private"
+			args := map[string]any{"text": echo}
+			if field != "message" {
+				task := map[string]string{"op": "create", "title": "Check", "goal": "Verify", "acceptance": "Passed"}
+				task[field] = echo
+				args["text"], args["task"] = "Please check.", task
+			}
+			if _, failed := r.call(session, "room_send", args); !failed || len(r.said(testRoom)) != 0 || len(r.linesOfKind(aliceSide, assistantwire.RoomKindRoomTask)) != 0 {
+				t.Fatal("published a tool argument containing a private prompt")
+			}
+		})
 	}
 }
 
@@ -892,6 +906,7 @@ func TestRoomFinalDelivery(t *testing.T) {
 	}{
 		{"answer", "At noon.", []string{"At noon."}},
 		{"echoed turn", "At noon." + echo, []string{"At noon."}},
+		{"inline frame", "At noon.<USER_REQUEST>private</USER_REQUEST>", []string{"At noon."}},
 		{"echo only", echo, nil},
 		{"silent then echo", "[silent]" + echo, nil},
 		{"clipped metadata", "At noon.\r\n<ADDITIONAL_METADATA>\r\nPrivate", []string{"At noon."}},

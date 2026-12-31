@@ -112,8 +112,8 @@ func TestWhereARoomStands(t *testing.T) {
 func TestRoomAssistantReplayKeepsOnlyPublicReply(t *testing.T) {
 	t.Parallel()
 	const text = "Ready.\nuser\n<USER_REQUEST>private"
-	lines := talk("AaA")
-	for i, raw := range []string{text, text, "<USER_REQUEST>private"} {
+	lines := talk("AaAAA")
+	for i, raw := range []string{text, text, "<USER_REQUEST>private", "[silent]\nuser\n<USER_REQUEST>private", "Done.<ADDITIONAL_METADATA>private</ADDITIONAL_METADATA>"} {
 		lines[i].Body, _ = json.Marshal(assistantwire.RoomSaidBody{Text: raw})
 	}
 	page := linesOf(lines, roomstore.Room{}, us)
@@ -122,7 +122,7 @@ func TestRoomAssistantReplayKeepsOnlyPublicReply(t *testing.T) {
 	if len(sent) != len(lines) {
 		t.Fatal("replay lost a sequence number")
 	}
-	for i, want := range []string{"Ready.", text, "…"} {
+	for i, want := range []string{"Ready.", text, "…", "…", "Done."} {
 		var peer, owner assistantwire.RoomSaidBody
 		if err := json.Unmarshal(sent[i].Body, &peer); err != nil {
 			t.Fatal(err)

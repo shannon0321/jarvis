@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 const (
@@ -169,7 +170,7 @@ func readSaid(l roomstore.Line) (b assistantwire.RoomSaidBody, clipped bool) {
 	_ = json.Unmarshal(l.Body, &b)
 	if l.Assistant {
 		b.Text, clipped = CutPromptEcho(b.Text)
-		if clipped && b.Text == "" {
+		if clipped && (b.Text == "" || b.Text == prompts.RoomSilent) {
 			b.Text = "…" // A numbered line must carry text for the peer to accept it.
 		}
 	}

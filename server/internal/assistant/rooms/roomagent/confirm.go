@@ -47,7 +47,7 @@ func (d *Domain) confirm(ctx context.Context, session string, args json.RawMessa
 	texts := []*string{&in.Ask.Question, &in.Ask.IfYes}
 	for _, text := range texts {
 		if *text = strings.TrimSpace(*text); *text != "" {
-			if *text, err = d.deps.Outgoing(ctx, session, room.ID, *text); err != nil {
+			if *text, err = d.outgoing(ctx, session, room.ID, *text); err != nil {
 				return "", err
 			}
 		}

@@ -166,7 +166,7 @@ func (d *Domain) PlanRoom(ctx context.Context, session, named string, titles []s
 			err = errors.New("public_title holds a password, a key or a private path, which never leave; say it without")
 		}
 		if err == nil {
-			titles[i], err = d.deps.Outgoing(ctx, session, room.ID, t)
+			titles[i], err = d.outgoing(ctx, session, room.ID, t)
 			if err == nil && (utf8.RuneCountInString(titles[i]) > assistantwire.RoomTitleMax || d.deps.Guard(titles[i]) != "" || shared && !rooms.ValidStepTitle(titles[i], d.deps.Guard)) {
 				err = errors.New("rewritten public_title is unsafe or too long")
 			}
