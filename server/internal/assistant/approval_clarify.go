@@ -59,7 +59,7 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 			return finishOneShot(ctx, r, op)
 		}
 	}
-	if approvalops.OwnerRequired(ctx) { // the taint fence left its approval to this card (asksOwnerItself)
+	if approvalops.Settings(ctx) == approvalops.OwnerOnly { // the taint fence left its approval to this card (asksOwnerItself)
 		ix, op = s.untrustedCard(ctx, ix, op)
 	}
 	live := ix.MachineID != "" && ix.SessionID != ""

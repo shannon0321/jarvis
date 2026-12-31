@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -114,14 +115,19 @@ func TestReindexOneRevAllocation(t *testing.T) {
 	if !isolatedSessionAllocation(t) {
 		return
 	}
-	h, m, bump := oneRevMachine(150)
-	per := allocated(func() {
-		bump()
-		h.reindexSessions(m)
+	// Keep relay scheduling in the measurement, but hold its asynchronous
+	// publication until after the process-wide allocation samples.
+	synctest.Test(t, func(t *testing.T) {
+		h, m, bump := oneRevMachine(150)
+		defer h.stopHelloWriters()
+		per := allocated(func() {
+			bump()
+			h.reindexSessions(m)
+		})
+		if per > 115_200 {
+			t.Fatalf("a sessions.revs of one session reindexes a 150-row machine in %d allocated bytes", per)
+		}
 	})
-	if per > 115_200 {
-		t.Fatalf("a sessions.revs of one session reindexes a 150-row machine in %d allocated bytes", per)
-	}
 }
 
 // BenchmarkIndexWholeList is the paged index's share of a whole-list update (broadcastSessions): the rows come

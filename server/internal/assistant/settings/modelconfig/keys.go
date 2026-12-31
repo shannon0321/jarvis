@@ -321,8 +321,8 @@ func (d *Domain) set(ctx context.Context, u Use, raw json.RawMessage) (*settings
 	if bypassing {
 		card = func(l i18n.Lang) string { return i18n.T(l, "assistant-model_settings.change_bypass", args(l)) }
 	}
-	if bypassing || approval.OwnerRequired(ctx) {
-		return &settings.Change{Card: card, Apply: func(ctx context.Context) (string, error) { return d.ownerCard(ctx, u, card, in) }}, nil
+	if approval.Settings(ctx).RequiresApproval(bypassing) {
+		return &settings.Change{Card: card, RequiresApproval: true, Apply: func(ctx context.Context) (string, error) { return d.ownerCard(ctx, u, card, in) }}, nil
 	}
 	return &settings.Change{
 		Card: card,
@@ -376,7 +376,7 @@ func (in Patch) target() (launcher, model string) {
 
 // ownerCard saves a change only once the owner allows it on a native card: one to bypassPermissions (a conversation may
 // not grant itself, or what it starts, a mode that skips every permission prompt), and any on a call marked
-// approval.OwnerRequired.
+// approval.OwnerOnly.
 func (d *Domain) ownerCard(ctx context.Context, u Use, card func(i18n.Lang) string, in Patch) (string, error) {
 	now := d.deps.Now().UTC()
 	shown, _ := json.Marshal(map[string]string{"setting": u.key(), "action": "set"})

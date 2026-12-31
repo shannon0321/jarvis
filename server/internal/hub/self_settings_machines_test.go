@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -91,5 +93,34 @@ func TestSelfSettingMachineManagerWaitsForTheOwner(t *testing.T) {
 	allow = true
 	if out, err := run(set); err != nil || len(asked) != 2 || h.machineOwner("box") != "m-0b0b0b" || !strings.Contains(out, "now carried by") {
 		t.Fatalf("allowed: %q %v, owner %s", out, err, h.machineOwner("box"))
+	}
+}
+
+func TestManagerSettingUsesTheCallingModeAcrossTheBus(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	n := newAssistantNode(t, h)
+	editSessions(n.m, func([]proto.Session) []proto.Session {
+		return []proto.Session{{SessionID: "main", MachineID: "server", Assistant: true, Status: proto.StatusIdle, PermissionMode: "plan"}}
+	})
+	mc := MachineConfig{ID: "box", Name: "Box", Kind: "local"}
+	m := newMachine(h, mc)
+	h.machines, h.byID[mc.ID] = append(h.machines, m), m
+	h.cfg.Machines = []MachineConfig{n.m.cfg, mc}
+	h.devices.entries, h.devices.started = slices.Clone(h.cfg.Machines), true
+	busToken(t, h, "m-0b0b0b", "Second")
+	if err := managerDB(t, h).PutSetting(t.Context(), "assistant", assistant.Settings{MachineID: "server", Main: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	h.askVia = func(context.Context, proto.Interaction) (proto.Resolution, error) {
+		return proto.Resolution{Allow: new(false)}, nil
+	}
+	a := dialAssistant(t, h, srv.URL, false)
+	raw := json.RawMessage(`{"action":"set","key":"machines.manager","value":{"machine_id":"box","manager_id":"m-0b0b0b"}}`)
+	for _, class := range []string{"prompting", "bypass"} {
+		proof := proto.SourcePermission{At: time.Now(), Session: "main", Generation: "one", Class: class, Digest: proto.SourceCallDigest("persona_settings", raw)}
+		result := a.svc.Tool(devicewire.WithSourcePermission(t.Context(), proof), assistantwire.ToolCall{Name: "persona_settings", SessionID: "main", MachineID: "server", Arguments: raw})
+		if result.IsError || (h.machineOwner("box") == "m-0b0b0b") != (class == "bypass") || (class == "prompting" && !strings.Contains(textOf(result), "declined")) {
+			t.Fatalf("mode %s, manager %s, result %s", class, h.machineOwner("box"), textOf(result))
+		}
 	}
 }

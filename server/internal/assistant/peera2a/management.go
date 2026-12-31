@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/a2awire"
+	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
@@ -354,7 +355,8 @@ func (d *Domain) ResolveConnection(ctx context.Context, c ConnectionChange, allo
 					w.Deadline = now.Add(2 * time.Minute)
 					w.Result = result
 					w.Device = assistantwire.DecisionOf(ctx).DeviceID
-					if w.Device == "" {
+					// A direct change has no approving device and cannot attach a credential.
+					if w.Device == "" && approval.Settings(ctx) != approval.Direct {
 						return errControl
 					}
 					if err := tx.WatchConnection(w); err != nil {

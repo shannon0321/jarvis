@@ -255,8 +255,8 @@ func (d *Store) PauseExtensionBrick(ctx context.Context, kind, id, by, reason st
 type SourceChange struct {
 	ID, Body, Catalog, SealedEnv, SealedHeaders string
 	Revision                                    int64
-	// OwnerOnboarding is the Manager's authorization of passwordless personal-node onboarding.
-	OwnerOnboarding bool
+	// Direct is the Manager's authorization to activate a source without a card.
+	Direct bool
 }
 
 func (d *Store) StageExtensionSources(ctx context.Context, changes []SourceChange, card string) error {
@@ -285,7 +285,7 @@ func (d *Store) SaveExtensionSources(ctx context.Context, changes []SourceChange
 				if card != "" && (cur.PendingCardID != card || cur.PendingDigest != digest || cur.PendingBody != c.Body) {
 					return ErrBrickChanged
 				}
-				if card == "" && c.Body != "" && !cur.Approved() && !c.OwnerOnboarding {
+				if card == "" && c.Body != "" && !cur.Approved() && !c.Direct {
 					return ErrBrickChanged
 				}
 				_, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $2, digest = $3, approved_digest = $3,
@@ -377,7 +377,7 @@ type BundleChange struct {
 	Revision                          int64
 	Remove, Staged                    bool
 	Catalog, SealedEnv, SealedHeaders string
-	OwnerOnboarding                   bool
+	Direct                            bool
 }
 
 // BundleDigest pins what a bundle makes of every definition it touches.
@@ -451,8 +451,8 @@ func promoteBundled(ctx context.Context, tx *db.Tx, c BundleChange, card string)
 		if c.Staged && card != "" && (cur.PendingCardID != card || cur.PendingDigest != digest || cur.PendingBody != c.Body) {
 			return ErrBrickChanged
 		}
-		// A cardless source must be in force already or authorized by the Manager for local onboarding.
-		if !c.Staged && c.Kind == BrickSource && c.Body != "" && !cur.Approved() && !c.OwnerOnboarding {
+		// A cardless source must be in force already or authorized by the Manager.
+		if !c.Staged && c.Kind == BrickSource && c.Body != "" && !cur.Approved() && !c.Direct {
 			return ErrBrickChanged
 		}
 		if _, err := tx.Exec(ctx, `UPDATE extension_bricks SET body = $3, digest = $4, approved_digest = $4,

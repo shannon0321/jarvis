@@ -184,10 +184,7 @@ func (d *Domain) importShellAlias(ctx context.Context, call assistantwire.ToolCa
 	ix.ID, ix.MachineID, ix.SessionID = "ix_"+c.Random(16), call.MachineID, call.SessionID
 	ix.CreatedAt = d.now()
 	ix.ExpiresAt = ix.CreatedAt.Add(15 * time.Minute)
-	op := approval.Operation{NativeOnly: true, Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
-		if !r.UserAllowed() {
-			return "", approval.ErrStale
-		}
+	apply := func(ctx context.Context, _ map[string]string) (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, importTimeout)
 		defer cancel()
 		res, err := c.Import(ctx, ImportRequest{Machine: req.Machine, Alias: req.Alias, Providers: []string{p.Name}, HideAliases: req.HideAliases})
@@ -195,8 +192,8 @@ func (d *Domain) importShellAlias(ctx context.Context, call assistantwire.ToolCa
 			return "", errors.New("launcher_import_failed")
 		}
 		return launcherJSON(map[string]any{"imported": res}), nil
-	}}
-	out, err := c.Approve(ctx, ix, op)
+	}
+	out, err := c.approve(ctx, ix, apply)
 	if err != nil {
 		return proto.TextResult("launcher_approval_failed", true)
 	}

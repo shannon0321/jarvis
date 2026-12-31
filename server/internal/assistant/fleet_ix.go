@@ -1382,7 +1382,7 @@ func (s *Service) fullAccess(ctx context.Context, machine, session string) bool 
 }
 
 func (s *Service) bypassAutoAllow(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
-	if !askroute.ToolPermission(ix) || reservedCard(ix) || !s.fullAccess(ctx, ix.MachineID, ix.SessionID) {
+	if approvalops.Settings(ctx) == approvalops.OwnerOnly || !askroute.ToolPermission(ix) || reservedCard(ix) || !s.fullAccess(ctx, ix.MachineID, ix.SessionID) {
 		return proto.Resolution{}, false
 	}
 	// Redacted before it is cut: a secret cut in half would not be recognised any more.

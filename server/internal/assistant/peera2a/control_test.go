@@ -264,3 +264,43 @@ func TestConnectionObservationDoesNotTakeQueuedWork(t *testing.T) {
 		t.Fatal("old client can validate a managed connection")
 	}
 }
+
+func TestDirectSettingsApplyConnectionWithoutAnOwnerDecision(t *testing.T) {
+	t.Parallel()
+	f := pairing(newFixture(t))
+	f.grants = []bus.CredentialMatch{{ID: "bound"}}
+	ctx := approval.WithSettingsMode(t.Context(), approval.Direct)
+	for _, args := range []string{
+		`{"action":"add","key":"connections.a2a","value":{"id":"lab","name":"Lab","binding":"reverse-pull-lease","credential_ref":"existing-match"}}`,
+		`{"action":"set","key":"connections.a2a","value":{"id":"lab","version":1,"intent":"pause"}}`,
+	} {
+		raw := json.RawMessage(args)
+		proof := proto.SourcePermission{At: f.clock.Now(), Session: "main", Generation: "one", Class: "bypass", Digest: proto.SourceCallDigest("persona_settings", raw)}
+		result := f.d.Manage(devicewire.WithSourcePermission(ctx, proof), "local", "main", raw)
+		if result.IsError || len(f.cards) != 0 || !strings.Contains(result.Content[0].Text, `"state":"registered"`) {
+			t.Fatalf("unexpected result %+v, cards %d", result, len(f.cards))
+		}
+	}
+	if p := readConnection(t, f.fixture, "lab"); p.Enabled || p.ConfigVersion != 2 {
+		t.Fatalf("pause: %+v", p)
+	}
+}
+
+func TestDirectDiscoveryReturnsTheRegistrationWatch(t *testing.T) {
+	t.Parallel()
+	a := newMockAgent(t)
+	f := pairing(v1Fixture(t, a))
+	prior := f.d.deps.Egress
+	f.d.deps.Egress = func(o egressguard.Options) egressguard.Options { o.Policy = egressguard.AllowLoopback; return prior(o) }
+	raw := json.RawMessage(`{"action":"add","key":"connections.a2a","value":{"id":"lab","name":"Lab","binding":"standard-a2a-v1","card_url":"` + a.base() + `"}}`)
+	proof := proto.SourcePermission{At: f.clock.Now(), Session: "main", Generation: "one", Class: "bypass", Digest: proto.SourceCallDigest("persona_settings", raw)}
+	ctx := devicewire.WithSourcePermission(approval.WithSettingsMode(t.Context(), approval.Direct), proof)
+	result := f.d.Manage(ctx, "local", "main", raw)
+	var receipt struct {
+		Operation string `json:"operation_id"`
+	}
+	watches, err := f.st.DueConnections(ctx, f.clock.Now().Add(3*time.Minute))
+	if result.IsError || len(f.cards) != 0 || json.Unmarshal([]byte(result.Content[0].Text), &receipt) != nil || err != nil || len(watches) != 1 || watches[0].Operation != receipt.Operation {
+		t.Fatalf("result %+v cards %d watches %+v err %v", result, len(f.cards), watches, err)
+	}
+}

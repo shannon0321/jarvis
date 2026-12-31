@@ -52,7 +52,7 @@ func describeDiscovery(id string, tools []declaredTool) discovery {
 }
 
 func (d *Domain) ownerOnboardingTurn(ctx context.Context, call assistantwire.ToolCall) bool {
-	return !approvalops.OwnerRequired(ctx) && d.deps.Main(ctx, call) && d.deps.OwnerTurn != nil && d.deps.OwnerTurn(ctx, call)
+	return approvalops.Settings(ctx) != approvalops.OwnerOnly && d.deps.Main(ctx, call) && d.deps.OwnerTurn != nil && d.deps.OwnerTurn(ctx, call)
 }
 
 func (d *Domain) probe(ctx context.Context, call assistantwire.ToolCall, a settingsArgs) proto.ToolResult {

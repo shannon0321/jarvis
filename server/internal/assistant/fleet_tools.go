@@ -80,7 +80,7 @@ func (s *Service) newMCPSources() *mcpsources.Domain {
 			return ok && nodes.NodeAnnounced(id, capability)
 		},
 		Main: s.fromMainConversation, Prepare: s.waitPreparedCard, Approve: s.confirmMCPSource,
-		OwnerTurn: s.mcpOnboardingOwner, Onboard: s.mcpOnboardingPolicy, MachineName: s.machineName,
+		StillDirect: s.stillDirectSettings, OwnerTurn: s.mcpOnboardingOwner, Onboard: s.mcpOnboardingPolicy, MachineName: s.machineName,
 		Planning: func(ctx context.Context) bool {
 			sink, _ := bricks.SourceSinkFrom(ctx)
 			return sink.Planning
@@ -591,6 +591,7 @@ func (s *Service) mcpCallRun(ctx context.Context, machine, session, name string,
 	if err != nil {
 		return proto.TextResult(i18n.T(i18n.En, "assistant-causality.state_unavailable"), true)
 	}
+	cause = causality.Join(causality.FromContext(ctx), cause)
 	ctx = causality.WithContext(ctx, cause)
 	// Service.Tool and granted run the assistant's tools: they weigh the assistant's ceilings and then the owner's tool
 	// policy, so that the owner is never asked about a call that is refused anyway.
@@ -687,10 +688,17 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 	cause := causality.Join(causality.FromContext(ctx), latest)
 	ctx = causality.WithContext(ctx, cause)
 	if fence.class == "persona_settings" {
-		var a struct{ Key, Action string }
+		var a struct {
+			Key, Action string
+			DryRun      bool `json:"dry_run"`
+		}
 		if json.Unmarshal(call.Arguments, &a) == nil && a.Key == mcpsources.Key && a.Action == "probe" &&
-			(!s.fromMainConversation(ctx, call) || !s.mcpOnboardingOwner(ctx, call) || approvalops.OwnerRequired(ctx)) {
+			(!s.fromMainConversation(ctx, call) || !s.mcpOnboardingOwner(ctx, call) || approvalops.Settings(ctx) == approvalops.OwnerOnly) {
 			return ctx, errors.New("owner_turn_required")
+		}
+		// Preview the approval a real write would need, even after the fence allows the preview.
+		if cause.Trust == hookwire.TrustExternalUntrusted && a.DryRun {
+			ctx = approvalops.WithSettingsMode(ctx, approvalops.OwnerOnly)
 		}
 	}
 	if cause.Trust != hookwire.TrustExternalUntrusted {
@@ -699,7 +707,7 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 	if fence.unavailable != nil {
 		return ctx, fence.unavailable
 	}
-	if s.fullAccess(ctx, checked.Machine, checked.Session) {
+	if fence.class != "persona_settings" && s.fullAccess(ctx, checked.Machine, checked.Session) {
 		return ctx, nil
 	}
 	if approved, _ := ctx.Value(causalToolCheckKey{}).(causalToolCheck); approved == checked {
@@ -724,7 +732,7 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 		return ctx, refuse("owner_offline")
 	case hookwire.AskOwner:
 		if fence.class == "persona_settings" && s.asksOwnerItself(call.Arguments) {
-			return approvalops.RequireOwner(ctx), nil // one card, its handler's (waitPreparedCard)
+			return approvalops.WithSettingsMode(ctx, approvalops.OwnerOnly), nil // one card, its handler's (waitPreparedCard)
 		}
 		// AskOwner routes straight to the owner and disables the Main and
 		// Always shortcuts. The card is single-use and stays on owner clients.
@@ -732,14 +740,16 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 		if !json.Valid(input) {
 			input, _ = json.Marshal(string(input))
 		}
+		askCtx := ctx
 		summary := i18n.T(s.lang(ctx), "assistant-causality.approval", args)
 		if fence.target != "" {
 			summary += "\n" + i18n.T(s.lang(ctx), "assistant-mcp_sources.card_machine", i18n.Args{"machine": s.machineName(fence.target)})
 		}
 		if fence.class == "persona_settings" {
 			input, summary = settingsFenceCard(call.Arguments, input, summary)
+			askCtx = approvalops.WithSettingsMode(ctx, approvalops.OwnerOnly)
 		}
-		r, err := s.askHub(ctx, proto.Interaction{MachineID: call.MachineID, SessionID: call.SessionID,
+		r, err := s.askHub(askCtx, proto.Interaction{MachineID: call.MachineID, SessionID: call.SessionID,
 			Kind: proto.IxPermission, ToolName: call.Name, ToolInput: input, Private: true, HookRoute: string(hookwire.AskOwner),
 			Summary: summary})
 		switch {
@@ -761,7 +771,7 @@ func (s *Service) authorizeCausalTool(ctx context.Context, call ToolCall, fence 
 // asksOwnerItself reports a persona_settings write that would be asked for on its handler's own owner card too, which
 // says what changes: the tool policy, hooks, MCP sources, a lego_bundle of those, managed launchers and a model
 // binding's bypassPermissions.
-// Those handlers take that card for every change they make while approvalops.OwnerRequired, so the fence leaves the
+// Those handlers take that card for every change they make on untrusted turns, so the fence leaves the
 // approval to it instead of asking twice. A write added to one of them must take its card on such a call too.
 func (s *Service) asksOwnerItself(args json.RawMessage) bool {
 	var a struct {

@@ -1,4 +1,4 @@
-Use list(prefix="<domain>.") → describe(key) → get/set(key). Only list takes max_bytes, view or cursor. Names use `assistant.name` or `assistant.owner_name`. Describe `launchers` and `connections.a2a` first. Gateways, connections and secrets need native owner cards. Keep secrets out of chat and preserve authorization quotes and scope. Writes return a revert token. Self changes probe first and roll back on next-turn failure. See tool_info("persona_settings") for model uses, context_policy and rollback.
+Use list(prefix="<domain>.") → describe(key) → get/set(key). Only list takes paging. Describe `launchers` and `connections.a2a` first. Untainted Main in bypassPermissions applies changes directly. Untrusted input requires approval. Keep secrets on masked cards. Respect owner scope. Use revert_token when returned. See tool_info("persona_settings") for models, context_policy and rollback.
 
 ```json
 {

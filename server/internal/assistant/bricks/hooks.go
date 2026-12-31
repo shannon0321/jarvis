@@ -456,12 +456,12 @@ func body(rule *hookwire.RuleConfig) string {
 	return string(b)
 }
 
-// hookPlan is a change of stored rules, weighed and not yet made: what only narrows and what needs the owner.
+// hookPlan separates rules that apply immediately from those that need a card.
 type hookPlan struct {
-	st                   HookStore
-	bricks               map[string]managerstore.ExtensionBrick
-	narrowing, expanding []pendingRule
-	report               hookReport
+	st                 HookStore
+	bricks             map[string]managerstore.ExtensionBrick
+	immediate, pending []pendingRule
+	report             hookReport
 }
 
 // plan checks changes and weighs each against the stored rule, writing nothing. at names the place of the i-th change
@@ -475,10 +475,12 @@ func (h *Hooks) plan(ctx context.Context, changes []hookChange, adding, dryRun b
 		return hookPlan{}, err
 	}
 	p := hookPlan{st: st, bricks: bricks, report: hookReport{Key: HooksKey, DryRun: dryRun}}
+	mode := approvalops.Settings(ctx)
 	var found faults
 	for i, c := range changes {
 		b, stored := bricks[c.id]
 		prior := approved(b)
+		rule := pendingRule{hookChange: c, brick: b, prior: prior}
 		switch {
 		case adding && stored && c.rule != nil:
 			found.add(at(i), fmt.Errorf("%s is there already: set changes it", c.id))
@@ -491,22 +493,22 @@ func (h *Hooks) plan(ctx context.Context, changes []hookChange, adding, dryRun b
 			switch {
 			case b.Paused && b.PausedBy == "breaker":
 				p.report.Resumed = append(p.report.Resumed, c.id)
-			case b.PendingDigest != "" && !approvalops.OwnerRequired(ctx): // on a marked call the change stays waiting
+			case b.PendingDigest != "" && mode != approvalops.OwnerOnly: // on a marked call the change stays waiting
 				p.report.Withdrawn = append(p.report.Withdrawn, c.id)
 			default:
 				continue
 			}
-			p.narrowing = append(p.narrowing, pendingRule{hookChange: c, brick: b, same: true})
-			continue
-		}
-		rule := pendingRule{hookChange: c, brick: b, prior: prior, why: whyExpands(prior, c.rule)}
-		if len(rule.why) == 0 {
-			p.narrowing = append(p.narrowing, rule)
-		} else {
-			p.expanding = append(p.expanding, rule)
+			rule.same = true
+		default:
+			rule.why = whyExpands(prior, c.rule)
 			for _, why := range rule.why {
 				p.report.Reasons = append(p.report.Reasons, hookReason{ID: c.id, Why: why})
 			}
+		}
+		if mode.RequiresApproval(len(rule.why) > 0) {
+			p.pending = append(p.pending, rule)
+		} else {
+			p.immediate = append(p.immediate, rule)
 		}
 	}
 	return p, found.err()
@@ -528,8 +530,7 @@ func (h *Hooks) preview(p *hookPlan, changes []hookChange, invocation hookInvoca
 }
 
 // change applies changes, or with dryRun only says what applying them would do and, with an invocation, what would
-// match it. A change that only narrows is saved at once; what needs the owner waits together on one card. On a call
-// marked approvalops.OwnerRequired every change needs the owner.
+// match it. All changes that need the owner wait together on one card.
 func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes []hookChange, adding, dryRun bool,
 	invocation *hookInvocation, at func(int) string) (string, error) {
 	if len(changes) == 0 && invocation == nil {
@@ -539,10 +540,10 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 	if err != nil {
 		return "", err
 	}
-	st, r, narrowing, expanding := p.st, p.report, p.narrowing, p.expanding
+	st, r, immediate, pending := p.st, p.report, p.immediate, p.pending
 	if dryRun {
-		widens := len(expanding) > 0
-		p.report.RequiresApproval = &widens
+		needs := len(pending) > 0
+		p.report.RequiresApproval = &needs
 		if invocation != nil {
 			if err := h.preview(&p, changes, *invocation); err != nil {
 				return "", err
@@ -550,19 +551,19 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 		}
 		return receiptHooks(p.report), nil
 	}
-	if approvalops.OwnerRequired(ctx) { // nothing is saved or resumed before the card
-		expanding, narrowing, r.Resumed = append(expanding, narrowing...), nil, nil
+	if approvalops.Settings(ctx) == approvalops.OwnerOnly {
+		r.Resumed = nil
 	}
-	if len(narrowing) == 0 && len(expanding) == 0 {
+	if len(immediate) == 0 && len(pending) == 0 {
 		r.Unchanged = true
 		return receiptHooks(r), nil
 	}
-	if len(narrowing) > 0 {
-		if err := h.write(ctx, st, narrowing, ""); err != nil {
+	if len(immediate) > 0 {
+		if err := h.write(ctx, st, immediate, ""); err != nil {
 			return "", err
 		}
 		h.moved() // before any card is waited for
-		for _, p := range narrowing {
+		for _, p := range immediate {
 			if p.rule == nil {
 				r.Removed = append(r.Removed, p.id)
 			} else if !p.same {
@@ -570,12 +571,12 @@ func (h *Hooks) change(ctx context.Context, call assistantwire.ToolCall, changes
 			}
 		}
 		// The way back from what is saved now: a change that waits, or is declined, has nothing to undo.
-		r.RevertToken, r.Applies = revertHooks(narrowing), "at once"
+		r.RevertToken, r.Applies = revertHooks(immediate), "at once"
 	}
-	if len(expanding) == 0 {
+	if len(pending) == 0 {
 		return receiptHooks(r), nil
 	}
-	return h.ask(ctx, call, st, expanding, r, revertHooks(append(slices.Clone(narrowing), expanding...)))
+	return h.ask(ctx, call, st, pending, r, revertHooks(append(slices.Clone(immediate), pending...)))
 }
 
 // write makes changes at once, all or none; card is the one those that waited on it must still match.
@@ -620,14 +621,14 @@ func (h *Hooks) after(bricks map[string]managerstore.ExtensionBrick, changes []h
 	return out
 }
 
-// ask keeps each widening change beside what is in force and raises one card for them all: they take effect together,
+// ask keeps each pending change beside what is in force and raises one card for them all: they take effect together,
 // and only when the owner allows those very definitions over the ones they were compared with. back reverts them and
 // what r already saved.
-func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookStore, expanding []pendingRule, r hookReport,
+func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookStore, pending []pendingRule, r hookReport,
 	back string) (string, error) {
 	card := "ix_" + h.deps.Random()
 	var pins []string
-	for _, p := range expanding {
+	for _, p := range pending {
 		if p.rule == nil {
 			pins = append(pins, "remove "+p.id+" at "+p.brick.Digest)
 		} else {
@@ -638,7 +639,7 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 	h.hold(card)
 	discard := func(ctx context.Context) {
 		h.release(card)
-		for _, p := range expanding {
+		for _, p := range pending {
 			if p.rule != nil {
 				if err := st.DiscardExtensionBrick(ctx, managerstore.BrickHook, p.id, card); err != nil {
 					h.deps.Logf("hooks: drop the change of card %s: %v", card, err)
@@ -646,7 +647,7 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 			}
 		}
 	}
-	for _, p := range expanding {
+	for _, p := range pending {
 		if p.rule == nil {
 			continue
 		}
@@ -665,7 +666,7 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 			if !answer.UserAllowed() {
 				return "", approvalops.ErrStale
 			}
-			err := h.write(ctx, st, expanding, card)
+			err := h.write(ctx, st, pending, card)
 			if errors.Is(err, managerstore.ErrBrickChanged) {
 				return "", fmt.Errorf("%w: %w", approvalops.ErrStale, err)
 			}
@@ -676,7 +677,7 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 			h.release(card)
 			out := r
 			out.RevertToken, out.Applies = back, "at once"
-			for _, p := range expanding {
+			for _, p := range pending {
 				if p.rule == nil {
 					out.Removed = append(slices.Clip(out.Removed), p.id)
 				} else {
@@ -687,7 +688,7 @@ func (h *Hooks) ask(ctx context.Context, call assistantwire.ToolCall, st HookSto
 		},
 		Discard: func(ctx context.Context, _ string) { discard(ctx) },
 	}
-	out, err := h.deps.Approve(ctx, h.card(ctx, call, card, digest, expanding), op)
+	out, err := h.deps.Approve(ctx, h.card(ctx, call, card, digest, pending), op)
 	if err != nil {
 		discard(context.WithoutCancel(ctx))
 		return "", fmt.Errorf("the change needs the owner's card, which was not raised: %w", err)

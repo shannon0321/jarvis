@@ -219,6 +219,7 @@ type RoleChanges struct {
 
 type edit struct {
 	preview       string
+	kept          []string
 	machine       string
 	old, next     definition
 	change        managerstore.SourceChange
@@ -271,7 +272,7 @@ func (d *Domain) SetBuiltinMachine(ctx context.Context, id, machine string, enab
 	if slices.Contains(def.Machines, machine) == enabled {
 		return def.Machines, nil
 	}
-	change := managerstore.SourceChange{ID: id, Revision: row.Revision, Catalog: row.ToolCatalog, OwnerOnboarding: true}
+	change := managerstore.SourceChange{ID: id, Revision: row.Revision, Catalog: row.ToolCatalog, Direct: true}
 	if enabled {
 		target := def
 		target.MachineID = machine
@@ -329,6 +330,9 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 	undo := revert{Key: Key}
 	var edits []edit
 	var candidates []Candidate
+	var fields []proto.Field
+	var needs bool
+	mode := approvalops.Settings(ctx)
 	seen := map[string]bool{}
 	for _, target := range desired {
 		if target.path != "" && seen[target.ID] {
@@ -386,7 +390,7 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			reasons = append(reasons, "import")
 		}
 		// Saving what is in force drops a change that waits, except on a marked call: it would go before the card.
-		if e.change.Body == b.Body && len(reasons) == 0 && (b.PendingCardID == "" || approvalops.OwnerRequired(ctx)) && !resuming {
+		if e.change.Body == b.Body && len(reasons) == 0 && (b.PendingCardID == "" || mode == approvalops.OwnerOnly) && !resuming {
 			continue
 		}
 		fx := effect{ID: target.ID, After: json.RawMessage(e.change.Body), Reasons: reasons}
@@ -402,34 +406,37 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 			}
 		}
 		report.Changes = append(report.Changes, fx)
-		report.RequiresApproval = report.RequiresApproval || len(reasons) > 0 || a.Action == "import" ||
+		needs = needs || len(reasons) > 0 || a.Action == "import" ||
 			e.next.ID != "" && e.change.Body != b.Body
 		if len(reasons) > 0 {
 			report.PendingDiscovery = append(report.PendingDiscovery, target.ID)
 			candidates = append(candidates, Candidate{ID: target.ID, WorkComputers: e.next.WorkComputers})
 		}
 		undo.Restore = append(undo.Restore, targetFor(target.ID, b.Revision+1, old))
+		inputs, kept := e.secretFields()
+		fields = append(fields, inputs...)
+		e.kept = kept
 		edits = append(edits, e)
 	}
 	if len(check.issues) != 0 {
 		return "", check
 	}
-	owner := d.ownerOnboardingTurn(ctx, call)
-	report.RequiresApproval = report.RequiresApproval || len(edits) > 0 && !owner
+	owner := mode == approvalops.ByPolicy && d.ownerOnboardingTurn(ctx, call)
 	if owner && len(edits) > 0 && a.Action != "import" && d.deps.Onboard != nil {
 		safe, err := d.safeLocalOnboarding(ctx, edits)
 		if err != nil {
 			return "", err
 		}
 		if safe {
-			report.RequiresApproval = false
+			needs = false
 			report.PendingDiscovery = report.PendingDiscovery[:0]
 			for i := range edits {
-				edits[i].change.OwnerOnboarding = true
+				edits[i].change.Direct = true
 				report.PendingDiscovery = append(report.PendingDiscovery, edits[i].next.ID)
 			}
 		}
 	}
+	report.RequiresApproval = len(fields) > 0 || len(edits) > 0 && mode.RequiresApproval(needs || !owner)
 	if a.Action == "import" || len(check.notices) != 0 {
 		report.importSummary = check.summary()
 	}
@@ -450,8 +457,8 @@ func (d *Domain) edit(ctx context.Context, call assistantwire.ToolCall, st Store
 		return jsonString(report), nil
 	}
 	report.Revert = &undo
-	if report.RequiresApproval || approvalops.OwnerRequired(ctx) {
-		return d.prepare(ctx, call, st, edits, report, roles)
+	if report.RequiresApproval {
+		return d.prepare(ctx, call, st, edits, report, roles, fields)
 	}
 	return d.save(ctx, call, st, edits, report, "", nil)
 }
@@ -679,23 +686,25 @@ func approvalReasons(e edit) []string {
 	return reasons
 }
 
-func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal, roles RoleChanges) (string, error) {
+func (e edit) secretFields() (fields []proto.Field, kept []string) {
+	var oldEnv, oldHeaders []string
+	if e.reusesSecrets() {
+		oldEnv, oldHeaders = e.old.SecretEnv, e.old.SecretHeaders
+	}
+	env, keptEnv := secretFields(e.next.ID, "env", e.next.SecretEnv, oldEnv)
+	headers, keptHeaders := secretFields(e.next.ID, "header", e.next.SecretHeaders, oldHeaders)
+	return append(env, headers...), append(keptEnv, keptHeaders...)
+}
+
+func (d *Domain) prepare(ctx context.Context, call assistantwire.ToolCall, st Store, edits []edit, report proposal, roles RoleChanges, fields []proto.Field) (string, error) {
 	id := "ix_" + d.deps.Random()
 	lang := d.deps.Language(ctx)
 	changes := make([]managerstore.SourceChange, 0, len(edits))
 	summaries := make([]string, 0, len(edits))
-	var fields []proto.Field
 	for _, e := range edits {
 		changes = append(changes, e.change)
-		var oldEnv, oldHeaders []string
-		if e.reusesSecrets() {
-			oldEnv, oldHeaders = e.old.SecretEnv, e.old.SecretHeaders
-		}
-		env, keptEnv := secretFields(e.next.ID, "env", e.next.SecretEnv, oldEnv)
-		headers, keptHeaders := secretFields(e.next.ID, "header", e.next.SecretHeaders, oldHeaders)
-		fields = append(append(fields, env...), headers...)
 		e.machine = d.machineNames(e.next)
-		summaries = append(summaries, e.summary(lang, roles, append(keptEnv, keptHeaders...), slices.Contains(report.PendingDiscovery, e.change.ID)))
+		summaries = append(summaries, e.summary(lang, roles, e.kept, slices.Contains(report.PendingDiscovery, e.change.ID)))
 	}
 	if err := st.StageExtensionSources(ctx, changes, id); err != nil {
 		return "", err
@@ -876,7 +885,7 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 			if err != nil {
 				return "", err
 			}
-			if !planning && slices.Contains(report.PendingDiscovery, change.ID) && (card != "" || change.OwnerOnboarding) {
+			if !planning && slices.Contains(report.PendingDiscovery, change.ID) {
 				b.SealedEnv, b.SealedHeaders = change.SealedEnv, change.SealedHeaders
 				tools, err := d.discoverTargets(ctx, e.next, b)
 				if err != nil {
@@ -900,7 +909,15 @@ func (d *Domain) save(ctx context.Context, call assistantwire.ToolCall, st Store
 		return "", err
 	}
 	report.Roles = roles.Diff
-	if !planning && len(edits) > 0 && edits[0].change.OwnerOnboarding {
+	// Check the same authority again after discovery, before the source or its bundle commits.
+	if !planning && card == "" && approvalops.Settings(ctx) == approvalops.Direct {
+		if !d.deps.StillDirect(ctx, call) {
+			return "", approvalops.ErrStale
+		}
+		for i := range changes {
+			changes[i].Direct = true
+		}
+	} else if !planning && edits[0].change.Direct {
 		if !d.ownerOnboardingTurn(ctx, call) {
 			return "", approvalops.ErrStale
 		}

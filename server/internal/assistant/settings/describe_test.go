@@ -83,7 +83,7 @@ func TestDryRunChecksWithoutSaving(t *testing.T) {
 	call := assistantwire.ToolCall{}
 	out := text(t, d.Tool(t.Context(), call, json.RawMessage(`{"action":"set","key":"assistant.idle_release_minutes","value":30,"dry_run":true}`)), false)
 	if writes != 0 || current != 20 || !strings.Contains(out, "Dry run: nothing was saved.") ||
-		!strings.Contains(out, `receipt: {"key":"assistant.idle_release_minutes","before":"20","after":"30","applies":"from the main chat's next message","dry_run":true}`) {
+		!strings.Contains(out, `receipt: {"key":"assistant.idle_release_minutes","before":"20","after":"30","applies":"from the main chat's next message","dry_run":true,"requires_approval":false}`) {
 		t.Fatalf("dry run %q wrote %d (now %d)", out, writes, current)
 	}
 	if out := text(t, d.Tool(t.Context(), call, json.RawMessage(`{"action":"set","key":"assistant.idle_release_minutes","value":99,"dry_run":true}`)), true); !strings.Contains(out, "from 5 to 55") {

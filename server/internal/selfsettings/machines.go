@@ -9,12 +9,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
 // machines.name and machines.manager: a computer's name, as its page in the apps renames it, and which manager carries
 // it, as Settings › Managers moves it. Both go through the hub's own operations (Fleet), which hold a value to the
-// routes' checks; moving a computer waits for the owner's card.
+// routes' checks. The Manager authorizes a move directly or collects the owner's decision.
 
 // Machine is one of this hub's own computers the user confirmed, with the manager that carries it ("" not known).
 type Machine struct {
@@ -117,7 +118,7 @@ func (f Fleet) Manager(l i18n.Lang) Setting {
 			"no longer do. Moving it hands it over: the old manager lets it go and the new one connects it. get lists the " +
 			"computers with their managers, and the installed managers",
 		Value: `{"machine_id": from get, "manager_id": an installed manager's id from get}`,
-		Risk:  RiskSensitive, Applies: "once the owner approves the card: the old manager lets the computer go and the new one " +
+		Risk:  RiskSensitive, Applies: "once saved, the old manager lets the computer go and the new one " +
 			"connects it, and it shows offline until then",
 		Schema: json.RawMessage(managerSchema),
 		Get: func(ctx context.Context) (string, error) {
@@ -162,7 +163,7 @@ func (f Fleet) Manager(l i18n.Lang) Setting {
 				return &Change{Summary: machText(l, "no_change", i18n.Args{"machine": m.Name})}, nil
 			}
 			to := managerName(managers, in.ManagerID)
-			return &Change{Confirm: true,
+			return &Change{Confirm: approval.Settings(ctx) != approval.Direct,
 				Summary: machText(l, "manager_change", i18n.Args{"machine": m.Name, "before": managerName(managers, m.Manager), "after": to}),
 				Apply: func(ctx context.Context, _ map[string]string) (string, error) {
 					if err := f.Move(ctx, m.ID, in.ManagerID); err != nil {

@@ -1,7 +1,6 @@
 // Package bricks is persona_settings' tool_policy and hooks: the owner's policy of which tools each kind of
-// conversation gets, and their lifecycle hooks, kept as extension bricks. A change is weighed before it is saved: one
-// that only narrows is saved at once with a way back; one that widens waits on the owner's card, pinned to its digest,
-// while what is in force stays. A call the policy holds waits on the owner's card too.
+// conversation gets, and their lifecycle hooks. The Manager decides when a change needs a card.
+// Changes waiting for the owner are pinned to their digests while the active definitions stay in force.
 package bricks
 
 import (
@@ -334,7 +333,7 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 	body, before, brick, effects := p.body, p.before, p.brick, p.effects
 	// Setting what is in force changes nothing, unless the stored row is not that: then it is saved again.
 	if p.unchanged {
-		if brick.PendingDigest == "" || dryRun || approvalops.OwnerRequired(ctx) {
+		if brick.PendingDigest == "" || dryRun || approvalops.Settings(ctx) == approvalops.OwnerOnly {
 			return receipt(report{Unchanged: true, DryRun: dryRun}), nil
 		}
 		// Setting what is in force withdraws the change that waits.
@@ -343,11 +342,11 @@ func (d *Domain) change(ctx context.Context, call assistantwire.ToolCall, raw js
 		}
 		return receipt(report{Unchanged: true, Withdrawn: brick.PendingDigest}), nil
 	}
+	needs := approvalops.Settings(ctx).RequiresApproval(len(effects.Reasons) > 0)
 	if dryRun {
-		widens := len(effects.Reasons) > 0
-		return receipt(report{DryRun: true, RequiresApproval: &widens, effects: effects}), nil
+		return receipt(report{DryRun: true, RequiresApproval: &needs, effects: effects}), nil
 	}
-	if len(effects.Reasons) == 0 && !approvalops.OwnerRequired(ctx) {
+	if !needs {
 		saved, err := st.CommitExtensionBrick(ctx, managerstore.BrickPolicy, policyID, body, brick.Revision)
 		if errors.Is(err, managerstore.ErrBrickChanged) {
 			return "", errors.New("the policy changed meanwhile: get it and set it again")

@@ -9,14 +9,14 @@ summary: Reading domains/keys, risk levels (normal/sensitive/self/secret), recei
 - `list` (default): returns setting domains (`assistant`, `agents`, `models`, `ui`, `extension`, ...) with key counts; pass `prefix` (e.g. `"assistant."`) to list that domain's keys and actions. Neither reveals values.
 - `describe` + `key`: returns description, value JSON Schema, risk level, apply behavior, preflight checks, rollback method, and live value. Always call `describe` before changing a key.
 - `get` + `key`: reads the full current value (reading is free).
-- `set`, `add`, `remove`: apply immediately for non-secret settings and return a `receipt:` line with `key`, `before`, `after`, `applies`, and `revert_token`.
+- `set`, `add`, `remove`: save through the current approval policy. Keep the `revert_token` when provided.
 - `revert` + `value: "<revert_token>"`: restores the prior value through the same validation checks.
-- `dry_run: true`: use only if `describe` offers it for the key. For `launchers` and `connections.a2a`, wait for the owner to preview the change on a card.
+- `dry_run: true`: use only if `describe` offers it for the key. Read `requires_approval` for this turn. Use `describe` and `get` for `launchers` and `connections.a2a`.
 
 ## Risk levels
 
 - `normal`: applies immediately.
-- `sensitive`: waits for the owner's native confirmation card.
+- `sensitive`: applies directly for untainted Main in `bypassPermissions`.
 - `self` (Main's own model, launcher, or computer): verified live before saving, placed on probation until the next Main turn succeeds, and auto-reverted to last known good on failure.
 - `secret`: entered by the owner on a protected card, never typed in chat or passed in tool arguments.
 

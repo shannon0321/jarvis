@@ -22,18 +22,29 @@ var ErrNotApplied = errors.New("the operation was not applied")
 // LauncherTool identifies a Manager-owned credential or gateway confirmation.
 const LauncherTool = "launcher_approval"
 
-type ownerRequiredKey struct{}
+// SettingsMode is the Manager's decision for one settings invocation. A protected
+// input is still required even when the change itself needs no approval.
+type SettingsMode uint8
 
-// RequireOwner marks a call whose approval is left to its own owner card (the taint fence's mark for a settings write
-// with such a card): a handler changes nothing on a marked call without that card, however small the change.
-func RequireOwner(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ownerRequiredKey{}, true)
+const (
+	ByPolicy SettingsMode = iota
+	Direct
+	OwnerOnly
+)
+
+type settingsModeKey struct{}
+
+func WithSettingsMode(ctx context.Context, mode SettingsMode) context.Context {
+	return context.WithValue(ctx, settingsModeKey{}, mode)
 }
 
-// OwnerRequired reports RequireOwner's mark.
-func OwnerRequired(ctx context.Context) bool {
-	required, _ := ctx.Value(ownerRequiredKey{}).(bool)
-	return required
+func Settings(ctx context.Context) SettingsMode {
+	mode, _ := ctx.Value(settingsModeKey{}).(SettingsMode)
+	return mode
+}
+
+func (m SettingsMode) RequiresApproval(byPolicy bool) bool {
+	return m == OwnerOnly || m == ByPolicy && byPolicy
 }
 
 // Operation is one immutable proposal and its owner-specific apply path. Apply

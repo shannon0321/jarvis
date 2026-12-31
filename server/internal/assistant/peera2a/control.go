@@ -293,7 +293,34 @@ func (d *Domain) manage(ctx context.Context, machine, session string, raw json.R
 		}
 		c.Grant = LeaseCredential{Issuer: c.Issuer, ManagerID: c.Manager, ID: id, Role: "scoped", Scopes: []string{extwire.A2ALeasePrefix + c.PeerID}}
 	}
+	// A direct registration has a single receipt and watch. Resolve the endpoint
+	// before pinning that operation, then recheck the caller before applying it.
+	if action == "discover" && approval.Settings(ctx) == approval.Direct {
+		c, err = d.discoverConnection(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return d.present(ctx, c)
+}
+
+func (d *Domain) discoverConnection(ctx context.Context, c ConnectionChange) (ConnectionChange, error) {
+	found, err := d.Discover(ctx, DiscoverRequest{URL: c.CardURL})
+	if err != nil || found.JWS.Status == "failed" {
+		return c, approval.ErrNotApplied
+	}
+	c.Signature = found.JWS.Status
+	c.Action, c.CardURL, c.Hash = "standard", found.CardURL, found.CardSHA256
+	for _, iface := range found.Interfaces {
+		if iface.Supported {
+			c.Endpoint = iface.URL
+			break
+		}
+	}
+	if !publicURL(c.Endpoint) || !publicURL(c.CardURL) {
+		return c, approval.ErrNotApplied
+	}
+	return c, nil
 }
 
 type grantSelection struct{}
@@ -306,7 +333,13 @@ func (d *Domain) present(ctx context.Context, c ConnectionChange) (any, error) {
 	ctrl := d.deps.Control
 	c.Watch.Operation = c.OperationID
 	ix := proto.Interaction{ID: "ix_" + d.random(16), MachineID: c.Watch.Machine, SessionID: c.Watch.Session, Kind: proto.IxPermission, ToolName: proto.ConnectionTool, CreatedAt: d.now(), ExpiresAt: c.ExpiresAt}
+	// Only the owner's device can issue, select or retire a scoped credential.
+	direct := approval.Settings(ctx) == approval.Direct && len(c.Candidates) == 0 &&
+		!strings.HasPrefix(c.Grant.ID, "pending:") && !(c.Action == "revoke" && c.Previous != "")
 	c.Approval = ix.ID
+	if direct {
+		c.Approval = c.OperationID
+	}
 	op, err := d.PrepareConnection(ctx, c)
 	if err != nil || op.State != "pending" {
 		return nil, errControl
@@ -328,9 +361,9 @@ func (d *Domain) present(ctx context.Context, c ConnectionChange) (any, error) {
 		card.Choices = append(card.Choices, proto.ConnectionChoice{Hint: candidate.ID[max(0, len(candidate.ID)-6):], Created: candidate.CreatedAt, Digest: hex.EncodeToString(sum[:])})
 	}
 	ix.Connection = card
-	apply := func(ctx context.Context, r proto.Resolution) (string, error) {
+	apply := func(ctx context.Context, choice string) (string, error) {
 		row, input, err := ctrl.Current(ctx, ix.MachineID, ix.SessionID)
-		if err != nil || instance(row) != c.Watch.Instance || input != c.Source || !r.UserAllowed() {
+		if err != nil || instance(row) != c.Watch.Instance || input != c.Source {
 			return "", approval.ErrStale
 		}
 		grants, err := ctrl.Credentials.ScopedCredentials(ctx, extwire.A2ALeasePrefix+c.PeerID)
@@ -338,7 +371,7 @@ func (d *Domain) present(ctx context.Context, c ConnectionChange) (any, error) {
 			return "", approval.ErrNotApplied
 		}
 		if len(c.Candidates) > 0 {
-			i := slices.IndexFunc(card.Choices, func(v proto.ConnectionChoice) bool { return v.Digest == r.Action })
+			i := slices.IndexFunc(card.Choices, func(v proto.ConnectionChoice) bool { return v.Digest == choice })
 			if i < 0 || !containsGrant(grants, c.Candidates[i].ID) {
 				return "", approval.ErrStale
 			}
@@ -371,22 +404,11 @@ func (d *Domain) present(ctx context.Context, c ConnectionChange) (any, error) {
 			}
 		}
 		if c.Action == "discover" {
-			found, err := d.Discover(ctx, DiscoverRequest{URL: c.CardURL})
-			if err != nil || found.JWS.Status == "failed" {
-				return "", approval.ErrNotApplied
+			next, err := d.discoverConnection(ctx, c)
+			if err != nil {
+				return "", err
 			}
-			next := c
-			next.Signature = found.JWS.Status
-			next.Action, next.OperationID, next.CardURL, next.Hash = "standard", "pair_"+d.random(16), found.CardURL, found.CardSHA256
-			for _, iface := range found.Interfaces {
-				if iface.Supported {
-					next.Endpoint = iface.URL
-					break
-				}
-			}
-			if !publicURL(next.Endpoint) || !publicURL(next.CardURL) {
-				return "", approval.ErrNotApplied
-			}
+			next.OperationID = "pair_" + d.random(16)
 			if _, err = d.present(ctx, next); err != nil {
 				return "", approval.ErrNotApplied
 			}
@@ -412,7 +434,21 @@ func (d *Domain) present(ctx context.Context, c ConnectionChange) (any, error) {
 			_, _ = d.ResolveConnection(ctx, c, false)
 		}
 	}
-	if err := ctrl.Present(ctx, ix, approval.Operation{Apply: apply, Discard: discard}); err != nil {
+	if direct {
+		state, err := apply(ctx, "")
+		if err != nil {
+			discard(ctx, "cancelled")
+			return nil, err
+		}
+		return map[string]any{"operation_id": op.ID, "state": state}, nil
+	}
+	confirmed := func(ctx context.Context, r proto.Resolution) (string, error) {
+		if !r.UserAllowed() {
+			return "", approval.ErrStale
+		}
+		return apply(ctx, r.Action)
+	}
+	if err := ctrl.Present(ctx, ix, approval.Operation{Apply: confirmed, Discard: discard}); err != nil {
 		discard(ctx, "cancelled")
 		return nil, err
 	}

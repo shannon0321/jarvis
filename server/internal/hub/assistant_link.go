@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/compat"
 
 	"github.com/shannon0321/jarvis/server/internal/apierr"
+	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
@@ -166,7 +167,7 @@ func (l assistantLink) Hello(ctx context.Context) (assistantwire.Hello, error) {
 	// machine's archived rows apart from its list (fleet.archived, fleet_link.go).
 	// QuietPush: this hub's push tiering switch, which the managers follow for what is not a hub push (cards they
 	// post, cards they hand up); a change sends manager.updated.
-	out := assistantwire.Hello{Locale: string(h.userLang()), SecretHandoffGate: true, ArchivedApart: true, QuietPush: h.push.pushGradingOn(),
+	out := assistantwire.Hello{Locale: string(h.userLang()), SecretHandoffGate: true, SettingsAuthorization: true, ArchivedApart: true, QuietPush: h.push.pushGradingOn(),
 		AssistantLook: h.assistantLook(ctx)}
 	if m, ok := h.mutesEvent(); ok { // the hub's mutes, before the manager pushes anything (fleet_link.go)
 		out.Mutes = m.Mutes
@@ -321,11 +322,12 @@ func (l assistantLink) appCallFrom(ctx context.Context, from string, p assistant
 // settings (persona_settings without the assistant's, settings_tool.go there).
 func (h *Hub) appTool(ctx context.Context, from, app string, params json.RawMessage) (json.RawMessage, error) {
 	var a struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-		MachineID string          `json:"machine_id"`
-		SessionID string          `json:"session_id"`
-		CallID    json.RawMessage `json:"call_id"`
+		Name               string          `json:"name"`
+		Arguments          json.RawMessage `json:"arguments"`
+		MachineID          string          `json:"machine_id"`
+		SessionID          string          `json:"session_id"`
+		CallID             json.RawMessage `json:"call_id"`
+		SettingsAuthorized bool            `json:"settings_authorized"`
 	}
 	if err := json.Unmarshal(params, &a); err != nil {
 		return nil, err
@@ -342,6 +344,9 @@ func (h *Hub) appTool(ctx context.Context, from, app string, params json.RawMess
 		m := h.localMachine(a.MachineID)
 		if m == nil {
 			return nil, fmt.Errorf("%w %q", assistantwire.ErrNoDevice, a.MachineID)
+		}
+		if a.SettingsAuthorized {
+			ctx = approval.WithSettingsMode(ctx, approval.Direct)
 		}
 		res, err = h.toolPersonaSettings(ctx, from, m, a.SessionID, a.Arguments, h.mcpWaitReporter(from, a.MachineID, callID))
 	default:

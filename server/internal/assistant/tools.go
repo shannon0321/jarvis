@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentguard"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agentrows"
 	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
@@ -220,6 +221,10 @@ func (s *Service) appTool(ctx context.Context, app string, call ToolCall, args j
 	var res proto.ToolResult
 	params := map[string]any{"name": compat.LegacyTool(call.Name), "arguments": args, "machine_id": call.MachineID,
 		"session_id": call.SessionID}
+	if app == AppSettings && s.hello(ctx).SettingsAuthorization {
+		params["settings_authorized"] = approvalops.Settings(ctx) == approvalops.Direct ||
+			s.hasCausalApproval(ctx, call.MachineID, call.SessionID, call.Name, call.Arguments)
+	}
 	waitreport.ApplyParams(ctx, params)
 	if err := s.appCall(ctx, app, AppTool, params, &res); err != nil {
 		return proto.TextResult(i18n.English(err), true)

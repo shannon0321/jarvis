@@ -14,7 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/toolpriority"
 )
 
-// Why a change waits on the owner's card (Reason.Why), and what is worth a word without one (Warning.Why).
+// Effects gated by the default policy (Reason.Why) and warnings (Warning.Why).
 const (
 	whyGains        = "gains"         // a kind may call a tool it could not
 	whyAsksLess     = "asks_less"     // a call that waited for the owner no longer does

@@ -506,7 +506,10 @@ func (s *Service) AskPreparedCard(ctx context.Context, ix proto.Interaction, op 
 // askPreparedHub coordinates a hub-owned retained setting. Only its opaque ID
 // and replacement scope are public; the apply closure remains in the hub.
 func (b *BusHub) askPreparedHub(ctx context.Context, ix proto.Interaction, replacement string) (approvalops.Outcome, error) {
+	// The Hub asks only for outstanding input. A cached session mode cannot
+	// authorize a request whose original call is on the other side of the bus.
 	op := approvalops.Operation{
+		NativeOnly:  true,
 		Replacement: replacement,
 		Denied:      "The user declined the change: nothing changed.",
 		Unanswered:  prompts.RenderSettingUnanswered(),

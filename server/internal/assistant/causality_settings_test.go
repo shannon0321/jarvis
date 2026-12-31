@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
@@ -95,13 +96,21 @@ func toldWhy(t *testing.T, res proto.ToolResult, tool, reason string) {
 	}
 }
 
-// taintedMain is the main conversation in a turn that untrusted input reached.
-type taintedMain struct {
+// settingsMain runs settings through the Manager with a real store.
+type settingsMain struct {
 	s     *Service
 	store *managerstore.Store
 }
 
-func newTaintedMain(t *testing.T, hello ...func(*fakeHub)) *taintedMain {
+func newTaintedMain(t *testing.T, hello ...func(*fakeHub)) *settingsMain {
+	t.Helper()
+	m := newSettingsMain(t, "", hello...)
+	taint(t, m.s, "server", "conv1")
+	return m
+}
+
+func newSettingsMain(t *testing.T, mode string, hello ...func(*fakeHub)) *settingsMain {
+	t.Helper()
 	t.Helper()
 	st := todoTestDB(t)
 	f := newFakeHub()
@@ -115,21 +124,21 @@ func newTaintedMain(t *testing.T, hello ...func(*fakeHub)) *taintedMain {
 	s.causal = replayDomain(st)
 	t.Cleanup(s.mcpSources.Close)
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, PermissionMode: mode}
 	f.setSessions("server", main)
 	devices.setSessions("server", []proto.Session{main})
-	taint(t, s, "server", "conv1")
-	return &taintedMain{s: s, store: st}
+	ownerApp(s, true)
+	return &settingsMain{s: s, store: st}
 }
 
-func (m *taintedMain) settings(args string) func(context.Context) proto.ToolResult {
+func (m *settingsMain) settings(args string) func(context.Context) proto.ToolResult {
 	return func(ctx context.Context) proto.ToolResult {
 		return m.s.mcpCall(ctx, "server", "conv1", "persona_settings", json.RawMessage(args), true)
 	}
 }
 
 // bricks are the in-force documents of one kind of the manager's bricks.
-func (m *taintedMain) bricks(t *testing.T, kind string) string {
+func (m *settingsMain) bricks(t *testing.T, kind string) string {
 	t.Helper()
 	rows, err := m.store.ExtensionBricks(t.Context(), kind)
 	if err != nil {
@@ -153,7 +162,7 @@ const (
 )
 
 // approvedSource keeps sourceDemo as an approved MCP source.
-func approvedSource(t *testing.T, m *taintedMain) {
+func approvedSource(t *testing.T, m *settingsMain) {
 	change := []managerstore.SourceChange{{ID: "demo", Body: sourceDemo, Catalog: `[]`}}
 	if err := m.store.StageExtensionSources(t.Context(), change, "demo-card"); err != nil {
 		t.Fatal(err)
@@ -168,17 +177,17 @@ func approvedSource(t *testing.T, m *taintedMain) {
 // without one.
 func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 	const hooks = `{"action":"set","key":"hooks","value":{"version":1,"hooks":[`
-	policy := func(t *testing.T, m *taintedMain) string { return m.bricks(t, managerstore.BrickPolicy) }
-	hookRows := func(t *testing.T, m *taintedMain) string { return m.bricks(t, managerstore.BrickHook) }
-	allRows := func(t *testing.T, m *taintedMain) string {
+	policy := func(t *testing.T, m *settingsMain) string { return m.bricks(t, managerstore.BrickPolicy) }
+	hookRows := func(t *testing.T, m *settingsMain) string { return m.bricks(t, managerstore.BrickHook) }
+	allRows := func(t *testing.T, m *settingsMain) string {
 		return policy(t, m) + hookRows(t, m) + m.bricks(t, managerstore.BrickSource)
 	}
 	const bundle = `{"action":"set","key":"lego_bundle","value":{`
 	const denyA2A = `"tool_policy":{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}`
 	for _, tc := range []struct {
 		name, args string
-		setup      func(t *testing.T, m *taintedMain)
-		state      func(t *testing.T, m *taintedMain) string
+		setup      func(t *testing.T, m *settingsMain)
+		state      func(t *testing.T, m *settingsMain) string
 		shows      []string
 	}{
 		{name: "tool policy that widens", state: policy, shows: []string{"may now use todo_create"},
@@ -191,14 +200,14 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 			args: hooks + denyHookDemo + `]}}`},
 		{name: "removing a hook that only watches", state: hookRows, shows: []string{"Remove watch"},
 			args: `{"action":"remove","key":"hooks","id":"watch"}`,
-			setup: func(t *testing.T, m *taintedMain) {
+			setup: func(t *testing.T, m *settingsMain) {
 				if _, err := m.store.CommitExtensionBrick(t.Context(), managerstore.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
 				}
 			}},
 		{name: "removing an MCP source", shows: []string{"demo"},
 			args:  `{"action":"remove","key":"mcp_sources","id":"demo"}`,
-			state: func(t *testing.T, m *taintedMain) string { return m.bricks(t, managerstore.BrickSource) },
+			state: func(t *testing.T, m *settingsMain) string { return m.bricks(t, managerstore.BrickSource) },
 			setup: approvedSource},
 		{name: "lego bundle that only narrows", state: allRows, shows: []string{"may no longer use a2a_create", "Add no-push"},
 			args: bundle + denyA2A + `,"hooks":` + denyHookDemo + `}}`},
@@ -208,7 +217,7 @@ func TestTaintedSettingsWriteAsksOnce(t *testing.T) {
 			args: bundle + `"mcp_sources":{"version":1,"sources":[]},` + denyA2A + `}}`, setup: approvedSource},
 		{name: "about me, which has no card of its own", shows: []string{"set assistant.notes\nPrefers short replies."},
 			args:  `{"action":"set","key":"assistant.notes","value":"Prefers short replies."}`,
-			state: func(t *testing.T, m *taintedMain) string { return m.s.notes(t.Context()) }},
+			state: func(t *testing.T, m *settingsMain) string { return m.s.notes(t.Context()) }},
 	} {
 		for _, allow := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/allow=%t", tc.name, allow), func(t *testing.T) {
@@ -452,7 +461,7 @@ func TestTaintedSetOfWhatIsInForceKeepsTheWaitingChange(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, id    string
 		widening, inForce string
-		setup             func(t *testing.T, m *taintedMain)
+		setup             func(t *testing.T, m *settingsMain)
 	}{
 		{name: "tool policy", kind: managerstore.BrickPolicy, id: "roles",
 			widening: `{"action":"set","key":"tool_policy","value":{"version":1,"roles":{"worker":{"allow":["todo_create"]}}}}`,
@@ -461,7 +470,7 @@ func TestTaintedSetOfWhatIsInForceKeepsTheWaitingChange(t *testing.T) {
 			widening: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` +
 				`{"id":"watch","event":"TurnEnd","handler":{"type":"command","command":["/usr/local/bin/audit"]}}]}}`,
 			inForce: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` + watchHookDemo + `]}}`,
-			setup: func(t *testing.T, m *taintedMain) {
+			setup: func(t *testing.T, m *settingsMain) {
 				if _, err := m.store.CommitExtensionBrick(t.Context(), managerstore.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
 				}
@@ -470,7 +479,7 @@ func TestTaintedSetOfWhatIsInForceKeepsTheWaitingChange(t *testing.T) {
 			widening: `{"action":"set","key":"hooks","value":{"version":1,"hooks":[` +
 				`{"id":"watch","event":"TurnEnd","handler":{"type":"command","command":["/usr/local/bin/audit"]}}]}}`,
 			inForce: `{"action":"set","key":"lego_bundle","value":{"hooks":` + watchHookDemo + `}}`,
-			setup: func(t *testing.T, m *taintedMain) {
+			setup: func(t *testing.T, m *settingsMain) {
 				if _, err := m.store.CommitExtensionBrick(t.Context(), managerstore.BrickHook, "watch", watchHookDemo, 0); err != nil {
 					t.Fatal(err)
 				}
@@ -548,5 +557,216 @@ func TestAsksOwnerItself(t *testing.T) {
 		if got := s.asksOwnerItself(json.RawMessage(args)); got != want {
 			t.Errorf("%s: %t, want %t", args, got, want)
 		}
+	}
+}
+
+const inboxObserver = `{"id":"alert-triage","event":"InboxReceived","mode":"observe","match":{"sources":["http:alerts"]},"handler":{"type":"agent","target":{"kind":"main"}}}`
+
+func settingsSource(t *testing.T, onList func()) string {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"demo","version":"1"}}`
+		case "tools/list":
+			if onList != nil {
+				onList()
+			}
+			result = `{"tools":[{"name":"get-item","inputSchema":{"type":"object"}}]}`
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, req.ID, result)
+	}))
+	t.Cleanup(upstream.Close)
+	return fmt.Sprintf(`{"id":"sample","transport":"streamable-http","url":%q}`, upstream.URL)
+}
+
+func TestTaintDuringDiscoveryStopsTheWholeChange(t *testing.T) {
+	for _, key := range []string{"mcp_sources", "lego_bundle"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			m := newSettingsMain(t, proto.ModeBypass)
+			value := settingsSource(t, func() {
+				cause := hookwire.CausalContext{RootID: "inbox", Trust: hookwire.TrustExternalUntrusted}
+				if err := m.s.causal.Admit(t.Context(), "server", "conv1", "inbox", cause); err != nil {
+					t.Error(err)
+				}
+			})
+			if key == "lego_bundle" {
+				value = `{"mcp_sources":` + value + `,"hooks":` + commandHookDemo + `}`
+			}
+			res := m.settings(fmt.Sprintf(`{"action":"set","key":%q,"value":%s}`, key, value))(t.Context())
+			if !res.IsError || m.bricks(t, managerstore.BrickSource) != "" || m.bricks(t, managerstore.BrickHook) != "" {
+				t.Fatalf("late taint: %s", resultText(res))
+			}
+		})
+	}
+}
+
+func TestMainSettingsAuthority(t *testing.T) {
+	const policy = `{"version":1,"roles":{"worker":{"allow":["todo_create"]}}}`
+	source := settingsSource(t, nil)
+	for _, tc := range []struct {
+		key, value string
+		kinds      []string
+	}{
+		{"hooks", inboxObserver, []string{managerstore.BrickHook}},
+		{"tool_policy", policy, []string{managerstore.BrickPolicy}},
+		{"mcp_sources", source, []string{managerstore.BrickSource}},
+		{"lego_bundle", `{"mcp_sources":` + source + `,"tool_policy":` + policy + `,"hooks":` + commandHookDemo + `}`, []string{managerstore.BrickSource, managerstore.BrickPolicy, managerstore.BrickHook}},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			m := newSettingsMain(t, proto.ModeBypass)
+			for _, dry := range []bool{true, false} {
+				args := fmt.Sprintf(`{"action":"set","key":%q,"value":%s,"dry_run":%t}`, tc.key, tc.value, dry)
+				cards, res := answerCards(t, m.s, false, m.settings(args))
+				text := resultText(res)
+				var receipt struct {
+					Approval *bool           `json:"requires_approval"`
+					Token    json.RawMessage `json:"revert_token"`
+				}
+				if res.IsError || len(cards) != 0 || json.Unmarshal([]byte(strings.TrimPrefix(text, "receipt: ")), &receipt) != nil {
+					t.Fatalf("dry=%t cards=%d: %s", dry, len(cards), text)
+				}
+				for _, kind := range tc.kinds {
+					if (m.bricks(t, kind) == "") != dry {
+						t.Fatalf("dry=%t: wrong state for %s", dry, kind)
+					}
+				}
+				if dry {
+					if receipt.Approval == nil || *receipt.Approval || strings.Contains(text, `"requires_approval":true`) {
+						t.Errorf("preview: %s", text)
+					}
+					continue
+				}
+				if len(receipt.Token) == 0 || slices.Contains(tc.kinds, managerstore.BrickSource) && !strings.Contains(text, "sample_get_item") {
+					t.Fatalf("save: %s", text)
+				}
+				cards, res = answerCards(t, m.s, false, m.settings(fmt.Sprintf(`{"action":"revert","value":%s}`, receipt.Token)))
+				if len(cards) != 0 || res.IsError {
+					t.Fatalf("undo cards=%d: %s", len(cards), resultText(res))
+				}
+				for _, kind := range tc.kinds {
+					if got := m.bricks(t, kind); got != "" && !strings.Contains(got, `"roles":{}`) {
+						t.Errorf("undo left %s", got)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMainSettingsFence(t *testing.T) {
+	const hook = `{"action":"set","key":"hooks","value":` + inboxObserver + `}`
+	for _, tc := range []struct {
+		name, mode, args string
+		tainted          bool
+	}{
+		{"lower mode", "plan", hook, false},
+		{"tainted observer", proto.ModeBypass, hook, true},
+		{"tainted plain setting", proto.ModeBypass, `{"action":"set","key":"assistant.notes","value":"Sample"}`, true},
+		{"tainted narrowing policy", proto.ModeBypass, `{"action":"set","key":"tool_policy","value":{"version":1,"roles":{"worker":{"deny":["a2a_create"]}}}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newSettingsMain(t, tc.mode)
+			if tc.tainted {
+				taint(t, m.s, "server", "conv1")
+			}
+			cards, res := answerCards(t, m.s, false, m.settings(tc.args))
+			if len(cards) != 1 || m.s.notes(t.Context()) != "" || m.bricks(t, managerstore.BrickHook) != "" || m.bricks(t, managerstore.BrickPolicy) != "" {
+				t.Fatalf("denied, cards=%d: %s", len(cards), resultText(res))
+			}
+			if tc.tainted {
+				oneUntrustedCard(t, cards)
+			}
+		})
+	}
+}
+
+func TestMainSettingsRespectCallAuthority(t *testing.T) {
+	const args = `{"action":"set","key":"hooks","value":` + inboxObserver + `}`
+	m := newSettingsMain(t, proto.ModeBypass)
+	run := m.settings(args)
+	cards, _ := answerCards(t, m.s, false, func(ctx context.Context) proto.ToolResult {
+		proof := testSourcePermission("conv1", "persona_settings", json.RawMessage(args), "prompting")
+		return run(devicewire.WithSourcePermission(ctx, proof))
+	})
+	if len(cards) != 1 || m.bricks(t, managerstore.BrickHook) != "" {
+		t.Fatal("the listed mode overrode the call's lower permission")
+	}
+	cards, _ = answerCards(t, m.s, false, func(ctx context.Context) proto.ToolResult {
+		return run(causality.WithContext(ctx, hookwire.CausalContext{RootID: "room:demo", Trust: hookwire.TrustExternalUntrusted}))
+	})
+	oneUntrustedCard(t, cards)
+	if m.bricks(t, managerstore.BrickHook) != "" {
+		t.Fatal("the stored turn overrode untrusted call input")
+	}
+}
+
+func TestMainSettingsSecrets(t *testing.T) {
+	for key, value := range map[string]string{
+		"mcp_sources": `{"id":"demo","transport":"stdio","command":["/demo"],"secret_env":["TOKEN"]}`,
+		"lego_bundle": `{"mcp_sources":{"id":"demo","transport":"streamable-http","url":"https://example.com/mcp","secret_headers":["Authorization"]},"hooks":` + commandHookDemo + `}`,
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			m := newSettingsMain(t, proto.ModeBypass)
+			args := fmt.Sprintf(`{"action":"set","key":%q,"value":%s`, key, value)
+			dry := m.settings(args + `,"dry_run":true}`)(t.Context())
+			if dry.IsError || !strings.Contains(resultText(dry), `"requires_approval":true`) {
+				t.Fatalf("preview: %s", resultText(dry))
+			}
+			cards, res := answerCards(t, m.s, false, m.settings(args+"}"))
+			if len(cards) != 1 || len(cards[0].Fields) != 1 || !cards[0].Fields[0].Secret || m.bricks(t, managerstore.BrickSource) != "" || m.bricks(t, managerstore.BrickHook) != "" {
+				t.Fatalf("secret cards=%d: %s", len(cards), resultText(res))
+			}
+		})
+	}
+}
+
+func TestMainLauncherAuthority(t *testing.T) {
+	ft, _ := launcherMain(t)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"data":[{"id":"first"}]}`) }))
+	defer gateway.Close()
+	for _, mode := range []string{"placeholder", "owner"} {
+		raw := json.RawMessage(fmt.Sprintf(`{"action":"add","key":"launchers","value":{"name":%q,"model":"first","base_url":%q,"key_mode":%q}}`, mode, gateway.URL, mode))
+		cards, res := answerCards(t, ft.s, false, func(ctx context.Context) proto.ToolResult {
+			return launcherRequest(t, ft.s, raw, testSourcePermission("s1", "persona_settings", raw, "bypass"))
+		})
+		if mode == "placeholder" {
+			if len(cards) != 0 || res.IsError || !strings.Contains(resultText(res), `"saved":`) {
+				t.Errorf("placeholder cards=%d: %s", len(cards), resultText(res))
+			}
+		} else if len(cards) != 1 || len(cards[0].Fields) != 1 || !cards[0].Fields[0].Secret {
+			t.Errorf("owner cards=%d: %s", len(cards), resultText(res))
+		}
+	}
+}
+
+func TestMainModelAuthority(t *testing.T) {
+	s, f, _ := modelService(t)
+	f.launcherList = []proto.Launcher{{Name: "codex", Source: "zshrc", Agent: "codex"}}
+	f.setSessions("server", proto.Session{SessionID: "c1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, PermissionMode: proto.ModeBypass})
+	setSettings(t, s, func(v *Settings) { v.Main = "c1"; v.MachineID = "server" })
+	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex"})
+	run := func(ctx context.Context) proto.ToolResult {
+		return s.Tool(ctx, ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "c1", Arguments: json.RawMessage(`{"action":"set","key":"models.agent.new","value":{"permission_mode":"bypassPermissions"}}`)})
+	}
+	cards, res := answerCards(t, s, false, run)
+	if len(cards) != 0 || res.IsError || !strings.Contains(resultText(res), "revert_token") || modelRecordOf(t, s, "agent.new").Binding.PermissionMode != proto.ModeBypass {
+		t.Fatalf("cards=%d, %s", len(cards), resultText(res))
 	}
 }

@@ -9,12 +9,15 @@ import (
 	"strings"
 	"time"
 
+	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
+	"github.com/shannon0321/jarvis/server/internal/assistant/causality"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistant/peera2a"
 	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settings"
 	"github.com/shannon0321/jarvis/server/internal/assistant/settingslist"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -229,7 +232,22 @@ func (s *Service) ownSettings() []ownSetting {
 }
 
 func (s *Service) toolPersonaSettings(ctx context.Context, call ToolCall, args json.RawMessage) proto.ToolResult {
+	// Both entry points have joined the call's lineage with the current turn.
+	if s.directSettings(ctx, call, causality.FromContext(ctx)) {
+		ctx = approvalops.WithSettingsMode(ctx, approvalops.Direct)
+	}
 	return s.settingsTool.Tool(ctx, call, args)
+}
+
+func (s *Service) directSettings(ctx context.Context, call ToolCall, cause hookwire.CausalContext) bool {
+	return cause.Trust != hookwire.TrustExternalUntrusted && s.fromMainConversation(ctx, call) &&
+		s.fullAccess(ctx, call.MachineID, call.SessionID)
+}
+
+// Discovery can outlive the input that authorized it.
+func (s *Service) stillDirectSettings(ctx context.Context, call ToolCall) bool {
+	latest, err := s.causal.ForToolCall(ctx, s.canonical(call.MachineID), call.SessionID)
+	return err == nil && s.directSettings(ctx, call, causality.Join(causality.FromContext(ctx), latest))
 }
 
 func (s *Service) newSettingsTool() *settings.Domain[Settings] {

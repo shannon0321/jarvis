@@ -1,8 +1,7 @@
 package bricks
 
-// persona_settings' lego_bundle changes the owner's MCP sources, tool policy and hooks in one step. A change that only
-// narrows is made at once, all of it in one transaction; one that widens stages every part under one card and makes
-// them together when the owner allows it, or none of them. This package knows mcp_sources only by its port.
+// persona_settings' lego_bundle applies MCP sources, tool policy and hooks in one transaction.
+// When any part needs approval or protected input the whole bundle waits on one card.
 
 import (
 	"bytes"
@@ -288,7 +287,7 @@ func (p sourcePlan) bundled(changes []managerstore.SourceChange) []managerstore.
 	out := make([]managerstore.BundleChange, len(changes))
 	for i, c := range changes {
 		out[i] = managerstore.BundleChange{Kind: managerstore.BrickSource, ID: c.ID, Body: c.Body, Revision: c.Revision, Staged: p.card != nil,
-			Catalog: c.Catalog, SealedEnv: c.SealedEnv, SealedHeaders: c.SealedHeaders, OwnerOnboarding: c.OwnerOnboarding}
+			Catalog: c.Catalog, SealedEnv: c.SealedEnv, SealedHeaders: c.SealedHeaders, Direct: c.Direct}
 	}
 	return out
 }
@@ -357,16 +356,11 @@ func (p bundlePlan) hookRules() []pendingRule {
 	if p.hooks == nil {
 		return nil
 	}
-	return slices.Concat(p.hooks.narrowing, p.hooks.expanding)
-}
-
-func (p bundlePlan) approval() bool {
-	return p.sources.approval || !p.sources.onboarding &&
-		(p.policyChanges() && len(p.policy.effects.Reasons) > 0 || p.hooks != nil && len(p.hooks.expanding) > 0)
+	return slices.Concat(p.hooks.immediate, p.hooks.pending)
 }
 
 func (p bundlePlan) allowsOnboarding(ids []string) bool {
-	if p.hooks != nil && len(p.hooks.expanding) > 0 {
+	if p.hooks != nil && len(p.hooks.pending) > 0 {
 		return false
 	}
 	for _, rule := range p.hookRules() {
@@ -632,13 +626,16 @@ func (b *Bundle) change(ctx context.Context, call assistantwire.ToolCall, parts 
 	if err != nil {
 		return "", err
 	}
+	// Sources own protected input. Neither the policy nor the hooks can waive it.
+	widens := p.policyChanges() && len(p.policy.effects.Reasons) > 0 || p.hooks != nil && len(p.hooks.pending) > 0
+	needs := p.sources.approval || approvalops.Settings(ctx).RequiresApproval(!p.sources.onboarding && widens)
 	if dryRun {
-		return b.preview(parts, p)
+		return b.preview(parts, p, needs)
 	}
 	if p.empty() {
 		return bundleReceipt(bundleReport{Unchanged: true}), nil
 	}
-	if p.approval() || approvalops.OwnerRequired(ctx) {
+	if needs {
 		return b.ask(ctx, call, parts, p)
 	}
 	made, err := b.make(ctx, call, parts, p, proto.Resolution{}, "", "")
@@ -652,16 +649,15 @@ func (b *Bundle) change(ctx context.Context, call assistantwire.ToolCall, parts 
 }
 
 // preview is a dry run's answer: what each part would do, whether the owner must allow it, and what a bundle's size costs.
-func (b *Bundle) preview(parts bundleParts, p bundlePlan) (string, error) {
-	widens := p.approval()
-	r := bundleReport{DryRun: true, Valid: true, RequiresApproval: &widens, Sources: p.sources.report}
+func (b *Bundle) preview(parts bundleParts, p bundlePlan, needs bool) (string, error) {
+	r := bundleReport{DryRun: true, Valid: true, RequiresApproval: &needs, Sources: p.sources.report}
 	if p.policy != nil {
 		r.Policy = &bundlePolicy{Unchanged: p.policy.unchanged, effects: p.policy.effects}
 		r.Warnings = budgetWarnings(p.policy.effects)
 	}
 	if p.hooks != nil {
 		report := p.hooks.report
-		needs := len(p.hooks.expanding) > 0
+		needs := len(p.hooks.pending) > 0
 		report.RequiresApproval = &needs
 		if parts.invocation != nil {
 			p.hooks.report = report

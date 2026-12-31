@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -39,9 +40,10 @@ type Entry struct {
 }
 
 type Change struct {
-	Summary string
-	Card    func(i18n.Lang) string
-	Apply   func(context.Context) (string, error)
+	RequiresApproval bool
+	Summary          string
+	Card             func(i18n.Lang) string
+	Apply            func(context.Context) (string, error)
 }
 
 type Hub interface {
@@ -154,7 +156,7 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 	}
 	if a.Key == "launchers" || a.Key == d.deps.Connections.Key() {
 		if a.DryRun {
-			return proto.TextResult(a.Key+" takes no dry_run: describe it; its changes wait for the owner's card", true)
+			return proto.TextResult(a.Key+" takes no dry_run: use describe and get. Wait if an owner's card appears", true)
 		}
 		if a.Key == "launchers" {
 			return d.deps.Launchers(ctx, call, args)
@@ -253,6 +255,7 @@ func (d *Domain[P]) apply(ctx context.Context, entry Entry, action string, value
 	r := Receipt{Key: entry.Key, Before: shownBefore, Applies: entry.Meta.Applies}
 	if dryRun {
 		r.After, r.DryRun = textfmt.Clip(textfmt.OneLine(string(value)), receiptClip), true
+		r.RequiresApproval = new(approval.Settings(ctx).RequiresApproval(change.RequiresApproval))
 		return FormatResult(proposal, "Dry run: nothing was saved.") + "\n" + r.Line(), nil
 	}
 	applied, err := change.Apply(ctx)
@@ -302,12 +305,13 @@ const (
 
 // Receipt is what a change of an assistant setting answers with, after its result line.
 type Receipt struct {
-	Key         string `json:"key"`
-	Before      string `json:"before,omitempty"`
-	After       string `json:"after,omitempty"`
-	Applies     string `json:"applies,omitempty"`
-	RevertToken string `json:"revert_token,omitempty"`
-	DryRun      bool   `json:"dry_run,omitempty"`
+	Key              string `json:"key"`
+	Before           string `json:"before,omitempty"`
+	After            string `json:"after,omitempty"`
+	Applies          string `json:"applies,omitempty"`
+	RevertToken      string `json:"revert_token,omitempty"`
+	DryRun           bool   `json:"dry_run,omitempty"`
+	RequiresApproval *bool  `json:"requires_approval,omitempty"`
 }
 
 func (r Receipt) Line() string {

@@ -54,7 +54,7 @@ func (c LauncherControl) mainLauncher(ctx context.Context, name string) bool {
 func LauncherSetting() assistantwire.Setting {
 	return assistantwire.Setting{Key: "launchers", Title: "Launchers", Actions: []string{"list", "get", "add", "set", "sync", "remove", "test", "restore", "import"},
 		DryRun: assistantwire.DryRunCardPreview,
-		About:  "Get {name} for a local CLI's model IDs and efforts or a managed gateway's details. List shows managed gateways, counts and hidden shell launchers. Add, remove, import, base_url, key, header and env changes require a native owner card.",
+		About:  "Get {name} for a local CLI's model IDs and efforts or a managed gateway's details. List shows managed gateways, counts and hidden shell launchers. Use describe for approval and protected input.",
 		Value:  "{name, display_name?, share?, scope_machines?, own_service?, catalog_only?, delivery?, base_url?, key_mode?, models?, tier models, speed?, context_policy?, model_context_policies?, proxy?, timeout_ms?, header_names?, env_names?, machine_key_modes?}; context policies take positive integer context_window_tokens and auto_compact_tokens; omit either to inherit. Add also needs model (share: selected defaults own_service to use unless set); test takes {name, models?} (up to 8, at once, 8 s each); restore {name}; import {machine, alias?, hide_aliases?}. Never supply credentials."}
 }
 
@@ -223,7 +223,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		if i >= 0 {
 			action = "set"
 		} else {
-			if approval.OwnerRequired(ctx) {
+			if approval.Settings(ctx) == approval.OwnerOnly {
 				return proto.TextResult("launcher_not_managed", true)
 			}
 			if err := d.SetLocalSpeed(ctx, c, v.Name, call.MachineID, *v.Speed); err != nil {
@@ -256,7 +256,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 			return proto.TextResult("invalid_launcher_settings", true)
 		}
 	}
-	if action == "set" && v.Base == nil && v.KeyMode == "" && !v.needsCard() && !approval.OwnerRequired(ctx) {
+	if action == "set" && v.Base == nil && v.KeyMode == "" && !v.needsCard() && approval.Settings(ctx) != approval.OwnerOnly {
 		saved, err := c.Save(ctx, in, old)
 		if err != nil {
 			if refusal, ok := contextpolicy.RefusalResult(err); ok {
@@ -296,10 +296,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 	ix.ID, ix.MachineID, ix.SessionID = "ix_"+c.Random(16), call.MachineID, call.SessionID
 	ix.CreatedAt = d.now()
 	ix.ExpiresAt = ix.CreatedAt.Add(15 * time.Minute)
-	op := approval.Operation{NativeOnly: true, Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
-		if !r.UserAllowed() {
-			return "", approval.ErrStale
-		}
+	apply := func(ctx context.Context, values map[string]string) (string, error) {
 		if action == "remove" {
 			if c.mainLauncher(ctx, v.Name) { // the main conversation moved onto it while the card waited
 				return "", approval.ErrStale
@@ -322,7 +319,7 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 		approved := in
 		switch v.KeyMode {
 		case "owner":
-			key := strings.TrimSpace(r.Values["api_key"])
+			key := strings.TrimSpace(values["api_key"])
 			if key == "" || strings.IndexFunc(key, unicode.IsControl) >= 0 {
 				return "", approval.ErrNotApplied
 			}
@@ -331,13 +328,13 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 			local := "local"
 			approved.APIKey = &local
 		case "reference":
-			ref, ok := typedValue(r.Values, "api_key_reference")
+			ref, ok := typedValue(values, "api_key_reference")
 			if !ok {
 				return "", approval.ErrNotApplied
 			}
 			approved.APIKeyReference = &ref
 		}
-		if !v.fill(&approved, r.Values) || c.Seal(ctx, &approved, old != nil) != nil {
+		if !v.fill(&approved, values) || c.Seal(ctx, &approved, old != nil) != nil {
 			return "", approval.ErrNotApplied
 		}
 		if old != nil && approved.APIKey != nil && c.mainLauncher(ctx, v.Name) {
@@ -361,8 +358,8 @@ func (d *Domain) ManageLaunchers(ctx context.Context, call assistantwire.ToolCal
 			return launcherJSON(map[string]any{"saved": launcherSummary(saved), "sync": "failed"}), nil
 		}
 		return launcherJSON(map[string]any{"saved": launcherSummary(updated), "sync": "ok"}), nil
-	}}
-	out, err := c.Approve(ctx, ix, op)
+	}
+	out, err := c.approve(ctx, ix, apply)
 	if err != nil {
 		return proto.TextResult("launcher_approval_failed", true)
 	}
@@ -402,6 +399,19 @@ func (v launcherPatch) input(old *StoredLauncher) LauncherInput {
 	}
 	v.launcherFields.apply(&in, old)
 	return in
+}
+
+func (c LauncherControl) approve(ctx context.Context, ix proto.Interaction, apply func(context.Context, map[string]string) (string, error)) (approval.Outcome, error) {
+	if approval.Settings(ctx) == approval.Direct && len(ix.Fields) == 0 {
+		text, err := apply(ctx, nil)
+		return approval.Outcome{Text: text}, err
+	}
+	return c.Approve(ctx, ix, approval.Operation{NativeOnly: true, Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
+		if !r.UserAllowed() {
+			return "", approval.ErrStale
+		}
+		return apply(ctx, r.Values)
+	}})
 }
 
 func launcherApproval(lang i18n.Lang, action, mode string, old *StoredLauncher, l StoredLauncher) proto.Interaction {

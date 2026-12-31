@@ -27,6 +27,6 @@ Use `persona_settings` to inspect (`list`, `describe`, `get`), dry-run (`dry_run
 ## Common pitfalls
 
 - Use `list(prefix="<domain>.")` → `describe(key)` → `get` or `set` with that key. Only `list` accepts paging. Use `dry_run: true` only where `describe` offers it.
-- **Stop while a native owner card is pending** (for `sensitive` / `secret` keys, external connections, launcher gateways/keys, or widening policy/hooks).
+- Main in `bypassPermissions` applies settings directly on an untainted turn. Untrusted input still requires owner approval. New secret values require protected input. In lower modes follow the approval policy for each key. Stop while a card is pending.
 - **Risk `self`** (Main's own model/launcher/computer) probes live before saving and auto-rolls back if the next turn fails.
 - **Change only what the owner asked for.**

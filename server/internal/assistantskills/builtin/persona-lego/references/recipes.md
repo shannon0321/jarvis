@@ -157,9 +157,8 @@ The check executes `--describe` to validate the catalog.
  "tool_policy":{"version":1,"roles":{"desktopreader":{"extends":"worker","allow":["source:desktop"]}}}}
 ```
 
-Use the real machine ID and absolute path. Persona inspects the script on that node, pins its SHA-256, and raises a
-zero-textbox 1-tap owner approval card with the script preview. Set the source again to review and approve changed
-bytes. The S6a-1 default-deny sandbox gives the script temporary scratch space and restricts host files and networking.
+Use the real machine ID and absolute path. Persona inspects the script on that node, pins its SHA-256, and applies directly for untainted Main in
+`bypassPermissions`. Set the source again to authorize changed bytes. The S6a-1 default-deny sandbox gives the script temporary scratch space and restricts host files and networking.
 Keep the bridge headless. For a separate headless service on host loopback use Recipe 7. Host GUI sessions, protected
 system dialogs, and existing browser profiles are outside this script's sandbox boundary. Keep that boundary in place
 and use the authorized desktop integration for live GUI work.
@@ -168,8 +167,7 @@ and use the authorized desktop integration for live GUI work.
 
 When a remote HTTPS or local `stdio`/`script` MCP server needs a credential that already lives in 1Password, declare an
 `op://Vault/Item/field` pointer in `secret_refs` instead of `secret_headers` or `secret_env`. Persona seals the pointer
-and raises a zero-textbox 1-tap owner approval card showing `Authorization → op://...` and the destination URL — no
-secret typing required. For `stdio` or `script` sources, `secret_refs` maps environment variable names (for example
+and applies directly for untainted Main in `bypassPermissions`. No secret typing is required. For `stdio` or `script` sources, `secret_refs` maps environment variable names (for example
 `{"TRACKER_TOKEN":"op://ExampleVault/Tracker/token"}`) in the same way. Never put plaintext secrets or `op://` pointers
 in `env` or `headers`.
 

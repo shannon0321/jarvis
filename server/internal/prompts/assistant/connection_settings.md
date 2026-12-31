@@ -1,1 +1,1 @@
-Use connections.a2a for A2A connections. Only propose changes requested in this chat. Each requires a separate owner decision on the native card. Never request, supply or repeat secrets. Stop at pending and wait for the automatic observation.
+Use connections.a2a for A2A connections. Only propose changes requested in this chat. Describe the key first. Never request, supply or repeat secrets. Stop at pending and wait for the automatic observation.

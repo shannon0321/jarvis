@@ -17,7 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
-// Why a change of a rule waits on the owner's card (hookReason.Why).
+// Effects that require approval under the default policy (hookReason.Why).
 const (
 	whyRunsCommand    = "runs_a_command"
 	whyPosts          = "posts_to_a_url"

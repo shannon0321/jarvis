@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/bus"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -27,6 +28,7 @@ func TestPreparedHubLostHandleReportsOriginalConversationExactlyOnce(t *testing.
 		t.Run(scenario, func(t *testing.T) {
 			ft := newFleetTest(t)
 			preparedTestConversation(ft)
+			ft.d.setSessions("mac", []proto.Session{{MachineID: "mac", SessionID: "s1", Assistant: true, Status: proto.StatusIdle, PermissionMode: proto.ModeBypass}})
 			ft.f.mu.Lock()
 			ft.f.known["s1"] = true // direct delivery to the original conversation
 			ft.f.mu.Unlock()
@@ -104,7 +106,7 @@ func TestPreparedHubLostHandleReportsOriginalConversationExactlyOnce(t *testing.
 			// this integration boundary both mean that the retained closure is gone.
 			handleValid.Store(0)
 			allow := true
-			if err := ft.s.resolve(id, proto.Resolution{Allow: &allow}); err != nil {
+			if err := ft.s.resolveApproved(devicewire.WithOwnerAnswer(ctx), id, proto.Resolution{Allow: &allow}, nil); err != nil {
 				t.Fatal(err)
 			}
 			result := waitApprovalResult(t, ft, id)
@@ -123,7 +125,7 @@ func TestPreparedHubLostHandleReportsOriginalConversationExactlyOnce(t *testing.
 			// Repeating the owner answer and draining the durable journal cannot
 			// manufacture a second result. waitApprovalResult fails on either zero
 			// or two messages to the originating conversation.
-			_ = ft.s.resolve(id, proto.Resolution{Allow: &allow}) // a late repeat is rejected
+			_ = ft.s.resolveApproved(devicewire.WithOwnerAnswer(ctx), id, proto.Resolution{Allow: &allow}, nil) // a late repeat is rejected
 			ft.s.deliverApprovalResults()
 			waitApprovalResult(t, ft, id)
 			if applyRequests.Load() != 1 || executions.Load() != 0 {

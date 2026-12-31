@@ -82,3 +82,10 @@
   [native requests](../../server/internal/node/harness/codex/companion_questions_test.go).
 - **Reject.** Turning a hook or external origin into an execution prompt in full access, answering a genuine
   question automatically, treating a quoted answer as owner input, or granting full access in a lower mode.
+
+- **Rule.** The Manager uses Main's applied permission mode and the turn's joined trust for settings.
+  Untainted Main in `bypassPermissions` can change its own configuration directly. Untrusted input still
+  requires the owner for every write. Keep protected input on the owner's device. Check the
+  [settings replay](../../server/internal/assistant/causality_settings_test.go).
+- **Reject.** Treating a widening effect as an approval decision, inferring authority from the proposed
+  permission mode, or letting an execution shortcut answer a settings fence.

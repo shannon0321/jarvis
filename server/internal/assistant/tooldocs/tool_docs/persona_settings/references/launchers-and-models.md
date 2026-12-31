@@ -19,15 +19,15 @@ Use on a direct owner request. `list` / `get` lists providers and catalog counts
 - `add`: requires `name`, `base_url`, and `model`, plus optional `display_name`, `agent`, `kind`, `api`, `auth`, and scope options (`share: "selected"` defaults `own_service` to `"use"`). The owner enters the API key on the native card; use `key_mode: "placeholder"` only for loopback gateways ignoring credentials.
 - For `set`, pass `name` and only the fields that change. `display_name`, `catalog_only`, `share` (`all`, `selected`, `none`), `scope_machines`, `own_service` (`skip`, `use`), `delivery` (`push`, `on_demand`), `models`, tier models and `timeout_ms` apply immediately.
 - Use `context_policy` and `model_context_policies` for future starts. See the shared `context-policy` topic for inheritance and verification.
-- For `proxy`, `no_proxy`, `base_url`, `header_names`, `env_names`, `machine_key_modes` or `key_mode` set to `owner` or `reference`, wait for the native owner card.
+- Untainted Main in `bypassPermissions` changes gateways and imports directly. Use the masked card for new keys, references, header values and environment variables. Untrusted input always needs approval.
 - `restore`: un-hides a hidden shell launcher.
-- `import`: `{"machine": "..."}` lists importable shell aliases on that computer; adding `alias` (and optional `hide_aliases`) imports one after an owner card.
+- `import`: `{"machine": "..."}` lists importable shell aliases on that computer; adding `alias` (and optional `hide_aliases`) imports one using the key from that computer.
 - Never put credentials in chat or tool arguments; wait for the card result.
 
 ## Model uses (`models.<use>`)
 
 - Keys include `models.assistant`, `models.assistant.main`, `models.agent.new`, `models.kb`, etc.
 - `get` returns the effective binding, revision, inheritance state, and compatible `provider_ids`. Use `describe` for the provider catalog.
-- With `set`, send only the fields that change (`provider`, `model`, `effort`, `permission_mode`, and `context_policy` where offered). Use `null` to clear a field or `inherit: true` to restore inheritance. Changing `provider` clears the previous model, effort, permission mode and context policy. Setting `permission_mode: "bypassPermissions"` waits for an owner card.
+- With `set`, send only the fields that change (`provider`, `model`, `effort`, `permission_mode`, and `context_policy` where offered). Use `null` to clear a field or `inherit: true` to restore inheritance. Changing `provider` clears the previous model, effort, permission mode and context policy. Setting `permission_mode: "bypassPermissions"` needs approval unless Main already runs in that mode on an untainted turn.
 - `test` takes a listed provider ID to verify connectivity without saving.
 - `model_config.kb` keeps its legacy form (`set` and `test` take one provider ID from `purpose.provider_ids`).

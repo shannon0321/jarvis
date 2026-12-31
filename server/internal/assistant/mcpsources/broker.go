@@ -66,6 +66,7 @@ type Dependencies struct {
 	Trust       func(context.Context, string) error
 	Work        func(string) bool
 	Main        func(context.Context, assistantwire.ToolCall) bool
+	StillDirect func(context.Context, assistantwire.ToolCall) bool
 	OwnerTurn   func(context.Context, assistantwire.ToolCall) bool
 	Onboard     func(context.Context, []string) (bool, error)
 	Planning    func(context.Context) bool
