@@ -69,7 +69,10 @@ func (b Bridge) ManagedCapabilities(c assistantwire.DriverCapabilities) assistan
 }
 
 func (b Bridge) PrepareManagedTools(ctx context.Context, raw json.RawMessage) (assistantwire.PrepareToolsResult, error) {
-	var request assistantwire.PrepareToolsRequest
+	var request struct {
+		assistantwire.PrepareToolsRequest
+		OwnershipEpoch *int64 `json:"ownership_epoch"`
+	}
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return assistantwire.PrepareToolsResult{}, err
 	}
@@ -77,7 +80,7 @@ func (b Bridge) PrepareManagedTools(ctx context.Context, raw json.RawMessage) (a
 	if ready == nil || request.Role != "" && request.Role != assistantwire.ManagedRoleLeader {
 		return assistantwire.PrepareToolsResult{}, errors.New("the adapter does not support this managed session role")
 	}
-	return ready(ctx, request)
+	return ready(context.WithValue(ctx, toolEpochKey{}, request.OwnershipEpoch), request.PrepareToolsRequest)
 }
 
 // ErrUnsupportedDelivery refuses a send that names a way of delivery no driver has.
@@ -146,4 +149,12 @@ func applyHooks[T any, H ~func(context.Context, T) (T, error)](ctx context.Conte
 		value = next
 	}
 	return value, nil
+}
+
+type toolEpochKey struct{}
+
+// ToolOwnershipEpoch is the native session fence, separate from catalog revision.
+func ToolOwnershipEpoch(ctx context.Context) *int64 {
+	epoch, _ := ctx.Value(toolEpochKey{}).(*int64)
+	return epoch
 }

@@ -148,6 +148,21 @@ func (c *Coordinator) resumeOffline(ctx context.Context, source, target Runner, 
 	c.completeOffline(entries, moved, changed, waits, target.Conn())
 }
 
+// retainedWriter reconciles a command admitted on the target between
+// observation and adoption. Keep its actual epoch and native process.
+func (c *Coordinator) retainedWriter(ctx context.Context, target Runner, e OfflineMove, pair handoff) bool {
+	if e.Err == nil || e.Err.Code != codeBusy || !target.Owns(e.ID) {
+		return false
+	}
+	if err := c.confirm(ctx, target, "runtime.writer", e.ID, e.Epoch-1, nil); err != nil {
+		return false
+	}
+	return c.Moves.persist(e.ID, func(next *epoch) {
+		next.Pending = nil
+		next.assign(e.Epoch-1, pair)
+	}) == nil
+}
+
 func (c *Coordinator) transferOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, entries []OfflineMove, pair handoff, previous map[string]retry) (moved, changed []string, waits map[string]*adoptionWait) {
 	released, changed, err := c.commitOffline(ctx, source, target, from, entries, pair)
 	if err != nil && (source != nil || !errors.Is(err, ErrMoving)) {
@@ -163,7 +178,9 @@ func (c *Coordinator) transferOffline(ctx context.Context, source, target Runner
 		return nil, changed, nil
 	}
 	for _, e := range reply {
-		if e.Err == nil {
+		if c.retainedWriter(ctx, target, e, pair) {
+			changed = append(changed, e.ID)
+		} else if e.Err == nil {
 			moved = append(moved, e.ID)
 		} else {
 			if waits == nil {

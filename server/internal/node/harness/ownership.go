@@ -16,9 +16,11 @@ import (
 // mutation excludes a seal until it returns, including across a lost reply.
 // No mutex is held while calling the driver or waiting for a native process.
 type Ownership struct {
-	mu       sync.Mutex
-	sessions map[string]*lease
-	legacy   bool
+	mu         sync.Mutex
+	sessions   map[string]*lease
+	legacy     bool
+	roleChange bool
+	transfers  int
 }
 
 type lease struct {
@@ -100,6 +102,47 @@ func (o *Ownership) Admit(id string, stamp *int64) (func(), error) {
 	return func() { o.mu.Lock(); l.active--; o.mu.Unlock() }, nil
 }
 
+// changeRole and generation operations exclude one another even when
+// an earlier host timed out with an RPC still running.
+func (o *Ownership) changeRole(g Generation, on bool) (any, error) {
+	o.mu.Lock()
+	if o.roleChange || o.transfers != 0 {
+		o.mu.Unlock()
+		return nil, ErrBusy
+	}
+	o.roleChange = true
+	o.mu.Unlock()
+	defer func() { o.mu.Lock(); o.roleChange = false; o.mu.Unlock() }()
+	g.Drain(on)
+	held, _ := g.Held()
+	return map[string]any{"held": held}, nil
+}
+
+func (o *Ownership) reserveRole(g Generation, method string) (func(), error) {
+	o.mu.Lock()
+	if o.roleChange {
+		o.mu.Unlock()
+		return nil, ErrBusy
+	}
+	o.transfers++
+	o.mu.Unlock()
+	done := func() { o.mu.Lock(); o.transfers--; o.mu.Unlock() }
+	_, draining := g.Held()
+	switch method {
+	case "runtime.release", "runtime.release_batch":
+		if !draining {
+			done()
+			return nil, &rpc.Error{Code: "generation_state"}
+		}
+	case "runtime.adopt", "runtime.prepare_adopt", "runtime.adopt_batch", "runtime.offline_records":
+		if draining {
+			done()
+			return nil, &rpc.Error{Code: "generation_state"}
+		}
+	}
+	return done, nil
+}
+
 // transition serializes one generation operation with native admission.
 // A released lease remains fenced through drain changes and stale inventory.
 func (o *Ownership) transition(g Generation, method, id string, epoch int64, record json.RawMessage) (any, error) {
@@ -109,6 +152,13 @@ func (o *Ownership) transition(g Generation, method, id string, epoch int64, rec
 	defer o.mu.Unlock()
 	if l.changing {
 		return nil, &rpc.Error{Code: "handover_contended"}
+	}
+	if method == "runtime.writer" {
+		if l.phase != serving && l.phase != adopted {
+			return nil, staleEpoch()
+		}
+		reply["epoch"] = l.epoch
+		return reply, nil
 	}
 	if method == "runtime.ownership" {
 		if l.phase != adopted {

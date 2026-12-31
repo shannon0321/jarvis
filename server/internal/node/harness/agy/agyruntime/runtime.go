@@ -956,11 +956,6 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 	case proto.MethodRuntimeInputPermission:
 		return proto.RuntimeInputPermission{Mode: r.inputPermission(p.ID)}, nil
 	case assistantwire.DeviceSessionPrepareTools:
-		done, err := r.Admit(p.ID, p.OwnershipEpoch)
-		if err != nil {
-			return nil, err
-		}
-		defer done()
 		return r.bridge.PrepareManagedTools(ctx, raw)
 	case "launchers.models", "launchers.check":
 		name := cmp.Or(p.Launcher, p.Name)

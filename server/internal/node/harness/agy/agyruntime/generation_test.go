@@ -851,6 +851,9 @@ func TestGenerationRejectsStaleNativeWrites(t *testing.T) {
 	if !errors.As(err, &stale) || stale.Code != "stale_epoch" {
 		t.Fatalf("alias bypass: %v", err)
 	}
+	if _, err := r.request(t.Context(), assistantwire.DeviceSessionPrepareTools, json.RawMessage(`{"session_id":"agy-conversation","ownership_epoch":3}`)); !errors.As(err, &stale) || stale.Code != "stale_epoch" {
+		t.Fatalf("tool alias bypass: %v", err)
+	}
 	for _, epoch := range []int{3, 4} {
 		raw, _ = json.Marshal(map[string]any{"session_id": id, "resume_session_id": "unrelated", "ownership_epoch": epoch, "title": "edit"})
 		_, err := r.request(t.Context(), "session.rename", raw)

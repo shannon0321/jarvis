@@ -24,6 +24,7 @@ type Moves struct {
 	journal sync.Mutex // serializes disk snapshots, independent of admission
 	mu      sync.Mutex
 	epochs  map[string]epoch
+	roles   bool // drain changes exclude move admission
 	moving  map[string]chan struct{}
 }
 
@@ -81,6 +82,18 @@ func (m *Moves) setAdoptionWait(id string, expected, next *adoptionWait) error {
 
 func sameWait(a, b *adoptionWait) bool { return a == b || a != nil && b != nil && *a == *b }
 
+// OpenRegistry imports the legacy file on first use. Pre-transaction
+// hosts rewrite their entire file, so they must never open the new journal.
+func OpenRegistry(dir string) *Moves {
+	path := filepath.Join(dir, "session-ownership.json")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		m := Open(filepath.Join(dir, "session-epochs.json"))
+		m.path = path
+		return m
+	}
+	return Open(path)
+}
+
 // Open is the moves kept at path ("": not kept).
 func Open(path string) *Moves {
 	m := &Moves{path: path, write: managerconf.WriteFileAtomic, epochs: map[string]epoch{}, moving: map[string]chan struct{}{}}
@@ -107,6 +120,21 @@ func (m *Moves) Epoch(id string) int64 {
 	return m.epochs[id].N
 }
 
+// changeRoles reserves the role transition without holding a lock across
+// runner calls. A pass that overlaps explicit input leaves the roles alone.
+func (m *Moves) changeRoles(apply func()) bool {
+	m.mu.Lock()
+	if m.roles || len(m.moving) != 0 {
+		m.mu.Unlock()
+		return false
+	}
+	m.roles = true
+	m.mu.Unlock()
+	defer func() { m.mu.Lock(); m.roles = false; m.mu.Unlock() }()
+	apply()
+	return true
+}
+
 // Begin starts moving id at its epoch; false while it already moves.
 func (m *Moves) Begin(id string) (int64, bool) { return m.begin(id, nil) }
 
@@ -119,7 +147,7 @@ func (m *Moves) pending(id string) *Pending {
 func (m *Moves) begin(id string, pending *Pending) (int64, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.invalid || m.moving[id] != nil || m.epochs[id].Pending != pending {
+	if m.invalid || m.roles || m.moving[id] != nil || m.epochs[id].Pending != pending {
 		return 0, false
 	}
 	m.moving[id] = make(chan struct{})

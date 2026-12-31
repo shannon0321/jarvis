@@ -103,8 +103,9 @@ until one does the older generation serves. The host (`node/runnergen`) then:
   unchanged source against native writes, commits the successor registration and epoch, and verifies
   adoption before releasing the predecessor. A driver without the capability retains its live turns.
   Processless sessions can move through the offline batch protocol.
-- keeps each session's epoch and unfinished record in `run/runners/session-epochs.json`. The host alone
-  writes it. An interrupted move resumes at its recorded phase on the same registration. A lost adoption
+- keeps each session's epoch and unfinished record in `run/runners/session-ownership.json`. The host
+  imports `session-epochs.json` on first use. A legacy host can rewrite its own journal during rollback
+  without erasing a transfer. An interrupted move resumes at its recorded phase on the same registration. A lost adoption
   reply requires its epoch receipt. A different target needs proof the recorded one exited. An invalid
   record waits for explicit recovery. An unlistable record waits for discovery, a different generation or
   explicit recovery. These waits survive reconnects. Eight consecutive failures of an

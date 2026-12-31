@@ -232,7 +232,7 @@ func checkWriter(t *testing.T, c *runnergen.Coordinator, current, prior *driverR
 
 func TestInterruptedRollbackKeepsSharedStateAndRequiresPositiveExit(t *testing.T) {
 	t.Parallel()
-	for _, phase := range []string{"before-seal", "after-commit", "after-release"} {
+	for _, phase := range []string{"before-seal", "changed-source", "after-commit", "after-release"} {
 		t.Run(phase, func(t *testing.T) {
 			dir := t.TempDir()
 			cfg := codex.Config{State: filepath.Join(dir, "state")}
@@ -243,7 +243,7 @@ func TestInterruptedRollbackKeepsSharedStateAndRequiresPositiveExit(t *testing.T
 			if err := old.driver.Adopt(liveID, raw); err != nil {
 				t.Fatal(err)
 			}
-			if phase == "before-seal" {
+			if phase == "before-seal" || phase == "changed-source" {
 				old.drop = "runtime.seal"
 			}
 			if phase == "after-commit" {
@@ -255,6 +255,17 @@ func TestInterruptedRollbackKeepsSharedStateAndRequiresPositiveExit(t *testing.T
 			c = &runnergen.Coordinator{Moves: runnergen.Open(path), SourceGone: func(_ string, reg int64) bool { return reg == next.conn.Born.UnixNano() }}
 			old.conn.Outdated, next.conn.Outdated = false, true
 			old.drop, next.drop = "", ""
+			if phase == "changed-source" {
+				update, _ := json.Marshal(map[string]any{"session_id": liveID, "thread": "thread", "title": "late rename", "updated_at": time.Now()})
+				if err := old.driver.Adopt(liveID, update); err != nil {
+					t.Fatal(err)
+				}
+				c.Pass(t.Context(), []runnergen.Runner{old})
+				if c.Moves.Moving(liveID) || !old.Owns(liveID) || c.Moves.Epoch(liveID) != 0 {
+					t.Fatal("stale preparation stranded a changed source")
+				}
+				return
+			}
 			if phase == "after-commit" {
 				c.Pass(t.Context(), runners)
 				if held, _ := codex.NewRuntime(cfg).Held(); held != 1 {

@@ -598,3 +598,61 @@ func TestLostDrainReplyRequiresConfirmationAfterRollback(t *testing.T) {
 		t.Fatal("the surviving runner still refuses starts")
 	}
 }
+
+type preparingTarget struct {
+	*fakeRunner
+	beforeCommit func()
+}
+
+func (r preparingTarget) Call(ctx context.Context, method string, params, out any) error {
+	err := r.fakeRunner.Call(ctx, method, params, out)
+	if method == "runtime.prepare_adopt" {
+		r.beforeCommit()
+	}
+	return err
+}
+
+func TestRollbackCannotOvertakeExplicitTransfer(t *testing.T) {
+	t.Parallel()
+	source, target := fixtureRunner("codex", 1, true), fixtureRunner("codex", 2, false)
+	source.sessions["s"] = false
+	c := &Coordinator{Moves: Open("")}
+	rollback := func() {
+		target.conn.Outdated = true
+		c.Pass(t.Context(), []Runner{source, target})
+		if source.Conn().Drain != Draining || target.Conn().Drain != Serving {
+			t.Fatal("role changed during a transfer")
+		}
+	}
+	if err := c.Move(t.Context(), source, preparingTarget{target, rollback}, "s"); err != nil {
+		t.Fatal(err)
+	}
+	c.Pass(t.Context(), []Runner{source, target})
+	if !source.Owns("s") || target.Owns("s") || c.Moves.Epoch("s") != 2 {
+		t.Fatal("rollback failed after the move finished")
+	}
+}
+
+func TestExhaustedTransferHoldsOnlyItsOwnSession(t *testing.T) {
+	t.Parallel()
+	a, b := fixtureRunner("codex", 1, true), fixtureRunner("codex", 2, false)
+	b.conn.Outdated = true
+	a.sessions["s"] = false
+	m := Open("")
+	pair := handoff{Kind: "codex", From: registration(a.Conn()), To: registration(b.Conn())}
+	p := &Pending{Kind: pair.Kind, From: pair.From, To: pair.To, Epoch: 1, Record: json.RawMessage(`{"session":"s"}`)}
+	if err := m.storeLive("s", p, true); err != nil {
+		t.Fatal(err)
+	}
+	c := &Coordinator{Moves: m, retries: map[string]retry{"s": {epoch: 1, pair: pair, tries: moveAttempts}}}
+	runners := []Runner{a, b}
+	for range 3 {
+		c.Pass(t.Context(), runners)
+		if !m.Parked("s") || a.Conn().Drain != Serving || b.Conn().Drain != Draining {
+			t.Fatal("parked session prevented rollback")
+		}
+	}
+	if err := c.Resume(t.Context(), "s", runners); err != nil || m.Parked("s") {
+		t.Fatal("explicit recovery unavailable", err)
+	}
+}

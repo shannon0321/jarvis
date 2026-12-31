@@ -69,51 +69,20 @@ func (c *Coordinator) leaving() bool { return c.Leaving != nil && c.Leaving() }
 func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	c.pass.Lock()
 	defer c.pass.Unlock()
-	conns := make([]Conn, len(runners))
-	bySerial := make(map[int]Runner, len(runners))
-	for i, r := range runners {
-		conns[i] = r.Conn()
-		bySerial[conns[i].Serial] = r
-	}
+	var conns []Conn
+	var bySerial map[int]Runner
+	var unfinished map[string]*Pending
 	previous := c.retries
-	c.retries = nil
-	unfinished := c.Moves.Unfinished()
-	// Keep the journaled target as the state writer through adoption,
-	// even when the installed build changes during a rollback.
-	for _, id := range slices.Sorted(maps.Keys(unfinished)) {
-		p := unfinished[id]
-		if p.To == 0 || !slices.ContainsFunc(conns, func(r Conn) bool { return r.Kind == p.Kind && registration(r) == p.To }) {
-			continue
-		}
-		for i, r := range conns {
-			if r.Kind == p.Kind {
-				conns[i].Outdated = registration(r) != p.To
-			}
-		}
+	if !c.Moves.changeRoles(func() {
+		unfinished = c.Moves.Unfinished()
+		conns, bySerial = c.assignRoles(ctx, runners, unfinished, previous)
+	}) {
+		return
 	}
-	drain, undrain := Plan(conns)
-	blocked := map[string]bool{}
-	for _, list := range []struct {
-		serials []int
-		role    DrainState
-	}{{undrain, Serving}, {drain, Draining}} {
-		on := list.role == Draining
-		for _, serial := range list.serials {
-			r := bySerial[serial]
-			conn := r.Conn()
-			if on && blocked[conn.Kind] {
-				continue
-			}
-			if err := c.call(ctx, r, "runtime.drain", map[string]bool{"draining": on}, nil); err != nil {
-				r.SetDrain(Unconfirmed)
-				if !on {
-					blocked[conn.Kind] = true
-				}
-				c.logf("runner %d (%s): drain %v: %v", serial, conn.Kind, on, err)
-				continue
-			}
-			c.logf("runner %d (%s, outdated %v): draining %v", serial, conn.Kind, conn.Outdated, on)
-			r.SetDrain(list.role)
+	c.retries = nil
+	for id, p := range unfinished {
+		if c.parked(id, p, previous) {
+			c.keepRetry(id, previous[id])
 		}
 	}
 	kinds := map[string][]Conn{}
@@ -215,6 +184,68 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 	}
 }
 
+// A session that exhausted automatic recovery keeps its own fence
+// without forcing the entire kind to stay on an outdated build.
+func (c *Coordinator) parked(id string, p *Pending, previous map[string]retry) bool {
+	if c.Moves.waitForAdoption(id) != nil {
+		return true
+	}
+	r := previous[id]
+	return r.tries >= moveAttempts && r.pair.To == p.To && r.epoch == c.Moves.Epoch(id)
+}
+
+func (c *Coordinator) assignRoles(ctx context.Context, runners []Runner, unfinished map[string]*Pending, previous map[string]retry) ([]Conn, map[int]Runner) {
+	conns := make([]Conn, len(runners))
+	bySerial := make(map[int]Runner, len(runners))
+	for i, r := range runners {
+		conns[i] = r.Conn()
+		bySerial[conns[i].Serial] = r
+	}
+	// Keep the journaled target as the state writer through adoption,
+	// even when the installed build changes during a rollback.
+	for _, id := range slices.Sorted(maps.Keys(unfinished)) {
+		p := unfinished[id]
+		if previous != nil && c.parked(id, p, previous) {
+			continue
+		}
+		if p.To == 0 || !slices.ContainsFunc(conns, func(r Conn) bool { return r.Kind == p.Kind && registration(r) == p.To }) {
+			continue
+		}
+		for i, r := range conns {
+			if r.Kind == p.Kind {
+				conns[i].Outdated = registration(r) != p.To
+			}
+		}
+	}
+	drain, undrain := Plan(conns)
+	blocked := map[string]bool{}
+	for _, list := range []struct {
+		serials []int
+		role    DrainState
+	}{{undrain, Serving}, {drain, Draining}} {
+		on := list.role == Draining
+		for _, serial := range list.serials {
+			r := bySerial[serial]
+			conn := r.Conn()
+			if on && blocked[conn.Kind] {
+				continue
+			}
+			if err := c.call(ctx, r, "runtime.drain", map[string]bool{"draining": on}, nil); err != nil {
+				r.SetDrain(Unconfirmed)
+				if !on {
+					blocked[conn.Kind] = true
+				}
+				c.logf("runner %d (%s): drain %v: %v", serial, conn.Kind, on, err)
+				continue
+			}
+			c.logf("runner %d (%s, outdated %v): draining %v", serial, conn.Kind, conn.Outdated, on)
+			r.SetDrain(list.role)
+		}
+	}
+
+	return conns, bySerial
+}
+
 func quietSessions(ctx context.Context, r Runner) (live, offline []string) {
 	live, offline = r.Quiet()
 	if inventory, ok := r.(interface {
@@ -295,6 +326,16 @@ func (c *Coordinator) Resume(ctx context.Context, id string, runners []Runner) e
 		bySerial[conn.Serial] = r
 	}
 	source, target := recoveryPeers(p, conns, bySerial)
+	if target == nil && p.To != 0 {
+		if !c.Moves.changeRoles(func() {
+			if c.Moves.pending(id) == p {
+				conns, bySerial = c.assignRoles(ctx, runners, map[string]*Pending{id: p}, nil)
+				source, target = recoveryPeers(p, conns, bySerial)
+			}
+		}) {
+			return ErrMoving
+		}
+	}
 	if target == nil {
 		return ErrMoving
 	}
@@ -418,6 +459,9 @@ func (c *Coordinator) recover(ctx context.Context, id string, p *Pending, source
 			if to := batch(target); to != nil {
 				reply, failure := offlineCall(ctx, to.AdoptOffline, released)
 				err = failure
+				if err == nil && c.retainedWriter(ctx, target, reply[0], pair) {
+					return c.Moves.End(id, false)
+				}
 				if err == nil && reply[0].Err != nil {
 					err = reply[0].Err
 				}

@@ -134,13 +134,10 @@ func (c *Coordinator) transfer(ctx context.Context, id string, p *Pending, from,
 		if c.Moves.Epoch(id) == p.Epoch {
 			next.Epoch++
 		}
-		if next.From == next.To && from != nil {
-			if err := c.confirm(ctx, from, "runtime.seal", id, next.SourceEpoch, next.Record); err != nil {
+		if next.From != next.To {
+			if err := c.prepare(ctx, to, id, &next); err != nil {
 				return err
 			}
-		}
-		if err := c.prepare(ctx, to, id, &next); err != nil {
-			return err
 		}
 		p = &next
 		if err := c.Moves.storeLive(id, p, false); err != nil {
@@ -155,6 +152,11 @@ func (c *Coordinator) transfer(ctx context.Context, id string, p *Pending, from,
 				if errors.As(err, &refused) && refused.Code == codeBusy {
 					return errors.Join(err, c.Moves.storeLive(id, nil, false))
 				}
+				return err
+			}
+		}
+		if from != nil && p.From == p.To {
+			if err := c.prepare(ctx, to, id, p); err != nil {
 				return err
 			}
 		}

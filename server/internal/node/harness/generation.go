@@ -124,7 +124,7 @@ func SessionWorkBlocker(s *proto.Session) string {
 // GenerationMethod reports whether method is a handover call (GenerationCall answers it).
 func GenerationMethod(method string) bool {
 	switch method {
-	case "runtime.drain", "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.release", "runtime.adopt", "runtime.generation_capabilities", "runtime.offline_sessions", "runtime.offline_records", "runtime.release_batch", "runtime.adopt_batch":
+	case "runtime.drain", "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.writer", "runtime.release", "runtime.adopt", "runtime.generation_capabilities", "runtime.offline_sessions", "runtime.offline_records", "runtime.release_batch", "runtime.adopt_batch":
 		return true
 	}
 	return false
@@ -146,9 +146,11 @@ func GenerationCall(g Generation, method string, raw json.RawMessage) (any, erro
 		if !ok {
 			return nil, &rpc.Error{Code: "unsupported"}
 		}
-		if _, draining := g.Held(); draining != (method == "runtime.release_batch") {
-			return nil, &rpc.Error{Code: "generation_state"}
+		done, err := g.Fences().reserveRole(g, method)
+		if err != nil {
+			return nil, err
 		}
+		defer done()
 		var request OfflineBatch
 		if err := json.Unmarshal(raw, &request); err != nil {
 			return nil, err
@@ -200,13 +202,16 @@ func GenerationCall(g Generation, method string, raw json.RawMessage) (any, erro
 	}
 	switch method {
 	case "runtime.drain":
-		g.Drain(p.Draining)
-		held, _ := g.Held()
-		return map[string]any{"held": held}, nil
-	case "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.release", "runtime.adopt":
+		return g.Fences().changeRole(g, p.Draining)
+	case "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.writer", "runtime.release", "runtime.adopt":
 		if !proto.ValidLifecycleSession(p.SessionID) || p.Epoch < 0 {
 			return nil, &rpc.Error{Code: "invalid_request"}
 		}
+		done, err := g.Fences().reserveRole(g, method)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		return g.Fences().transition(g, method, p.SessionID, p.Epoch, p.Record)
 	}
 	return nil, errors.New("not a handover call: " + method)

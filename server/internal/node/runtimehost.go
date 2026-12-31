@@ -722,7 +722,7 @@ func (rh *RuntimeHost) runnerBuilds() *proto.RunnerBuilds {
 func (rh *RuntimeHost) coordinator() *runnergen.Coordinator {
 	rh.gensOnce.Do(func() {
 		dir := noderunner.Dir(filepath.Dir(rh.path))
-		moves := runnergen.Open(filepath.Join(dir, "session-epochs.json"))
+		moves := runnergen.OpenRegistry(dir)
 		rh.gens = &runnergen.Coordinator{Logf: rh.logger.Printf, Moves: moves,
 			Leaving: rh.leaving.Load,
 			SourceGone: func(kind string, born int64) bool {

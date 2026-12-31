@@ -115,3 +115,27 @@ func TestPreparedTransferIsInvisibleToLegacyReleaseReplay(t *testing.T) {
 		t.Fatal("legacy release cannot be recovered")
 	}
 }
+
+func TestLegacyRewriteCannotEraseAnUnfinishedTransfer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "session-epochs.json")
+	if err := os.WriteFile(legacy, []byte(`{"s":{"n":3}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := OpenRegistry(dir)
+	if m.Epoch("s") != 3 {
+		t.Fatal("legacy epoch lost")
+	}
+	p := &Pending{Kind: "agy", From: 1, To: 2, SourceEpoch: 3, Epoch: 4, Record: json.RawMessage(`{"title":"kept"}`)}
+	if err := m.storeLive("s", p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte(`{"s":{"n":3},"t":{"n":1}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recovered := OpenRegistry(dir)
+	if recovered.Owner("s") != 2 || recovered.Epoch("s") != 4 || !recovered.Parked("s") || string(recovered.pending("s").Record) != string(p.Record) {
+		t.Fatal("legacy rewrite erased the transfer")
+	}
+}

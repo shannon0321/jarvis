@@ -302,3 +302,26 @@ func TestOfflineLostReplyStaysPinnedToOriginalTarget(t *testing.T) {
 		t.Fatal("lost the pinned owner")
 	}
 }
+
+type busyTarget struct{ *batchFixture }
+
+func (b busyTarget) AdoptOffline(ctx context.Context, in []OfflineMove) ([]OfflineMove, error) {
+	reply := slices.Clone(in)
+	for i := range reply {
+		b.sessions[reply[i].ID] = true
+		reply[i].Err = &rpc.Error{Code: codeBusy}
+	}
+	return reply, nil
+}
+
+func TestBusyOfflineTargetKeepsItsProvenEarlierLease(t *testing.T) {
+	t.Parallel()
+	a := &batchFixture{fakeRunner: fixtureRunner("agy", 1, true)}
+	b := busyTarget{&batchFixture{fakeRunner: fixtureRunner("agy", 2, false)}}
+	a.sessions["s"], a.offline["s"] = false, true
+	c := &Coordinator{Moves: Open("")}
+	c.Pass(t.Context(), []Runner{a, b})
+	if epoch, err := c.Writer(t.Context(), "s", b); err != nil || epoch != 0 || c.Moves.Owner("s") != registration(b.Conn()) {
+		t.Fatalf("lost earlier live writer: %d %v", epoch, err)
+	}
+}

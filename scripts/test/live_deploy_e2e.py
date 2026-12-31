@@ -275,7 +275,7 @@ def exercise(builds, one_process):
             assert set(told.values()) == {"working"}, ("a new host's first list", told)
 
         def epochs(sessions, n):
-            path = registry / "session-epochs.json"
+            path = registry / "session-ownership.json"
             kept = json.loads(path.read_text()) if path.is_file() else {}
             return all(kept.get(s, {}).get("n") == n for s in sessions)
 

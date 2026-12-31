@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 )
 
 // prepareSupervisorTools makes a managed session's tools current before its
@@ -15,6 +16,11 @@ func (r *Runtime) prepareSupervisorTools(ctx context.Context, req assistantwire.
 	if err != nil {
 		return out, err
 	}
+	done, err := r.Admit(s.SessionID, harness.ToolOwnershipEpoch(ctx))
+	if err != nil {
+		return out, err
+	}
+	defer done()
 	release, err := r.reserveSetup(ctx, s.SessionID, nil)
 	if err != nil {
 		return out, err
