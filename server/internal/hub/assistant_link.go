@@ -625,6 +625,10 @@ func updatedHello(hello assistantwire.Hello) assistantwire.Hello {
 	return hello
 }
 
+func (h *Hub) managedSlot() bool {
+	return h.slot != nil && !h.cfg.Assistant.External && !h.isMember()
+}
+
 // assistantConnected runs when the assistant's handshake went through: its tools are asked for again (a new build
 // may have others) and kept for when it is not connected (its tools then answer assistant_offline); what waited for it
 // goes.
@@ -639,9 +643,20 @@ func (h *Hub) assistantConnected(c *busConn) {
 	if c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res) != nil {
 		return
 	}
+	var expected string
+	if h.managedSlot() {
+		state, err := readSourceState(h.cfg.dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			h.logf("Manager admission: %v", err)
+			return
+		}
+		if state.Pending != nil {
+			expected = state.Pending.Manager
+		}
+	}
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
-	if h.bus.current[busAssistant] != c {
+	if h.bus.current[busAssistant] != c || expected != "" && c.presence.Version != expected {
 		return
 	}
 	a := &h.assistant

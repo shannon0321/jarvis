@@ -128,12 +128,13 @@ type busSeenEntry struct {
 
 // busConn is one service connection.
 type busConn struct {
-	ident   hubstore.BusIdentity
-	ws      *websocket.Conn
-	peer    *rpc.Peer
-	helloed chan struct{} // closed once a handshake went through
-	once    sync.Once
-	closing sync.Once
+	ident       hubstore.BusIdentity
+	ws          *websocket.Conn
+	peer        *rpc.Peer
+	helloed     chan struct{} // closed once a handshake went through
+	once        sync.Once
+	closing     sync.Once
+	firstReport sync.Once
 
 	// mutesSettled: its first word after the handshake was heard, and the mutes went once more (fleet_link.go).
 	mutesSettled atomic.Bool
@@ -472,6 +473,9 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	h.bus.current[c.ident.ID] = c
 	delete(h.bus.detached, c.ident.ID)
 	c.presence = p
+	if c.ident.ID == busAssistant && h.slot != nil && !h.cfg.Assistant.External && !c.ready.Load() {
+		h.bus.holdManager(time.Now().Add(devicesGoneGrace))
+	}
 	if old != nil && old != c {
 		h.holdDepartingManager(old)
 		old.replaced = true
@@ -489,7 +493,11 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	h.busSeen(ctx, c.ident.ID, &hubstore.BusIdentity{Host: p.Host, OS: p.OS, Arch: p.Arch, Deploy: p.Deploy, Version: p.Version})
 	h.busRosterChanged(ctx, c)
 	if c.ident.ID == assistantwire.AssistantID {
-		h.nodeWorkers.Go(func() { h.assistantConnected(c) })
+		// A local Manager's devices.state is sent only after this hello's
+		// answer has been applied. Other peers need not carry devices.
+		if !h.managedSlot() {
+			h.nodeWorkers.Go(func() { h.assistantConnected(c) })
+		}
 	} else {
 		h.managerReconnected(c.ident.ID) // its tools are asked for again (manager_state.go)
 	}
@@ -709,7 +717,7 @@ func (h *Hub) callBusAsIs(ctx context.Context, id, method string, params, out an
 		params = map[string]any{}
 	}
 	err := c.peer.Call(ctx, method, params, out)
-	if err != nil && id == busAssistant && managerNotAdmitted(err) {
+	if err != nil && id == busAssistant && managerNotAdmitted(method, err) {
 		// A service may close admission one RPC before its socket closes.
 		// Cross at most one replacement, never an ambiguous write.
 		h.bus.mu.Lock()
@@ -730,7 +738,7 @@ func (h *Hub) callBusAsIs(ctx context.Context, id, method string, params, out an
 	return err
 }
 
-func managerNotAdmitted(err error) bool {
+func managerNotAdmitted(method string, err error) bool {
 	if errors.Is(err, rpc.ErrNotSent) && errors.Is(err, rpc.ErrClosed) {
 		return true
 	}
@@ -738,7 +746,12 @@ func managerNotAdmitted(err error) bool {
 	var data struct {
 		Reloading bool `json:"manager_reloading"`
 	}
-	return errors.As(err, &refusal) && refusal.Code == assistantwire.CodeAssistantOffline &&
+	if !errors.As(err, &refusal) || refusal.Code != assistantwire.CodeAssistantOffline {
+		return false
+	}
+	// A routed HTTP error is an HTTPResponse. Only the admission fence
+	// itself returns this RPC code on a legacy http.request.
+	return method == assistantwire.MethodHTTP || method == assistantwire.MethodHTTPStreamed ||
 		json.Unmarshal(refusal.Data, &data) == nil && data.Reloading
 }
 

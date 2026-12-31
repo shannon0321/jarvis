@@ -45,7 +45,12 @@ func (h *Hub) beginStop() {
 		}
 	}
 	if h.slot != nil {
-		h.shutdown.step(h, "foreground requests", h.foreground.pause)
+		// Bus replies belong to these handlers. Keep the bus until they
+		// finish, including a resident handover longer than a shutdown step.
+		if err := h.foreground.pause(h.shutdown.start()); err != nil {
+			h.logf("foreground drain: %v", err)
+			return
+		}
 	}
 	h.shutdown.step(h, "manager replies", h.drainManagerReplies)
 	h.shutdown.step(h, "machine handover", func(ctx context.Context) error {

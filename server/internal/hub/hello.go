@@ -79,22 +79,35 @@ func (h *Hub) sourceAdmission(ctx context.Context, epoch any) map[string]any {
 	return map[string]any{"epoch": epoch, "version": c.presence.Version, "since": c.presence.Since}
 }
 
+type sourceState struct {
+	Epoch  uint64
+	Active struct {
+		Commit  string
+		Partial bool
+	}
+	Pending *struct {
+		Phase     string
+		Candidate struct{ Commit string }
+		Manager   string `json:"admit_manager"`
+		AdmitBy   int64  `json:"admit_by"`
+	}
+}
+
+func readSourceState(root string) (sourceState, error) {
+	var state sourceState
+	data, err := os.ReadFile(filepath.Join(root, "releases", "hub", "source-state.json"))
+	if err != nil {
+		return state, err
+	}
+	err = json.Unmarshal(data, &state)
+	return state, err
+}
+
 // sourceStatus projects the executor's durable decision. The process commit
 // remains the one linked into this binary even on web-only updates.
 func sourceStatus(root string) map[string]any {
-	var state struct {
-		Epoch  uint64
-		Active struct {
-			Commit  string
-			Partial bool
-		}
-		Pending *struct {
-			Phase     string
-			Candidate struct{ Commit string }
-		}
-	}
-	data, err := os.ReadFile(filepath.Join(root, "releases", "hub", "source-state.json"))
-	if err != nil || json.Unmarshal(data, &state) != nil {
+	state, err := readSourceState(root)
+	if err != nil {
 		return nil
 	}
 	phase, commit := "active", state.Active.Commit

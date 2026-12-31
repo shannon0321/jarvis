@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -260,10 +261,18 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 		stopSessions = func() {}
 		return err
 	}
-	needsManager := h.slot != nil && h.slot.Standby && !h.isMember() && !h.cfg.Assistant.External
+	needsManager := h.managedSlot() && h.slot.Standby
 	if needsManager {
+		state, err := readSourceState(h.cfg.dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		until := time.Now().Add(devicesWarmGrace)
+		if p := state.Pending; p != nil && p.AdmitBy != 0 {
+			until = time.UnixMilli(p.AdmitBy)
+		}
 		h.bus.mu.Lock()
-		h.bus.holdManager(time.Now().Add(devicesWarmGrace))
+		h.bus.holdManager(until)
 		h.bus.mu.Unlock()
 	}
 	handler := idleBodies(h.routes()) // a body that stops coming is answered and let go (bodyidle.go)
@@ -303,7 +312,11 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 		}
 		h.bus.mu.Lock()
 		p := c.presence
+		current := h.bus.current[busAssistant] == c && c.ready.Load()
 		h.bus.mu.Unlock()
+		if !current {
+			return fmt.Errorf("slot %s: Manager admission changed", h.slot.Name)
+		}
 		h.slot.Admitted(p.Version, p.Since)
 	} else if h.slot != nil {
 		h.slot.Ready()

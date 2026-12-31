@@ -119,6 +119,9 @@ func init() {
 			return
 		}
 		h.applyDeviceStatesFrom(c.managerID(), st)
+		if c.ident.ID == busAssistant && h.managedSlot() {
+			c.firstReport.Do(func() { h.nodeWorkers.Go(func() { h.assistantConnected(c) }) })
+		}
 	})
 	handleBusEvent(devicewire.EventNode, func(h *Hub, c *busConn, params json.RawMessage) {
 		var ev devicewire.NodeEvent

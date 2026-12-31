@@ -178,6 +178,10 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 			body["error"] = i18n.Localize(errSendInDoubt, h.requestLang(r))
 			body["delivered"], body["retryable"] = "unknown", false
 			writeErrorBody(w, http.StatusBadGateway, body)
+		case h.slot != nil && id == busAssistant && managerNotAdmitted(assistantwire.MethodHTTP, err):
+			// A reserved child leaves with its slot. Nothing reached the
+			// handler, so a fresh connection can cross the edge's hold.
+			panic(http.ErrAbortHandler)
 		case errors.Is(err, errBusOffline):
 			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
 		case errors.As(err, &coded):

@@ -349,14 +349,27 @@ class Live:
                 raise RuntimeError("waiting for the admitted Manager connection")
         return health, headers
 
+    def assistant(self, deadline):
+        body, _ = self.read("/api/v1/assistant?manager=assistant", deadline)
+        if not isinstance(body, dict) or "error" in body:
+            raise ValueError("invalid assistant response")
+
     def before_service_reload(self, generation, pending, version, deadline):
-        # The service still owns admission. It must have rejoined the new Hub
-        # before its watched executable can be replaced.
+        # The service still owns admission. Prove its current connection before
+        # replacing its watched executable, including on the reverse path.
         def rejoined():
             _, joined = self.roster(deadline)
-            if joined["version"] != version or joined["since"] == pending["rejoin_after"]:
-                raise RuntimeError("waiting for the serving Manager on the new Hub")
-            self.admitted(generation, pending, version, joined["since"], deadline)
+            if joined["version"] != version or child_manager(joined):
+                raise RuntimeError("waiting for the serving Manager")
+            if "hub" in pending["changed"] and joined["since"] == pending.get("rejoin_after"):
+                raise RuntimeError("waiting for a fresh Manager connection")
+            health, _ = self.admitted(generation, pending, version, joined["since"], deadline)
+            if "source_admission" not in health:
+                # A rollback to an older Hub can only witness admission via
+                # the routed API, bracketed by the same authenticated join.
+                self.assistant(deadline)
+                if self.roster(deadline)[1]["since"] != joined["since"]:
+                    raise RuntimeError("Manager changed during admission")
 
         observe(rejoined, deadline)
 
@@ -369,7 +382,7 @@ class Live:
         target = roles["node"]["version"] if local else None
         resident = pending.get("resident") if generation.get("managed") else None
 
-        required = set(pending.get("local_machines", ()))
+        required = set(pending.get("local_machines", pending["machines"]))
         if local:
             required.add(local)
 
@@ -418,11 +431,6 @@ class Live:
                     raise RuntimeError("waiting for local node")
             return serving(joined, node), connected.keys()
 
-        def core():
-            body, _ = self.read("/api/v1/assistant", deadline)
-            if not isinstance(body, dict) or "error" in body:
-                raise ValueError("invalid assistant response")
-
         def schema():
             require_schema(database_versions(self.databases), generation["min_schema_version"])
 
@@ -432,7 +440,7 @@ class Live:
             # A predecessor can still answer while the watcher drains.
             # Only the successor's join authorizes its inventory and API proof.
             previous, connected = observe(membership, deadline)
-            checks.append(pool.submit(observe, core, deadline))
+            checks.append(pool.submit(observe, lambda: self.assistant(deadline), deadline))
             for check in checks:
                 check.result(timeout=remaining(deadline))
             if previous:
@@ -676,7 +684,17 @@ class Executor:
             save(self.receipt, self.state)
         # The slot starts its child from disk. A service watches that path, so
         # keep its current executable until the edge has moved the route.
-        order = ("manager", "hub") if pending.get("child") else ("hub", "manager")
+        child = pending.get("child")
+        order = ("manager", "hub") if child else ("hub", "manager")
+        if "hub" in changes:
+            expected = after["roles"].get("manager", after["roles"]["hub"])
+            if not child and "manager" in changes:
+                prior = before["roles"]["manager"]
+                if digest(self.root / prior["path"]) == prior["file_sha256"]:
+                    expected = prior
+            pending["admit_manager"] = expected["version"]
+            pending["admit_by"] = int((time.time() + min(9, remaining(deadline))) * 1000)
+            save(self.receipt, self.state)
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             temp = Path(work)
             for role in ("node", *order, "web"):
@@ -701,12 +719,14 @@ class Executor:
                             publish_web.switch(live, staged)
                             raise ValueError("web contents changed during exchange")
                     else:
+                        if role == "manager" and not child:
+                            self.live.before_service_reload(after, pending, prior["version"], deadline)
+                            pending["admit_manager"] = record["version"]
+                            save(self.receipt, self.state)
                         os.link(stored, temp / role)
                         os.replace(temp / role, live)
                 if role == "hub" and (not recovery or pending.get("edge_requested", True)):
                     self.switch_hub(record, prior, pending, recovery, deadline)
-                    if not recovery and not pending["child"] and "manager" in changes and after.get("admission"):
-                        self.live.before_service_reload(after, pending, before["roles"]["manager"]["version"], deadline)
                 remaining(deadline)
         if pending.get("rejoin"):
             control(self.root / "run/manager-handover.sock", {"op": "rejoin"}, deadline)
@@ -802,13 +822,13 @@ class Executor:
             check_target(target, refresh=True)
         self.state["epoch"] += 1
         child = child_manager(joined)
+        local = [m for m in online if m["kind"] == "local" and m.get("manager", "assistant") == "assistant"]
         pending = dict(epoch=self.state["epoch"], phase="verifying", candidate=target, changed=changes,
                        machines=sorted(m["id"] for m in online), child=child, rollback=rollback, edge_requested=False,
-                       local_machines=sorted(m["id"] for m in online if m["kind"] == "local"))
+                       local_machines=sorted(m["id"] for m in local))
         if attempt := os.environ.get("PERSONA_SOURCE_ATTEMPT"):
             pending["attempt"] = json.loads(attempt)
         if "node" in changes:
-            local = [m for m in online if m["kind"] == "local"]
             if len(local) > 1:
                 raise ValueError("cannot identify local node")
             if local:

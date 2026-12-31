@@ -786,7 +786,7 @@ class ResidentSourceUpdate(unittest.TestCase):
                                                  source_admission=dict(epoch=pending.get("epoch"), version=manager,
                                                                        since=manager + phase),
                                                  source_update=dict(phase=phase, epoch=pending.get("epoch"), commit=commit)),
-            "/": b"shell", "/api/v1/assistant": {},
+            "/": b"shell", "/api/v1/assistant?manager=assistant": {},
         }
         return bodies[path], {}
 
@@ -795,15 +795,16 @@ class ResidentSourceUpdate(unittest.TestCase):
             data, headers = self.read(path, deadline)
             if "pending" not in self.executor.state:
                 if path == "/api/v1/machines":
-                    data["machines"].append(dict(id="remote", online=True, kind="ssh"))
+                    data["machines"].extend([dict(id="remote", online=True, kind="ssh"),
+                                             dict(id="remote-local", online=True, kind="local", manager="other")])
                 if path.endswith("source_probe=1"):
-                    data["source_inventory"]["remote"] = "old"
+                    data["source_inventory"].update({"remote": "old", "remote-local": "old"})
             return data, headers
 
         with patch.object(self.executor.live, "read", side_effect=read), contextlib.redirect_stdout(io.StringIO()) as output:
             self.executor.activate(self.after)
         self.assertEqual(self.executor.state["active"], self.after)
-        self.assertIn("fleet pending: remote", output.getvalue())
+        self.assertIn("fleet pending: remote, remote-local", output.getvalue())
 
     def test_stale_admission_reverses_a_healthy_looking_switch(self):
         def read(path, deadline):
@@ -852,7 +853,7 @@ class ResidentSourceUpdate(unittest.TestCase):
                 return dict(binary="persona-hub", version="old", pid=42, source_barrier=True)
             observed.append((request["child"], request["kind"], manager.read_text()))
 
-        with patch.object(source.update, "edge", edge):
+        with patch.object(source.update, "edge", edge), patch.object(self.executor.live, "before_service_reload") as admit:
             for child in (False, True):
                 pending = dict(phase="verifying", changed=["hub", "manager"], child=child, rollback=False)
                 self.executor.switch(self.before, target, pending, time.monotonic() + 5)
@@ -860,6 +861,7 @@ class ResidentSourceUpdate(unittest.TestCase):
                 pending["phase"] = "reverting"
                 self.executor.switch(target, self.before, pending, time.monotonic() + 5)
                 self.assertEqual(manager.read_text(), "old")
+        self.assertEqual([call.args[2] for call in admit.call_args_list], ["old", "next"])
         self.assertEqual(observed, [(False, "deploy", "old"), (False, "rollback", "next"),
                                     (True, "deploy", "next"), (True, "rollback", "old")])
 
@@ -960,7 +962,7 @@ class SourceProbes(unittest.TestCase):
             "/api/v1/managers": {"managers": [manager]},
             "/api/v1/health?source_probe=1": {"ok": True, "version": "old", "commit": "old"},
             "/api/v1/machines/live/stat": {"stats": []},
-            "/api/v1/assistant": {"conversations": []}, "/": b"shell",
+            "/api/v1/assistant?manager=assistant": {"conversations": []}, "/": b"shell",
         }
         roles = {"hub": {"built_from": "old", "version": "old"}, "web": {}, "node": {"version": "old"}}
         generation = {"roles": roles, "min_schema_version": {}, "managed": False}

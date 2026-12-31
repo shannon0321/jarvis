@@ -911,15 +911,16 @@ describe("compaction recovery hiding and assistant reload retry", () => {
     expect(arrived(entry({ text }), [{ text: "Deploy now", images: [] }])).toBe(true);
   });
 
-  it("retries message send with the same op id only on 503 assistant_offline with delivered none", async () => {
+  it.each(["transport closed before admission", "assistant_offline with delivered none"])("retains both message identities across %s", async (gap) => {
     expect(isMessageSendRetryable(new ApiError(503, "offline", { code: "assistant_offline", delivered: "none" }))).toBe(true);
     expect(isMessageSendRetryable(new ApiError(503, "offline", { code: "assistant_offline", delivered: "unknown" }))).toBe(false);
     expect(isMessageSendRetryable(new ApiError(503, "offline", { code: "assistant_offline" }))).toBe(false);
     vi.useFakeTimers();
     try {
-      const fetcher = vi.fn()
-        .mockResolvedValueOnce(response({ code: "assistant_offline", error: "offline", delivered: "none", retryable: true }, 503))
-        .mockResolvedValueOnce(response({ ok: true }, 200));
+      const fetcher = vi.fn();
+      if (gap.startsWith("transport")) fetcher.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      else fetcher.mockResolvedValueOnce(response({ code: "assistant_offline", error: "offline", delivered: "none", retryable: true }, 503));
+      fetcher.mockResolvedValueOnce(response({ ok: true }, 200));
       vi.stubGlobal("fetch", fetcher);
       const pending = sendToSession("m", "s", { text: "Survive reload" });
       await vi.advanceTimersByTimeAsync(1_000);
@@ -929,6 +930,9 @@ describe("compaction recovery hiding and assistant reload retry", () => {
       const secondId = (fetcher.mock.calls[1][1].headers as Headers).get("X-Persona-Op-Id");
       expect(firstId).toBeTruthy();
       expect(secondId).toBe(firstId);
+      for (const [, init] of fetcher.mock.calls) {
+        expect(JSON.parse(init.body)).toMatchObject({ client_msg_id: firstId, text: "Survive reload" });
+      }
     } finally {
       vi.useRealTimers();
     }

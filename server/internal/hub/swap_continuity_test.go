@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -22,6 +24,14 @@ func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newTestHub(t)
 		h.slot = &hubedge.Slot{Standby: true}
+		h.cfg.dir = t.TempDir()
+		state := filepath.Join(h.cfg.dir, "releases", "hub", "source-state.json")
+		if err := os.MkdirAll(filepath.Dir(state), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(state, []byte(`{"epoch":7,"pending":{"phase":"verifying","admit_manager":"two"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
 		h.startDevices(t.Context())
 		h.devicesConnected(devicesOwner)
 		h.applyDeviceStatesFrom(devicesOwner, devicewire.States{})
@@ -34,7 +44,7 @@ func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
 		old.peer = rpc.New("old", left)
 		departing := rpc.New("departing", right)
 		departing.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
-			return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Data: json.RawMessage(`{"manager_reloading":true}`)}
+			return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: "reloading"}
 		}
 		go old.peer.Serve(t.Context(), left)
 		go departing.Serve(t.Context(), right)
@@ -98,15 +108,30 @@ func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
 		}
 		go peer.Serve(t.Context(), a)
 		go manager.Serve(t.Context(), b)
+		wrong := &busConn{ident: old.ident, peer: peer, helloed: make(chan struct{})}
+		if err := h.busAccept(t.Context(), wrong, busPresence{Version: "unrelated", Deploy: "service"}); err != nil {
+			t.Fatal(err)
+		}
+		h.busEvent(wrong, devicewire.EventState, json.RawMessage(`{}`))
+		synctest.Wait()
+		if len(result) != 0 || wrong.ready.Load() {
+			t.Fatal("a different Manager version opened admission")
+		}
+		h.busEnded(wrong)
+		synctest.Wait()
 		c := &busConn{ident: old.ident, peer: peer, helloed: make(chan struct{})}
 		if err := h.busAccept(t.Context(), c, busPresence{Version: "two", Deploy: "service"}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
+		if len(result) != 0 || c.ready.Load() {
+			t.Fatal("admitted before this hello's report")
+		}
+		h.busEvent(c, devicewire.EventState, json.RawMessage(`{}`))
+		synctest.Wait()
 		if receipt := h.sourceAdmission(t.Context(), uint64(7)); receipt["epoch"] != uint64(7) || receipt["version"] != "two" || receipt["since"] != c.presence.Since {
 			t.Errorf("admission: %v", receipt)
 		}
-		h.applyDeviceStatesFrom(busAssistant, devicewire.States{})
 		for range 7 {
 			if status := <-result; status != 200 {
 				t.Errorf("HTTP %d", status)
@@ -120,7 +145,7 @@ func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
 	})
 }
 
-func TestSwapDrainsAdmittedReadAndRedirectsUndispatchedInput(t *testing.T) {
+func TestSwapDrainsAdmittedReadAndClosesBeforeLateDispatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newTestHub(t)
 		h.slot = &hubedge.Slot{Standby: true}
@@ -143,11 +168,20 @@ func TestSwapDrainsAdmittedReadAndRedirectsUndispatchedInput(t *testing.T) {
 			t.Fatal("bus released before admitted read")
 		default:
 		}
-		late := httptest.NewRecorder()
-		handler.ServeHTTP(late, httptest.NewRequest("POST", "https://example.com"+sendPath, nil))
-		if late.Code != http.StatusTemporaryRedirect || late.Header().Get("Location") != sendPath || late.Header().Get("Connection") != "close" {
-			t.Errorf("undispatched request: %d %v", late.Code, late.Header())
+		synctest.Sleep(5 * time.Second)
+		select {
+		case <-drained:
+			t.Fatal("bus released during resident handover")
+		default:
 		}
+		func() {
+			defer func() {
+				if got := recover(); got != http.ErrAbortHandler {
+					t.Fatalf("late dispatch: %v", got)
+				}
+			}()
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "https://example.com"+sendPath, nil))
+		}()
 		close(finish)
 		<-drained
 		if w.Code != http.StatusOK {
@@ -167,7 +201,7 @@ func TestManagerAdmissionRequiresAnUnsentRequestOrReloadRefusal(t *testing.T) {
 		{&rpc.Error{Code: assistantwire.CodeAssistantOffline}, false},
 		{&rpc.Error{Code: assistantwire.CodeAssistantOffline, Data: json.RawMessage(`{"manager_reloading":true}`)}, true},
 	} {
-		if managerNotAdmitted(tc.err) != tc.want {
+		if managerNotAdmitted(devicewire.MethodCall, tc.err) != tc.want {
 			t.Errorf("unexpected retry decision for %v", tc.err)
 		}
 	}

@@ -187,9 +187,11 @@ func (e *edge) switchTo(r switchReq) error {
 		e.kill(green)
 		return errors.New("standby differs from the requested source generation")
 	}
+	e.hold()
 	if m.Child {
 		release, err := ReserveChild(e.o.RunDir, old.cmd.Process.Pid)
 		if err != nil {
+			e.unhold()
 			e.kill(green)
 			return err
 		}
@@ -200,7 +202,6 @@ func (e *edge) switchTo(r switchReq) error {
 	e.overlap = overlap
 	e.mu.Unlock()
 	progress("handing over")
-	e.hold()
 	e.clearConfirm()
 	if overlap {
 		progress("draining")

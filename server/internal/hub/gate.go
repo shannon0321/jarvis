@@ -19,10 +19,11 @@ func (h *Hub) gate(next http.Handler) http.Handler {
 			return
 		}
 		if h.slot != nil {
-			ready := !h.slot.Standby || h.isMember() || h.cfg.Assistant.External || h.admittedManager(r.Context()) != nil
+			ready := !h.managedSlot() || !h.slot.Standby || h.admittedManager(r.Context()) != nil
 			if h.stopping.Load() {
-				moveToServingSlot(w, r)
-				return
+				// A reused connection crossed the edge hold. No dispatch took
+				// place. The outbox reconnects with the same operation and input IDs.
+				panic(http.ErrAbortHandler)
 			}
 			if !ready {
 				retryAfter(w, time.Second)
@@ -31,22 +32,13 @@ func (h *Hub) gate(next http.Handler) http.Handler {
 			}
 			if !longLived(r) && !h.waitingRoute(r) {
 				if !h.foreground.begin() {
-					moveToServingSlot(w, r)
-					return
+					panic(http.ErrAbortHandler)
 				}
 				defer h.foreground.end()
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// moveToServingSlot handles a request on a reused connection that crossed
-// the edge hold. Nothing was dispatched. Preserve method and body on reconnect.
-func moveToServingSlot(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Connection", "close")
-	w.Header().Set("Location", r.URL.RequestURI())
-	w.WriteHeader(http.StatusTemporaryRedirect)
 }
 
 // noteGatewayPlaintext throttles diagnostics for refused plaintext from the container gateway.

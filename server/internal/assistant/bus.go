@@ -85,9 +85,10 @@ type BusHub struct {
 	helloed   chan struct{}
 	helloOnce sync.Once
 
-	events  chan busEvent // the hub's events, taken in the order they came
-	conns   atomic.Uint64 // the connections whose hello was answered: the current one's number (busEvent.conn)
-	pending atomic.Int64  // events received and not yet taken
+	workers sync.WaitGroup // event consumers and every connection's hello producers
+	events  chan busEvent  // the hub's events, taken in the order they came
+	conns   atomic.Uint64  // the connections whose hello was answered: the current one's number (busEvent.conn)
+	pending atomic.Int64   // events received and not yet taken
 	// Under mu, a reload can close admission only at the same quiet boundary it checked.
 	answering int           // through the reply write
 	admitted  uint64        // advances even when a call finishes during the idle check
@@ -219,12 +220,11 @@ func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 	b.mu.Lock()
 	b.svc, b.ctx = svc, ctx
 	b.mu.Unlock()
-	var workers sync.WaitGroup
-	workers.Go(func() { b.takeEvents(ctx) })
-	workers.Go(func() { b.runOutbox(ctx) })
+	b.workers.Go(func() { b.takeEvents(ctx) })
+	b.workers.Go(func() { b.runOutbox(ctx) })
 	err := b.client.Run(ctx)
 	cancel()
-	workers.Wait()
+	b.workers.Wait()
 	return err
 }
 
@@ -266,12 +266,12 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		}
 		e.Hello(mine)
 		reported.Add(1)
-		go func() {
+		b.workers.Go(func() {
 			defer reported.Done()
 			if b.client.Wait(ctx) == nil {
 				e.BusUp()
 			}
-		}()
+		})
 	}
 	if d := b.opts.Devices; d != nil && ctx != nil {
 		d.Hello(res)
@@ -279,7 +279,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 			svc.forgetPendingRead() // the hand-over is in: read again for the connections BusUp sets up (machine_trust.go)
 		}
 		reported.Add(1)
-		go func() { // once the connection counts as up (after this returns)
+		b.workers.Go(func() { // once the connection counts as up (after this returns)
 			defer reported.Done()
 			if b.client.Wait(ctx) == nil {
 				d.BusUp()
@@ -287,7 +287,7 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 					svc.FleetUp(ctx) // the interactions, the lists and the fleet (fleet_events.go)
 				}
 			}
-		}()
+		})
 	}
 	reported.seal()
 	if svc != nil && h.Mutes != nil {
@@ -298,21 +298,21 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		svc.workReconnected() // turns that ended while it was away are looked for at the next tick (agents_work.go)
 		// The whole snapshot goes once the connection counts as up (after this returns): before that it is offline,
 		// and the hub would show nothing of the assistant until its next change.
-		go func() {
+		b.workers.Go(func() {
 			if b.client.Wait(ctx) == nil {
 				svc.rows.Connected()
-				svc.Resync(context.WithoutCancel(ctx))
+				svc.Resync(ctx)
 			}
-		}()
+		})
 		// The inbox's "Needs you" count, which the hub keeps of this connection only (inbox/store.go): what is stored
 		// is read now if nothing read it yet, so the roster has the number before the first round.
-		go func() {
-			if b.client.Wait(ctx) == nil && svc.inbox.Ready(context.WithoutCancel(ctx)) == nil {
+		b.workers.Go(func() {
+			if b.client.Wait(ctx) == nil && svc.inbox.Ready(ctx) == nil {
 				svc.inbox.TellNeedsYou()
 			}
-		}()
+		})
 		// The conversations the channels follow (channels_handler.go).
-		go svc.channelsReconnected(context.WithoutCancel(ctx))
+		b.workers.Go(func() { svc.channelsReconnected(ctx) })
 	}
 	return nil
 }
