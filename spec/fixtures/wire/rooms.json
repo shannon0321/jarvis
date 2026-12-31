@@ -509,6 +509,83 @@
     }
   },
   {
+    "name": "room_reaction_sync",
+    "description": "A peer catches up with a removal without writing a line.",
+    "source": [
+      "server/internal/assistantwire/rooms.go"
+    ],
+    "derived": true,
+    "decoder": "room_sync",
+    "input": {
+      "v": 1,
+      "rooms": [
+        {
+          "reaction_have": 3,
+          "reactions": [
+            {
+              "revision": 5,
+              "target_id": "line_000000000000000000000002",
+              "actor": "side_0000000000000000000000b1",
+              "emoji": "👍",
+              "active": false
+            }
+          ],
+          "id": "room_000000000000000000000001",
+          "have": 7
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/rooms/0/reaction_have": 3,
+        "/rooms/0/reactions/0/active": false
+      }
+    }
+  },
+  {
+    "name": "message_reaction_row",
+    "description": "Active reactions grouped by emoji on one message.",
+    "source": [
+      "server/internal/assistantwire/reactions.go"
+    ],
+    "derived": true,
+    "decoder": "rows_page",
+    "input": {
+      "event_stream": "",
+      "event_seq": 0,
+      "sets": [
+        {
+          "kind": "reaction",
+          "scope": "assistant",
+          "digest": "example",
+          "rows": [
+            {
+              "id": "room_000000000000000000000001\nline_000000000000000000000002",
+              "row": {
+                "reactions": [
+                  {
+                    "emoji": "👍",
+                    "actors": [
+                      "side_0000000000000000000000a1",
+                      "side_0000000000000000000000b1"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "accepted": true,
+      "fields": {
+        "/sets/0/rows/0/row/reactions/0/actors/1": "side_0000000000000000000000b1"
+      }
+    }
+  },
+  {
     "name": "room_sync_newer",
     "description": "A newer side's half: a field and a kind of line this version does not know are read past.",
     "source": [

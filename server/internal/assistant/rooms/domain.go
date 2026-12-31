@@ -88,7 +88,7 @@ type admission struct {
 // peer is another side of a room while the manager runs: what its assistant is at, what it was last told, and for a
 // group's host what it has.
 type peer struct {
-	taskPeer
+	framePeer
 	doing string
 	at    time.Time // when doing was heard
 	told  told
@@ -475,6 +475,13 @@ func (d *Domain) with(room string, fn func(l *live)) {
 // touched says that something reads differently: to the pages, to the waiting answers and to the loops of the links.
 // Each of those sees for itself whether it has something to say: a group's line concerns every link of it.
 func (d *Domain) touched() {
+	d.notifyLinks()
+	d.deps.Changed()
+	d.poke() // A capability change can release held host steps.
+}
+
+// notifyLinks releases waiting exchanges without scheduling assistant work.
+func (d *Domain) notifyLinks() {
 	d.mu.Lock()
 	if d.news != nil {
 		close(d.news)
@@ -489,8 +496,6 @@ func (d *Domain) touched() {
 		}
 	}
 	d.mu.Unlock()
-	d.deps.Changed()
-	d.poke() // A capability change can release held host steps.
 }
 
 // DrainSync wakes waiting calls and makes subsequent calls answer immediately.

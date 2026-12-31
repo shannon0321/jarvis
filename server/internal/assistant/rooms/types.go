@@ -15,6 +15,8 @@ import (
 // number with its insert, the room's rev grows with what changes a page, and a held line is released only from the
 // states the caller names.
 type Store interface {
+	ApplyReactions(ctx context.Context, room, peer string, changes []assistantwire.RoomReaction) (bool, error)
+	ReactionChanges(ctx context.Context, room, me, them string, host bool, after, through int64, limit int) ([]assistantwire.RoomReaction, error)
 	// Side is this side's id: propose is kept the first time.
 	Side(ctx context.Context, propose string) (string, error)
 	Rooms(ctx context.Context) ([]roomstore.Room, error)
@@ -134,7 +136,8 @@ type Dependencies struct {
 	// Revoke ends the hub's credential of the link of a room this side hosts. It is called until it succeeds.
 	Revoke func(ctx context.Context, room string) error
 	// Changed says that the rows read differently.
-	Changed func()
+	Changed          func()
+	ReactionsChanged func()
 
 	ApplyPermissionMode func(ctx context.Context, session string) error
 	// Where is the computer our conversation session runs on.

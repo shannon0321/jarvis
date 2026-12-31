@@ -491,6 +491,7 @@ todos.write          POST /api/v1/todos/{id}/decisions
 -                    PUT /api/v1/assistant/conversations/{id}/model
 -                    PUT /api/v1/assistant/knowledge/store
 -                    PUT /api/v1/assistant/owner
+-                    PUT /api/v1/assistant/reactions
 -                    PUT /api/v1/assistant/saved-prompts/{id}
 -                    PUT /api/v1/assistant/segments
 -                    PUT /api/v1/assistant/tasks/{id}
@@ -518,6 +519,7 @@ decisions.write      PUT /api/v1/decisions/{source}/{dedupe_key}
 -                    PUT /api/v1/pins
 -                    PUT /api/v1/push/web/{device}
 -                    PUT /api/v1/resources
+-                    PUT /api/v1/rooms/{id}/reactions
 todos.write          PUT /api/v1/todos/{id}/agents/{mid}/{sid}
 -                    PUT /api/v1/todos/{id}/agents/{mid}/{sid}/attach
 todos.write          PUT /api/v1/todos/{id}/repositories

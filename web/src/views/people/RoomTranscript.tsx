@@ -219,7 +219,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
             : { id: targetId, name: "", text: "" }
           : undefined;
         const mentions = line.human_mentions !== undefined ? roomMentionTargets(room, line.human_mentions) : baseMentions;
-        return person && <Said key={row.key} room={room.id} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} mentions={mentions} onReply={replyHandler} onJump={jumpToLine} narrow={narrow} waitsFor={away && keeper?.name} />;
+        return person && <Said key={row.key} room={room} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} mentions={mentions} onReply={replyHandler} onJump={jumpToLine} narrow={narrow} waitsFor={away && keeper?.name} />;
       }
       case "newer": {
         const person = personOf(room, row.line.side);

@@ -337,7 +337,7 @@ func rowsWireSamples(t *testing.T, add func(file, name, description, decoder str
 		wireReceive(t, c), map[string]any{"/replay": true, "/digest": third.Digest, "/gone/0": "todo_c", "/event_seq": nil}, sources)
 	h.rowRelay().Managers([]string{"older"})
 	add("rows", "rows_legacy", "A manager that sends no rows joined: these kinds are read the old way.", "event",
-		wireReceive(t, c), map[string]any{"/legacy": []any{"todo", "decision", "pairing"}}, sources)
+		wireReceive(t, c), map[string]any{"/legacy": []any{"todo", "decision", "pairing", "room", "reaction"}}, sources)
 	h.rowRelay().Managers(nil)
 	add("rows", "rows_legacy_over", "It left: every kind is pushed again.", "event",
 		wireReceive(t, c), map[string]any{"/legacy": []any{}}, sources)
@@ -1884,6 +1884,15 @@ func roomWireSamples(add func(file, name, description, decoder string, input jso
 			Lines: []assistantwire.RoomLine{{ID: "line_000000000000000000000006", Seq: 6, Kind: assistantwire.RoomKindSaid, Side: bob, At: at,
 				ReplyTo: "line_000000000000000000000002", Attachments: []assistantwire.RoomFile{{Name: "notes.txt", Data: []byte("hi")}}, Body: said("See you then.", false)}}}}}),
 		map[string]any{"/rooms/0/lines/0/seq": 6, "/rooms/0/lines/0/reply_to": "line_000000000000000000000002"}, types, shape)
+	have := int64(3)
+	target := "line_000000000000000000000002"
+	add("rooms", "room_reaction_sync", "A peer catches up with a removal without writing a line.", "room_sync",
+		httpJSON(assistantwire.RoomSync{V: 1, Rooms: []assistantwire.RoomFrame{{ID: room, Have: 7, ReactionHave: &have, Reactions: []assistantwire.RoomReaction{{Revision: 5, TargetID: target, Actor: bob, Emoji: "👍", Active: false}}}}}),
+		map[string]any{"/rooms/0/reaction_have": 3, "/rooms/0/reactions/0/active": false}, types)
+	reaction := httpJSON(assistantwire.ReactionRow{Reactions: []assistantwire.ReactionGroup{{Emoji: "👍", Actors: []string{alice, bob}}}})
+	add("rooms", "message_reaction_row", "Active reactions grouped by emoji on one message.", "rows_page",
+		httpJSON(proto.RowsPage{Sets: []proto.RowSet{{Kind: proto.RowsReaction, Scope: "assistant", Digest: "example", Rows: []proto.Row{{ID: room + "\n" + target, Row: reaction}}}}}),
+		map[string]any{"/sets/0/rows/0/row/reactions/0/actors/1": bob}, "server/internal/assistantwire/reactions.go")
 	add("rooms", "room_sync_newer", "A newer side's half: a field and a kind of line this version does not know are read past.", "room_sync",
 		json.RawMessage(`{"v":1,"reactions":[],"rooms":[{"id":"`+room+`","have":0,"lines":[{"id":"line_000000000000000000000007","seq":7,`+
 			`"kind":"poll_v2","side":"`+alice+`","at":"2026-01-02T03:04:05Z","body":{"question":"Lunch?"}}]}]}`),

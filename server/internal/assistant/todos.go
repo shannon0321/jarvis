@@ -960,6 +960,7 @@ func (s *Service) newRowSync() *rowsync.Domain {
 	d.Add(proto.RowsDecision, s.decisions.Rows)
 	d.Add(proto.RowsPairing, s.peerA2A.PairingRows)
 	d.Add(proto.RowsRoom, s.rooms.Rows)
+	d.Add(proto.RowsReaction, s.reactions.Rows)
 	return d
 }
 

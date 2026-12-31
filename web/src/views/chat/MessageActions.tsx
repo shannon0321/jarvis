@@ -25,6 +25,8 @@ import { addContext, newContext } from "../../lib/links";
 import type { Item } from "../../lib/types";
 import { copyText, cx, type MenuItem } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
+import { useReactions } from "../../lib/reactions";
+import { ReactionPills, ReactionTrigger } from "../../ui/MessageReactions";
 import { CopyMark } from "../../ui/icons/IconTurn";
 import { NO_HOVER, useMedia } from "../../ui/media-query";
 import { forkReplyID, useChatActions, type ChatActions } from "./chat-actions";
@@ -98,6 +100,7 @@ export function MessageActions({
   task,
   itemId,
   messageId,
+  mergedId,
   images,
   photos,
   onDelete,
@@ -120,6 +123,8 @@ export function MessageActions({
   itemId?: string;
   /** Your message (UserMessage.id): where "Rewind to here" goes back to, and what Forward forwards. */
   messageId?: string;
+  /** A combined bubble can be reacted to without enabling rewind or forward for its first message. */
+  mergedId?: string;
   /** Your message's pictures, which go with a forward of it. */
   images?: Item[];
   photos?: string[];
@@ -138,6 +143,7 @@ export function MessageActions({
   const forwarded = itemId ?? messageId;
   const pick: ForwardPick | undefined = forwarded ? { itemId: forwarded, text, isUser: Boolean(isUser), ts, images, photos } : undefined;
   const chat = useChatActions();
+  const reactions = useReactions(chat?.draftKey, mergedId ?? forwarded);
   const actions = messageActions(chat, text, Boolean(isUser), ts, task, pick, editText);
   // the chat picks messages to forward (#3838): the checkbox over this one, when it is one to forward
   const picker = chat?.forward ? chat.pick : undefined;
@@ -173,6 +179,8 @@ export function MessageActions({
     press.current = null;
   };
 
+  const trigger = reactions && !picking && <ReactionTrigger value={reactions} />;
+  const inline = touch ? !bar || !latest : !bar && !side && !corner;
   if (!actions.length) return <div className={className}>{children}</div>;
 
   return (
@@ -228,9 +236,10 @@ export function MessageActions({
       >
         {children}
       </div>
+      {!picking && reactions && <ReactionPills value={reactions} right={!!isUser}>{inline && trigger}</ReactionPills>}
       {picking ? null : bar ? (
         <Suspense fallback={<div data-reply-bar="loading" className="mt-1.5 hidden h-6 [@media(hover:hover)]:block" />}>
-          <ReplyBar text={text} ts={ts} pinned={latest} itemId={itemId} more={actions} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} />
+          <ReplyBar reaction={touch ? null : trigger} text={text} ts={ts} pinned={latest} itemId={itemId} more={actions} usage={usage} usageMs={usageMs} ttftMs={ttftMs} persona={chat?.assistant} />
         </Suspense>
       ) : (side || corner) && (
       <div
@@ -250,6 +259,7 @@ export function MessageActions({
         )}
       >
         {side && ts && !latest && <span className="mr-1 text-[12px] whitespace-nowrap text-ink-3 tabular-nums">{clock(ts)}</span>}
+        {!touch && trigger}
         {actions
           .filter((a) => !(side && (a.key === "forward" || a.key === "context")))
           .map((a) => (
@@ -281,6 +291,7 @@ export function MessageActions({
       )}
       {touch && bar && latest && !picking && (
         <div data-reply-touch-bar className="mt-1 flex h-6 items-center gap-5">
+          {trigger}
           <button type="button" aria-label={t("chat-messageactions.copy_reply")} title={t("chat-messageactions.copy")} onClick={() => void copyText(withAddress(text))} className="touch-hit flex size-6 items-center justify-center rounded-[6px] text-ink-3">
             <CopyMark size={14} />
           </button>

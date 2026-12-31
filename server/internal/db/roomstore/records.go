@@ -34,12 +34,13 @@ type Room struct {
 
 // Person is one side of a room.
 type Person struct {
-	Side    string
-	Profile json.RawMessage // assistantwire.RoomProfile
-	Agreed  *time.Time      // when its owner said that the words are the same
-	Link    string          // our link to them, sealed; "" on our own row
-	Left    *time.Time      // out of a group; the row stays, because old lines show who wrote them
-	Groups  bool            // on a link: their version takes part in groups
+	ReactionHave int64 // peer changes committed through this revision
+	Side         string
+	Profile      json.RawMessage // assistantwire.RoomProfile
+	Agreed       *time.Time      // when its owner said that the words are the same
+	Link         string          // our link to them, sealed; "" on our own row
+	Left         *time.Time      // out of a group; the row stays, because old lines show who wrote them
+	Groups       bool            // on a link: their version takes part in groups
 }
 
 // Line is one entry of a room.

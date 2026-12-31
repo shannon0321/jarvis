@@ -20,16 +20,17 @@ type outbound struct {
 	busy bool // somebody is at work in a room of the link
 }
 
-// taskPeer lives only for this Manager process. A link can have a waiting
+// framePeer lives only for this Manager process. A link can have a waiting
 // and a sending call in flight. Order their capability observations by issue.
-type taskPeer struct {
+type framePeer struct {
 	issued, observed uint64
-	covered          int64 // verified prefix of this host's numbered log
-	tasks            bool  // member support, or the room host's confirmation
+	reactionHave     *int64 // peer acknowledgement, absent on legacy frames
+	covered          int64  // verified prefix of this host's numbered log
+	tasks            bool   // member support, or the room host's confirmation
 	toldTasks        bool
 }
 
-func (d *Domain) taskExchange(room, side string) uint64 {
+func (d *Domain) exchangeOrder(room, side string) uint64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := d.live(room).peer(side)
@@ -37,9 +38,9 @@ func (d *Domain) taskExchange(room, side string) uint64 {
 	return p.issued
 }
 
-// observeTasks runs only for an authenticated link and rooms shared over it.
+// observeFrame runs only for an authenticated link and rooms shared over it.
 // A member can advertise support but cannot assert readiness for a room.
-func (d *Domain) observeTasks(r roomstore.Room, side string, order uint64, capable bool, f *assistantwire.RoomFrame) {
+func (d *Domain) observeFrame(r roomstore.Room, side string, order uint64, capable bool, f *assistantwire.RoomFrame) {
 	if r.Host == side {
 		capable = capable && f != nil && f.TasksReady
 	}
@@ -53,6 +54,10 @@ func (d *Domain) observeTasks(r roomstore.Room, side string, order uint64, capab
 		}
 		changed = p.tasks != capable
 		p.observed, p.tasks = order, capable
+		p.reactionHave = nil
+		if f != nil {
+			p.reactionHave = f.ReactionHave
+		}
 	})
 	if changed {
 		d.touched()
@@ -141,7 +146,21 @@ func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, r
 	if err != nil {
 		return out, err
 	}
-	out.add(main)
+	remaining := assistantwire.RoomCallLines
+	add := func(r roomstore.Room, f framed) error {
+		if f.frame != nil && !f.frame.left && opened(r) {
+			if err := d.offerReactions(ctx, r, me, other.Side, f.frame, spoken[r.ID], request == nil, remaining); err != nil {
+				return err
+			}
+			remaining -= len(f.frame.reactions)
+			f.news = f.news || len(f.frame.reactions) > 0
+		}
+		out.add(f)
+		return nil
+	}
+	if err := add(link, main); err != nil {
+		return out, err
+	}
 	if !opened(link) || link.Closed != nil || !other.Groups {
 		return out, nil
 	}
@@ -164,7 +183,9 @@ func (d *Domain) outgoing(ctx context.Context, link roomstore.Room, me string, r
 		if err != nil {
 			return out, err
 		}
-		out.add(f)
+		if err := add(g, f); err != nil {
+			return out, err
+		}
 	}
 	// A group they speak of that we do not have: we have nothing of it, and its host then tells us all of it.
 	for _, f := range asked[:min(len(asked), framesMax)] {
@@ -430,7 +451,7 @@ func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them s
 	} else if !shares(g, me, them) {
 		return nil
 	}
-	d.observeTasks(g, them, order, capable, &f)
+	d.observeFrame(g, them, order, capable, &f)
 	if g.Host == me {
 		err = d.applyMember(ctx, g, me, them, f, capable)
 	} else {
@@ -471,7 +492,7 @@ func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them str
 		d.removeMember(ctx, g.ID, me, them)
 		return nil
 	}
-	return d.take(ctx, g, me, them, f.Lines, false, capable)
+	return d.takeFrame(ctx, g, me, them, f, false, capable)
 }
 
 // applyHost keeps the host's frame of a group we are in: that we are out, or its people, what everybody is at and its
@@ -519,7 +540,7 @@ func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f a
 	if changed {
 		d.touched()
 	}
-	return d.take(ctx, g, me, g.Host, f.Lines, true, capable)
+	return d.takeFrame(ctx, g, me, g.Host, f, true, capable)
 }
 
 // meet makes a group a host speaks of for the first time: it names itself first and us among the others, and we take

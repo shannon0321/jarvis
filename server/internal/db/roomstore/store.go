@@ -83,7 +83,7 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 		for i, r := range out {
 			at[r.ID] = i
 		}
-		people, err := tx.Query(ctx, `SELECT room_id, side_id, profile, agreed_at, link_sealed, left_at, groups FROM room_people
+		people, err := tx.Query(ctx, `SELECT room_id, side_id, profile, agreed_at, link_sealed, left_at, groups, reaction_have FROM room_people
 			WHERE room_id IN (SELECT id FROM rooms`+where+`) ORDER BY room_id, rowid`, args...)
 		if err != nil {
 			return err
@@ -92,7 +92,7 @@ func (s Store) rooms(ctx context.Context, where string, args ...any) ([]Room, er
 		for people.Next() {
 			var room string
 			var p Person
-			if err := people.Scan(&room, &p.Side, &p.Profile, &p.Agreed, &p.Link, &p.Left, &p.Groups); err != nil {
+			if err := people.Scan(&room, &p.Side, &p.Profile, &p.Agreed, &p.Link, &p.Left, &p.Groups, &p.ReactionHave); err != nil {
 				return err
 			}
 			if i, ok := at[room]; ok {

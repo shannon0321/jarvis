@@ -24,6 +24,8 @@ const (
 	RowsPairing  = "pairing"
 	// RowsRoom is a chat shared with a colleague (assistantwire.RoomRow).
 	RowsRoom = "room"
+	// RowsReaction is the active set on one message (assistantwire.ReactionRow).
+	RowsReaction = "reaction"
 )
 
 // Row is one row of a set, opaque to the hub.

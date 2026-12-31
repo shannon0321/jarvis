@@ -115,18 +115,18 @@ func TestRoomTaskNegotiation(t *testing.T) {
 	at := time.Unix(1, 0)
 	r := roomstore.Room{ID: "room", Host: them, People: []roomstore.Person{{Side: us, Agreed: &at}, {Side: them, Agreed: &at}}}
 	f := &assistantwire.RoomFrame{TasksReady: true}
-	older, newer := d.taskExchange(r.ID, them), d.taskExchange(r.ID, them)
-	d.observeTasks(r, them, newer, false, f)
-	d.observeTasks(r, them, newer, true, f)
-	d.observeTasks(r, them, older, true, f)
+	older, newer := d.exchangeOrder(r.ID, them), d.exchangeOrder(r.ID, them)
+	d.observeFrame(r, them, newer, false, f)
+	d.observeFrame(r, them, newer, true, f)
+	d.observeFrame(r, them, older, true, f)
 	if d.TasksReady(r, us) {
 		t.Fatal("delayed reply enabled a downgraded link")
 	}
-	d.observeTasks(r, them, d.taskExchange(r.ID, them), true, f)
+	d.observeFrame(r, them, d.exchangeOrder(r.ID, them), true, f)
 	if !d.TasksReady(r, us) {
 		t.Fatal("a fresh exchange did not restore readiness")
 	}
-	d.observeTasks(r, them, d.taskExchange(r.ID, them), true, &assistantwire.RoomFrame{})
+	d.observeFrame(r, them, d.exchangeOrder(r.ID, them), true, &assistantwire.RoomFrame{})
 	if d.TasksReady(r, us) {
 		t.Fatal("host must confirm readiness")
 	}

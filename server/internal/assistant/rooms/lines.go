@@ -495,6 +495,7 @@ func (d *Domain) leave(ctx context.Context, room string) error {
 		if err := st.Remove(ctx, room, d.now()); err != nil {
 			return err
 		}
+		d.deps.ReactionsChanged()
 	}
 	d.touched() // a waiting answer says closed, a member tells the host
 	d.poke()    // Tick ends the link and its groups' part, and deletes what goes

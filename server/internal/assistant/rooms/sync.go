@@ -127,7 +127,7 @@ func (d *Domain) Sync(ctx context.Context, room string, in assistantwire.RoomSyn
 		d.forget(other.Side) // a side that sends its profile is sent ours and its groups again: an answer may be lost
 	}
 	if r.Closed == nil && !expired(r, d.now()) {
-		if err := d.apply(ctx, r, other.Side, in, false, d.taskExchange(room, other.Side)); err != nil {
+		if err := d.apply(ctx, r, other.Side, in, false, d.exchangeOrder(room, other.Side)); err != nil {
 			return out, err
 		}
 		if r, found, err = st.Room(ctx, room); err != nil {
@@ -381,8 +381,12 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 	// Budget the whole half before applying any of its frames. Each line's
 	// decoded bytes and file count are checked by describe on receipt.
 	attached := false
-	count, size := 0, 0
+	count, size, reactions := 0, 0, 0
 	for _, frame := range in.Rooms {
+		reactions += len(frame.Reactions)
+		if reactions > assistantwire.RoomCallLines {
+			return badRequest(errors.New("room reaction budget exceeded"))
+		}
 		for _, line := range frame.Lines {
 			count++
 			size += len(line.Body)
@@ -424,7 +428,7 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 		return err
 	}
 	frame := frameOf(in, room)
-	d.observeTasks(r, them, order, in.RoomTasksV1, frame)
+	d.observeFrame(r, them, order, in.RoomTasksV1, frame)
 	if !in.Groups || !in.RoomTasksV1 {
 		d.forgetTaskGroups(room, them, order)
 	}
@@ -442,7 +446,7 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 			d.connected(ctx, r, me)
 		}
 		if frame != nil {
-			if err := d.take(ctx, r, me, them, frame.Lines, fromHost, in.RoomTasksV1); err != nil {
+			if err := d.takeFrame(ctx, r, me, them, *frame, fromHost, in.RoomTasksV1); err != nil {
 				return err
 			}
 		}
@@ -467,7 +471,9 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 	if changed || after.Rev != rev {
 		d.touched()
 	}
-	d.tell(room)
+	if after.Rev != rev {
+		d.tell(room)
+	}
 	return nil
 }
 
@@ -494,6 +500,13 @@ func (d *Domain) keepTheirProfile(ctx context.Context, link, me, them string, ra
 		}
 	}
 	return nil
+}
+
+func (d *Domain) takeFrame(ctx context.Context, r roomstore.Room, me, them string, frame assistantwire.RoomFrame, fromHost, capable bool) error {
+	if err := d.take(ctx, r, me, them, frame.Lines, fromHost, capable); err != nil {
+		return err
+	}
+	return d.takeReactions(ctx, r, me, them, frame)
 }
 
 // take keeps the lines of a frame of r: from a member them, its own, which the host numbers; from the host, the numbered

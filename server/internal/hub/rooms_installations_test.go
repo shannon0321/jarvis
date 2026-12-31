@@ -862,3 +862,61 @@ func TestRoomAttachmentsThroughAuthenticatedHubs(t *testing.T) {
 		}
 	})
 }
+
+func TestMessageReactionsAcrossAuthenticatedHubs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newInstallations(t)
+		a, b := n.add("Alice", "Friday"), n.add("Bob", "Kira")
+		room := n.connect(a, b)
+		a.say(room, "Looks good")
+		n.until("numbered message on both sides", func() bool { return len(a.lines(room)) == 2 && len(b.lines(room)) == 2 })
+		id := a.lines(room)[1].ID
+		n.until("unread before reactions", func() bool { r, _ := b.row(room); return r.Unread == 1 })
+		before, _ := b.row(room)
+		put := func(i *installation, path, chat, action string) {
+			t.Helper()
+			i.ok(nil, "PUT", path, map[string]string{"chat": chat, "target_id": id, "emoji": "👍", "action": action})
+		}
+		has := func(i *installation, chat string, count int) bool {
+			var page proto.RowsPage
+			i.ok(&page, "GET", "/api/v1/rows?set=reaction/assistant", nil)
+			for _, s := range page.Sets {
+				for _, r := range s.Rows {
+					if r.ID != chat+"\n"+id {
+						continue
+					}
+					var value struct {
+						Reactions []struct {
+							Emoji  string
+							Actors []string
+						}
+					}
+					if err := json.Unmarshal(r.Row, &value); err != nil {
+						t.Fatal(err)
+					}
+					return len(value.Reactions) == 1 && value.Reactions[0].Emoji == "👍" && len(value.Reactions[0].Actors) == count
+				}
+			}
+			return count == 0 && len(page.Sets) == 1
+		}
+		path := "/api/v1/rooms/" + room + "/reactions"
+		for range 2 {
+			put(a, path, "", "add")
+			put(b, path, "", "add")
+			put(a, "/api/v1/assistant/reactions", "local/main", "add")
+		}
+		n.until("two distinct sides and private Main row", func() bool {
+			return has(a, room, 2) && has(b, room, 2) && has(a, "local/main", 1) && has(b, "local/main", 0)
+		})
+		for range 2 {
+			put(b, path, "", "remove")
+			put(a, "/api/v1/assistant/reactions", "local/main", "remove")
+		}
+		n.until("both saw removal", func() bool { return has(a, room, 1) && has(b, room, 1) && has(a, "local/main", 0) })
+		after, _ := b.row(room)
+		if before.Rev != after.Rev || before.Unread != after.Unread || a.woken()+b.woken() != 0 || len(a.lines(room)) != 2 || len(b.lines(room)) != 2 {
+			t.Fatalf("room changed: %+v -> %+v; wakes %d/%d", before, after, a.woken(), b.woken())
+		}
+		t.Logf("unread %d -> %d; lines 2 -> 2; wakes %d/%d; sync HTTP 200 x %d", before.Unread, after.Unread, a.woken(), b.woken(), n.wire.count(200))
+	})
+}

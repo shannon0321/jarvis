@@ -229,7 +229,8 @@
         "todo",
         "decision",
         "pairing",
-        "room"
+        "room",
+        "reaction"
       ]
     },
     "expected": {
@@ -238,7 +239,9 @@
         "/legacy": [
           "todo",
           "decision",
-          "pairing"
+          "pairing",
+          "room",
+          "reaction"
         ]
       }
     }

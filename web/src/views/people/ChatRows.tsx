@@ -17,6 +17,8 @@ import type { RoomPerson, RoomRow } from "../../lib/types";
 import { sendDraft } from "../../lib/drafts";
 import { errorText } from "../../lib/api";
 import { Button, Collapse, cx, toast, useNow } from "../../ui/atoms";
+import { useReactions } from "../../lib/reactions";
+import { ReactionPills, ReactionTrigger } from "../../ui/MessageReactions";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { Markdown } from "../../ui/Markdown";
@@ -99,7 +101,7 @@ function Reply({ text, untrusted, mentions }: { text: string; untrusted: boolean
 }
 
 interface SaidProps {
-  room: string;
+  room: RoomRow;
   line: TalkLine;
   person: RoomPerson;
   mine: boolean;
@@ -115,13 +117,16 @@ interface SaidProps {
 }
 
 /** Somebody's line: a person's words, an assistant's, or a task's card. */
-export const Said = memo(function Said({ room, line, person, mine, joins, card, quote, mentions, onReply, onJump, narrow, waitsFor }: SaidProps) {
+export const Said = memo(function Said({ room: chat, line, person, mine, joins, card, quote, mentions, onReply, onJump, narrow, waitsFor }: SaidProps) {
+  const room = chat.id;
+  const reactions = useReactions(chat, line.seq && !card ? line.id : undefined);
   const assistant = Boolean(line.assistant);
   const author = assistant ? person.assistant : person.name;
   const waits = mine && line.seq === undefined && !line.held && !line.sending && Boolean(waitsFor);
   const held = Boolean(line.held === "five_seconds" || line.sending || waits);
   const corner = mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
   const canReply = Boolean(onReply && !card && line.seq !== undefined && !line.held && !line.sending);
+  const trigger = canReply && reactions && <ReactionTrigger value={reactions} />;
   let under: ReactNode = null;
   if (line.held === "five_seconds" && line.leaves_at) under = <Leaving at={line.leaves_at} onTake={() => withdraw(room, line, quote)} />;
   else if (line.sending?.uncertain) under = <Under><span>{t("lib-outbox.delivery_unknown")}</span><Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press></Under>;
@@ -143,8 +148,9 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
               <span lang={hanLang(author)} className="min-w-0 shrink truncate font-semibold text-ink">{author}</span>
               <span className="min-w-0 shrink-[999] truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
             </span>
-            <span className={cx("flex shrink-0 items-center gap-1", mine && "flex-row-reverse")}>
+            <span className={cx("flex shrink-0 items-center gap-1 pointer-coarse:gap-5", mine && "flex-row-reverse")}>
               <time dateTime={line.at} className="text-ink-3 tabular-nums">{clock(line.at)}</time>
+              {trigger}
               {canReply && (
                 <button type="button" data-room-reply-trigger={line.id} data-reply-slot="inline" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
                   className={cx("touch-hit flex size-5 items-center justify-center rounded-full text-ink-3 transition-[color,background-color,opacity] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
@@ -180,9 +186,11 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
             <RoomAttachments room={room} line={line} />
           </div>
         )}
+        {reactions && <ReactionPills value={reactions} right={mine} />}
         {under}
         {canReply && joins && (
-          <span className={cx("flex items-center px-0.5", !stacked && "sm:hidden")}>
+          <span className={cx("flex items-center gap-4 px-0.5", !stacked && "sm:hidden")}>
+            {trigger}
             <button type="button" data-room-reply-trigger={line.id} data-reply-slot="inline" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
               className={cx("touch-hit flex size-5 items-center justify-center rounded-full text-ink-3 transition-[color,background-color,opacity] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
                 stacked && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/said:opacity-100 focus-visible:opacity-100")}>
@@ -192,16 +200,18 @@ export const Said = memo(function Said({ room, line, person, mine, joins, card, 
         )}
       </div>
       {!stacked && canReply && (
-        <button type="button" data-room-reply-trigger={line.id} data-reply-slot="side" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
-          className={cx("touch-hit hidden size-7 shrink-0 items-center justify-center rounded-full text-ink-3 transition-[opacity,background-color,color] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink sm:flex",
-            joins ? "sm:mt-1" : "sm:mt-6",
-            "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/said:pointer-events-auto group-hover/said:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100")}>
-          <Icon name="cornerUpLeft" size={13} />
-        </button>
+        <div className={cx("hidden shrink-0 items-center sm:flex", joins ? "sm:mt-1" : "sm:mt-6")}>
+          {joins && trigger}
+          <button type="button" data-room-reply-trigger={line.id} data-reply-slot="side" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
+            className={cx("touch-hit flex size-7 shrink-0 items-center justify-center rounded-full text-ink-3 transition-[opacity,background-color,color] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
+              "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/said:pointer-events-auto group-hover/said:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100")}>
+            <Icon name="cornerUpLeft" size={13} />
+          </button>
+        </div>
       )}
     </div>
   );
-}, (a, b) => a.room === b.room && sameValue(a.quote, b.quote) && sameValue(a.mentions, b.mentions) && Boolean(a.onReply) === Boolean(b.onReply) && Boolean(a.onJump) === Boolean(b.onJump) && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
+}, (a, b) => a.room.id === b.room.id && sameValue(a.room.people, b.room.people) && sameValue(a.quote, b.quote) && sameValue(a.mentions, b.mentions) && Boolean(a.onReply) === Boolean(b.onReply) && Boolean(a.onJump) === Boolean(b.onJump) && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
   && a.card?.state === b.card?.state && a.card?.title === b.card?.title && sameValue(a.person, b.person));
 
 const PrivateLine = ({ room, me, words, own, at, narrow }: { room: string; me: RoomPerson; words: Words; own?: PrivateHandles; at?: string; narrow?: boolean }) => {

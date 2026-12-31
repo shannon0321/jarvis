@@ -5,7 +5,7 @@ import { api, credentialOwner } from "../api";
 import { RowTables, type RawRow, type SetName } from "./tables";
 import { decodeHelloRows, decodeRowsFrame, decodeRowsPage, type RowKind } from "./wire";
 
-const KINDS: readonly RowKind[] = ["session", "todo", "decision", "pairing", "room"];
+const KINDS: readonly RowKind[] = ["session", "todo", "decision", "pairing", "room", "reaction"];
 /** Past this many the request names none and takes every set. */
 const NAMED_SETS_MOST = 64;
 /** A hidden tab runs no animation frames. */

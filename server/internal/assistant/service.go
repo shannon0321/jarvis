@@ -47,6 +47,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/peera2a"
 	"github.com/shannon0321/jarvis/server/internal/assistant/preempt"
 	"github.com/shannon0321/jarvis/server/internal/assistant/quietturn"
+	"github.com/shannon0321/jarvis/server/internal/assistant/reactions"
 	"github.com/shannon0321/jarvis/server/internal/assistant/recovery"
 	"github.com/shannon0321/jarvis/server/internal/assistant/references"
 	"github.com/shannon0321/jarvis/server/internal/assistant/repository"
@@ -151,6 +152,7 @@ type Service struct {
 	decisions         *decisions.Domain
 	rollover          *rollover.Domain
 	peerA2A           *peera2a.Domain
+	reactions         *reactions.Domain
 	rooms             *rooms.Domain     // the chats shared with colleagues
 	roomAgent         *roomagent.Domain // the assistant in them
 	roomRuns          sync.WaitGroup    // what the chats run in the background
@@ -472,6 +474,8 @@ func New(o Options) *Service {
 		Inbox: s.inboxView(), HubBase: s.webBase, Sealer: func() peera2a.Sealer { return s.models.secret }, PairingChanged: s.todosPushSoon, Logf: s.logf,
 		Hooks: peerHooks{s}})
 	s.peerA2A.RegisterRoutes(s.handle) // external A2A peers: news back through the decisions' delivery and the Inbox view
+	s.reactions = reactions.New(storeOf[reactions.Store](s), s.reactionsChanged)
+	s.reactions.Register(s.handle, ownerOnly)
 	s.rooms = s.newRooms(o)
 	a2aproject.New(a2aproject.Dependencies{Store: storeOf[a2aproject.Store](s), Logf: s.logf}).RegisterRoutes(s.handle)
 	references.New(references.Dependencies{Store: storeOf[references.Store](s), Source: refSource{s}, Logf: s.logf}).RegisterRoutes(s.handle)
@@ -577,6 +581,8 @@ func New(o Options) *Service {
 	return s
 }
 
+func (s *Service) reactionsChanged() { s.rows.Changed(proto.RowsReaction) }
+
 // newRooms are the chats shared with colleagues (assistant/rooms) and the assistant in them (rooms/roomagent). The
 // connection between hubs gives Me, Call and Revoke.
 func (s *Service) newRooms(o Options) *rooms.Domain {
@@ -636,11 +642,12 @@ func (s *Service) newRooms(o Options) *rooms.Domain {
 			s.rows.Changed(proto.RowsRoom)
 			s.roomAgent.Changed()
 		},
-		Spawn:   s.spawnRoom,
-		Manager: cmp.Or(s.id, assistantwire.AssistantID),
-		Sealer:  roomSealer{s},
-		Clock:   o.RoomClock,
-		Logf:    s.logf,
+		ReactionsChanged: s.reactionsChanged,
+		Spawn:            s.spawnRoom,
+		Manager:          cmp.Or(s.id, assistantwire.AssistantID),
+		Sealer:           roomSealer{s},
+		Clock:            o.RoomClock,
+		Logf:             s.logf,
 	})
 	d.Register(s.handle, ownerOnly)
 	return d

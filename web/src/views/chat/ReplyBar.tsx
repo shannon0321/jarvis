@@ -229,7 +229,10 @@ const REVEAL = "transition-[opacity,translate,transform] duration-200 ease-(--ea
  *  Select have their own controls); no ⋯ without any others. `pinned`: the
  *  chat's last message, whose time stays shown without the pointer. `usage`: what the exchange used (lib/turn-usage.ts
  *  usageKey), `usageMs` how long it worked (said after the time), `persona` a Persona conversation's plain cost. */
-export function ReplyBar({ text, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona }: { text: string; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean }) {
+export function ReplyBar({ text, ts, itemId, more: actions, pinned, usage, usageMs, ttftMs, persona, reaction }: {
+  reaction?: React.ReactNode;
+  text: string; ts?: string; itemId?: string; more: Action[]; pinned?: boolean; usage?: string; usageMs?: number; ttftMs?: number; persona?: boolean;
+}) {
   const chat = useChatActions();
   const branch = moreActions(itemId, chat?.fork, chat?.assistant)[0];
   const ref = useRef<HTMLDivElement>(null);
@@ -318,6 +321,7 @@ export function ReplyBar({ text, ts, itemId, more: actions, pinned, usage, usage
       )}
       {usageMs !== undefined && <WorkTime ms={usageMs} className="ml-1.5" />}
       <div className={cx("flex items-center gap-0.5", (time || usageMs !== undefined) && "ml-1", pinned && cx(REVEAL, fade))} style={pinned ? fadeStyle : undefined}>
+        {reaction}
         <TooltipTrigger
           controller={tooltip}
           payload={copyLabel}

@@ -1035,6 +1035,9 @@ export interface RoomTaskList extends RoomTaskPage { tasks: RoomTaskSummary[] }
 export interface RoomTaskDetail extends RoomTaskPage { task: RoomTaskSummary; history: RoomLine[] }
 export type RoomExchangeAction = "stop_exchange" | "resume_exchange";
 
+/** An active group in the reaction row for one message. */
+export interface ReactionGroup { emoji: string; actors: string[] }
+
 /** One line of a shared chat as its owner reads it (assistantwire.RoomLineView). `kind` is said, task, event or ask, or one a
  *  newer version writes. `held` says why a line of ours has not left: five_seconds, for_assistant, private or secret. */
 export interface RoomLine {

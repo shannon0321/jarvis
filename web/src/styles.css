@@ -354,6 +354,7 @@
 
 /* Keep Latin faces first. The same Simplified Chinese faces cover prose, labels and code. */
 @theme {
+  --font-emoji: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji;
   --font-cjk: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei";
   --font-sans: "Anthropic Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, var(--font-cjk), ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Anthropic Serif", "Iowan Old Style", "New York", Charter, "Source Serif 4", Georgia, var(--font-cjk), ui-serif, serif;

@@ -11,7 +11,7 @@ const CapabilityRows = "rows_v1"
 const MethodRowsPut = "rows.put"
 
 // RowsKinds are the kinds a manager sends; the hub refuses any other.
-var RowsKinds = []string{proto.RowsTodo, proto.RowsDecision, proto.RowsPairing, proto.RowsRoom}
+var RowsKinds = []string{proto.RowsTodo, proto.RowsDecision, proto.RowsPairing, proto.RowsRoom, proto.RowsReaction}
 
 // RowsPut is a change of a set, or with Full the whole of it. A whole set too large for one message goes in parts:
 // More says another follows, Part counts them from 0, and the set changes only once the last is in.

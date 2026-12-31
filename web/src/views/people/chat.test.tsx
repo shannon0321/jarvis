@@ -11,6 +11,7 @@ vi.hoisted(() => {
 });
 
 import { initI18n, t } from "../../i18n";
+import samples from "../../../../spec/fixtures/wire/rooms.json";
 import injections from "../../../../spec/fixtures/injected/cases.json";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
 import { clearEchoes } from "../../lib/decision-echo";
@@ -24,6 +25,8 @@ import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-s
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
 import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow, RoomTaskSummary } from "../../lib/types";
+import { ChatActionsContext } from "../chat/chat-actions";
+import { MessageActions } from "../chat/MessageActions";
 import { ChatTasks } from "./ChatTasks";
 import { SharedChat } from "./SharedChat";
 import { sharedDraft } from "./drafts";
@@ -51,6 +54,7 @@ class Socket {
   push(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
 }
 
+let reactionSet: { kind: string; scope: string; digest: string; rows: unknown[] } | undefined;
 let room: RoomRow, lines: RoomLine[], calls: { method: string; path: string; body?: Record<string, unknown> }[];
 let taskRead: (url: URL) => Response;
 let items: Item[];
@@ -92,6 +96,7 @@ beforeEach(() => {
   history.replaceState(null, "", `/chat/${ID}`);
   calls = [];
   lines = [];
+  reactionSet = undefined;
   taskRead = () => Response.json({});
   items = [];
   decisions = [];
@@ -101,7 +106,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
     const path = new URL(url, "http://hub").pathname.replace("/api/v1", "");
-    if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: [{ id: ID, row: room }] }] });
+    if (path === "/rows") return Response.json({ event_stream: "s", event_seq: 1, sets: [{ kind: "room", scope: "assistant", digest: "d1", rows: [{ id: ID, row: room }] }, ...(reactionSet ? [reactionSet] : [])] });
     if (path === "/decisions") return Response.json({ decisions });
     if (path === `/rooms/${ID}/lines` && !init.method) return Response.json({ lines, more: false });
     if (path === `/rooms/${ID}/tasks`) return Response.json({ tasks: [], more: false, complete: true, as_of_seq: 6 });
@@ -149,7 +154,7 @@ async function show(rows = room, features: string[] = []) {
   connect();
   Socket.last.onopen?.();
   Socket.last.push({ type: "hello", features: ["rows_v1", ...features], event_stream: "s", event_seq: 1, resumed: false,
-    rows: { sets: [{ kind: "room", scope: "assistant", digest: "d1" }], legacy: ["session", "todo", "decision", "pairing"] } });
+    rows: { sets: [{ kind: "room", scope: "assistant", digest: "d1" }, ...(reactionSet ? [{ kind: "reaction", scope: "assistant", digest: reactionSet.digest }] : [])], legacy: ["session", "todo", "decision", "pairing"] } });
   await settle(200);
   await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
   await settle(200);
@@ -1209,5 +1214,66 @@ describe("the private side of a shared chat", () => {
       { id: "time-1", action_id: "move", expected_state_hash: "1" },
       { id: "time-3", action_id: "keep", expected_state_hash: "1" },
     ]]);
+  });
+});
+
+describe("message reactions", () => {
+  it("waits for the reaction set and renders the Go wire sample after the manager comes online", async () => {
+    const sample = samples.find((s) => s.name === "room_row_open")!.input as unknown as RoomRow;
+    ID = sample.id;
+    lines = [said(2, sample.people[1].side, "Done", { id: "line_000000000000000000000002" })];
+    await show({ ...sample, unread: 0, prompts: [], now: [] });
+    expect(host.querySelector("[data-react]")).toBeNull();
+    const page = samples.find((s) => s.name === "message_reaction_row")!.input;
+    if (!("sets" in page)) throw new Error("missing rows page");
+    reactionSet = page.sets![0];
+    Socket.last.push({ type: "rows", ready: true, kind: "reaction", scope: "assistant", digest: reactionSet!.digest });
+    await settle();
+    const chip = host.querySelector("[data-reaction]");
+    expect(chip?.getAttribute("title")).toMatch(/Alice.*Bob/);
+    expect(chip?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+
+  it.each(["room", "main"])("only writes a reaction, then follows the live %s row", async (kind) => {
+    reactionSet = { kind: "reaction", scope: "assistant", digest: "r0", rows: [] };
+    const shared = kind === "room";
+    const chat = shared ? ID : "machine/main";
+    const path = shared ? `/rooms/${ID}/reactions` : "/assistant/reactions";
+    lines = [said(1, BOB, "Done"), said(undefined, ME, "Held", { held: "five_seconds" })];
+    await show();
+    if (!shared) await act(async () => root.render(
+      <ChatActionsContext.Provider value={{ assistant: true, draftKey: chat, canCompose: true, speaker: "Friday", title: "Main", images: () => [] }}>
+        <MessageActions itemId="line_1" text="Done" bar><p>Done</p></MessageActions>
+        <MessageActions messageId="u2" isUser text="Next" side><p>Next</p></MessageActions>
+      </ChatActionsContext.Provider>,
+    ));
+    await settle();
+    const trigger = host.querySelector("[data-react]");
+    expect(host.querySelectorAll("[data-react]")).toHaveLength(shared ? 1 : 2);
+    await press(trigger);
+    const choices = document.querySelectorAll("[data-reaction-picker] button");
+    expect([...choices].map((b) => b.textContent)).toEqual(["👍", "✅", "❤️", "😂", "👀", "🔥"]);
+    await press(choices[0]);
+    expect(document.querySelector("[data-reaction-picker]")).toBeNull();
+    const change = { target_id: "line_1", emoji: "👍", ...(shared ? {} : { chat }) };
+    expect(sent("PUT", path).map((c) => c.body)).toEqual([{ ...change, action: "add" }]);
+    const id = chat + "\nline_1";
+    const row = { reactions: [{ emoji: "👍", actors: shared ? [ME, BOB] : ["me"] }] };
+    const push = (base: string, digest: string, present: boolean) => act(async () => {
+      Socket.last.push({ type: "rows", kind: "reaction", scope: "assistant", base, digest,
+        ...(present ? { rows: [{ id, row }] } : { gone: [id] }) });
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    await push("r0", "r1", true);
+    const pill = host.querySelector("[data-reaction]");
+    expect(pill?.getAttribute("aria-pressed")).toBe("true");
+    expect(pill?.textContent).toContain(shared ? "2" : "1");
+    if (shared) expect(pill?.getAttribute("title")).toContain("Bob");
+    await press(pill);
+    expect(sent("PUT", path)[1].body).toEqual({ ...change, action: "remove" });
+    await push("r1", "r2", false);
+    expect(host.querySelector("[data-reaction]")).toBeNull();
+    expect(sent("POST", `/rooms/${ID}/lines`)).toHaveLength(0);
   });
 });

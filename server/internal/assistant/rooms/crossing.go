@@ -435,14 +435,16 @@ type half struct {
 
 // frame is one room's part of a half.
 type frame struct {
-	tasksReady bool
-	room       string
-	have       int64
-	now        string
-	left       bool
-	lines      []roomstore.Line
-	group      *assistantwire.RoomGroup // a group's host's: what of the group the member was not told
-	others     []assistantwire.RoomNow  // and what the other members' assistants are at
+	reactionHave *int64
+	reactions    []assistantwire.RoomReaction
+	tasksReady   bool
+	room         string
+	have         int64
+	now          string
+	left         bool
+	lines        []roomstore.Line
+	group        *assistantwire.RoomGroup // a group's host's: what of the group the member was not told
+	others       []assistantwire.RoomNow  // and what the other members' assistants are at
 
 	// What delivered notes of it, and never leaves: the stored profiles group carries, by side, and whether the room
 	// is one we do not have.
@@ -466,7 +468,7 @@ func compose(h half, guard func(string) string) assistantwire.RoomSync {
 	attached := false
 	lines, size := 0, 0
 	for _, f := range h.frames {
-		frame := assistantwire.RoomFrame{ID: f.room, TasksReady: f.tasksReady, Have: f.have, Now: theirNow(f.now), Left: f.left}
+		frame := assistantwire.RoomFrame{ID: f.room, ReactionHave: f.reactionHave, Reactions: f.reactions, TasksReady: f.tasksReady, Have: f.have, Now: theirNow(f.now), Left: f.left}
 		for _, l := range f.lines {
 			line, ok := publicLine(l, l.Side == h.mine, h.files || refresh, guard)
 			if !ok {

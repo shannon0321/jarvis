@@ -2231,7 +2231,12 @@ A **set** is every row of one `kind` that one `scope` has:
 | `todo` | the manager's id | the to-do's id | the light row of `GET /api/v1/todos?rows=1`, without `view.rank` | `created_at` descending, then `id` |
 | `decision` | the manager's id | the decision's id | the row of `GET /api/v1/decisions` | `updated_at` descending, then `id` |
 | `pairing` | the manager's id | the peer's id | the row of `GET /api/v1/a2a/pairing-requests` | `requested_at`, then `peer_id` |
+| `reaction` | the manager's id | chat address, newline, target message id | Active emoji groups with their actor ids. Private chats use `machine/session` and actor `me`. Shared chats use the room id and side ids | emoji, then actor |
 | `session` | the computer's id | the session's id | `{"s": <the summary row of GET /api/v1/sessions?summary=1>, "f": <the facts its filters and counts read>}` | `s.updated_at` descending, then the `["<machine>","<session>"]` tuple |
+
+Full devices set a private reaction with `PUT /api/v1/assistant/reactions` using `chat`, `target_id`,
+`emoji` and `action` (`add` or `remove`). The manager keeps these private. [Shared chats](rooms.md#message-reactions)
+synchronize reactions through the room's own route. Clients show reactions once the manager's set is available.
 
 A set's `digest` names its content: the same digest is the same rows. The hub holds the table in memory only. A set exists once its owner reported all of it; until then it is unknown, not empty. The app keeps the rows it has of a set the hub does not name.
 

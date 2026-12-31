@@ -36,7 +36,7 @@ export function MergedBubble({ msg, mid, sid }: { msg: UserMessage; mid: string;
       )}
       {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
       {msg.files && <FileCards files={msg.files} mid={mid} />}
-      <MessageActions text={parts.join("\n\n")} isUser ts={msg.ts} side className="max-w-full">
+      <MessageActions mergedId={msg.id} text={parts.join("\n\n")} isUser ts={msg.ts} side className="max-w-full">
         <div className="flex max-w-full flex-col gap-2 rounded-[16px] bg-user-bubble px-4 py-2.5 font-sans text-[length:var(--chat-secondary)] leading-[1.6] text-ink" title={clock(msg.ts)} aria-label={t("chat-messages.message_count", { count: parts.length })}>
           {parts.map((part, i) => (
             <div key={i} className="flex flex-col gap-2">

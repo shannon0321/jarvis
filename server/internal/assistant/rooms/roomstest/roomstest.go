@@ -63,7 +63,8 @@ type Side struct {
 	Notified []assistantwire.RoomLine
 	Revoked  []string
 	// Changes counts Dependencies.Changed.
-	Changes int
+	Changes         int
+	ReactionUpdates int
 	// Configure changes the dependencies at every start.
 	Configure func(*rooms.Dependencies)
 	// Tell answers a turn; nil: a session per room is made and kept.
@@ -137,7 +138,8 @@ func (s *Side) Start() {
 		Notify: func(_ context.Context, _ rooms.Room, l assistantwire.RoomLine) {
 			s.locked(func() { s.Notified = append(s.Notified, l) })
 		},
-		Changed: func() { s.locked(func() { s.Changes++ }) },
+		Changed:          func() { s.locked(func() { s.Changes++ }) },
+		ReactionsChanged: func() { s.locked(func() { s.ReactionUpdates++ }) },
 		Revoke: func(ctx context.Context, room string) error {
 			var down error
 			s.locked(func() {

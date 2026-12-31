@@ -86,6 +86,7 @@
   "chat-messageactions.me",
   "chat-messageactions.more",
   "chat-messageactions.quote",
+  "chat-messageactions.react",
   "chat-messageactions.use_as_context",
   "chat-messages.from",
   "chat-messages.loop_tick",

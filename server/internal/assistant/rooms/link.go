@@ -212,7 +212,7 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 	if err != nil {
 		return false, err
 	}
-	order := d.taskExchange(room, host.Side)
+	order := d.exchangeOrder(room, host.Side)
 	out, err := d.call(ctx, link.to(room), sent)
 	if err != nil {
 		if slices.Contains(ends, CodeOf(err)) {
@@ -221,7 +221,7 @@ func (d *Domain) Exchange(ctx context.Context, room string, wait int) (done bool
 		}
 		if ctx.Err() == nil {
 			if CodeOf(err) != assistantwire.CodeRoomBusy {
-				d.observeTasks(r, host.Side, order, false, nil)
+				d.observeFrame(r, host.Side, order, false, nil)
 				d.forgetTaskGroups(room, host.Side, order)
 			}
 			d.failed(room, host.Side, err)

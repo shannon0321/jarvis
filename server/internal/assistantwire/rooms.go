@@ -183,9 +183,12 @@ type RoomProfile struct {
 
 // RoomFrame is one room's part of an exchange.
 type RoomFrame struct {
-	TasksReady bool   `json:"tasks_ready,omitempty"` // set only by this room’s host
-	ID         string `json:"id"`
-	Have       int64  `json:"have"` // the last numbered line this side has
+	// A non-nil cursor advertises support, including before the first reaction.
+	ReactionHave *int64         `json:"reaction_have,omitempty"`
+	Reactions    []RoomReaction `json:"reactions,omitempty"`
+	TasksReady   bool           `json:"tasks_ready,omitempty"` // set only by this room’s host
+	ID           string         `json:"id"`
+	Have         int64          `json:"have"` // the last numbered line this side has
 	// Lines are, from the host, the numbered lines the other lacks and, from a member, its own that have no number yet.
 	Lines []RoomLine `json:"lines,omitempty"`
 	Now   string     `json:"now,omitempty"` // RoomThinking…: what this side's assistant is at

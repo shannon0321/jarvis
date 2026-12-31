@@ -69,6 +69,7 @@ func (d *Domain) Register(handle func(string, http.HandlerFunc), owner func(http
 		{assistantwire.RoomTasksRoute, d.tasksRoute},
 		{assistantwire.RoomTaskRoute, d.taskRoute},
 		{assistantwire.RoomSayRoute, d.sayRoute},
+		{assistantwire.RoomReactionRoute, d.reactionRoute},
 		{assistantwire.RoomUploadRoute, d.uploadRoute},
 		{assistantwire.RoomAttachmentRoute, d.attachmentRoute},
 		{assistantwire.RoomLineRoute, d.lineRoute},

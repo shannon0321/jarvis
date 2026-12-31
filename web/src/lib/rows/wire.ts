@@ -6,7 +6,7 @@ export const ROWS_FEATURE = "rows_v1";
 export const TODOS_RECENT_FEATURE = "todos_recent_v1";
 export const SESSION_WATCHING_FEATURE = "session_watching_v1";
 
-export type RowKind = "session" | "todo" | "decision" | "pairing" | "room";
+export type RowKind = "session" | "todo" | "decision" | "pairing" | "room" | "reaction";
 
 export interface WireRow { id: string; row: Record<string, unknown> }
 export interface WireRowSet { kind: string; scope: string; digest: string; replay?: boolean; rows?: WireRow[] }

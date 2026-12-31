@@ -41,6 +41,7 @@ itself:
 | `POST /api/v1/rooms/groups` | starts a group of this side with people of open chats of two whose version knows groups; the page's id makes a repeat the same group |
 | `GET /api/v1/rooms/{id}/lines` | the newest lines, or those before a number |
 | `POST /api/v1/rooms/{id}/lines` | the owner's line with `id`, `text` and optional `reply_to` |
+| `PUT /api/v1/rooms/{id}/reactions` | sets the owner’s reaction to a numbered message with `target_id`, `emoji` and `action` (`add` or `remove`) |
 | `POST /api/v1/rooms/{id}/attachments` | posts an owner line and its files atomically |
 | `GET /api/v1/rooms/{id}/lines/{line}/attachments/{index}` | downloads one file by zero-based index. Add `?inline=1` for an image preview |
 | `POST /api/v1/rooms/{id}/lines/{line}` | takes back a line that has not left, or lets it go |
@@ -120,6 +121,19 @@ host counts a member away after 60 s without a call, a member counts the host aw
 **Budgets.** The member's calls: 100 at once, then 10 a second. Calls without the link's key: 10 at once, then
 one a second, taken before anything is read. Over budget answers `room_busy`, which a member waits out without
 reading the host as away.
+
+## Message reactions
+
+**Rule.** Each side owns its reactions to numbered `said` messages. A version 1 frame advertises support
+with `reaction_have`, the last revision applied from that peer. Send `reactions` only to a peer that advertises
+support. A member sends its own changes. The host relays them only once the recipient has the target line.
+A change identifies the target, actor and emoji and carries the new active state and a revision.
+Keep one value per key, including removals, and commit the receiving cursor with the batch.
+The app receives the active memberships as `reaction` rows.
+
+**Reject** putting reactions into the numbered log, accepting a member’s change for another side,
+or advancing read counts, waking an assistant or sending notifications for a reaction.
+See `TestRoomReactionLegacyExchange`, `TestRoomReactionGroupRelay` and `TestMessageReactionsAcrossAuthenticatedHubs`.
 
 ## Cooperative tasks
 
