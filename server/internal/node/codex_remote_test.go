@@ -244,7 +244,8 @@ func connectRemoteFixture(t *testing.T, n *Node, home, id string, threads ...str
 	// lives under the /var -> /private/var symlink, so a raw home never matches the app-server's codexHome.
 	spec := proto.CodexServer{ID: id, Home: codex.CanonicalHome(home, n.home), Endpoint: "ws" + strings.TrimPrefix(server.URL, "http")}
 	n.ensureCodexRemote(ctx, spec)
-	waitFor(t, "remote connected", func() bool {
+	// Tests can replace the catalog once the initial model/list has been applied.
+	waitFor(t, "remote connected and catalog loaded", func() bool {
 		n.codices.mu.Lock()
 		c := n.codices.remotes[id]
 		n.codices.mu.Unlock()
@@ -253,7 +254,7 @@ func connectRemoteFixture(t *testing.T, n *Node, home, id string, threads ...str
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.ready
+		return c.ready && c.models != nil
 	})
 	n.codices.mu.Lock()
 	c := n.codices.remotes[id]
