@@ -193,6 +193,11 @@ func (d *Domain) release(ctx context.Context, id string, from ...string) error {
 
 // left is what follows a line of ours that is let go: the host has numbered it, a member's loops bring it.
 func (d *Domain) left(ctx context.Context, r roomstore.Room, me string, l roomstore.Line) {
+	d.with(r.ID, func(s *live) {
+		if l.ID == s.reply {
+			s.mine, s.rests = "", false // one change: nobody reads the reply beside an assistant still at work on it
+		}
+	})
 	d.touched()
 	if r.Host != me {
 		return

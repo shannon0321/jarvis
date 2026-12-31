@@ -440,16 +440,35 @@ type frame struct {
 	tasksReady   bool
 	room         string
 	have         int64
-	now          string
+	now          []work // of our side, and as a group's host of the other members
 	left         bool
 	lines        []roomstore.Line
 	group        *assistantwire.RoomGroup // a group's host's: what of the group the member was not told
-	others       []assistantwire.RoomNow  // and what the other members' assistants are at
 
 	// What delivered notes of it, and never leaves: the stored profiles group carries, by side, and whether the room
 	// is one we do not have.
 	sources map[string]string
 	unknown bool
+}
+
+// work is what the assistant of side is at, as a frame tells it.
+type work struct {
+	side  string
+	doing string // before the frame's lines were read
+	ends  string // the line that ends it
+	told  string // what the other side was told last
+}
+
+// with is what a frame that brings lines says of w; more: others are left for the next call. Nobody hears that an
+// assistant is at rest before its reply is there, nor that it is at work beside it.
+func (w work) with(lines []assistantwire.RoomLine, more bool) string {
+	switch {
+	case slices.ContainsFunc(lines, func(l assistantwire.RoomLine) bool { return l.ID == w.ends }):
+		return ""
+	case w.doing == "" && more:
+		return w.told
+	}
+	return theirNow(w.doing)
 }
 
 // compose is the one way anything of this side leaves it: only public fields, our texts and names past the guard, and
@@ -468,21 +487,24 @@ func compose(h half, guard func(string) string) assistantwire.RoomSync {
 	attached := false
 	lines, size := 0, 0
 	for _, f := range h.frames {
-		frame := assistantwire.RoomFrame{ID: f.room, ReactionHave: f.reactionHave, Reactions: f.reactions, TasksReady: f.tasksReady, Have: f.have, Now: theirNow(f.now), Left: f.left}
+		frame := assistantwire.RoomFrame{ID: f.room, ReactionHave: f.reactionHave, Reactions: f.reactions, TasksReady: f.tasksReady, Have: f.have, Left: f.left}
+		more := len(f.lines) == assistantwire.RoomCallLines // the store gives no more at once
 		for _, l := range f.lines {
 			line, ok := publicLine(l, l.Side == h.mine, h.files || refresh, guard)
 			if !ok {
 				continue
 			}
 			if lines == assistantwire.RoomCallLines || lines > 0 && size+len(line.Body) > assistantwire.RoomCallBytes {
+				more = true
 				break
 			}
 			if len(line.Attachments) != 0 {
 				if refresh {
-					out.Wait = 0
+					out.Wait, more = 0, true
 					break
 				}
 				if attached {
+					more = true
 					break // leave this line and its successors for the next call
 				}
 				attached = true
@@ -497,9 +519,12 @@ func compose(h half, guard func(string) string) assistantwire.RoomSync {
 				frame.Group.People = append(frame.Group.People, m)
 			}
 		}
-		for _, o := range f.others {
-			if theirNow(o.Doing) != "" {
-				frame.Others = append(frame.Others, o)
+		for _, w := range f.now {
+			doing := w.with(frame.Lines, more)
+			if w.side == h.mine {
+				frame.Now = doing
+			} else if doing != "" {
+				frame.Others = append(frame.Others, assistantwire.RoomNow{Side: w.side, Doing: doing})
 			}
 		}
 		out.Rooms = append(out.Rooms, frame)

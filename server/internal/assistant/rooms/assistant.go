@@ -418,7 +418,7 @@ func (d *Domain) Free(session string) {
 	if err != nil || !found {
 		return
 	}
-	changed, resume := false, false
+	resume := false
 	d.with(r.ID, func(l *live) {
 		if l.busy != "" && l.busy != session {
 			return
@@ -427,12 +427,10 @@ func (d *Domain) Free(session string) {
 		if !l.telling && l.retryAt.IsZero() && l.gaveUp == 0 {
 			l.binding = delivery{}
 		}
-		l.busy, l.idle, l.retryAt, l.gaveUp = "", nil, time.Time{}, 0
-		changed, l.mine = l.mine != "", ""
+		l.idle = nil
+		l.does("")
+		l.recheck()
 	})
-	if changed {
-		d.touched()
-	}
 	if resume {
 		d.tell(r.ID)
 	}
@@ -451,7 +449,7 @@ func (d *Domain) Idle(room, session string, evidence Terminal) {
 		return
 	}
 	l.idle = &evidence
-	l.busy, l.retryAt, l.gaveUp = "", time.Time{}, 0
+	l.recheck()
 	d.mu.Unlock()
 	d.tell(room)
 }
@@ -465,8 +463,63 @@ func (d *Domain) Doing(session, doing string) {
 	if err != nil || !found {
 		return
 	}
+	rested := false
+	d.atWork(r.ID, func(l *live) { rested = l.does(doing) })
+	if rested {
+		d.tell(r.ID) // when nothing waits for its reply, nothing else would say that it is over
+	}
+}
+
+// Unreachable: machine left, and nothing says any more what our assistant is at there. Its next list does, and has the
+// reply of a call looked for again.
+func (d *Domain) Unreachable(machine string) {
+	ctx, st := d.background(), d.store()
+	if st == nil {
+		return
+	}
+	rooms, err := st.Rooms(ctx)
+	if err != nil {
+		d.deps.Logf("rooms: %v", err)
+		return
+	}
+	for _, r := range rooms {
+		if r.Session != "" && d.deps.Where(ctx, r.Session) == machine {
+			d.atWork(r.ID, func(l *live) { l.mine, l.rests, l.idle = "", false, nil })
+		}
+	}
+}
+
+// does notes what our assistant is at, "" once its computer lists it at rest. The end of a turn and its reply are two
+// events there, and the call may not even be stored yet as one that waits for it: the work is over when turn, which alone
+// settles calls, has said so. It answers whether that is to come now. The caller holds mu.
+func (l *live) does(doing string) (rested bool) {
+	if doing != "" {
+		l.mine, l.rests = doing, false
+		return false
+	}
+	rested = l.mine != "" && !l.rests
+	l.rests = l.mine != ""
+	return rested
+}
+
+// over ends what our assistant was at, unless its computer lists it at work again. The caller holds mu.
+func (l *live) over() {
+	if l.rests {
+		l.mine, l.rests = "", false
+	}
+}
+
+// recheck has the next turn look for what waits, a pause or none. The caller holds mu.
+func (l *live) recheck() { l.busy, l.retryAt, l.gaveUp = "", time.Time{}, 0 }
+
+// atWork changes what our assistant is at in room, and says so when that reads differently.
+func (d *Domain) atWork(room string, change func(*live)) {
 	changed := false
-	d.with(r.ID, func(l *live) { changed, l.mine = l.mine != doing, doing })
+	d.with(room, func(l *live) {
+		was := l.mine
+		change(l)
+		changed = l.mine != was
+	})
 	if changed {
 		d.touched()
 	}
@@ -513,14 +566,18 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		d.deps.Logf("rooms: %s: %v", room, err)
 		return
 	}
-	var waiting bool
+	var waiting, paused bool
 	var busy string
 	var accepted *admission
-	d.with(room, func(l *live) {
+	d.atWork(room, func(l *live) {
 		accepted = l.accepted
+		if r.Pending == "" && accepted == nil {
+			l.over() // no call waits for a reply
+		}
 		if !l.retryAt.IsZero() || l.gaveUp != 0 {
 			waiting = d.now().Before(l.retryAt) || l.gaveUp != 0 && last <= l.gaveUp
 			if !waiting {
+				paused = true
 				l.retryAt, l.gaveUp = time.Time{}, 0
 			}
 		} else {
@@ -544,7 +601,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	if r.Pending != "" {
-		err = d.finishReply(ctx, st, r, me, busy)
+		err = d.finishReply(ctx, st, r, me, busy, paused)
 	} else if busy != "" {
 		err = d.checkWait(ctx, busy)
 	}
@@ -553,7 +610,9 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	}
 	if err != nil {
 		d.deps.Logf("rooms: %s: reconcile: %v", room, err)
-		d.retry(ctx, r, last)
+		if stopped := d.retry(ctx, r, last); stopped && !errors.Is(err, ErrRunning) {
+			d.atWork(room, (*live).over)
+		}
 		return
 	}
 	if r.Pending != "" {
@@ -633,7 +692,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		turn.OnceID = DeliveryID(room, turn.Call.ID, turn.Answers)
 	}
 	// Arm the wait before Tell. Idle or Free can consume it even before Tell returns.
-	d.with(room, func(l *live) { l.busy, l.busyAt, l.modeChanged = r.Session, last, false })
+	d.with(room, func(l *live) { l.busy, l.busyAt, l.modeChanged, l.reply = r.Session, last, false, "" })
 	turn.Bind = func(session, id string) error {
 		// A runtime can allocate a different ID. Persist that conversation
 		// without advancing the input cursor before sending its first call.
@@ -711,14 +770,33 @@ func (d *Domain) checkWait(ctx context.Context, session string) error {
 	return d.deps.CheckWait(ctx, session)
 }
 
-func (d *Domain) finishReply(ctx context.Context, st Store, r roomstore.Room, me, busy string) error {
+// found settles what our assistant is at by what came of a look for its reply to call. It is at work while one can come. A
+// look that fails says nothing of a command that ran, and of anything else only once a whole pause has passed. The caller
+// holds mu.
+func (l *live) found(call string, err error, paused bool) {
+	switch {
+	case errors.Is(err, ErrRunning):
+		if l.runs = true; l.mine == "" { // a new manager finds it, or its computer is back
+			l.mine, l.rests = assistantwire.RoomChecking+":"+call, true
+		}
+	case errors.Is(err, ErrBusy):
+		l.runs = false // a turn does
+	case err == nil || paused && !l.runs:
+		l.runs = false
+		l.over()
+	}
+}
+
+// finishReply publishes the reply of the call that waits for one. paused: a whole pause has passed since the last look.
+func (d *Domain) finishReply(ctx context.Context, st Store, r roomstore.Room, me, busy string, paused bool) error {
 	call, _, err := st.Line(ctx, r.Pending)
 	if err != nil {
 		return err
 	}
 	answers := cmp.Or(call.Call, r.Pending)
 	id := DeliveryID(r.ID, r.Pending, answers)
-	_, posted, err := st.Line(ctx, eventID(r.ID, me+":"+id))
+	reply := eventID(r.ID, me+":"+id)
+	_, posted, err := st.Line(ctx, reply)
 	if err == nil && !posted {
 		posted, err = d.exchangeStopped(ctx, r, me, answers)
 	}
@@ -730,17 +808,18 @@ func (d *Domain) finishReply(ctx context.Context, st Store, r roomstore.Room, me
 			return err
 		}
 	}
-	if posted {
-		d.with(r.ID, func(l *live) {
-			if l.idle == nil {
-				l.binding = delivery{r.Session, id}
-			}
-		})
+	d.with(r.ID, func(l *live) {
+		l.reply = reply
+		if posted && l.idle == nil {
+			l.binding = delivery{r.Session, id}
+		}
+	})
+	err = d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted)
+	if err == nil {
+		err = st.Published(ctx, r.ID, r.Pending)
 	}
-	if err := d.deps.Finish(ctx, r.Session, r.ID, r.Pending, answers, call.Side == me && personsLine(call), posted); err != nil {
-		return err
-	}
-	return st.Published(ctx, r.ID, r.Pending)
+	d.atWork(r.ID, func(l *live) { l.found(answers, err, paused) })
+	return err
 }
 
 // DropReservations releases only unpublished work after local admission fails.
@@ -854,10 +933,9 @@ func (d *Domain) collectReplies(ctx context.Context, c conversation, r roomstore
 	return nil
 }
 
-// retry plans a failed turn's next try, or gives up until a line after last.
-func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) {
+// retry plans a failed turn's next try, or gives up until a line after last and answers so.
+func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) (stopped bool) {
 	room := r.ID
-	stopped := false
 	unresolved := r.Pending != ""
 	d.with(room, func(l *live) {
 		// A consumed wait already requests a fresh read. The old attempt
@@ -884,4 +962,5 @@ func (d *Domain) retry(ctx context.Context, r roomstore.Room, last int64) {
 		}
 	}
 	d.poke()
+	return stopped
 }

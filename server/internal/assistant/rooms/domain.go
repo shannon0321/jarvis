@@ -38,6 +38,9 @@ type Domain struct {
 // live is what a room has only while the manager runs.
 type live struct {
 	mine     string           // what our assistant is at
+	rests    bool             // its computer lists it at rest: turn says when that is over
+	runs     bool             // a command of the call ran at the last look for its reply
+	reply    string           // the line that reply will be, noted before it is written
 	peers    map[string]*peer // the other sides, by id
 	newer    chan struct{}    // the host: closed when a newer call of the member waits, so that the older one is answered
 	called   time.Time        // the host: the member's last call
@@ -91,6 +94,7 @@ type peer struct {
 	framePeer
 	doing string
 	at    time.Time // when doing was heard
+	ends  string    // the line that ends it, noted before it is kept
 	told  told
 	have  int64     // a group's host: their last numbered line as they said it, -1 before they did
 	top   int64     // and the last number it sent them
@@ -102,9 +106,8 @@ type peer struct {
 type told struct {
 	me     string            // a link: our profile
 	agreed bool              // a link: that our owner agreed
-	now    string            // what our assistant is at
-	others string            // a group's host: what the other members' assistants are at,
-	group  string            // the group's name and sides,
+	now    map[string]string // what the assistants are at, by side: ours, and as a group's host the other members'
+	group  string            // a group's host: the group's name and sides,
 	people map[string]string // and its profiles, by side
 	left   bool              // a group: that the member is out, or that we left
 }

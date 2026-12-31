@@ -220,22 +220,57 @@ func (d *Domain) linkFrame(ctx context.Context, link roomstore.Room, me, them st
 		return framed{}, err
 	}
 	ready := allow && d.TasksReady(link, me)
-	switch {
-	case !opened(link): // lines cross only once both owners agreed
-	case link.Host == me:
-		f.lines, err = st.SyncLines(ctx, link.ID, "", max(have, 0), ready)
-	default:
-		f.lines, err = st.SyncLines(ctx, link.ID, me, 0, ready)
-	}
 	f.tasksReady = link.Host == me && ready
 	out := framed{frame: f}
+	err = d.fill(&out, me, them, []string{me}, func() ([]roomstore.Line, error) {
+		switch {
+		case !opened(link): // lines cross only once both owners agreed
+			return nil, nil
+		case link.Host == me:
+			return st.SyncLines(ctx, link.ID, "", max(have, 0), ready)
+		}
+		return st.SyncLines(ctx, link.ID, me, 0, ready)
+	})
 	d.with(link.ID, func(l *live) {
 		p := l.peer(them)
-		f.now = l.mine
-		out.news = f.tasksReady != p.toldTasks || len(f.lines) > 0 || agreed != p.told.agreed || f.now != p.told.now
-		out.busy = f.now != "" || d.doing(p) != ""
+		out.news = out.news || f.tasksReady != p.toldTasks || agreed != p.told.agreed
 	})
 	return out, err
+}
+
+// fill puts into a frame for them its lines and what the assistants of sides are at, as one (work.with). What they are at
+// is read before the lines, so that these have the reply of one at rest, and the line that ends it after them, as that is
+// noted before it is written.
+func (d *Domain) fill(out *framed, me, them string, sides []string, lines func() ([]roomstore.Line, error)) (err error) {
+	f := out.frame
+	at := func(l *live, side string) (doing, ends string) {
+		if side == me {
+			return theirNow(l.mine), l.reply
+		}
+		p := l.peer(side)
+		return d.doing(p), p.ends
+	}
+	d.with(f.room, func(l *live) {
+		for _, side := range sides {
+			doing, _ := at(l, side)
+			f.now = append(f.now, work{side: side, doing: doing})
+		}
+	})
+	if f.lines, err = lines(); err != nil {
+		return err
+	}
+	out.news = out.news || len(f.lines) > 0
+	d.with(f.room, func(l *live) {
+		p := l.peer(them)
+		out.busy = d.doing(p) != ""
+		for i := range f.now {
+			w := &f.now[i]
+			_, w.ends = at(l, w.side)
+			w.told = p.told.now[w.side]
+			out.news, out.busy = out.news || w.doing != w.told, out.busy || w.doing != ""
+		}
+	})
+	return nil
 }
 
 // hostFrame is a group we host as the member them is to hear it: what they were not told of its name and people, what
@@ -253,14 +288,13 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 	}
 	st := d.store()
 	f := &frame{room: g.ID, tasksReady: allow && d.TasksReady(g, me)}
-	var err error
-	if f.have, err = st.Last(ctx, g.ID); err != nil {
-		return framed{}, err
-	}
-	sides := []string{g.Host}
+	sides, working := []string{g.Host}, []string{me} // everybody, and those they hear of
 	for _, p := range g.People {
 		if p.Side != g.Host && p.Left == nil {
 			sides = append(sides, p.Side)
+			if p.Side != them {
+				working = append(working, p.Side)
+			}
 		}
 	}
 	out, have := framed{frame: f}, int64(-1)
@@ -269,26 +303,18 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 	var told told
 	var canRead bool
 	d.with(g.ID, func(l *live) {
-		for _, p := range g.People {
-			if p.Side != me && p.Side != them && p.Left == nil {
-				if doing := d.doing(l.peer(p.Side)); doing != "" {
-					f.others = append(f.others, assistantwire.RoomNow{Side: p.Side, Doing: doing})
-				}
-			}
-		}
 		p := l.peer(them)
 		out.news = f.tasksReady != p.toldTasks
 		canRead = allow && p.tasks
-		f.now, have, told.now, told.others, told.group = l.mine, p.have, p.told.now, p.told.others, p.told.group
+		have, told.group = p.have, p.told.group
 		for _, m := range g.People {
 			if m.Side != them && string(m.Profile) != "{}" && p.told.people[m.Side] != string(m.Profile) {
 				untold = append(untold, m)
 			}
 		}
-		out.busy = l.mine != "" || len(f.others) > 0 || d.doing(p) != ""
 	})
 	due := facts != told.group || len(untold) > 0
-	out.news = out.news || due || f.now != told.now || othersKey(f.others) != told.others
+	out.news = out.news || due
 	if due && len(facts) <= *spare { // else the next call brings it, which follows at once
 		*spare -= len(facts)
 		f.group, f.sources = &assistantwire.RoomGroup{Name: g.Name, Sides: sides}, map[string]string{}
@@ -303,24 +329,24 @@ func (d *Domain) hostFrame(ctx context.Context, g roomstore.Room, me, them strin
 			f.sources[m.Side] = string(m.Profile)
 		}
 	}
-	if have >= 0 && have < f.have {
-		f.lines, err = st.SyncLines(ctx, g.ID, "", have, canRead)
-		out.news = out.news || len(f.lines) > 0
-	}
+	err := d.fill(&out, me, them, working, func() (lines []roomstore.Line, err error) {
+		if f.have, err = st.Last(ctx, g.ID); err != nil || have < 0 || have >= f.have {
+			return nil, err
+		}
+		return st.SyncLines(ctx, g.ID, "", have, canRead)
+	})
 	return out, err
 }
 
 // memberFrame is a group of theirs as its host is to hear it from us: our lines without a number and what our assistant
 // is at, or that we left, until the host knows that.
 func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string, allow bool) (framed, error) {
-	var mine string
-	var p peer
+	var left, knows bool
 	d.with(g.ID, func(l *live) {
 		host := l.peer(g.Host)
-		mine, p.told.now, p.told.left, p.knows = l.mine, host.told.now, host.told.left, host.knows
-		p.doing = d.doing(host)
+		left, knows = host.told.left, host.knows
 	})
-	if g.Closed != nil && (g.ClosedBy != me || p.knows) {
+	if g.Closed != nil && (g.ClosedBy != me || knows) {
 		return framed{}, nil
 	}
 	st := d.store()
@@ -329,11 +355,13 @@ func (d *Domain) memberFrame(ctx context.Context, g roomstore.Room, me string, a
 		return framed{}, err
 	}
 	if g.Closed != nil {
-		return framed{frame: &frame{room: g.ID, have: last, left: true}, news: !p.told.left}, nil
+		return framed{frame: &frame{room: g.ID, have: last, left: true}, news: !left}, nil
 	}
-	f := &frame{room: g.ID, have: last, now: mine}
-	f.lines, err = st.SyncLines(ctx, g.ID, me, 0, allow && d.TasksReady(g, me))
-	return framed{frame: f, news: len(f.lines) > 0 || mine != p.told.now, busy: mine != "" || p.doing != ""}, err
+	out := framed{frame: &frame{room: g.ID, have: last}}
+	err = d.fill(&out, me, g.Host, []string{me}, func() ([]roomstore.Line, error) {
+		return st.SyncLines(ctx, g.ID, me, 0, allow && d.TasksReady(g, me))
+	})
+	return out, err
 }
 
 // doing is what a peer's assistant is at, "" once it was last heard too long ago. The caller holds mu.
@@ -371,23 +399,23 @@ func groupsWith(rooms []roomstore.Room, me, them string) int {
 
 func factsKey(name string, sides []string) string { return name + "\x00" + strings.Join(sides, ",") }
 
-func othersKey(others []assistantwire.RoomNow) string {
-	var b strings.Builder
-	for _, o := range others {
-		b.WriteString(o.Side + "=" + o.Doing + ",")
-	}
-	return b.String()
-}
-
-// delivered notes what of ours them was just sent by h over link; sent is h as it left, whose lines it carries.
+// delivered notes what of ours them was just sent by h over link; sent is h as it left, whose lines it carries and what the
+// assistants are at with them.
 func (d *Domain) delivered(link, them string, h half, sent assistantwire.RoomSync) {
 	for _, f := range h.frames {
 		if f.unknown {
 			continue
 		}
 		var top int64
-		if w := frameOf(sent, f.room); w != nil && len(w.Lines) > 0 {
-			top = w.Lines[len(w.Lines)-1].Seq
+		now := map[string]string{}
+		if w := frameOf(sent, f.room); w != nil {
+			if len(w.Lines) > 0 {
+				top = w.Lines[len(w.Lines)-1].Seq
+			}
+			now[h.mine] = w.Now
+			for _, o := range w.Others {
+				now[o.Side] = o.Doing
+			}
 		}
 		d.with(f.room, func(l *live) {
 			p := l.peer(them)
@@ -395,14 +423,14 @@ func (d *Domain) delivered(link, them string, h half, sent assistantwire.RoomSyn
 			p.toldTasks = f.tasksReady
 			switch {
 			case f.room == link:
-				p.told.agreed, p.told.now = h.agreed, f.now
+				p.told.agreed, p.told.now = h.agreed, now
 				if h.me != nil {
 					p.told.me = string(profileJSON(*h.me))
 				}
 			case f.left:
 				p.told.left = true
 			default:
-				p.told.now, p.told.others = f.now, othersKey(f.others)
+				p.told.now = now
 				if f.group != nil {
 					p.told.group = factsKey(f.group.Name, f.group.Sides)
 					for side, source := range f.sources {
@@ -468,22 +496,16 @@ func (d *Domain) applyGroup(ctx context.Context, link roomstore.Room, me, them s
 	return nil
 }
 
-// applyMember keeps a member's frame of a group we host: what they have, what they are at, that they left, or their
-// lines.
+// applyMember keeps a member's frame of a group we host: what they have, that they left, or their lines and what they are
+// at.
 func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them string, f assistantwire.RoomFrame, capable bool) error {
-	changed := false
 	d.with(g.ID, func(l *live) {
 		p := l.peer(them)
 		if f.Have == 0 && p.top > 0 {
 			p.told, p.top = told{}, 0 // they lost the group: they are told all of it again
 		}
 		p.have = max(f.Have, 0)
-		now := theirNow(f.Now)
-		changed, p.doing, p.at = now != p.doing, now, d.now()
 	})
-	if changed {
-		d.touched()
-	}
 	member, _ := person(g, them)
 	switch {
 	case g.Closed != nil || member.Left != nil:
@@ -495,8 +517,8 @@ func (d *Domain) applyMember(ctx context.Context, g roomstore.Room, me, them str
 	return d.takeFrame(ctx, g, me, them, f, false, capable)
 }
 
-// applyHost keeps the host's frame of a group we are in: that we are out, or its people, what everybody is at and its
-// numbered lines.
+// applyHost keeps the host's frame of a group we are in: that we are out, or its people, its numbered lines and what
+// everybody is at.
 func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f assistantwire.RoomFrame, capable bool) error {
 	if f.Left {
 		d.with(g.ID, func(l *live) { l.peer(g.Host).knows = true })
@@ -520,25 +542,6 @@ func (d *Domain) applyHost(ctx context.Context, g roomstore.Room, me string, f a
 		if g, _, err = d.store().Room(ctx, g.ID); err != nil {
 			return err
 		}
-	}
-	changed := false
-	d.with(g.ID, func(l *live) {
-		doings := map[string]string{g.Host: theirNow(f.Now)}
-		for _, o := range f.Others {
-			if o.Side != me && o.Side != g.Host {
-				doings[o.Side] = theirNow(o.Doing)
-			}
-		}
-		for _, p := range g.People {
-			if p.Side != me {
-				peer := l.peer(p.Side)
-				changed = changed || peer.doing != doings[p.Side]
-				peer.doing, peer.at = doings[p.Side], d.now()
-			}
-		}
-	})
-	if changed {
-		d.touched()
 	}
 	return d.takeFrame(ctx, g, me, g.Host, f, true, capable)
 }

@@ -58,7 +58,7 @@ describe("the owner's private conversation", () => {
     for (const input of [privateInput, fromRoom]) {
       const items = [input, ...work];
       const blocks = (live: boolean) => privateBlocks(chatLines(items, { live, role: "assistant" }));
-      expect(blocks(true).map((b) => b.id)).toEqual(input === privateInput ? ["i1"] : []);
+      expect(blocks(true).map((b) => b.kind)).toEqual(input === privateInput ? ["words", "working"] : []);
       items.push(item(6, "user", "tool_result", { tool_use_id: "send", text: "Sent" }), item(7, "assistant", "text", { text: "At noon." }));
       expect(blocks(false).map((b) => b.id)).toEqual(input === privateInput ? ["i1", "i7"] : []);
     }
@@ -72,9 +72,10 @@ describe("the owner's private conversation", () => {
       item(4, "assistant", "text", { text: "Checking", facets: { progress: { phase: "commentary" } } }),
     ];
     const visible = (live: boolean) => privateBlocks(chatLines(items, { live, role: "assistant" })).map((b) => b.id);
-    expect(visible(true)).toEqual(["i1"]);
+    expect(visible(true)).toEqual(["i1", "i1:working"]);
     items.push(item(5, "assistant", "text", { text: "Ready." }));
-    expect(visible(false)).toEqual(["i1", "i5"]);
+    // words that are there say for themselves that it is at it
+    expect([visible(true), visible(false)]).toEqual([["i1", "i5"], ["i1", "i5"]]);
   });
 
   it("omits an internal continuation with no private owner input", () => {

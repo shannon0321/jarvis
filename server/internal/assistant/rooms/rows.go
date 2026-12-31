@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -20,9 +21,18 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 	if st == nil {
 		return nil, next, nil
 	}
-	rooms, err := st.Rooms(ctx)
-	if err != nil || len(rooms) == 0 {
-		return nil, next, err
+	// An assistant at rest has its reply in the rooms read after it. Both are read again when one came to rest meanwhile.
+	var rooms []roomstore.Room
+	var now map[string]map[string]busyWith
+	var err error
+	for range 3 {
+		now = d.everybody()
+		if rooms, err = st.Rooms(ctx); err != nil || len(rooms) == 0 {
+			return nil, next, err
+		}
+		if maps.EqualFunc(now, d.everybody(), maps.Equal) {
+			break
+		}
 	}
 	me, err := d.self(ctx)
 	if err != nil {
@@ -34,7 +44,7 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 		if r.Removed != nil {
 			continue
 		}
-		row, at, err := d.row(ctx, r, me, links)
+		row, at, err := d.row(ctx, r, me, links, now[r.ID])
 		if err != nil {
 			return nil, next, err
 		}
@@ -70,9 +80,29 @@ func (d *Domain) Rows(ctx context.Context) ([]proto.Row, time.Time, error) {
 	return rows, next, nil
 }
 
+// busyWith is what an assistant is at, and until when that holds; zero: until it is over.
+type busyWith struct {
+	what  string
+	until time.Time
+}
+
+// everybody is what the assistants of every room are at, by room and side; ours is under "".
+func (d *Domain) everybody() map[string]map[string]busyWith {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := map[string]map[string]busyWith{}
+	for id, l := range d.rooms {
+		out[id] = map[string]busyWith{"": {what: l.mine}}
+		for side, p := range l.peers {
+			out[id][side] = busyWith{d.doing(p), p.at.Add(nowLife)}
+		}
+	}
+	return out
+}
+
 // row is a room's row, rendered from the store and the memory, and when it changes by itself. links are the open
-// chats of two, by the other side.
-func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map[string]roomstore.Room) (assistantwire.RoomRow, time.Time, error) {
+// chats of two, by the other side, and now what its assistants are at.
+func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map[string]roomstore.Room, now map[string]busyWith) (assistantwire.RoomRow, time.Time, error) {
 	var next time.Time
 	due := func(at time.Time) {
 		if next.IsZero() || at.Before(next) {
@@ -135,20 +165,16 @@ func (d *Domain) row(ctx context.Context, r roomstore.Room, me string, links map
 	if row.State != assistantwire.RoomStateOpen && row.State != assistantwire.RoomStateComparing {
 		return row, next, nil
 	}
+	if ours := now[""].what; ours != "" {
+		row.Now = append(row.Now, activity(me, ours))
+	}
+	for _, p := range r.People {
+		if theirs := now[p.Side]; p.Side != me && p.Left == nil && theirs.what != "" {
+			row.Now = append(row.Now, activity(p.Side, theirs.what))
+			due(theirs.until)
+		}
+	}
 	d.with(r.ID, func(l *live) {
-		if l.mine != "" {
-			row.Now = append(row.Now, activity(me, l.mine))
-		}
-		for _, p := range r.People {
-			peer := l.peers[p.Side]
-			if p.Side == me || p.Left != nil || peer == nil {
-				continue
-			}
-			if doing := d.doing(peer); doing != "" {
-				row.Now = append(row.Now, activity(p.Side, doing))
-				due(peer.at.Add(nowLife))
-			}
-		}
 		if linked {
 			row.AwaySince = d.awaySince(l, r, me)
 			if r.Host == me && row.AwaySince == nil {

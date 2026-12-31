@@ -172,6 +172,14 @@ func (d *Domain) stopExchange(ctx context.Context, room, id string, stop bool) e
 		if err := d.store().StopExchange(ctx, room, l.Chain, stop); err != nil {
 			return err
 		}
+		d.atWork(room, func(s *live) {
+			_, call, _ := strings.Cut(s.mine, ":")
+			if !stop {
+				s.recheck() // a command that ran on for it can still bring the reply
+			} else if slices.ContainsFunc(talk, func(t roomstore.Line) bool { return t.ID == call && t.Chain == l.Chain }) {
+				s.over()
+			}
+		})
 		d.touched()
 		if !stop {
 			d.tell(room)

@@ -13,10 +13,12 @@ import { roomMentionTargets, type RoomMentionTarget } from "../../lib/room-menti
 import { partnerOf, personOf, roomName, whoseAssistant } from "../../lib/rooms";
 import { localRoomFiles, saidText, sayAgain, sendAnyway, takeBack, type RoomCard as Card, type TalkLine } from "../../lib/room-talk";
 import { sameValue } from "../../lib/stable-lines";
+import { stateName } from "../../lib/state-labels";
+import { useStore } from "../../lib/store";
 import type { RoomPerson, RoomRow } from "../../lib/types";
 import { sendDraft } from "../../lib/drafts";
 import { errorText } from "../../lib/api";
-import { Button, Collapse, cx, toast, useNow } from "../../ui/atoms";
+import { Button, Collapse, cx, Spinner, toast, useNow } from "../../ui/atoms";
 import { useReactions } from "../../lib/reactions";
 import { ReactionPills, useReactionPicker } from "../../ui/MessageReactions";
 import { Icon } from "../../ui/icons";
@@ -100,6 +102,65 @@ function Reply({ text, untrusted, mentions }: { text: string; untrusted: boolean
   </>;
 }
 
+interface SpeechProps {
+  room: string;
+  person: RoomPerson;
+  /** Their assistant speaks, not they. */
+  assistant: boolean;
+  mine: boolean;
+  /** Under a line of the same speaker, which has the picture and the name. */
+  joins: boolean;
+  narrow?: boolean;
+  /** The whole width on a phone. */
+  full?: boolean;
+  /** At the end of the name's line. */
+  tools?: ReactNode;
+  beside?: ReactNode;
+  children: ReactNode;
+}
+
+/** Where somebody speaks: beside it their picture, over it their name and, for an assistant, whose it is. */
+function Speech({ room, person, assistant, mine, joins, narrow: stacked, full, tools, beside, children, ...data }: SpeechProps & Record<`data-${string}`, string>) {
+  const author = assistant ? person.assistant : person.name;
+  return (
+    <div {...data} data-side={mine ? "ours" : "theirs"} className={cx("group/said flex min-w-0 flex-col gap-1", !stacked && "sm:flex-row sm:items-start sm:gap-2.5", mine ? cx("items-end", !stacked && "sm:flex-row-reverse") : "items-start", joins && (stacked ? "-mt-1.5" : "-mt-1.5 sm:-mt-2.5"))}>
+      {!stacked && <span className="hidden w-8 shrink-0 sm:block">{!joins && (assistant ? <RoomFace room={room} person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>}
+      <div className={cx("flex min-w-0 flex-col gap-1", full ? (stacked ? "w-full" : "w-full sm:w-auto sm:max-w-[78%]") : cx(mine ? "max-w-[90%]" : "max-w-[92%]", !stacked && "sm:max-w-[78%]"), mine ? "items-end" : "items-start")}>
+        {!joins ? (
+          <span className={cx("flex max-w-full min-w-0 items-center justify-between gap-2 px-0.5 text-label", full && (stacked ? "w-full" : "w-full sm:w-auto"), !stacked && "sm:justify-start", mine && "flex-row-reverse")}>
+            <span className={cx("flex min-w-0 items-center gap-1.5", mine && "flex-row-reverse")}>
+              <span className={cx("flex shrink-0", !stacked && "sm:hidden")}>{assistant ? <RoomFace room={room} person={person} size={16} /> : <RoomAvatar room={room} person={person} size={18} />}</span>
+              <span lang={hanLang(author)} className="min-w-0 shrink truncate font-semibold text-ink">{author}</span>
+              <span className="min-w-0 shrink-[999] truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
+            </span>
+            {tools && <span className={cx("flex shrink-0 items-center gap-1 pointer-coarse:gap-5", mine && "flex-row-reverse")}>{tools}</span>}
+          </span>
+        ) : <span lang={hanLang(author)} className="sr-only">{author}</span>}
+        {children}
+      </div>
+      {beside}
+    </div>
+  );
+}
+
+const BUBBLE = "max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.55] [overflow-wrap:anywhere] sm:leading-[1.6]";
+/** An assistant writes on paper. */
+const PAPER = "bg-surface px-3 py-2 shadow-hairline sm:px-3.5";
+const corner = (mine: boolean) => mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
+
+/** The mark and the word of all work under way, and nothing of what is done (the owner's asks, 2026-12-30 and 2026-12-31). */
+function AtWork({ className }: { className?: string }) {
+  const online = useStore((s) => s.conn === "online");
+  return <span className={cx("flex items-center gap-2 text-ink-2", className)}><Spinner size={13} still={!online} />{stateName("working")}</span>;
+}
+
+/** An assistant at work for everybody: its next message, before there are words. */
+export const Working = ({ room, person, mine, joins, narrow }: Pick<SpeechProps, "room" | "person" | "mine" | "joins" | "narrow">) => (
+  <Speech data-now={person.side} room={room} person={person} assistant mine={mine} joins={joins} narrow={narrow}>
+    <AtWork className={cx(BUBBLE, PAPER, corner(mine))} />
+  </Speech>
+);
+
 interface SaidProps {
   room: RoomRow;
   line: TalkLine;
@@ -121,10 +182,8 @@ export const Said = memo(function Said({ room: chat, line, person, mine, joins, 
   const room = chat.id;
   const reactions = useReactions(chat, line.seq && !card ? line.id : undefined);
   const assistant = Boolean(line.assistant);
-  const author = assistant ? person.assistant : person.name;
   const waits = mine && line.seq === undefined && !line.held && !line.sending && Boolean(waitsFor);
   const held = Boolean(line.held === "five_seconds" || line.sending || waits);
-  const corner = mine ? "rounded-tr-[6px]" : "rounded-tl-[6px]";
   const canReply = Boolean(onReply && !card && line.seq !== undefined && !line.held && !line.sending);
   const { trigger, picker } = useReactionPicker(canReply ? reactions : undefined);
   let under: ReactNode = null;
@@ -136,86 +195,75 @@ export const Said = memo(function Said({ room: chat, line, person, mine, joins, 
   else if (waits) under = <Under data-waits=""><span className="flex items-center gap-1"><Icon name="clock" size={11} className="text-status-waiting" />{t("rooms.waits_for", { person: waitsFor! })}</span><Press data-take-back="" onClick={() => withdraw(room, line, quote)}>{t("rooms.take_back_line")}</Press></Under>;
   else if (line.body.decided === true) under = <Under><span className="flex min-w-0 items-start gap-1"><Icon name="check" size={11} className="mt-[3px] shrink-0" /><span className="min-w-0 [overflow-wrap:anywhere]">{mine ? t("rooms.decided_me") : t("rooms.decided_them", { person: person.name })}</span></span></Under>;
   const stacked = Boolean(narrow);
-  const full = assistant || Boolean(card);
   return (
-    <div data-line={line.id} data-said={assistant ? "assistant" : "person"} data-side={mine ? "ours" : "theirs"} className={cx("group/said flex min-w-0 flex-col gap-1", !stacked && "sm:flex-row sm:items-start sm:gap-2.5", mine ? cx("items-end", !stacked && "sm:flex-row-reverse") : "items-start", joins && (stacked ? "-mt-1.5" : "-mt-1.5 sm:-mt-2.5"))}>
-      {!stacked && <span className="hidden w-8 shrink-0 sm:block">{!joins && (assistant ? <RoomFace room={room} person={person} size={32} /> : <RoomAvatar room={room} person={person} size={32} />)}</span>}
-      <div className={cx("flex min-w-0 flex-col gap-1", full ? (stacked ? "w-full" : "w-full sm:w-auto sm:max-w-[78%]") : cx(mine ? "max-w-[90%]" : "max-w-[92%]", !stacked && "sm:max-w-[78%]"), mine ? "items-end" : "items-start")}>
-        {!joins ? (
-          <span className={cx("flex max-w-full min-w-0 items-center justify-between gap-2 px-0.5 text-label", full && (stacked ? "w-full" : "w-full sm:w-auto"), !stacked && "sm:justify-start", mine && "flex-row-reverse")}>
-            <span className={cx("flex min-w-0 items-center gap-1.5", mine && "flex-row-reverse")}>
-              <span className={cx("flex shrink-0", !stacked && "sm:hidden")}>{assistant ? <RoomFace room={room} person={person} size={16} /> : <RoomAvatar room={room} person={person} size={18} />}</span>
-              <span lang={hanLang(author)} className="min-w-0 shrink truncate font-semibold text-ink">{author}</span>
-              <span className="min-w-0 shrink-[999] truncate text-ink-3 empty:hidden">{assistant ? mine ? t("rooms.your_assistant") : whoseAssistant(person) : mine ? t("rooms.you") : ""}</span>
-            </span>
-            <span className={cx("flex shrink-0 items-center gap-1 pointer-coarse:gap-5", mine && "flex-row-reverse")}>
-              <time dateTime={line.at} className="text-ink-3 tabular-nums">{clock(line.at)}</time>
-              {trigger}
-              {canReply && (
-                <button type="button" data-room-reply-trigger={line.id} data-reply-slot="inline" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
-                  className={cx("touch-hit flex size-5 items-center justify-center rounded-full text-ink-3 transition-[color,background-color,opacity] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
-                    !stacked && "sm:hidden",
-                    stacked && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/said:opacity-100 focus-visible:opacity-100")}>
-                  <Icon name="cornerUpLeft" size={12} />
-                </button>
-              )}
-            </span>
-          </span>
-        ) : <span lang={hanLang(author)} className="sr-only">{author}</span>}
-        {card ? <RoomCard task={mine ? line.todo_id : undefined} title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={cx(corner, stacked ? "w-full" : "w-full sm:w-auto")} /> : (
-          <div data-held={held || undefined} className={cx("room-prose max-w-full rounded-[16px] text-[length:var(--chat-secondary)] leading-[1.55] text-ink [overflow-wrap:anywhere] sm:leading-[1.6]", corner, assistant && cx("room-written", stacked ? "w-full" : "w-full sm:w-auto"), held ? "room-private px-[11px] py-[7px] sm:px-[13px]" : cx("px-3 py-2 sm:px-3.5", assistant ? "bg-surface shadow-hairline" : "bg-user-bubble"))}>
-            {quote && (
-              <blockquote data-reply-quote={quote.id} className="mb-1.5 max-w-full">
-                <button type="button" onClick={() => onJump?.(quote.id)}
-                  aria-label={quote.name ? t("rooms.jump_to_quoted", { name: quote.name }) : t("rooms.jump_to_earlier")}
-                  className={cx(
-                    "touch-hit group/quote flex max-w-full min-w-0 items-center gap-1.5 rounded-chip border-l-2 border-line-strong py-1 pr-2 pl-2 text-left text-label transition-colors duration-(--dur-touch) focus-ring",
-                    assistant ? "bg-inset hover:bg-hover" : "bg-page hover:bg-surface dark:bg-inset dark:hover:bg-hover",
-                  )}>
-                  <Icon name="cornerUpLeft" size={11} className="shrink-0 text-ink-3" />
-                  {quote.name ? (
-                    <>
-                      <span lang={hanLang(quote.name)} className="shrink-0 font-medium text-ink-2 group-hover/quote:text-ink">{quote.name}</span>
-                      {quote.text && <span lang={hanLang(quote.text)} className="min-w-0 truncate text-ink-3">{quote.text}</span>}
-                    </>
-                  ) : <span className="min-w-0 truncate text-ink-3">{t("rooms.quoted_earlier")}</span>}
-                </button>
-              </blockquote>
-            )}
-            {saidText(line) && (assistant ? <Reply text={saidText(line)} untrusted={!mine} mentions={mentions} /> : <Markdown text={saidText(line)} lineBreaks untrusted={!mine} roomMentions={mentions} />)}
-            <RoomAttachments room={room} line={line} />
+    <Speech data-line={line.id} data-said={assistant ? "assistant" : "person"} room={room} person={person} assistant={assistant} mine={mine} joins={joins} narrow={stacked} full={assistant || Boolean(card)}
+      tools={<>
+        <time dateTime={line.at} className="text-ink-3 tabular-nums">{clock(line.at)}</time>
+        {trigger}
+        {canReply && (
+          <button type="button" data-room-reply-trigger={line.id} data-reply-slot="inline" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
+            className={cx("touch-hit flex size-5 items-center justify-center rounded-full text-ink-3 transition-[color,background-color,opacity] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
+              !stacked && "sm:hidden",
+              stacked && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/said:opacity-100 focus-visible:opacity-100")}>
+            <Icon name="cornerUpLeft" size={12} />
+          </button>
+        )}
+      </>}
+      beside={<>
+        {!stacked && canReply && (
+          <div className={cx("hidden shrink-0 items-center sm:flex", joins ? "sm:mt-1" : "sm:mt-6")}>
+            {joins && trigger}
+            <button type="button" data-room-reply-trigger={line.id} data-reply-slot="side" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
+              className={cx("touch-hit flex size-7 shrink-0 items-center justify-center rounded-full text-ink-3 transition-[opacity,background-color,color] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
+                "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/said:pointer-events-auto group-hover/said:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100")}>
+              <Icon name="cornerUpLeft" size={13} />
+            </button>
           </div>
         )}
-        {reactions && <ReactionPills value={reactions} right={mine} />}
-        {under}
-        {canReply && joins && (
-          <span className={cx("flex items-center gap-4 px-0.5", !stacked && "sm:hidden")}>
-            {trigger}
-            <button type="button" data-room-reply-trigger={line.id} data-reply-slot="inline" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
-              className={cx("touch-hit flex size-5 items-center justify-center rounded-full text-ink-3 transition-[color,background-color,opacity] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
-                stacked && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/said:opacity-100 focus-visible:opacity-100")}>
-              <Icon name="cornerUpLeft" size={12} />
-            </button>
-          </span>
-        )}
-      </div>
-      {!stacked && canReply && (
-        <div className={cx("hidden shrink-0 items-center sm:flex", joins ? "sm:mt-1" : "sm:mt-6")}>
-          {joins && trigger}
-          <button type="button" data-room-reply-trigger={line.id} data-reply-slot="side" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
-            className={cx("touch-hit flex size-7 shrink-0 items-center justify-center rounded-full text-ink-3 transition-[opacity,background-color,color] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
-              "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/said:pointer-events-auto group-hover/said:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100")}>
-            <Icon name="cornerUpLeft" size={13} />
-          </button>
+        {picker}
+      </>}>
+      {card ? <RoomCard task={mine ? line.todo_id : undefined} title={card.title} state={card.state} onOpen={mine && line.todo_id ? () => openTask(line.todo_id!) : undefined} className={cx(corner(mine), stacked ? "w-full" : "w-full sm:w-auto")} /> : (
+        <div data-held={held || undefined} className={cx("room-prose text-ink", BUBBLE, corner(mine), assistant && cx("room-written", stacked ? "w-full" : "w-full sm:w-auto"), held ? "room-private px-[11px] py-[7px] sm:px-[13px]" : assistant ? PAPER : "bg-user-bubble px-3 py-2 sm:px-3.5")}>
+          {quote && (
+            <blockquote data-reply-quote={quote.id} className="mb-1.5 max-w-full">
+              <button type="button" onClick={() => onJump?.(quote.id)}
+                aria-label={quote.name ? t("rooms.jump_to_quoted", { name: quote.name }) : t("rooms.jump_to_earlier")}
+                className={cx(
+                  "touch-hit group/quote flex max-w-full min-w-0 items-center gap-1.5 rounded-chip border-l-2 border-line-strong py-1 pr-2 pl-2 text-left text-label transition-colors duration-(--dur-touch) focus-ring",
+                  assistant ? "bg-inset hover:bg-hover" : "bg-page hover:bg-surface dark:bg-inset dark:hover:bg-hover",
+                )}>
+                <Icon name="cornerUpLeft" size={11} className="shrink-0 text-ink-3" />
+                {quote.name ? (
+                  <>
+                    <span lang={hanLang(quote.name)} className="shrink-0 font-medium text-ink-2 group-hover/quote:text-ink">{quote.name}</span>
+                    {quote.text && <span lang={hanLang(quote.text)} className="min-w-0 truncate text-ink-3">{quote.text}</span>}
+                  </>
+                ) : <span className="min-w-0 truncate text-ink-3">{t("rooms.quoted_earlier")}</span>}
+              </button>
+            </blockquote>
+          )}
+          {saidText(line) && (assistant ? <Reply text={saidText(line)} untrusted={!mine} mentions={mentions} /> : <Markdown text={saidText(line)} lineBreaks untrusted={!mine} roomMentions={mentions} />)}
+          <RoomAttachments room={room} line={line} />
         </div>
       )}
-      {picker}
-    </div>
+      {reactions && <ReactionPills value={reactions} right={mine} />}
+      {under}
+      {canReply && joins && (
+        <span className={cx("flex items-center gap-4 px-0.5", !stacked && "sm:hidden")}>
+          {trigger}
+          <button type="button" data-room-reply-trigger={line.id} data-reply-slot="inline" aria-label={t("rooms.reply_action")} title={t("rooms.reply_action")} onClick={() => onReply!(line)}
+            className={cx("touch-hit flex size-5 items-center justify-center rounded-full text-ink-3 transition-[color,background-color,opacity] duration-(--dur-touch) focus-ring hover:bg-hover-2 hover:text-ink",
+              stacked && "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/said:opacity-100 focus-visible:opacity-100")}>
+            <Icon name="cornerUpLeft" size={12} />
+          </button>
+        </span>
+      )}
+    </Speech>
   );
 }, (a, b) => a.room.id === b.room.id && sameValue(a.room.people, b.room.people) && sameValue(a.quote, b.quote) && sameValue(a.mentions, b.mentions) && Boolean(a.onReply) === Boolean(b.onReply) && Boolean(a.onJump) === Boolean(b.onJump) && a.line === b.line && a.mine === b.mine && a.joins === b.joins && a.narrow === b.narrow && a.waitsFor === b.waitsFor
   && a.card?.state === b.card?.state && a.card?.title === b.card?.title && sameValue(a.person, b.person));
 
-const PrivateLine = ({ room, me, words, own, at, narrow }: { room: string; me: RoomPerson; words: Words; own?: PrivateHandles; at?: string; narrow?: boolean }) => {
+const PrivateLine = ({ room, me, words, own, at, narrow, children }: { room: string; me: RoomPerson; words: Words; own?: PrivateHandles; at?: string; narrow?: boolean; children?: ReactNode }) => {
   const label = words.by === "owner" ? (me.name || t("rooms.you")) : words.by === "assistant" ? me.assistant : "";
   return (
     <div
@@ -233,6 +281,7 @@ const PrivateLine = ({ room, me, words, own, at, narrow }: { room: string; me: R
         words.by === "note" && "text-ink-3",
       )}>
         {words.text && <Markdown text={words.text} lineBreaks mid={own?.mid} />}
+        {children}
         {own && words.images?.length ? (
           <span className="mt-1.5 flex flex-wrap gap-1.5">
             {words.images.map((item) => <img key={item.id} alt="" src={item.image?.data ? `data:${item.image.mime};base64,${item.image.data}` : imageURL(own.mid, own.sid, item.id)} className="size-16 rounded-chip object-cover" />)}
@@ -264,6 +313,7 @@ export function PrivateBox({ room, row, own, narrow, batchFooter = false }: { ro
               ? <Kept key={id} room={room.id} me={me} line={block.line} name={roomName(room)} own={own} at={at} narrow={narrow} />
               : <PrivateLine key={id} room={room.id} me={me} words={block.words} own={own} at={at} narrow={narrow} />;
           }
+          case "working": return <PrivateLine key={id} room={room.id} me={me} words={{ by: "assistant", text: "" }} narrow={narrow}><AtWork className="text-card-title leading-[1.55] sm:text-meta" /></PrivateLine>;
           case "question": return block === questions[0] && <RoomQuestions key="questions" room={room.id} needs={needs} batchFooter={batchFooter} />;
           case "answered": return <AnsweredCard key={id} card={block.card} />;
           case "unsent": return own && <Unsent key={id} room={room.id} me={me} entry={block.entry} own={own} narrow={narrow} />;

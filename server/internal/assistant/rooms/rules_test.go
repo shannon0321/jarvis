@@ -155,7 +155,7 @@ func TestWhatMayCross(t *testing.T) {
 		{ID: "line_4", Seq: 4, Side: them, Kind: "said", Body: body(assistantwire.RoomSaidBody{Text: "their secret is theirs"})},
 		{ID: "line_5", Seq: 5, Side: us, Kind: "event", Body: json.RawMessage(`{"what":"stopped"}`)},
 	}
-	out := compose(half{mine: us, frames: []frame{{room: "room_1", have: 3, now: "dancing", lines: lines}}, agreed: true,
+	out := compose(half{mine: us, frames: []frame{{room: "room_1", have: 3, now: []work{{side: us, doing: "dancing"}}, lines: lines}}, agreed: true,
 		me: &assistantwire.RoomProfile{Name: "my secret name", Assistant: "Friday", Hue: "teal", Look: "../etc", Photo: "data:text/plain,x",
 			Team: "my secret team"}}, guard)
 	raw, err := json.Marshal(out)
@@ -374,13 +374,13 @@ func TestTheLargestHalfFitsTheRoute(t *testing.T) {
 			Assistant: true, Body: text, At: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)})
 	}
 	h := half{mine: side(0), key: strings.Repeat("a", 64), me: &me, agreed: true,
-		frames: []frame{{room: fmt.Sprintf("room_%024x", 0), have: 1 << 40, now: "checking", lines: lines}}}
-	others := make([]assistantwire.RoomNow, assistantwire.RoomGroupMax-1)
-	for i := range others {
-		others[i] = assistantwire.RoomNow{Side: side(i + 1), Doing: assistantwire.RoomThinking}
+		frames: []frame{{room: fmt.Sprintf("room_%024x", 0), have: 1 << 40, now: []work{{side: side(0), doing: "checking"}}, lines: lines}}}
+	everybody := make([]work, assistantwire.RoomGroupMax)
+	for i := range everybody {
+		everybody[i] = work{side: side(i), doing: assistantwire.RoomThinking}
 	}
 	for g := range assistantwire.RoomGroupsMax {
-		h.frames = append(h.frames, frame{room: fmt.Sprintf("room_%024x", g+1), have: 1 << 40, now: "checking", others: others})
+		h.frames = append(h.frames, frame{room: fmt.Sprintf("room_%024x", g+1), have: 1 << 40, now: everybody})
 	}
 	news := &assistantwire.RoomGroup{Name: name, Sides: []string{side(0), side(1)}}
 	for i := range assistantwire.RoomProfileBytes / len(profileJSON(me)) {

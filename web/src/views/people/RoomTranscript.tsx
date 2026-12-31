@@ -15,14 +15,14 @@ import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
 import { usePageVisible } from "../../lib/use-page-visible";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
-import { Button, cx, Spinner, toast } from "../../ui/atoms";
+import { Button, Collapse, cx, Spinner, toast } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { ScrollFade } from "../../ui/ScrollFade";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
 import { useUnreadBoundary, useUnreadPages, useUnreadRange } from "../chat/UnreadBoundary";
-import { eventWords, Fold, Note, PrivateBox, Said } from "./ChatRows";
+import { eventWords, Fold, Note, PrivateBox, Said, Working } from "./ChatRows";
 import { setRoomReply } from "./drafts";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
 import { RoomAnswer } from "./RoomAnswer";
@@ -30,7 +30,7 @@ import { asksMe } from "./GoalParts";
 import { RoomCard } from "./RoomCard";
 import { RollCall } from "./RollCall";
 import { Strip } from "./Strip";
-import { timeline, type Block, type Row } from "./timeline";
+import { timeline, underItsOwn, type Block, type Row } from "./timeline";
 import { useFollow } from "./use-follow";
 import "./people.css";
 
@@ -81,8 +81,15 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const keeper = them ?? (room.host && room.host !== room.me ? personOf(room, room.host) : undefined);
   const awayFromTray = useAway();
   const needs = useMissionPart((mission) => mission.needs.filter((need) => room.state === "open" && need.chat === room.id && need.action.kind !== "room_question" && !awayFromTray(need.action)));
-  const blocks = own?.blocks ?? NO_BLOCKS;
   const group = isGroup(room);
+  // A row says that an assistant is done before the words it ended with are read. Until then it stands where they will.
+  const now = useRef(room.now);
+  if (!talk.behind) now.current = room.now;
+  // one that asks its owner waits for them, and its question says so
+  const atWork = new Set(now.current?.flatMap((one) => one.doing === "asking" ? [] : one.side));
+  // what everybody sees of our assistant is not said once more in private
+  const publicly = atWork.has(room.me);
+  const blocks = useMemo(() => own?.blocks.filter((block) => !publicly || block.kind !== "working") ?? NO_BLOCKS, [own?.blocks, publicly]);
   // Only numbered public messages and questions count. The owner's assistant is another sender.
   const read = useRoomReadSeq(room);
   const incoming = useMemo(() => talk.lines.filter((line) =>
@@ -116,6 +123,8 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
     }));
     return timeline(talk.lines, [...blocks, ...cards], room.me, talk.more, group, boundary);
   }, [talk.lines, blocks, needs, room.me, talk.more, group, boundary]);
+  /** The last message of each assistant. */
+  const saidLast = useMemo(() => new Map(talk.lines.flatMap((line) => line.assistant ? [[line.side, line.id]] : [])), [talk.lines]);
   const latestQuestions = rows.findLast((row) => row.kind === "private" && row.blocks.some((block) => block.kind === "question"));
 
   const onEnd = useCallback(() => {
@@ -272,6 +281,19 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
             <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "relative flex min-h-full flex-col justify-end gap-3 pt-3.5 pb-fade-end sm:gap-4 sm:pt-5")}>
               {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
               {rows.map(draw)}
+              {/* the room over each folds with it. A message of its own takes its place at once, as another key */}
+              {rows.length > 0 && (
+                <div className="-mt-3 sm:-mt-4">
+                  {room.people.map((person, i) => (
+                    <Collapse key={`${person.side}:${saidLast.get(person.side) ?? ""}`} open={atWork.has(person.side)} lazy>
+                      <div className="pt-3 sm:pt-4">
+                        <Working room={room.id} person={person} mine={person.side === room.me} narrow={narrow}
+                          joins={underItsOwn(rows.at(-1), person.side) && !room.people.slice(0, i).some((before) => atWork.has(before.side))} />
+                      </div>
+                    </Collapse>
+                  ))}
+                </div>
+              )}
               {/* over the content: taking room of its own would push what is read down */}
               {talk.loadingOlder && <span className="pointer-events-none absolute inset-x-0 top-0.5 flex justify-center"><Spinner size={14} /></span>}
             </div>

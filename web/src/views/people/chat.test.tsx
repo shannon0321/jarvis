@@ -12,6 +12,8 @@ vi.hoisted(() => {
 
 import { initI18n, t } from "../../i18n";
 import posts from "../../../../spec/fixtures/cockpit/room_posts.json";
+import work from "../../../../spec/fixtures/cockpit/room_work.json";
+import behind from "../../../../spec/fixtures/cockpit/room_work_behind.json";
 import samples from "../../../../spec/fixtures/wire/rooms.json";
 import injections from "../../../../spec/fixtures/injected/cases.json";
 import { resetDecisionDrafts } from "../../lib/decision-drafts";
@@ -25,6 +27,7 @@ import { stateName } from "../../lib/state-labels";
 import { EMPTY_MISSION, MissionContext, missionStore } from "../../lib/mission-store";
 import { BYPASS_MODE, modeTitle } from "../../lib/session-actions";
 import { connect, endInteraction, reset } from "../../lib/store";
+import { set } from "../../lib/store-state";
 import type { ExternalDecision, Interaction, Item, RoomLine, RoomRow, RoomTaskSummary } from "../../lib/types";
 import { ChatActionsContext } from "../chat/chat-actions";
 import { MessageActions } from "../chat/MessageActions";
@@ -87,6 +90,8 @@ const type = async (text: string, caret = text.length) => {
   });
   await settle();
 };
+/** Whose assistants the chat shows at work, in its order. */
+const atWork = () => [...host.querySelectorAll<HTMLElement>("[data-now]")].map((one) => one.dataset.now);
 const enter = () => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
 const send = async () => press(host.querySelector('[data-shared-composer] [data-testid="composer-send"]'));
 
@@ -576,7 +581,7 @@ describe("direct room actions", () => {
     expect(host.querySelector("[data-private]")).toBeNull();
   });
 
-  it("keeps a new call and its unpublished draft out of the room", async () => {
+  it("says that a new call is worked on and keeps its unpublished draft out of the room", async () => {
     lines = [said(1, ME, "", { assistant: true, body: { text: "Earlier reply", answers: "previous" } })];
     items = [
       { id: "turn", seq: 1, role: "user", kind: "text", text: "New input", source: { kind: "room", turn_id: `room:${ID}:next` } },
@@ -587,11 +592,12 @@ describe("direct room actions", () => {
       ...room.session, title: "Room", cwd: "", origin: "room", assistant: true, state: "working", status: "working",
     } }));
     await settle();
-    expect(host.querySelector("[data-now], [data-work-group]")).toBeNull();
+    expect(atWork()).toEqual([ME]);
+    expect(host.querySelector("[data-work-group], [data-private]")).toBeNull();
     expect(host.textContent).not.toContain("Private draft");
   });
 
-  it("keeps only the published messages through live room work and completion", async () => {
+  it("shows the published messages and who is at work through live room work and completion", async () => {
     const at = (minute: number) => new Date(Date.UTC(2030, 0, 1, 11, minute)).toISOString();
     lines = [
       said(1, BOB, "@Friday time?", { at: at(1) }),
@@ -606,13 +612,13 @@ describe("direct room actions", () => {
     await show(open({ now: [{ side: ME, doing: "checking", answers: "line_1" }] }));
     await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "working", state: "working" } }));
     await settle();
-    expect(order()).toEqual(["line_1", "line_2"]);
+    expect(order()).toEqual(["line_1", "line_2", ME]);
     expect(host.querySelector("[data-private]")).toBeNull();
     lines.push(said(3, BOB, "One more thing.", { at: at(4) }));
     await act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
       rows: [{ id: ID, row: open({ rev: 2, now: [{ side: ME, doing: "checking" }, { side: BOB, doing: "writing" }] }) }] }));
     await settle();
-    expect(order()).toEqual(["line_1", "line_2", "line_3"]);
+    expect(order()).toEqual(["line_1", "line_2", "line_3", ME, BOB]);
 
     const completed: Item[] = [
       { id: "result", seq: 3, role: "user", kind: "tool_result", ts: at(4), tool_use_id: "read", text: "Room history" },
@@ -622,14 +628,126 @@ describe("direct room actions", () => {
     lines.push(said(4, ME, "", { at: at(5), assistant: true, body: { text: "At noon.", answers: "line_1" } }));
     await act(async () => {
       Socket.last.push({ type: "items", ...room.session, items: completed, from_seq: 3, to_seq: 4 });
-      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d2", digest: "d3", rows: [{ id: ID, row: open({ rev: 3, now: [{ side: ME, doing: "writing" }] }) }] });
+      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d2", digest: "d3", rows: [{ id: ID, row: open({ rev: 3 }) }] });
     });
-    await settle();
+    await settle(200);
     expect(order()).toEqual(["line_1", "line_2", "line_3", "line_4"]);
     expect(host.textContent).not.toContain("Room history");
     expect(host.querySelector("[data-private]")).toBeNull();
     expect(host.querySelector("[data-private-words]")).toBeNull();
     expect(host.querySelector("blockquote")?.textContent).toContain("@Friday time?");
+  });
+});
+
+describe("an assistant at work", () => {
+  const bubble = (side: string) => host.querySelector<HTMLElement>(`[data-now="${side}"]`);
+  const line = (n: number) => host.querySelector(`[data-line="line_${n}"]`);
+  let digest = 1;
+  beforeEach(() => { digest = 1; });
+  const push = (patch: Partial<RoomRow>) => act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant",
+    base: `d${digest}`, digest: `d${++digest}`, rows: [{ id: ID, row: open(patch) }] }));
+
+  it("stands after the messages as the next of its own, with whose it is and the mark of work", async () => {
+    // Kira spoke last, but Friday at work stands between that and her
+    lines = [said(1, BOB, "@Friday @Kira time?"), said(2, BOB, "", { assistant: true, body: { text: "One moment.", answers: "line_1" } })];
+    await show(open({ now: [{ side: ME, doing: "checking", answers: "line_1" }, { side: BOB, doing: "thinking", answers: "line_1" }] }));
+    expect(atWork()).toEqual([ME, BOB]);
+    for (const [side, stands, name, whose] of [[ME, "ours", "Friday", t("rooms.your_assistant")], [BOB, "theirs", "Kira", t("sidebar.owner_assistant", { person: "Bob" })]]) {
+      const one = bubble(side)!;
+      // the same word for every kind of work, and nothing of what it does
+      expect([one.dataset.side, one.textContent]).toEqual([stands, `${name}${whose}${stateName("working")}`]);
+      expect(one.querySelector("[data-face]")).toBeTruthy();
+      expect(one.querySelector<HTMLElement>("[data-spinner]")!.dataset.spinner).toBe("");
+      expect(line(2)!.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    act(() => set({ conn: "offline" })); // nothing pretends to go on out of the hub's reach
+    expect(bubble(ME)!.querySelector<HTMLElement>("[data-spinner]")!.dataset.spinner).toBe("still");
+  });
+
+  // What two installations of a group read, at every change of the call (TestAReplyTakesThePlaceOfTheAssistantAtWork).
+  it.each(["ours", "theirs"] as const)("replays what the Manager says of %s from the call to the reply", async (whose) => {
+    const [first, ...next] = work[whose] as { row: RoomRow; lines: RoomLine[] }[];
+    const shown = () => [atWork(), [...host.querySelectorAll("[data-said=assistant] [data-reply]")].map((reply) => reply.textContent)];
+    lines = first.lines;
+    await show({ ...first.row, id: ID });
+    const seen = [shown()];
+    for (const page of next) {
+      lines = page.lines;
+      await push({ ...page.row, id: ID });
+      await settle(200);
+      seen.push(shown());
+    }
+    const { me, now } = next[0].row;
+    expect(now![0].side === me).toBe(whose === "ours");
+    expect(seen).toEqual([[[], []], [[now![0].side], []], [[], ["At noon."]]]);
+  });
+
+  // What a colleague reads while files come ahead of the reply, one with each call (TestAReplyLeftForTheNextCallKeepsItsAssistantAtWork).
+  it("stands after what comes ahead of its reply, until that is there", async () => {
+    const [first, ...next] = behind.theirs as { row: RoomRow; lines: RoomLine[] }[];
+    const [{ side }] = first.row.now!;
+    const last = () => [...host.querySelectorAll("[data-line]")].at(-1)!;
+    const replied = () => host.querySelector("[data-said=assistant] [data-reply]")?.textContent;
+    lines = first.lines;
+    await show({ ...first.row, id: ID });
+    const shown = new Set([atWork().join()]);
+    const observer = new MutationObserver(() => shown.add([...atWork(), replied()].filter(Boolean).join()));
+    observer.observe(host, { childList: true, subtree: true });
+    for (const page of next) {
+      lines = page.lines;
+      await push({ ...page.row, id: ID });
+      await settle(200);
+      expect(last().getAttribute("data-line")).toBe(page.lines.at(-1)!.id);
+      if (page !== next.at(-1)) expect(last().compareDocumentPosition(bubble(side)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    observer.disconnect();
+    expect([...shown]).toEqual([side, "At noon."]);
+  });
+
+  it("gives its place to the reply in one step, however long the reply takes to be read", async () => {
+    lines = [said(1, BOB, "@Friday time?")];
+    await show(open({ now: [{ side: ME, doing: "checking", answers: "line_1" }] }));
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => { read = resolve; }), answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (...asked) => {
+      if (String(asked[0]).includes("/lines")) await reading;
+      return answer(...asked);
+    });
+    const shown = new Set<string>();
+    const observer = new MutationObserver(() => shown.add([bubble(ME) && "at work", line(2) && "replied"].filter(Boolean).join()));
+    observer.observe(host, { childList: true, subtree: true });
+    lines.push(said(2, ME, "", { assistant: true, body: { text: "At noon.", answers: "line_1" } }));
+    await push({ rev: 2 });
+    await settle(1000);
+    expect([atWork(), line(2)]).toEqual([[ME], null]);
+    read();
+    await settle();
+    observer.disconnect();
+    expect([atWork(), line(2)?.textContent]).toEqual([[], expect.stringContaining("At noon.")]);
+    expect([...shown].filter((state) => state !== "at work")).toEqual(["replied"]);
+  });
+
+  it("goes on under what it says on the way, and folds when it ends without another word", async () => {
+    const now = [{ side: ME, doing: "checking", answers: "line_1" }];
+    lines = [said(1, BOB, "@Friday time?")];
+    await show(open({ now }));
+    lines.push(said(2, ME, "", { assistant: true, body: { text: "One moment.", answers: "line_1" } }));
+    await push({ rev: 2, now });
+    await settle();
+    const one = bubble(ME)!;
+    expect(line(2)!.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(one.textContent).toBe(`Friday${stateName("working")}`); // whose it is, the message over it says
+    await push({ rev: 2 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(one.isConnected && one.closest<HTMLElement>("[style*=grid-template-rows]")!.style.gridTemplateRows).toBe("0fr"); // folding
+    await settle(200);
+    expect(atWork()).toEqual([]);
+  });
+
+  it("is not there while the assistant waits for its owner's answer", async () => {
+    lines = [said(1, BOB, "@Friday time?")];
+    await show(open({ now: [{ side: ME, doing: "asking", answers: "line_1" }] }));
+    expect(atWork()).toEqual([]);
   });
 });
 
@@ -1168,7 +1286,7 @@ describe("the private side of a shared chat", () => {
   });
 
   it.each([["en", "Only you see this"], ["zh-Hans", "只有你看得到"]] as const)(
-    "keeps approvals and private messages together without live or completed tool activity in %s",
+    "keeps approvals and private messages together and says that they are worked on, without the work, in %s",
     async (language, heading) => {
       await initI18n(language);
       try {
@@ -1182,17 +1300,26 @@ describe("the private side of a shared chat", () => {
           said(2, BOB, "A shared update.", { at: at(8) }),
         ];
         const conversation = { machine_id: "server", session_id: "s1", title: "Room", cwd: "", origin: "room", assistant: true };
-        await show(open({ now: [{ side: ME, doing: "checking" }] }));
+        await show();
         await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "working", state: "working" } }));
         await settle();
         const frames = () => [...host.querySelectorAll("[data-private]")];
-        expect(frames()).toHaveLength(1);
+        // the question where it was asked, and at the end, where its answer will come, that it is worked on
+        const works = () => [...host.querySelectorAll("[data-private] [data-spinner]")].map((mark) => mark.closest("[data-private-words]")?.textContent);
+        expect([frames().length, works(), atWork()]).toEqual([2, [`Friday${stateName("working")}`], []]);
+        // once the room has the assistant everybody sees it, and it is not said twice
+        const push = (base: string, digest: string, patch: Partial<RoomRow>) => act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base, digest, rows: [{ id: ID, row: open(patch) }] }));
+        await push("d1", "d2", { now: [{ side: ME, doing: "checking" }] });
+        await settle();
+        expect([frames().length, works(), atWork()]).toEqual([1, [], [ME]]);
+        await push("d2", "d3", {});
+        await settle(200);
+        expect(atWork()).toEqual([]);
         const [frame] = frames();
         expect(frame.textContent).toContain(heading);
         expect(frame.querySelector('[data-private-words="owner"]')?.textContent).toContain("Can we ship today?");
         expect(host.querySelector("[data-work-group], [data-trace], [data-thinking]")).toBeNull();
         expect(host.querySelector('[data-line="line_2"]')?.closest("[data-private]")).toBeNull();
-        expect(host.querySelector("[data-now]")).toBeNull();
         const interaction: Interaction = { id: "check", ...conversation, kind: "permission", created_at: at(3), tool_name: "Bash", tool_input: { command: "ls" } };
         await act(async () => {
           mission.publish({ ...mission.read(), needs: [{
@@ -1221,7 +1348,7 @@ describe("the private side of a shared chat", () => {
         await settle();
         expect(frames()).toHaveLength(2);
         expect(frames()[0]).toBe(frame);
-        expect(host.querySelector("[data-work-group], [data-trace]")).toBeNull();
+        expect(host.querySelector("[data-work-group], [data-trace], [data-private] [data-spinner]")).toBeNull();
         expect(frame.textContent).not.toContain("One page");
         expect(frame.querySelector('[data-answered="check"]')).not.toBeNull();
         expect(frame.querySelector("[data-open-need]")).toBeNull();

@@ -22,6 +22,8 @@ const KEPT = new Set(["for_assistant", "private", "secret"]);
 export interface Words { by: "owner" | "assistant" | "note"; text: string; images?: Item[] }
 export type Block = { id: string; ts?: string } & (
   | { kind: "words"; words: Words }
+  /** The assistant is at the owner's private question. */
+  | { kind: "working" }
   | { kind: "kept"; line: TalkLine }
   | { kind: "question"; need: string }
   | { kind: "answered"; card: AnsweredCard }
@@ -49,9 +51,12 @@ export function privateBlocks(lines: readonly ChatLine[]): Block[] {
     const { seg } = line, { user } = seg;
     if (!user || !isOwnMessage(user) || !user.text && !user.images.length) return [];
     const out: Block[] = [{ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } }];
-    for (const step of exchangeSteps(seg)) {
+    const steps = exchangeSteps(seg);
+    for (const step of steps) {
       if (step.kind === "text" && step.item.text && !isTransparentAnswer(step.item)) out.push({ kind: "words", id: step.id, ts: step.item.ts, words: { by: "assistant", text: step.item.text } });
     }
+    // words that are being written say it themselves
+    if (line.live && out.at(-1)!.id !== steps.at(-1)?.id) out.push({ kind: "working", id: `${user.id}:working` });
     return out;
   });
 }
@@ -104,6 +109,10 @@ function fold(rows: Row[], group: boolean): Row[] {
 }
 
 const speaker = (row: Row | undefined) => row?.kind === "said" ? `${row.line.side}\n${Boolean(row.line.assistant)}` : undefined;
+
+/** Whether the assistant of `side`, at work, stands under its own last message. After a standalone post it starts anew, as a line does. */
+export const underItsOwn = (last: Row | undefined, side: string): boolean =>
+  last?.kind === "said" && !last.standalone && last.line.side === side && Boolean(last.line.assistant);
 
 /** A standalone post always starts with its profile. Group continuations within three minutes. */
 function joined(rows: Row[]): Row[] {

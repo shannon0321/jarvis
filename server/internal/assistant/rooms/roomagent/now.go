@@ -94,7 +94,7 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 		text = ""
 	} else if text == prompts.RoomSilent {
 		if answer.pending {
-			return rooms.ErrIncomplete
+			return rooms.ErrRunning
 		}
 		return nil
 	}

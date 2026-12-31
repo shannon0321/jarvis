@@ -137,6 +137,8 @@ export const audienceName = (room: RoomRow): string => isGroup(room) ? t("rooms.
 interface Talk extends Page {
   /** The room revision requested, cleared on failure. */
   rev?: number;
+  /** The one its lines are of. */
+  shown?: number;
   loading?: { again: boolean; taken: Set<string> };
   older?: { before: number; promise: Promise<boolean> };
   error?: string;
@@ -190,6 +192,7 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
   do {
     read.again = false;
     read.taken.clear();
+    const shown = talks.get(room)?.rev;
     try {
       const page = decodeRoomLines(await api<unknown>(roomPath(room, `/lines?limit=${PAGE}`)));
       if (!page) throw unreadable();
@@ -198,7 +201,7 @@ export async function readRoom(room: string, rev?: number): Promise<void> {
       // Even a superseded page can connect two windows. Only withdrawals completed
       // while reading supersede that page's unnumbered lines.
       if (read.taken.size) page.lines = page.lines.filter((line) => line.seq !== undefined || !read.taken.has(line.id));
-      change(room, { ...merge(held, page), error: undefined });
+      change(room, { ...merge(held, page), shown, error: undefined });
       arrived(page.lines);
       await refreshAnchors(room, page, current);
     } catch (e) {
@@ -545,6 +548,8 @@ export function useRoomTalk(room: RoomRow | undefined) {
   const retry = talk.error ? () => void readRoom(key, rev) : older;
   return {
     lines, current: talk.rev === rev && !talk.loading, top: talk.top, more: talk.more, older, retry,
+    /** The room says more than these lines do: what it said since is being read. */
+    behind: talk.shown !== rev && !talk.error,
     loading: !!talk.loading, loadingOlder: !!talk.older, error: talk.error ?? talk.olderError,
   };
 }

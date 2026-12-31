@@ -221,6 +221,16 @@ func (r *roomFixture) end(session string) {
 	r.s.roomRuns.Wait()
 }
 
+// working says that a page of the only chat shows an assistant at work.
+func (r *roomFixture) working() bool {
+	r.t.Helper()
+	rows, _, err := r.s.rooms.Rows(r.t.Context())
+	if err != nil || len(rows) != 1 {
+		r.t.Fatal(len(rows), err)
+	}
+	return bytes.Contains(rows[0].Row, []byte(`"now"`))
+}
+
 func (r *roomFixture) cause(session string) hookwire.CausalContext {
 	r.t.Helper()
 	c, err := r.s.causal.ForToolCall(r.t.Context(), "server", session)
@@ -1019,8 +1029,8 @@ func checkRoomBackgroundReply(t *testing.T, notices, answer string, publish bool
 	}
 	r.s.TurnEnded(ctx, SessionRef{MachineID: "server", SessionID: session})
 	r.s.roomRuns.Wait()
-	if room, _, err := r.st.Room(ctx, testRoom); err != nil || room.Pending != call || len(r.said(testRoom)) != 0 {
-		t.Errorf("foreground end: pending=%q posts=%v err=%v", room.Pending, r.said(testRoom), err)
+	if room, _, err := r.st.Room(ctx, testRoom); err != nil || room.Pending != call || len(r.said(testRoom)) != 0 || !r.working() {
+		t.Errorf("foreground end: pending=%q posts=%v working=%v err=%v", room.Pending, r.said(testRoom), r.working(), err)
 	}
 
 	again := newRoomFixtureOn(t, r.db)
@@ -1029,6 +1039,9 @@ func checkRoomBackgroundReply(t *testing.T, notices, answer string, publish bool
 	again.tick()
 	again.s.roomAgent.Listed([]proto.Session{before})
 	again.s.roomRuns.Wait()
+	if !again.working() {
+		t.Error("not at work after a reload, while its command runs")
+	}
 	message, _ := json.Marshal(notices)
 	fmt.Fprintf(&log, `{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","content":%s}`+"\n", message)
 	if answer != "" {
@@ -1044,6 +1057,9 @@ func checkRoomBackgroundReply(t *testing.T, notices, answer string, publish bool
 	row := load(again)
 	again.s.roomAgent.Listed([]proto.Session{row})
 	again.s.roomRuns.Wait()
+	if again.working() {
+		t.Error("still at work once its command is over")
+	}
 	if !publish {
 		if room, _, err := again.st.Room(ctx, testRoom); err != nil || room.Pending != "" || len(again.said(testRoom)) != 0 {
 			t.Fatalf("silent settlement: pending=%q posts=%v err=%v", room.Pending, again.said(testRoom), err)
@@ -1540,6 +1556,9 @@ func TestTheChatShowsWhatItsAssistantIsAt(t *testing.T) {
 		{proto.StatusWorking, proto.TurnPhaseResponding, assistantwire.RoomThinking},
 		{proto.StatusIdle, "", ""},
 	} {
+		if c.status == proto.StatusIdle {
+			r.finishText(session)
+		}
 		if got := report(c.status, c.phase); got != c.want {
 			t.Errorf("%s/%s: %q, want %q", c.status, c.phase, got, c.want)
 		}
@@ -1596,6 +1615,33 @@ func TestTheChatShowsWhatItsAssistantIsAt(t *testing.T) {
 	}
 	if got := doing(); got == assistantwire.RoomAsking {
 		t.Fatalf("answered: %q", got)
+	}
+}
+
+// A computer that leaves says nothing of the turns it ran: the chat's assistant is at nothing until it is listed again.
+func TestAChatsAssistantIsNotAtWorkOnAComputerThatLeft(t *testing.T) {
+	database := todoTestDB(t)
+	ft := newFleetTestOn(t, database)
+	st, ok := roomstore.Of(ft.s.store())
+	if !ok {
+		t.Fatal("no rooms store")
+	}
+	if _, err := st.Side(t.Context(), aliceSide); err != nil {
+		t.Fatal(err)
+	}
+	r := &roomFixture{t: t, s: ft.s, f: ft.f, st: st, db: database}
+	r.create(testRoom, "Bob", "Kira")
+	if err := st.SetSession(t.Context(), testRoom, "chat"); err != nil {
+		t.Fatal(err)
+	}
+	ft.d.setSessions("mac", []proto.Session{{SessionID: "chat", Assistant: true, Status: proto.StatusWorking, Cwd: "/home/u/.persona/assistant"}})
+	ft.s.rooms.Doing("chat", assistantwire.RoomChecking)
+	if !r.working() {
+		t.Fatal("not at work to begin with")
+	}
+	ft.s.NodeDetached("mac")
+	if r.working() {
+		t.Fatal("still at work on a computer that left")
 	}
 }
 

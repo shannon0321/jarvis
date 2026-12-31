@@ -120,18 +120,17 @@ describe("a question's roll call", () => {
     // a row ends with "via" the assistant unless the person said it (the picture's letter comes first)
     expect(rows()).toEqual([["yes", expect.stringMatching(/Bob同意，Billing followsKira 代答$/)], ["yes", expect.stringMatching(/Carol同意$/)], ["none", expect.stringMatching(/Dan还没有答复$/)]]);
     expect(host.querySelector("section[data-ask]")!.textContent).toContain("2/3 已答复");
-    expect(host.querySelector('[data-now="asking"]')).toBeNull();
+    expect(host.querySelector("[data-now]")).toBeNull();
   });
 
-  it("keeps checks off the roll call and the stream as later messages arrive", async () => {
+  it("keeps checks off the roll call and says after the newest message who is at them", async () => {
     lines = [event(1, "started"), asking(2)];
     await show(group({ now: [{ side: DAN, doing: "checking" }] }));
-    expect([rows().at(-1), host.querySelector('[data-now="checking"]')]).toEqual([["none", expect.stringContaining("还没有答复")], null]);
+    expect(rows().at(-1)).toEqual(["none", expect.stringContaining("还没有答复")]);
     lines = [...lines, { id: "line_3", seq: 3, kind: "said", side: BOB, at, body: { text: "Meanwhile" } }];
     await act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: { ...room, rev: 2 } }] }));
     await settle(200);
-    expect(host.querySelector("[data-now]")).toBeNull();
-    expect(host.querySelector("[data-line=line_3]")?.textContent).toContain("Meanwhile");
+    expect([...host.querySelectorAll("[data-line], [data-now]")].map((one) => one.textContent)).toEqual([expect.stringContaining("Meanwhile"), "EchoDan 的助手工作中"]);
   });
 
   it("folds by itself once over, says by name who said no, and opens on a press", async () => {

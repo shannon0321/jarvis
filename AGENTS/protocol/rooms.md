@@ -359,6 +359,25 @@ text to enforce etiquette, or merging two outputs because their words match. A r
 post followed by one final message must leave exactly those two lines in order.
 See TestRoomFinishAfterEarlyPublication.
 
+**Rule.** `now` names the assistants at work for the room. An assistant is at work from its turn's start until the
+room has settled the call: the reply is out, there is none, or its transcript still does not say after a pause. A
+command that the call left running is its work too, through failed reads and restarts. The owner's stop ends it, and
+so does the assistant's computer leaving until it is back.
+
+**Reject** ending it with the turn or an idle list. Both can come before the call is stored as one that waits.
+See TestAQuickTurnIsAtWorkUntilItsReply, TestAnAssistantIsAtWorkWhileItsCommandRuns,
+TestAnAssistantWithoutAReplyIsAtWorkNoLonger and TestAStoppedExchangeKeepsNobodyAtWork.
+
+**Rule.** The reply and the end of the work are one change for every reader. The writer ends it with the line. A
+frame, and a row, reads what the assistants are at before the lines or the `rev` it is told with. A frame with the
+reply says that the work is over, and one that leaves lines for the next call repeats what the other side was told.
+Who receives a frame keeps its lines first. A page draws `now` with the lines of the same `rev`.
+
+**Reject** a gap before the reply, an assistant at work beside it, or working either out on a page. See
+TestTheEndOfTheWorkNeverComesWithoutTheReply, TestAReplyLeftForTheNextCallKeepsItsAssistantAtWork,
+TestAReplyTakesThePlaceOfTheAssistantAtWork and the replays of their records (`spec/fixtures/cockpit/room_work.json`,
+`room_work_behind.json`) in `web/src/views/people/chat.test.tsx`.
+
 **Rule.** Use the side's profile and the line's assistant flag to name the speaker in the
 transcript and in `room_read`. Give a standalone local assistant post its own visible heading.
 Main posts have no room turn to answer, even when they quote a message.
@@ -416,9 +435,9 @@ See TestRoomNewIdleRevisionWinsDuringFinalRetry.
   to-do keeps both. The card shows working, waiting, done or blocked. An approval pause remains working.
   Withdrawing a card still uses the gone record. In a closed chat's
   conversation a task without `public_title` is the owner's own.
-- **Display** RoomChat renders published lines and a compact link for each shared goal. Participant steps
-  belong to the room's task column. Neither side displays execution traces or live activity in the chat.
-  Private messages, room permissions and approval cards stay on the owner's side.
+- **Display** RoomChat renders published lines, a compact link for each shared goal and, after them, who is at
+  work (`now`). Participant steps belong to the room's task column. Neither side displays what an assistant does
+  in the chat. Private messages, room permissions and approval cards stay on the owner's side.
 - **Push**: a line a colleague wrote themselves, unless the chat is muted or read meanwhile; never an assistant's.
   In a group it is titled with the group and names the writer under it.
 - **The look** at the owner's line is one short call of the model that judges Inbox messages, at most 4 s.

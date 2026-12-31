@@ -1,0 +1,527 @@
+{
+  "ours": [
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "name": "Rollout tonight",
+        "state": "open",
+        "me": "side_000000000000000000000002",
+        "host": "side_000000000000000000000002",
+        "people": [
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000002",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000003",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Carol",
+            "side": "side_000000000000000000000004",
+            "name": "Carol",
+            "assistant": "Otto",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Dan",
+            "side": "side_000000000000000000000005",
+            "name": "Dan",
+            "assistant": "Echo",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Eve",
+            "side": "side_000000000000000000000006",
+            "name": "Eve",
+            "assistant": "Milo",
+            "hue": "teal"
+          }
+        ],
+        "session": {
+          "machine_id": "computer-Alice",
+          "session_id": "session-Alice-room_000000000000000000000001"
+        },
+        "rev": 2,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 1
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000002",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "exchange_stopped": false,
+          "id": "line_000000000000000000000008",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000004",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        }
+      ]
+    },
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "name": "Rollout tonight",
+        "state": "open",
+        "me": "side_000000000000000000000002",
+        "host": "side_000000000000000000000002",
+        "people": [
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000002",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000003",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Carol",
+            "side": "side_000000000000000000000004",
+            "name": "Carol",
+            "assistant": "Otto",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Dan",
+            "side": "side_000000000000000000000005",
+            "name": "Dan",
+            "assistant": "Echo",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Eve",
+            "side": "side_000000000000000000000006",
+            "name": "Eve",
+            "assistant": "Milo",
+            "hue": "teal"
+          }
+        ],
+        "session": {
+          "machine_id": "computer-Alice",
+          "session_id": "session-Alice-room_000000000000000000000001"
+        },
+        "rev": 2,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 1,
+        "now": [
+          {
+            "answers": "line_000000000000000000000008",
+            "side": "side_000000000000000000000002",
+            "doing": "thinking"
+          }
+        ]
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000002",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "exchange_stopped": false,
+          "id": "line_000000000000000000000008",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000004",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        }
+      ]
+    },
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "name": "Rollout tonight",
+        "state": "open",
+        "me": "side_000000000000000000000002",
+        "host": "side_000000000000000000000002",
+        "people": [
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000002",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000003",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Carol",
+            "side": "side_000000000000000000000004",
+            "name": "Carol",
+            "assistant": "Otto",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Dan",
+            "side": "side_000000000000000000000005",
+            "name": "Dan",
+            "assistant": "Echo",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Eve",
+            "side": "side_000000000000000000000006",
+            "name": "Eve",
+            "assistant": "Milo",
+            "hue": "teal"
+          }
+        ],
+        "session": {
+          "machine_id": "computer-Alice",
+          "session_id": "session-Alice-room_000000000000000000000001"
+        },
+        "rev": 3,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 2
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000002",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "exchange_stopped": false,
+          "id": "line_000000000000000000000008",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000004",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        },
+        {
+          "id": "line_000000000000000000000009",
+          "seq": 3,
+          "kind": "said",
+          "side": "side_000000000000000000000002",
+          "assistant": true,
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "answers": "line_000000000000000000000008",
+            "text": "At noon."
+          }
+        }
+      ]
+    }
+  ],
+  "theirs": [
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "name": "Rollout tonight",
+        "state": "open",
+        "me": "side_000000000000000000000006",
+        "host": "side_000000000000000000000002",
+        "people": [
+          {
+            "human_mention": "@Eve",
+            "side": "side_000000000000000000000006",
+            "name": "Eve",
+            "assistant": "Milo",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000002",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000003",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Carol",
+            "side": "side_000000000000000000000004",
+            "name": "Carol",
+            "assistant": "Otto",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Dan",
+            "side": "side_000000000000000000000005",
+            "name": "Dan",
+            "assistant": "Echo",
+            "hue": "teal"
+          }
+        ],
+        "session": {
+          "machine_id": "computer-Eve",
+          "session_id": "session-Eve-room_000000000000000000000001"
+        },
+        "rev": 6,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 1
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000002",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "id": "line_000000000000000000000008",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000004",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        }
+      ]
+    },
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "name": "Rollout tonight",
+        "state": "open",
+        "me": "side_000000000000000000000006",
+        "host": "side_000000000000000000000002",
+        "people": [
+          {
+            "human_mention": "@Eve",
+            "side": "side_000000000000000000000006",
+            "name": "Eve",
+            "assistant": "Milo",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000002",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000003",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Carol",
+            "side": "side_000000000000000000000004",
+            "name": "Carol",
+            "assistant": "Otto",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Dan",
+            "side": "side_000000000000000000000005",
+            "name": "Dan",
+            "assistant": "Echo",
+            "hue": "teal"
+          }
+        ],
+        "session": {
+          "machine_id": "computer-Eve",
+          "session_id": "session-Eve-room_000000000000000000000001"
+        },
+        "rev": 6,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 1,
+        "now": [
+          {
+            "answers": "line_000000000000000000000008",
+            "side": "side_000000000000000000000002",
+            "doing": "thinking"
+          }
+        ]
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000002",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "id": "line_000000000000000000000008",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000004",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        }
+      ]
+    },
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "name": "Rollout tonight",
+        "state": "open",
+        "me": "side_000000000000000000000006",
+        "host": "side_000000000000000000000002",
+        "people": [
+          {
+            "human_mention": "@Eve",
+            "side": "side_000000000000000000000006",
+            "name": "Eve",
+            "assistant": "Milo",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000002",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000003",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Carol",
+            "side": "side_000000000000000000000004",
+            "name": "Carol",
+            "assistant": "Otto",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Dan",
+            "side": "side_000000000000000000000005",
+            "name": "Dan",
+            "assistant": "Echo",
+            "hue": "teal"
+          }
+        ],
+        "session": {
+          "machine_id": "computer-Eve",
+          "session_id": "session-Eve-room_000000000000000000000001"
+        },
+        "rev": 7,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 2
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000002",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "started"
+          }
+        },
+        {
+          "id": "line_000000000000000000000008",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000004",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        },
+        {
+          "id": "line_000000000000000000000009",
+          "seq": 3,
+          "kind": "said",
+          "side": "side_000000000000000000000002",
+          "assistant": true,
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "answers": "line_000000000000000000000008",
+            "text": "At noon."
+          }
+        }
+      ]
+    }
+  ]
+}

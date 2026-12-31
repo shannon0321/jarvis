@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -166,6 +167,9 @@ var ErrBusy = errors.New("rooms: the conversation is busy")
 
 // ErrIncomplete is an idle input still missing its terminal transcript.
 var ErrIncomplete = errors.New("rooms: incomplete transcript")
+
+// ErrRunning is one that has said nothing yet, while a command it launched still runs and can bring the reply.
+var ErrRunning = fmt.Errorf("%w: a command of it still runs", ErrIncomplete)
 
 // Terminal is the evidence that can change the outcome of an idle input.
 type Terminal struct {

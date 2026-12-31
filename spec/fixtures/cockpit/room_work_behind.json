@@ -1,0 +1,270 @@
+{
+  "theirs": [
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "state": "open",
+        "me": "side_000000000000000000000002",
+        "host": "side_000000000000000000000003",
+        "people": [
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000002",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000003",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          }
+        ],
+        "agreed": [
+          "side_000000000000000000000002",
+          "side_000000000000000000000003"
+        ],
+        "session": {
+          "machine_id": "computer-Bob",
+          "session_id": "session-Bob-room_000000000000000000000001"
+        },
+        "rev": 4,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 1,
+        "now": [
+          {
+            "answers": "line_000000000000000000000004",
+            "side": "side_000000000000000000000003",
+            "doing": "thinking"
+          }
+        ],
+        "groups": true
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000005",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "connected"
+          }
+        },
+        {
+          "id": "line_000000000000000000000004",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        }
+      ]
+    },
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "state": "open",
+        "me": "side_000000000000000000000002",
+        "host": "side_000000000000000000000003",
+        "people": [
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000002",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000003",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          }
+        ],
+        "agreed": [
+          "side_000000000000000000000002",
+          "side_000000000000000000000003"
+        ],
+        "session": {
+          "machine_id": "computer-Bob",
+          "session_id": "session-Bob-room_000000000000000000000001"
+        },
+        "rev": 5,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 2,
+        "now": [
+          {
+            "answers": "line_000000000000000000000004",
+            "side": "side_000000000000000000000003",
+            "doing": "thinking"
+          }
+        ],
+        "groups": true
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000005",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "connected"
+          }
+        },
+        {
+          "id": "line_000000000000000000000004",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        },
+        {
+          "id": "line_000000000000000000000006",
+          "seq": 3,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "attachments": [
+              {
+                "name": "notes.txt",
+                "mime": "text/plain; charset=utf-8",
+                "size": 8
+              }
+            ],
+            "text": ""
+          }
+        }
+      ]
+    },
+    {
+      "row": {
+        "tasks_ready": true,
+        "attachments": true,
+        "calls": true,
+        "default_permission_mode": "default",
+        "id": "room_000000000000000000000001",
+        "state": "open",
+        "me": "side_000000000000000000000002",
+        "host": "side_000000000000000000000003",
+        "people": [
+          {
+            "human_mention": "@Bob",
+            "side": "side_000000000000000000000002",
+            "name": "Bob",
+            "assistant": "Kira",
+            "hue": "teal"
+          },
+          {
+            "human_mention": "@Alice",
+            "side": "side_000000000000000000000003",
+            "name": "Alice",
+            "assistant": "Friday",
+            "hue": "teal"
+          }
+        ],
+        "agreed": [
+          "side_000000000000000000000002",
+          "side_000000000000000000000003"
+        ],
+        "session": {
+          "machine_id": "computer-Bob",
+          "session_id": "session-Bob-room_000000000000000000000001"
+        },
+        "rev": 6,
+        "at": "2030-01-01T11:00:00Z",
+        "last_read_seq": 0,
+        "unread": 4,
+        "groups": true
+      },
+      "lines": [
+        {
+          "id": "line_000000000000000000000005",
+          "seq": 1,
+          "kind": "event",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "what": "connected"
+          }
+        },
+        {
+          "id": "line_000000000000000000000004",
+          "seq": 2,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "text": "@Friday what time?"
+          }
+        },
+        {
+          "id": "line_000000000000000000000006",
+          "seq": 3,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "attachments": [
+              {
+                "name": "notes.txt",
+                "mime": "text/plain; charset=utf-8",
+                "size": 8
+              }
+            ],
+            "text": ""
+          }
+        },
+        {
+          "id": "line_000000000000000000000007",
+          "seq": 4,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "attachments": [
+              {
+                "name": "notes.txt",
+                "mime": "text/plain; charset=utf-8",
+                "size": 8
+              }
+            ],
+            "text": ""
+          }
+        },
+        {
+          "id": "line_000000000000000000000008",
+          "seq": 5,
+          "kind": "said",
+          "side": "side_000000000000000000000003",
+          "assistant": true,
+          "at": "2030-01-01T11:00:00Z",
+          "body": {
+            "answers": "line_000000000000000000000004",
+            "text": "At noon."
+          }
+        }
+      ]
+    }
+  ]
+}

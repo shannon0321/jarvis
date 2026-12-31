@@ -38,5 +38,11 @@ and the to-do's row while the owner has the question (`asked`), while Main takes
 task without a next step (`left`) and once asking Main again changed nothing (`given_up`). It is recorded the same way
 (`-run QuestionTheOwnerHas`), and the line of Main's turn is drawn over each row (`SupervisionReportCard.test.tsx`).
 
+`room_work.json` is what the pages of two members of a group read, at every change, while the host's assistant works on a
+call: its owner's (`ours`) and a colleague's (`theirs`). The rooms' own test records it from installations that talk to each
+other (`UPDATE_GOLDEN=1 go test ./internal/assistant/rooms -run TakesThePlaceOfTheAssistantAtWork`), and the shared chat is
+shown those pages one after the other (`chat.test.tsx`). `room_work_behind.json` is what a colleague's page reads while files
+come ahead of the reply, one with each call (`-run ReplyLeftForTheNextCall`).
+
 Read by the web (`web/src/test-support/cockpit-fixture.ts`): `rail-fixture.test.tsx` files every row in its zone through the
 real rail. A new state of the rail gets its row here first. A preview server can serve it as it is.

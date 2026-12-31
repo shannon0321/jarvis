@@ -432,15 +432,6 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 	if !in.Groups || !in.RoomTasksV1 {
 		d.forgetTaskGroups(room, them, order)
 	}
-	changed := false // what a page shows without a new rev
-	if frame != nil {
-		now := theirNow(frame.Now)
-		d.with(room, func(l *live) {
-			p := l.peer(them)
-			changed = p.doing != now
-			p.doing, p.at = now, d.now()
-		})
-	}
 	if opened(r) && r.Closed == nil {
 		if r.Host == me {
 			d.connected(ctx, r, me)
@@ -468,10 +459,8 @@ func (d *Domain) apply(ctx context.Context, r roomstore.Room, them string, in as
 	if err != nil || !found {
 		return err
 	}
-	if changed || after.Rev != rev {
-		d.touched()
-	}
 	if after.Rev != rev {
+		d.touched()
 		d.tell(room)
 	}
 	return nil
@@ -502,16 +491,51 @@ func (d *Domain) keepTheirProfile(ctx context.Context, link, me, them string, ra
 	return nil
 }
 
+// takeFrame keeps the lines of a frame, then what the assistants are at: one at rest has its reply here by then. A host
+// speaks of everybody, a member of its own.
 func (d *Domain) takeFrame(ctx context.Context, r roomstore.Room, me, them string, frame assistantwire.RoomFrame, fromHost, capable bool) error {
-	if err := d.take(ctx, r, me, them, frame.Lines, fromHost, capable); err != nil {
+	doings := map[string]string{them: theirNow(frame.Now)}
+	d.with(r.ID, func(l *live) {
+		// Noted before the lines are kept: a frame for another member can read them from then on (fill).
+		if p := l.peer(them); doings[them] != "" {
+			p.ends = ""
+		} else if n := len(frame.Lines); n > 0 {
+			p.ends = frame.Lines[n-1].ID
+		}
+	})
+	added, err := d.take(ctx, r, me, them, frame.Lines, fromHost, capable)
+	if err != nil {
+		return err
+	}
+	if fromHost {
+		for _, o := range frame.Others {
+			if o.Side != them {
+				doings[o.Side] = theirNow(o.Doing)
+			}
+		}
+	}
+	changed := false // what a page shows without a new rev
+	d.with(r.ID, func(l *live) {
+		for _, p := range r.People {
+			if p.Side == them || fromHost && p.Side != me {
+				peer := l.peer(p.Side)
+				changed = changed || peer.doing != doings[p.Side]
+				peer.doing, peer.at = doings[p.Side], d.now()
+			}
+		}
+	})
+	if changed {
+		d.touched()
+	}
+	if err := d.arrived(ctx, r, me, added, fromHost); err != nil {
 		return err
 	}
 	return d.takeReactions(ctx, r, me, them, frame)
 }
 
 // take keeps the lines of a frame of r: from a member them, its own, which the host numbers; from the host, the numbered
-// ones. A line a person of theirs wrote tells the owner.
-func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, lines []assistantwire.RoomLine, fromHost, capable bool) error {
+// ones. It answers those that are new here.
+func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, lines []assistantwire.RoomLine, fromHost, capable bool) ([]roomstore.Line, error) {
 	if !fromHost {
 		n := 0
 		d.with(r.ID, func(l *live) { n = l.peer(them).lines.take(d.now(), len(lines), lineBurst, linesPerSecond) })
@@ -552,19 +576,18 @@ func (d *Domain) take(ctx context.Context, r roomstore.Room, me, them string, li
 		}
 		kept = append(kept, l)
 	}
-	if len(kept) == 0 {
-		return nil
+	switch {
+	case len(kept) == 0:
+		return nil, nil
+	case fromHost:
+		return d.store().Follow(ctx, r.ID, me, kept)
 	}
-	var added []roomstore.Line
-	var err error
-	if fromHost {
-		added, err = d.store().Follow(ctx, r.ID, me, kept)
-	} else {
-		added, err = d.store().Receive(ctx, r.ID, kept)
-	}
-	if err != nil {
-		return err
-	}
+	return d.store().Receive(ctx, r.ID, kept)
+}
+
+// arrived is what follows lines that are new here: one a person of theirs wrote tells the owner, and a host looks at how
+// its questions stand.
+func (d *Domain) arrived(ctx context.Context, r roomstore.Room, me string, added []roomstore.Line, fromHost bool) error {
 	questions := false
 	for _, l := range added {
 		if personsLine(l) {

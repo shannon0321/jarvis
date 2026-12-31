@@ -401,8 +401,12 @@ a new screen reuses the one beside it.
   `--neutral-bubble`. Replies are unboxed.
 - **Rule.** Shared chats show public messages, one-line task links and a dashed frame for the owner's actual
   private messages and decisions. Show shared goals and their participant steps in the task column.
-  **Reject** rendering agent activity, tool calls or thinking in either conversation, or expanding task progress
-  in the message stream. See `web/src/views/people/chat.test.tsx` and `around.test.tsx`.
+  An assistant at work has a bubble after the messages, in the place and the frame of its next one, with the blue mark
+  and the word of all work under way (the owner's asks, 2026-12-30 and 2026-12-31). The reply takes its place in one
+  step. It folds away when no more words come. A private question has the same mark in its dashed frame.
+  **Reject** saying in either conversation what the assistant does (tool calls, steps, thinking), a bubble for one that
+  waits for its owner, or expanding task progress in the message stream. See `web/src/views/people/chat.test.tsx`
+  and `around.test.tsx`.
 - Reply bar (`ReplyBar.tsx`): only under a finished turn's last words, never under its earlier words or a reply still
   streaming; after the time it says how long the turn worked. The pointer over the reply or keyboard focus shows it, and it lingers
   250 ms. A reply cut short by an error carries a line saying so.

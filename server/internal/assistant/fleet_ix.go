@@ -1622,6 +1622,7 @@ func (s *Service) NodeDetached(machine string) {
 	}
 	s.cancelMachineInteractions(machine)
 	s.terminals.Detached(context.Background(), machine) // the main conversation's terminal rows (assistant/terminalwait)
+	s.rooms.Unreachable(machine)                        // the shared chats' assistants there are not seen at work any more
 	s.sessionsChanged(machine)
 }
 
