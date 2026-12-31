@@ -20,6 +20,7 @@
   "codex_send_queued_failed": "The queued Codex send did not complete. Check the agent before sending again.",
   "codex_send_writer_busy": "Codex still has a writer for this session. The message was not sent.",
   "codex_send_already_live": "The Codex session is already running. Send with settings without resuming it.",
+  "draining": "The computer is switching agent runners.",
   "driver_away": "{agent} can’t be asked right now: its connection on this computer is still starting or has stopped. Try again in a moment.",
   "launcher_check_unsupported": "{runtime} can’t test its launchers from Persona. Start an Agent on it to see whether it answers.",
   "agy_external_terminal": "This chat is open in Antigravity CLI. Continue in its terminal, or close it there to send here.",

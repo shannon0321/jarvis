@@ -82,7 +82,6 @@
   "admission_reroute": "Moved from {from} to {to}: {reason}",
   "gateway_quota_wait": "The account pool is at its usage limit. An account is expected to recover around {time}.",
   "gateway_quota_unsaved": "Persona could not save this task's wait for the account pool. Try starting the task again.",
-  "admission_runner_draining": "The computer is switching agent runners.",
   "admission_queued": "Queued, the hub will retry automatically: {reason}",
   "queued_send_failed": "A queued task could not be handed to its Agent: {reason}",
   "agent_waiting": "Starts by itself after “{task}” closes.",

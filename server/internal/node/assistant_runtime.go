@@ -13,6 +13,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
 	"github.com/shannon0321/jarvis/server/internal/filemeta"
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/node/assistantrt"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -25,7 +26,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // The assistant on an agent runtime (AGENTS/integrations/runtimes.md "Assistant"; DSH first): a runtime that declares
@@ -327,7 +327,7 @@ func (n *Node) runtimeStartWith(ctx context.Context, h *runtimeConn, params map[
 	}
 	method := sessiontools.RuntimeLaunchMethod(params)
 	if method == "session.start" && h.drainState() != runnergen.Serving {
-		return nil, &rpc.Error{Code: "draining"}
+		return nil, refusal("draining", i18n.T(i18n.From(ctx), "rpc-errors.draining"), nil)
 	}
 	if err := h.peer.Call(cctx, method, params, &res); err != nil {
 		return nil, err

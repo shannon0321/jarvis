@@ -434,3 +434,26 @@ func TestReconnectedRunnerConfirmsItsRoleBeforeStarting(t *testing.T) {
 		})
 	}
 }
+
+func TestAsyncRunnerDrainRecordsAVisibleRefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, cwd := testNode(t)
+		n.runtimes = newRuntimeRegistry()
+		n.runtimeHost = &RuntimeHost{reg: n.runtimes, autoCompanions: true}
+		h := switchRuntimeFixture(t, n, "codex", func(method string, _ map[string]any) (any, error) {
+			t.Errorf("unexpected call to draining runner: %s", method)
+			return nil, &rpc.Error{Code: "unsupported"}
+		})
+		h.runner = &noderunner.Record{Kind: "codex"}
+		h.drain = runnergen.Draining
+		row, err := n.startRuntimeAsync(h, runtimeStartParams{Cwd: cwd, Launcher: "codex", SessionID: "pending"})
+		if err != nil || !row.Starting {
+			t.Fatalf("initial session: %+v, %v", row, err)
+		}
+		synctest.Wait()
+		_, failed := n.starts.failed(row.SessionID)
+		if failed.Starting || failed.StartErrorCode != "draining" || failed.StartError == "" {
+			t.Fatalf("starting=%v code=%q error=%q", failed.Starting, failed.StartErrorCode, failed.StartError)
+		}
+	})
+}

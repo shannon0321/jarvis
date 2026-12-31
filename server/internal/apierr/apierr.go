@@ -311,6 +311,7 @@ func LocalizedBody(status int, code string, err error, l i18n.Lang) map[string]a
 }
 
 var rpcFailureKeys = map[string]string{
+	"draining":                   "rpc-errors.draining",
 	"fork_unsupported":           "rpc-errors.fork_unsupported",
 	"fork_turn_running":          "rpc-errors.fork_turn_running",
 	"fork_mismatch":              "rpc-errors.fork_mismatch",
@@ -647,7 +648,7 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 		return i18n.Localize(launcherdiag.Message(data["reason"].(string)), l)
 	}
 	switch code {
-	case "readonly_unsupported", proto.CodeDirectoryUntypable, "omp_options", proto.CodeAgyCompanionOffline: // refusal needs no request parameters
+	case "draining", "readonly_unsupported", proto.CodeDirectoryUntypable, "omp_options", proto.CodeAgyCompanionOffline: // refusal needs no request parameters
 		return i18n.T(l, rpcFailureKeys[code])
 	case proto.CodeNoFolder:
 		arg := func(k string) string { s, _ := data[k].(string); return s }

@@ -101,7 +101,7 @@ func TestCallNotFoundReason(t *testing.T) {
 
 // The hub localizes start refusals with no parameters for both a session's start_error and the HTTP response.
 func TestPlainStartRefusalLocalization(t *testing.T) {
-	for _, code := range []string{"readonly_unsupported", "directory_untypable", "omp_options", proto.CodeAgyCompanionOffline} {
+	for _, code := range []string{"draining", "readonly_unsupported", "directory_untypable", "omp_options", proto.CodeAgyCompanionOffline} {
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans} {
 			want := i18n.T(lang, "rpc-errors."+code)
 			if got := Sentence(lang, code, nil); got != want || got == "" || got == "rpc-errors."+code {

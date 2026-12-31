@@ -22,6 +22,7 @@
   "codex_send_queued_failed": "排队的 Codex 消息未确认投递。请先检查会话再重发。",
   "codex_send_writer_busy": "Codex 仍有进程在写入这个会话。消息未发送。",
   "codex_send_already_live": "Codex 会话已经运行，请直接发送并指定设置。",
+  "draining": "电脑正在切换智能体运行进程。",
   "driver_away": "现在还问不了 {agent}：它在这台电脑上的连接正在启动或已停止，请稍后再试。",
   "launcher_check_unsupported": "{runtime} 不支持从 Persona 测试启动器。可以直接用它启动一个 Agent 看看是否有回答。",
   "agy_external_terminal": "此会话已在 Antigravity CLI 中打开。请在原终端继续，或在原终端关闭会话后回到这里发送。",

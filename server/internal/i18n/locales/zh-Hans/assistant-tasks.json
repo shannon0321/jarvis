@@ -82,7 +82,6 @@
   "admission_reroute": "已从 {from} 改派到 {to}：{reason}",
   "gateway_quota_wait": "账号池已达用量上限，预计有账号会在 {time} 左右恢复。",
   "gateway_quota_unsaved": "Persona 无法保存此任务的账号池等待状态，请重新启动任务。",
-  "admission_runner_draining": "电脑正在切换智能体运行进程。",
   "admission_queued": "排队中，hub 会自动重试：{reason}",
   "queued_send_failed": "排队的任务没能交给 Agent：{reason}",
   "agent_waiting": "「{task}」结束后自动开始。",
