@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -368,7 +369,7 @@ func TestRuntimeStartsStreamsMultimodalTurnsAndAcknowledgesLiveControls(t *testi
 	}
 	argv := strings.Join(p.spec.Args, " ")
 	for _, flag := range []string{"-p --input-format stream-json --output-format stream-json --include-partial-messages --verbose",
-		"--session-id " + sid, "--permission-mode plan", "--model sonnet", "--effort high", "--mcp-config mcp/" + sid + ".json", "Use Persona MCP a2a_create or a2a_send"} {
+		"--session-id " + sid, "--permission-mode plan", "--model sonnet", "--effort high", "--mcp-config mcp/" + sid + ".json", prompts.RenderInteractiveA2A()} {
 		if !strings.Contains(argv, flag) {
 			t.Fatalf("argv %q lacks %q", argv, flag)
 		}

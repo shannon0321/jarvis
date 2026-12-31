@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 )
 
 func listRequest() request {
@@ -476,7 +477,7 @@ func TestTerminalMCPInstructionsReflectTheAuthorizedCollaborationTools(t *testin
 			t.Fatal(err)
 		}
 		value, _ := out.(map[string]any)["instructions"].(string)
-		if got := strings.Contains(value, "Use Persona MCP a2a_create or a2a_send"); got != want {
+		if got := strings.Contains(value, prompts.RenderInteractiveA2A()); got != want {
 			t.Fatalf("scoped initialize instructions = %q, want guidance: %v", value, want)
 		}
 	}

@@ -94,6 +94,11 @@ parallel channel.
 
 For managed work, follow the [supervision and context rules](design/agent-harness.md).
 
+- **Rule.** Share [peer guidance](../server/internal/prompts/agents/interactive_a2a.md) across harnesses. Prefer
+  Persona MCP for collaboration and allow direct shell use when the task involves the CLI itself.
+- **Reject.** Turning a delegation preference into a ban on testing, benchmarking or operating agent CLIs.
+  See the [rendered guidance test](../server/internal/prompts/a2a_message_test.go).
+
 ## Defining a tool
 
 1. Write `prompts/mcp/<scene>/<tool>.md`. The description says what the tool does, when to use it and what comes

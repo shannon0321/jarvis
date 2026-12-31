@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -295,7 +296,7 @@ func TestCompanionStreamsAndSteers(t *testing.T) {
 			case spec := <-launches:
 				command := strings.Join(spec.Args, " ")
 				if spec.Program != "bash" || spec.Args[1] != invocation || !slices.Equal(spec.Args[len(spec.Args)-2:], []string{"app-server", "--stdio"}) ||
-					!strings.Contains(command, "Use Persona MCP a2a_create or a2a_send") ||
+					!strings.Contains(command, prompts.RenderInteractiveA2A()) ||
 					!strings.Contains(command, "model_provider=fixture") || !strings.Contains(command, "features.default_mode_request_user_input=true") ||
 					!strings.Contains(command, `mcp_servers.persona.env_vars=["PERSONA_HOME","PERSONA_SESSION_TOOL_TICKET","PERSONA_SESSION_ID"]`) ||
 					!slices.Contains(spec.Env, "PERSONA_SESSION_ID="+started.Session.SessionID) ||

@@ -1183,7 +1183,7 @@ func TestSessionsWithCollaborationToolsGetTheirRoutingRule(t *testing.T) {
 				}
 			} `json:"_meta"`
 		}
-		if err := json.Unmarshal(created.Params, &meta); err != nil || !strings.Contains(meta.Meta.Antigravity.SystemPrompt.Append, "a2a_create") {
+		if err := json.Unmarshal(created.Params, &meta); err != nil || meta.Meta.Antigravity.SystemPrompt.Append != prompts.RenderInteractiveA2A() {
 			t.Fatalf("session/new = %s", created.Params)
 		}
 		f.close()

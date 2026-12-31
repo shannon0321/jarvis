@@ -7,6 +7,14 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+func TestPeerGuidanceAllowsDirectCLIWork(t *testing.T) {
+	guide := RenderInteractiveA2A()
+	if !strings.Contains(guide, "Prefer Persona MCP a2a_create or a2a_send") ||
+		!strings.Contains(guide, "run agent CLIs directly") || strings.Contains(guide, "Never shell out") {
+		t.Fatalf("peer guidance must distinguish collaboration from direct CLI work: %q", guide)
+	}
+}
+
 // A peer message reaches its recipient with one short note naming the sender, when to answer and the exact persona_call
 // call shape, then the sender's text as it was written (no second JSON envelope alongside message_source).
 func TestA2AMessageIsAPeerEnvelopeWithTheSendersAddress(t *testing.T) {
