@@ -1,7 +1,7 @@
 import { api, sessionPath } from "./api";
 import { ReadRetry, retryableRead } from "./read-retry";
 import { runtimeIdentity } from "./runtime-list";
-import { dueMarks, newMark, nextDue, seenCopy, settleMark, unansweredMarks, type ReadPosition, type SeenMark } from "./seen-outbox";
+import { dueMarks, isSupervisorSession, newMark, nextDue, seenCopy, settleMark, unansweredMarks, unreadCompletion, unseen, type ReadPosition, type SeenMark } from "./seen-outbox";
 import { sessionFromPatch } from "./session-entity";
 import { writeSessionRows } from "./store-sessions";
 import { isOpen, send } from "./store-socket";
@@ -26,8 +26,8 @@ export function markSeen(list: Session[]) {
     // and honor a more recent local state (for example, an agent that has started working again).
     const current = retained.get(id);
     const s = current && changedAt(current) >= changedAt(given) ? current : given;
+    if (!unseen(s)) continue;
     const mark = newMark(s, Date.now(), now);
-    if (!mark) continue;
     marks[id] = deliverSeen(s.machine_id, s.session_id, mark);
     changed.push({ ...seenCopy(s), seen_at: mark.localSeenAt });
   }
@@ -38,12 +38,12 @@ export function markSeen(list: Session[]) {
 }
 /** The user saw this finished turn. Hold the same turn seen here while the receipt reaches the manager. */
 export function markResultSeen(s: Session, position?: ReadPosition) {
+  if (isSupervisorSession(s) || !(unseen(s) || unreadCompletion(s))) return;
   const id = runtimeIdentity(s);
   const now = Date.now(), previous = state.seen[id];
   // A child listed only under its parent can advance without going through the main session list.
   if (previous && settleMark(s, previous, now)) return;
   const pending = newMark(s, now);
-  if (!pending) return;
   if (position && state.features.includes("session_read_cursor")) pending.position = position;
   // A paged list can move on before the transcript does. Reconcile before publishing or sending a receipt.
   const summary = state.sessionSummaries.find((row) => runtimeIdentity(row) === id);

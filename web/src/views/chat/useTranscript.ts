@@ -20,6 +20,7 @@ interface Actions {
   loadLater?: Watch["loadLater"];
   /** Keep the loaded prefix until the viewport returns to the end. */
   setFollowing?: Watch["setFollowing"];
+  pinUnread?: Watch["pinUnread"];
   expandFold: ExpandFold;
   reload: () => void;
 }
@@ -95,6 +96,7 @@ export function useTranscript(mid: string, sid: string, opts: HistoryOptions & {
       loadLater: () => current()?.loadLater() ?? Promise.resolve(undefined),
       expandFold: (fold, signal, batch) => current()?.expandFold(fold, signal, batch) ?? Promise.resolve(false),
       setFollowing: (following) => current()?.setFollowing(following),
+      pinUnread: (pin) => current()?.pinUnread(pin),
       reload: () => current()?.readPage(),
     };
   }, [scope]);

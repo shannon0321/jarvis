@@ -187,6 +187,8 @@ export function transcriptHistory(
         ? (signal) => readCollapsedPrefix(before, signal) : undefined,
       apply(page) {
         if (page.history && !acceptHistory(page.history)) return false;
+        // A page requested at an old head cannot bridge a window trimmed past it.
+        if (before !== undefined && (state.items[0]?.seq ?? Infinity) > before) return false;
         checkPrefix(page, before);
         tail.applyEarlier(page.items, Boolean(page.has_more));
         return true;
@@ -633,9 +635,10 @@ export function transcriptHistory(
       if (wanted) sync();
       else checkStale();
     },
+    pinUnread: tail.pinUnread,
     setFollowing: (following: boolean) => {
       if (following) range.cancel();
-      if (!tail.setFollowing(following)) return;
+      if (!tail.setFollowing(following) || tail.keepsPrefix()) return;
       earlier.cancel();
       if (source === "replacing") return;
       if (tail.laterCursor() !== undefined && !liveCoverageComplete()) {

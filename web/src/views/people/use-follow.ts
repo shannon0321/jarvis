@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 /** How near the end still counts as at it, and how near the top asks for older lines. */
 const AT_END = 48, NEAR_TOP = 240;
 
-export function useFollow({ scroller, content, first, older, more, onEnd }: {
+export function useFollow({ scroller, content, first, older, more, onEnd, atEnd }: {
   scroller: RefObject<HTMLDivElement | null>;
   content: RefObject<HTMLDivElement | null>;
   /** The key of the first row: it changes when older ones came above. */
@@ -14,8 +14,8 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
   more: boolean;
   /** The reader came to the end. */
   onEnd: () => void;
+  atEnd: RefObject<boolean>;
 }) {
-  const stick = useRef(true);
   const anchors = useRef<{ row: Element; bottom: number }[]>([]);
   const latest = useRef({ older, more, onEnd });
   useLayoutEffect(() => { latest.current = { older, more, onEnd }; });
@@ -24,7 +24,7 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
   const align = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    if (stick.current) el.scrollTop = el.scrollHeight;
+    if (atEnd.current) el.scrollTop = el.scrollHeight;
     else {
       const held = anchors.current.find(({ row }) => row.isConnected);
       if (!held) return;
@@ -34,7 +34,7 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
       el.scrollTop += shift;
       for (const anchor of anchors.current) anchor.bottom += shift;
     }
-  }, [scroller]);
+  }, [scroller, atEnd]);
   useLayoutEffect(align);
   useEffect(() => {
     const el = scroller.current, inside = content.current;
@@ -52,8 +52,8 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END;
-    if (stick.current) {
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END;
+    if (atEnd.current) {
       anchors.current = [];
       latest.current.onEnd();
     } else {
@@ -68,6 +68,6 @@ export function useFollow({ scroller, content, first, older, more, onEnd }: {
       }
     }
     if (latest.current.more && el.scrollTop < NEAR_TOP) latest.current.older();
-  }, [scroller, content]);
-  return { onScroll, atEnd: stick };
+  }, [scroller, content, atEnd]);
+  return { onScroll, atEnd };
 }

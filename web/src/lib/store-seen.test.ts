@@ -191,6 +191,18 @@ describe("viewing a chat marks it seen", () => {
     expect(seenPosts().map(([url]) => url)).toEqual([path, path]);
   });
 
+  it("sends the completed position once while a newer turn is working", () => {
+    const row = unread({ completed_at: completion, state: "working", status: "working" });
+    const socket = online([row]);
+    socket.push({ type: "hello", features: ["sessions_delta", "session_read_cursor"], event_stream: "e", event_seq: 1 });
+    markResultSeen(row, { seq: 7, history: "history-a" });
+    markResultSeen(row, { seq: 8, history: "history-a" });
+    expect(shown()).toBe("working");
+    expect(seenPosts().map(([url]) => url)).toEqual([
+      `/sessions/mac/s1/seen?completed_at=${encodeURIComponent(completion)}&last_read_seq=7&history=history-a`,
+    ]);
+  });
+
   const completed = () => unread({ status: "idle", seen_at: "2026-01-01T00:01:00.12Z", completed_at: completion });
   const working = () => unread({ status: "working", state: "working" });
   const finish = (s: Socket, row = completed()) => s.push({ type: "sessions", machine_id: "mac", sessions: [row] });
@@ -270,7 +282,7 @@ describe("viewing a chat marks it seen", () => {
     });
     expect(shown()).toBe("unread");
     expect(() => viewSession("mac", "s1")).not.toThrow();
-    expect(seenPosts()).toEqual([]);
+    expect(seenPosts().map(([path]) => path)).toEqual(["/sessions/mac/s1/seen?completed_at=" + encodeURIComponent(completion)]);
 
     finish(s, working());
     const next = "2026-01-01T00:02:00Z";
@@ -278,7 +290,8 @@ describe("viewing a chat marks it seen", () => {
       rows: [{ ...completed(), completed_at: next, waiting: false }],
     });
     finish(s, { ...completed(), completed_at: next });
-    expect(seenPosts().map(([path]) => path)).toEqual(["/sessions/mac/s1/seen?completed_at=" + encodeURIComponent(next)]);
+    expect(seenPosts().map(([path]) => path)).toEqual([completion, next].map((at) =>
+      "/sessions/mac/s1/seen?completed_at=" + encodeURIComponent(at)));
   });
 
   it("holds the paged list's summary rows seen too", () => {

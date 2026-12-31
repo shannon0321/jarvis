@@ -992,6 +992,23 @@ describe("what stands beside the chat", () => {
 });
 
 describe("what the owner has read", () => {
+  it.each([false, true])("opens a room unread boundary only for arrivals while scrolled away (%s)", async (away) => {
+    lines = [said(1, BOB, "Already read")];
+    await show(open({ last_read_seq: 1 }));
+    const scroll = host.querySelector<HTMLElement>("[data-room-scroll]")!;
+    if (away) {
+      Object.defineProperties(scroll, { scrollHeight: { value: 900 }, clientHeight: { value: 400 } });
+      scroll.scrollTop = 100;
+      await act(async () => scroll.dispatchEvent(new Event("scroll")));
+    }
+    lines.push(said(2, BOB, "New reply"));
+    Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2",
+      rows: [{ id: ID, row: { ...room, rev: 2, unread: 1 } }] });
+    await settle();
+    expect(Boolean(host.querySelector("[data-unread-divider]"))).toBe(away);
+    expect(sent("PATCH", `/rooms/${ID}`).map((call) => call.body)).toEqual(away ? [] : [{ seen: 2 }]);
+  });
+
   it("keeps a room's unread boundary above the viewport until the reader jumps and returns", async () => {
     let top = -90;
     const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {

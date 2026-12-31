@@ -113,6 +113,12 @@ export function markSeen(room: RoomRow, seq: number) {
   });
 }
 
+/** Acknowledged through this position, including a receipt on its way to the manager. */
+export function useRoomReadSeq(room: RoomRow): number {
+  const manager = useShownManager();
+  return useSyncExternalStore(followSeen, () => Math.max(room.last_read_seq ?? 0, seen.get(`${manager}/${room.id}`)?.seq ?? 0));
+}
+
 export function useRoomUnread(room: RoomRow): boolean {
   const manager = useShownManager();
   return useSyncExternalStore(followSeen, () => roomUnread(room) && seen.get(`${manager}/${room.id}`)?.rev !== room.rev);

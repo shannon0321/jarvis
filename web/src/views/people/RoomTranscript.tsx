@@ -10,7 +10,7 @@ import { openChatBeside } from "../../lib/panel";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { roomMentionTargets } from "../../lib/room-mentions";
 import { questionOf, readOlder, saidText, useRoomTalk, type TalkLine } from "../../lib/room-talk";
-import { isGroup, markSeen, partnerOf, personOf, useRoom } from "../../lib/rooms";
+import { isGroup, markSeen, partnerOf, personOf, useRoom, useRoomReadSeq } from "../../lib/rooms";
 import { emptyTaskIndex } from "../../lib/tasks";
 import type { RoomRow } from "../../lib/types";
 import { usePageVisible } from "../../lib/use-page-visible";
@@ -21,7 +21,7 @@ import { Icon } from "../../ui/icons";
 import { ScrollFade } from "../../ui/ScrollFade";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
-import { useUnreadBoundary, useUnreadPages } from "../chat/UnreadBoundary";
+import { useUnreadBoundary, useUnreadPages, useUnreadRange } from "../chat/UnreadBoundary";
 import { eventWords, Fold, Note, PrivateBox, Said } from "./ChatRows";
 import { setRoomReply } from "./drafts";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
@@ -70,6 +70,7 @@ function escapeSelector(value: string): string {
 function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow?: boolean }) {
   const talk = useRoomTalk(room);
   const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
   const highlight = useRef<{ el: HTMLElement; timer: number } | null>(null);
   const jumpGen = useRef(0);
   const [revealLine, setRevealLine] = useState<{ id: string; seq: number }>();
@@ -83,18 +84,31 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   const blocks = own?.blocks ?? NO_BLOCKS;
   const group = isGroup(room);
   // Only numbered public messages and questions count. The owner's assistant is another sender.
+  const read = useRoomReadSeq(room);
   const incoming = useMemo(() => talk.lines.filter((line) =>
     (line.kind === "said" || line.kind === "ask") && (line.side !== room.me || line.assistant)
-    && line.seq && line.seq > (room.last_read_seq ?? 0)), [talk.lines, room.me, room.last_read_seq]);
+    && line.seq && line.seq > read), [talk.lines, room.me, read]);
   const newest = incoming.at(-1)?.seq;
-  const before = talk.current && talk.more && incoming.length < room.unread ? talk.lines[0]?.seq : undefined;
-  const resume = useUnreadPages(before, talk.loadingOlder, talk.older);
-  const first = room.last_read_seq !== undefined && room.unread && before === undefined ? incoming[0]?.id : undefined;
-  const start = useMemo(() => first ? { id: first, row: first, count: room.unread } : undefined, [first, room.unread]);
+  const visible = usePageVisible();
+  const onScreen = () => visible && !scroller.current?.closest("[inert], [hidden]");
+  const range = useUnreadRange(room.id, talk.current ? newest ?? read : undefined,
+    read, room.unread > 0, () => atEnd.current && onScreen());
+  const after = range.after;
+  const open = room.last_read_seq !== undefined && room.unread > 0 && after !== undefined;
+  const firstSeq = talk.lines.find((line) => line.seq !== undefined)?.seq;
+  const before = after !== undefined && open && talk.more && firstSeq !== undefined && firstSeq > after + 1
+    && incoming.length < room.unread ? firstSeq : undefined;
+  const resume = useUnreadPages(open, talk.current ? before : undefined, talk.loadingOlder, talk.older);
+  const start = useMemo(() => {
+    if (!open || after === undefined || before !== undefined) return undefined;
+    const pending = incoming.filter((line) => line.seq! > after);
+    const first = pending[0]?.id;
+    return first ? { id: first, row: first, count: pending.length } : undefined;
+  }, [open, after, before, incoming]);
   const unread = useUnreadBoundary(scroller, start, (marker) => {
     atEnd.current = false;
     marker.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-  }, resume);
+  }, () => { if (newest !== undefined) markSeen(room, newest); }, resume);
   const boundary = unread.anchor?.id;
   const rows = useMemo(() => {
     const cards = needs.map((need): Block => ({
@@ -104,13 +118,13 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   }, [talk.lines, blocks, needs, room.me, talk.more, group, boundary]);
   const latestQuestions = rows.findLast((row) => row.kind === "private" && row.blocks.some((block) => block.kind === "question"));
 
-  const visible = usePageVisible();
   const onEnd = useCallback(() => {
-    if (visible && talk.current && before === undefined && unread.canRead && newest && room.unread > 0 && !scroller.current?.closest("[inert]")) markSeen(room, newest);
-  }, [visible, talk.current, before, unread.canRead, newest, room]);
-  const { onScroll, atEnd } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd });
+    if (visible && talk.current && range.observed && before === undefined && unread.canRead
+      && newest && room.unread > 0 && !scroller.current?.closest("[inert], [hidden]")) markSeen(room, newest);
+  }, [visible, talk.current, range.observed, before, unread.canRead, newest, room]);
+  const { onScroll } = useFollow({ scroller, content, first: rows[0]?.key ?? "", older: talk.older, more: talk.more, onEnd, atEnd });
   // The shell can uncover a mounted conversation without changing the room.
-  useEffect(() => { if (atEnd.current || unread.dismissed) onEnd(); });
+  useEffect(() => { if (atEnd.current) onEnd(); });
 
   // A page of public turns can contain no private messages. Page by transcript coverage.
   const oldest = talk.lines[0]?.at, oldestOwn = own?.oldest;

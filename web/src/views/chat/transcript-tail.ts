@@ -44,6 +44,7 @@ export function transcriptTail(
 ) {
   let { items: latest, hasMore } = windowState();
   let following = true;
+  let pinned = false;
   let floor: number | undefined;
   let through: number | undefined;
   const update = (merge: (have: Item[]) => Item[], display = merge, replace = false, reviseWindow = false) => {
@@ -51,10 +52,11 @@ export function transcriptTail(
     const updated = merge(previous);
     const start = tailWindowStart(updated, FOLLOWING_EXCHANGES, MAX_WINDOW_ITEMS);
     const next = latest = start ? updated.slice(start) : updated;
+    const trimVisible = following && !pinned && through === undefined;
     if (start) {
       hasMore = true;
       floor = next[0].seq;
-      if (following) {
+      if (trimVisible) {
         folds.discardBefore(floor);
         publish({ hasMore: true });
       }
@@ -64,10 +66,10 @@ export function transcriptTail(
       if (reviseWindow) publish({ items: display(windowState().items) });
       return;
     }
-    const trim = following ? floor : undefined;
+    const trim = trimVisible ? floor : undefined;
     const have = windowState().items;
     // Away from the end the reader keeps every loaded row: a head trimmed above them would move what they read.
-    const items = display !== merge || (!replace && have !== previous) ? display(have) : replace || following ? next : updated;
+    const items = display !== merge || (!replace && have !== previous) ? display(have) : replace || trimVisible ? next : updated;
     publish({ items: keepExchangeFrom(items, trim) });
   };
   const release = () => {
@@ -101,6 +103,8 @@ export function transcriptTail(
       following = next;
       return next;
     },
+    pinUnread(pin: boolean) { pinned = pin; },
+    keepsPrefix: () => pinned && through === undefined,
     trim() {
       if (release()) {
         folds.clear();
@@ -108,6 +112,7 @@ export function transcriptTail(
         publish({ items: latest, hasMore });
         return;
       }
+      if (pinned) return;
       const first = latest[0]?.seq;
       const { items: have } = windowState();
       if (first === undefined || (have[0]?.seq ?? Infinity) >= first) return;
@@ -172,7 +177,7 @@ export function transcriptTail(
       if (snapshot) hasMore = event.more || (event.active && !replace && hasMore);
       const merge = merger(newest);
       update(merge, visible === newest && visiblePushes === pushes ? merge : merger(visible, visiblePushes), replace, !snapshot && visible.length > 0);
-      if (snapshot && (replace || !event.active)) publish({ hasMore });
+      if (snapshot && (replace || (!event.active && !pinned))) publish({ hasMore });
       return hidden;
     },
   };

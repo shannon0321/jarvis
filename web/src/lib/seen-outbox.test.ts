@@ -21,8 +21,8 @@ describe("seen outbox", () => {
 
   it("only waits for unread agents", () => {
     expect(newMark(row(), T0)).toBeDefined();
-    expect(newMark(row({ state: "idle" }), T0)).toBeUndefined();
-    expect(newMark(row({ state: "working", status: "working" }), T0)).toBeUndefined();
+    expect(unseen(row({ state: "idle" }))).toBe(false);
+    expect(unseen(row({ state: "working", status: "working" }))).toBe(false);
   });
 
   it("waits for Just finished agents too, and shows them seen meanwhile (#9751)", () => {
@@ -34,7 +34,7 @@ describe("seen outbox", () => {
     expect(shown.work).toEqual({ phase: "done", line: "Merged", just_finished: false });
     expect(markOver({ ...finished, seen_at: "2026-01-01T00:00:03Z", work: { phase: "done", line: "Merged" } }, mark, T0 + 3000)).toBe(true);
     // a done one seen after its turn ended waits for nothing
-    expect(newMark(row({ state: "idle", work: { phase: "done", line: "Merged" }, seen_at: "2026-01-01T00:00:01Z" }), T0)).toBeUndefined();
+    expect(unseen(row({ state: "idle", work: { phase: "done", line: "Merged" }, seen_at: "2026-01-01T00:00:01Z" }))).toBe(false);
   });
 
   it("reads a turn nobody looked at by the hub's own Unread rule (#14447)", () => {
@@ -54,7 +54,6 @@ describe("seen outbox", () => {
     expect(unopened(done({ assistant: true }))).toBe(false); // a Persona chat keeps its own marks
     expect(unopened(done({ todo_role: "leader" }))).toBe(false); // a supervisor never lights unread dots
     expect(unseen(row({ todo_role: "leader" }))).toBe(false);
-    expect(newMark(row({ todo_role: "leader" }), T0)).toBeUndefined();
   });
 
   it("waits for Finished, not opened agents too, and shows them seen meanwhile (#14447)", () => {

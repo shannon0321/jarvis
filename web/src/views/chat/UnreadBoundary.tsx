@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import { SEARCH_PAGES } from "../../lib/chat-search";
 import { hanLang } from "../../lib/fonts";
@@ -17,21 +17,46 @@ export interface UnreadStart {
   count: number;
 }
 
+interface UnreadRange {
+  scope: string;
+  through: number;
+  after: number;
+}
+
+/** Advance the visit's watched prefix only while it reaches the end. A missed range survives
+ * returning to the end until the reader acknowledges it. */
+export function useUnreadRange(scope: string, newest: number | undefined, read: number, unread: boolean, watching: () => boolean) {
+  const [range, setRange] = useState<UnreadRange>();
+  const here = range?.scope === scope ? range : undefined;
+  useLayoutEffect(() => {
+    if (newest === undefined) return;
+    const through = Math.max(here?.through ?? 0, newest);
+    let after = Math.max(read, here?.after ?? (unread ? read : through));
+    if (here && after >= here.through && watching()) after = Math.max(after, through);
+    if (here?.through !== through || here.after !== after) setRange({ scope, through, after });
+  });
+  const after = Math.max(read, here?.after ?? read);
+  return {
+    after: here && after < here.through ? after : undefined,
+    observed: newest !== undefined && here !== undefined && here.through >= newest,
+  };
+}
+
 /** Never put a divider at a page cut. Stop at the same budget as history navigation or a stalled cursor. */
-export function useUnreadPages(before: number | undefined, loading: boolean, older: () => void) {
+export function useUnreadPages(open: boolean, before: number | undefined, loading: boolean, older: () => void) {
   const batch = useRef({ pages: 0, before: Infinity });
   const [stopped, setStopped] = useState(false);
   useEffect(() => {
-    if (before === undefined) {
+    if (!open) {
       batch.current = { pages: 0, before: Infinity };
       setStopped(false);
-    } else if (!loading && !stopped) {
+    } else if (before !== undefined && !loading && !stopped) {
       if (batch.current.pages >= SEARCH_PAGES || before >= batch.current.before) return setStopped(true);
       batch.current = { pages: batch.current.pages + 1, before };
       older();
     }
-  }, [before, loading, older, stopped]);
-  return stopped ? () => {
+  }, [open, before, loading, older, stopped]);
+  return before !== undefined && stopped ? () => {
     batch.current = { pages: 0, before: Infinity };
     setStopped(false);
   } : undefined;
@@ -39,15 +64,13 @@ export function useUnreadPages(before: number | undefined, loading: boolean, old
 
 /** The manager owns the receipt. Only the divider the reader has encountered belongs to this visit. */
 export function useUnreadBoundary(scroller: RefObject<HTMLElement | null>, start: UnreadStart | undefined,
-  jump: (marker: HTMLElement) => void, resume?: () => void) {
+  jump: (marker: HTMLElement) => void, dismiss: () => void, resume?: () => void) {
   const marker = useRef<HTMLDivElement>(null);
   const [visited, setVisited] = useState<UnreadStart>();
-  const [dismissed, setDismissed] = useState<UnreadStart>();
   const [above, setAbove] = useState<string>();
   const visible = usePageVisible();
-  const dismissedHere = !!start && dismissed?.id === start.id && dismissed.count === start.count;
   // Keep a short thread's divider in place after its visible messages have been acknowledged.
-  const anchor = dismissedHere ? undefined : start ?? visited;
+  const anchor = start ?? visited;
   const encountered = !!anchor && visited?.id === anchor.id;
   useEffect(() => {
     const el = scroller.current;
@@ -80,10 +103,10 @@ export function useUnreadBoundary(scroller: RefObject<HTMLElement | null>, start
       <span className="h-px flex-1 bg-line" />{label}<span className="h-px flex-1 bg-line" />
     </div>
   );
-  const pill = <UnreadPill open={Boolean(resume || (start && above === start.id && !encountered && !dismissedHere))}
+  const pill = <UnreadPill open={Boolean(resume || (start && above === start.id && !encountered))}
     count={start?.count} jump={resume ?? (() => { if (marker.current) jump(marker.current); })}
-    dismiss={() => { setDismissed(start); setVisited(undefined); }} />;
-  return { anchor, divider, pill, dismissed: dismissedHere, canRead: !start || encountered || dismissedHere };
+    dismiss={() => { setVisited(undefined); dismiss(); }} />;
+  return { anchor, divider, pill, canRead: !start || encountered };
 }
 
 function UnreadPill({ open, count, jump, dismiss }: { open: boolean; count?: number; jump: () => void; dismiss: () => void }) {
@@ -93,7 +116,7 @@ function UnreadPill({ open, count, jump, dismiss }: { open: boolean; count?: num
   if (!mounted) return null;
   const read = t("chat-chatview.mark_read");
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center bg-linear-to-b from-page via-page/90 to-transparent pt-3 pb-5">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center pt-3 pb-5">
       <div ref={ref} inert={leaving} className="motion-arrive pointer-events-auto flex h-8 items-center rounded-full border border-line bg-float text-label font-medium text-ink shadow-float">
         <button type="button" data-unread-jump onClick={jump} lang={hanLang(label.current)}
           className="touch-hit flex h-full items-center gap-1.5 rounded-full px-3 whitespace-nowrap hover:bg-hover">

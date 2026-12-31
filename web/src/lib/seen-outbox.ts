@@ -53,7 +53,7 @@ export type SeenMarks = Readonly<Record<string, SeenMark>>;
 const expired = (m: SeenMark, now: number) => now - m.markedAt > SEEN_KEEP_MS || (m.recordedAt !== undefined && now - m.recordedAt > SEEN_SETTLE_MS);
 
 /** Retain the manager's microsecond ordering when both times fall in one browser millisecond. */
-function compareCompletion(a?: string, b?: string): number {
+export function compareCompletion(a?: string, b?: string): number {
   const fraction = (at?: string) => (at?.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
   return timeMs(a) - timeMs(b) || Number(fraction(a)) - Number(fraction(b));
 }
@@ -101,10 +101,8 @@ export function seenCopy(s: Session, localSeenAt?: string): Session {
   return { ...s, state: "idle", ...(s.work?.just_finished ? { work: { ...s.work, just_finished: false } } : {}), ...(turnUnseen(s) ? { seen_at: localSeenAt ?? s.completed_at ?? s.updated_at } : {}) };
 }
 
-/** A mark for `s` as the page has it now; only an unseen one (Unread, Just finished, Finished, not opened) waits for
- *  the hub. */
-export function newMark(s: Session, now: number, localSeenAt?: string): SeenMark | undefined {
-  if (!unseen(s)) return undefined;
+/** Record the server version the reader acknowledged. */
+export function newMark(s: Session, now: number, localSeenAt?: string): SeenMark {
   // The same instant in an alternate UTC representation, distinguishable from the manager's own receipt.
   const optimistic = s.completed_at ? s.completed_at.replace(/Z$/, "+00:00") : localSeenAt;
   return { seenBefore: timeMs(s.seen_at), updatedBefore: timeMs(s.updated_at), completedAt: s.completed_at, localSeenAt: optimistic, markedAt: now, sentAt: now, route: "socket", answered: false };
@@ -112,7 +110,7 @@ export function newMark(s: Session, now: number, localSeenAt?: string): SeenMark
 
 /** The hub's row shows the mark taken: a `seen_at` later than the one it had (not the page's own). */
 function markRecorded(s: Session, m: SeenMark): boolean {
-  if (m.completedAt) return s.completed_at === m.completedAt && Boolean(s.seen_at) && !turnUnseen(s) && s.seen_at !== m.localSeenAt;
+  if (m.completedAt) return s.completed_at === m.completedAt && !unreadCompletion(s) && s.seen_at !== m.localSeenAt;
   return timeMs(s.seen_at) > m.seenBefore && s.seen_at !== m.localSeenAt;
 }
 
@@ -121,8 +119,7 @@ function markRecorded(s: Session, m: SeenMark): boolean {
 function markEnded(s: Session, m: SeenMark, now: number): boolean {
   if (expired(m, now)) return true;
   if (m.completedAt || s.completed_at) {
-    const order = compareCompletion(s.completed_at, m.completedAt);
-    if (order !== 0) return order > 0;
+    return compareCompletion(s.completed_at, m.completedAt) > 0;
   } else if (timeMs(s.updated_at) > m.updatedBefore + SEEN_SAME_TURN_MS) {
     return true;
   }

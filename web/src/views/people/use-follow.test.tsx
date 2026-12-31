@@ -21,7 +21,7 @@ describe("following a chat", () => {
     let follow: ReturnType<typeof useFollow> | undefined;
     function Probe({ first }: { first: string }) {
       const scroller = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null);
-      follow = useFollow({ scroller, content, first, older: vi.fn(), more: false, onEnd: vi.fn() });
+      follow = useFollow({ scroller, content, first, older: vi.fn(), more: false, onEnd: vi.fn(), atEnd: useRef(true) });
       return createElement("div", { ref: (element: HTMLDivElement | null) => {
         scroller.current = element;
         if (element) Object.defineProperties(element, {
