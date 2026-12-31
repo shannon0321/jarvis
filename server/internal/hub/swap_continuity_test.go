@@ -1,0 +1,174 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/hubedge"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
+)
+
+func TestSwapAdmissionAcrossSecondManagerJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		h.slot = &hubedge.Slot{Standby: true}
+		h.startDevices(t.Context())
+		h.devicesConnected(devicesOwner)
+		h.applyDeviceStatesFrom(devicesOwner, devicewire.States{})
+		old := &busConn{ident: hubstore.BusIdentity{ID: busAssistant, Role: "manager"}, presence: busPresence{Deploy: "service", Version: "one", Since: time.Now()}}
+		h.bus.current = map[string]*busConn{busAssistant: old}
+		old.ready.Store(true)
+		left, right := net.Pipe()
+		defer left.Close()
+		defer right.Close()
+		old.peer = rpc.New("old", left)
+		departing := rpc.New("departing", right)
+		departing.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
+			return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Data: json.RawMessage(`{"manager_reloading":true}`)}
+		}
+		go old.peer.Serve(t.Context(), left)
+		go departing.Serve(t.Context(), right)
+		result := make(chan int, 7)
+		go func() {
+			w := httptest.NewRecorder()
+			h.forwardHTTP(w, httptest.NewRequest("POST", relayedRoomSync, nil), busAssistant)
+			result <- w.Code
+		}()
+		synctest.Wait()
+		h.busEnded(old)
+		synctest.Wait()
+
+		for range 5 {
+			go func() {
+				r := httptest.NewRequest("GET", "https://example.com/api/v1/sessions/box/chat/items", nil)
+				w := httptest.NewRecorder()
+				h.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					m := newMachine(h, MachineConfig{ID: "box"})
+					m.peer = &busNode{h: h, id: "box"}
+					r.SetPathValue("sid", "chat")
+					h.sessionItems(w, r, m)
+				})).ServeHTTP(w, r)
+				result <- w.Code
+			}()
+		}
+		go func() {
+			if err := (&busNode{h: h, id: "box"}).Call(t.Context(), "session.send", map[string]string{"client_msg_id": "input"}, nil); err != nil {
+				result <- 503
+				return
+			}
+			result <- 200
+		}()
+		synctest.Sleep(686 * time.Millisecond)
+		if len(result) != 0 {
+			t.Errorf("%d requests failed in Manager gap", len(result))
+		}
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		peer, manager := rpc.New("h", a), rpc.New("m", b)
+		var inputs, reads, syncs atomic.Int32
+		manager.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+			switch method {
+			case assistantwire.MethodTools:
+				return map[string]any{"tools": []any{}}, nil
+			case assistantwire.MethodHTTP:
+				syncs.Add(1)
+				return assistantwire.HTTPResponse{Status: 200}, nil
+			case devicewire.MethodCall:
+				var call devicewire.NodeCall
+				_ = json.Unmarshal(raw, &call)
+				switch call.Method {
+				case "session.items":
+					reads.Add(1)
+				case "session.send":
+					inputs.Add(1)
+				}
+			}
+			return struct{}{}, nil
+		}
+		go peer.Serve(t.Context(), a)
+		go manager.Serve(t.Context(), b)
+		c := &busConn{ident: old.ident, peer: peer, helloed: make(chan struct{})}
+		if err := h.busAccept(t.Context(), c, busPresence{Version: "two", Deploy: "service"}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if receipt := h.sourceAdmission(t.Context(), uint64(7)); receipt["epoch"] != uint64(7) || receipt["version"] != "two" || receipt["since"] != c.presence.Since {
+			t.Errorf("admission: %v", receipt)
+		}
+		h.applyDeviceStatesFrom(busAssistant, devicewire.States{})
+		for range 7 {
+			if status := <-result; status != 200 {
+				t.Errorf("HTTP %d", status)
+			}
+		}
+		if reads.Load() != 5 || syncs.Load() != 1 || inputs.Load() != 1 {
+			t.Errorf("reads=%d room=%d owner=%d", reads.Load(), syncs.Load(), inputs.Load())
+		}
+		h.stopBus()
+		synctest.Sleep(time.Second)
+	})
+}
+
+func TestSwapDrainsAdmittedReadAndRedirectsUndispatchedInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		h.slot = &hubedge.Slot{Standby: true}
+		h.shutdown = newShutdownBudget(h.cfg)
+		defer h.shutdown.close()
+		h.bus.current = map[string]*busConn{busAssistant: {}}
+		start, finish, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		handler := h.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(start)
+			<-finish
+			w.WriteHeader(http.StatusOK)
+		}))
+		w := httptest.NewRecorder()
+		go handler.ServeHTTP(w, httptest.NewRequest("GET", "https://example.com/api/v1/sessions/box/chat/items", nil))
+		<-start
+		go func() { h.beginStop(); close(drained) }()
+		synctest.Wait()
+		select {
+		case <-drained:
+			t.Fatal("bus released before admitted read")
+		default:
+		}
+		late := httptest.NewRecorder()
+		handler.ServeHTTP(late, httptest.NewRequest("POST", "https://example.com"+sendPath, nil))
+		if late.Code != http.StatusTemporaryRedirect || late.Header().Get("Location") != sendPath || late.Header().Get("Connection") != "close" {
+			t.Errorf("undispatched request: %d %v", late.Code, late.Header())
+		}
+		close(finish)
+		<-drained
+		if w.Code != http.StatusOK {
+			t.Errorf("in-flight read: %d", w.Code)
+		}
+	})
+}
+
+func TestManagerAdmissionRequiresAnUnsentRequestOrReloadRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{rpc.ErrDropped, false},
+		{rpc.ErrClosed, false},
+		{rpc.NotSent(rpc.ErrClosed), true},
+		{&rpc.Error{Code: assistantwire.CodeAssistantOffline}, false},
+		{&rpc.Error{Code: assistantwire.CodeAssistantOffline, Data: json.RawMessage(`{"manager_reloading":true}`)}, true},
+	} {
+		if managerNotAdmitted(tc.err) != tc.want {
+			t.Errorf("unexpected retry decision for %v", tc.err)
+		}
+	}
+}

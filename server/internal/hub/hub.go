@@ -57,6 +57,7 @@ type Hub struct {
 	// quiesce and assistantProc pause the hub's own writers for a Web
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer
+	foreground    writeQuiescer // foreground API handlers admitted by this slot
 	assistantProc assistantGate
 	// deviceFinishes: device sessions that ended while a snapshot paused
 	// writes, written on resume (devicesessions.go).

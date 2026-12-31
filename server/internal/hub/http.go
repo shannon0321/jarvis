@@ -421,6 +421,10 @@ func (s *statusWriter) Lang() i18n.Lang { return s.lang }
 // Unwrap lets websocket.Accept reach the underlying Hijacker.
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
+func clientAbandoned(r *http.Request, status int) bool {
+	return status >= 500 && errors.Is(r.Context().Err(), context.Canceled)
+}
+
 // logRequests logs failed and slow requests (method, path, status, time; never the query, body or token) under
 // a request id: the app's X-Client-Request-Id when it sent one, which it shows next to a server error, else a new
 // one. Every response carries it as X-Request-Id. A server error's line also says the code and the error the hub
@@ -448,7 +452,7 @@ func logRequests(h *Hub, next http.Handler) http.Handler {
 			if sw.status >= 500 || sw.status == http.StatusConflict {
 				why = sw.why
 			}
-			if sw.status >= 500 && errors.Is(r.Context().Err(), context.Canceled) {
+			if clientAbandoned(r, sw.status) {
 				why, outcome = "", "canceled by the client"
 			}
 			if client.Platform != "" {

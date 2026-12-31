@@ -466,3 +466,44 @@ func TestConfirmedRestoreIgnoresStaleArchiveInventory(t *testing.T) {
 		t.Fatalf("stale inventory repeated a confirmed restore: %v", nativeCalls)
 	}
 }
+
+func TestManagerDrainJoinsOrderedEventsAndNativeArchives(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ft, _ := archiveTestService(t)
+		n := playNativeNode(ft, "mac")
+		release := make(chan struct{})
+		n.set(func(string) (any, error) {
+			<-release
+			return map[string]string{"native": "done"}, nil
+		})
+		accept := make(chan struct{})
+		ft.s.inOrder(func() {
+			<-accept
+			ft.s.nativeArchiveWanted(proto.Session{MachineID: "mac", SessionID: "codex-session"}, true)
+		})
+		closed := make(chan struct{})
+		go func() {
+			ft.s.DrainFleet()
+			close(closed)
+		}()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("database closed before queued session observations")
+		default:
+		}
+		close(accept)
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("database closed during native archive RPC")
+		default:
+		}
+		close(release)
+		<-closed
+		synctest.Wait()
+		if got := ft.s.nativeArchiveView("mac", "codex-session"); got == nil || got.State != nativeArchiveDone {
+			t.Fatalf("archive receipt: %+v", got)
+		}
+	})
+}

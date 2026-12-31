@@ -168,6 +168,18 @@ func (e *edge) await(p *proc, want string, within time.Duration) error {
 				p.hello = m
 			case MsgStandby:
 				p.overlap = m.Overlap
+			case MsgReady:
+				if want == MsgReady && m.Admission {
+					// The Manager uses the same TCP edge as the apps. The slot
+					// gates app requests while its control channel connects.
+					e.setActive(p)
+					want = MsgAdmitted
+					continue
+				}
+			case MsgAdmitted:
+				if want == MsgAdmitted && (m.PID != p.hello.PID || m.ManagerSince == 0 || m.Version == "") {
+					return errors.New("invalid Manager admission receipt")
+				}
 			case MsgFailed:
 				return errors.New(m.Reason)
 			}

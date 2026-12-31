@@ -23,6 +23,13 @@ import (
 
 func (s *Service) inOrder(fn func()) { s.fleet.q.Put(fn) }
 
+// DrainFleet joins the last node observations and the archive writes they
+// started. The Manager stops event producers first and closes its store last.
+func (s *Service) DrainFleet() {
+	s.fleet.q.Wait()
+	s.agentNative.workers.Wait()
+}
+
 func (s *Service) follow(ctx context.Context, machine, session string, on bool) error {
 	return s.follows.Set(ctx, follow.Key{Machine: machine, Session: session}, follow.Channel, on)
 }

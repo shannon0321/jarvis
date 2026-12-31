@@ -69,9 +69,9 @@ func (d *Domain) Set(ctx context.Context, key Key, reason subscriber, on bool) e
 
 // Queue runs the ordered side effects of node events, one at a time. It has a goroutine only while there is work.
 type Queue struct {
-	mu      sync.Mutex
-	next    []func()
-	running bool
+	mu   sync.Mutex
+	next []func()
+	idle chan struct{}
 }
 
 // Put appends fn to the queue. A running function may call it.
@@ -79,8 +79,8 @@ func (q *Queue) Put(fn func()) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.next = append(q.next, fn)
-	if !q.running {
-		q.running = true
+	if q.idle == nil {
+		q.idle = make(chan struct{})
 		go q.drain()
 	}
 }
@@ -89,7 +89,8 @@ func (q *Queue) drain() {
 	for {
 		q.mu.Lock()
 		if len(q.next) == 0 {
-			q.next, q.running = nil, false
+			close(q.idle)
+			q.next, q.idle = nil, nil
 			q.mu.Unlock()
 			return
 		}
@@ -97,5 +98,16 @@ func (q *Queue) drain() {
 		q.next = q.next[1:]
 		q.mu.Unlock()
 		fn()
+	}
+}
+
+// Wait joins the final batch after the event sources have stopped. A callback
+// can append more work, so a sentinel queued behind it would finish too soon.
+func (q *Queue) Wait() {
+	q.mu.Lock()
+	idle := q.idle
+	q.mu.Unlock()
+	if idle != nil {
+		<-idle
 	}
 }

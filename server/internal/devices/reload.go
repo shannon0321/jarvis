@@ -105,7 +105,9 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 		m.mu.Lock()
 		updateHandoff := m.updateHandoff
 		m.mu.Unlock()
-		if restartingError(err) && (updateHandoff || m.expectedReload()) {
+		// A history read has no delivery disposition. Keep it within the
+		// bounded reconnect wait even when the resident announced its exec.
+		if method != "session.items" && restartingError(err) && (updateHandoff || m.expectedReload()) {
 			return err // the resident explicitly fenced admission during a planned handoff
 		}
 		if devicewire.TaskExecutionWaitEnabled(ctx) && taskExecutionCall(method, params) && restartingError(err) {

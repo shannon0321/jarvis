@@ -628,7 +628,7 @@ func updatedHello(hello assistantwire.Hello) assistantwire.Hello {
 // assistantConnected runs when the assistant's handshake went through: its tools are asked for again (a new build
 // may have others) and kept for when it is not connected (its tools then answer assistant_offline); what waited for it
 // goes.
-func (h *Hub) assistantConnected() {
+func (h *Hub) assistantConnected(c *busConn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var res struct {
@@ -636,8 +636,12 @@ func (h *Hub) assistantConnected() {
 	}
 	h.managerConnected() // agents_link.go
 	h.fleetConnected()   // what of the apps it needs (fleet_link.go)
-	c := h.busConnOf(assistantwire.AssistantID)
-	if c == nil || c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res) != nil || !h.busCurrent(c) {
+	if c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res) != nil {
+		return
+	}
+	h.bus.mu.Lock()
+	defer h.bus.mu.Unlock()
+	if h.bus.current[busAssistant] != c {
 		return
 	}
 	a := &h.assistant
@@ -645,6 +649,10 @@ func (h *Hub) assistantConnected() {
 	a.tools = res.Tools
 	a.toolsMu.Unlock()
 	c.ready.Store(true)
+	if h.bus.admission != nil {
+		close(h.bus.admission)
+		h.bus.admission = nil
+	}
 }
 
 // ---- on the bus: what the hub asks of the assistant ----

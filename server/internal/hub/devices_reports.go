@@ -176,10 +176,8 @@ func (d *devicesState) upChanLocked(owner string) chan struct{} {
 	return up
 }
 
-// waitDevicesFor returns nil once manager owner is up; errManagerOffline at once while it is not, unless the hub just
-// started (its machines shown as before) and owner has not reported since: then a call waits for it that long. A
-// manager of the roster that is away is waited for like the carrier; a machine nobody is known to carry
-// (unknownMachineOwner: the ownership could not be read, ownership.go) is offline at once.
+// waitDevicesFor waits for the first report at startup and after a built-in
+// Manager handover. An unknown owner never inherits another Manager's grace.
 func (h *Hub) waitDevicesFor(ctx context.Context, owner string) error {
 	if owner == unknownMachineOwner {
 		return errManagerOffline
@@ -190,11 +188,16 @@ func (h *Hub) waitDevicesFor(ctx context.Context, owner string) error {
 		d.mu.Unlock()
 		return nil
 	}
-	up, until := d.upChanLocked(owner), d.warmUntil
-	if d.reportedSince[owner] { // its start is over: from now on a call without it fails at once
-		until = time.Time{}
-	}
+	up, until, reported := d.upChanLocked(owner), d.warmUntil, d.reportedSince[owner]
 	d.mu.Unlock()
+	if reported {
+		if owner != devicesOwner {
+			return errManagerOffline
+		}
+		h.bus.mu.Lock()
+		until = h.bus.admitUntil
+		h.bus.mu.Unlock()
+	}
 	if !time.Now().Before(until) {
 		return errManagerOffline
 	}
@@ -392,7 +395,7 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 	}
 	// Its machines are reachable and the calls waiting for it go (waitDevicesFor); not on a report sent after it was
 	// removed from the roster (machine_entries.go: that one is dropped too). ReportedSince is visible in the same
-	// transition: a disconnect cannot make a post-report call enter the warm wait again.
+	// transition: a disconnect cannot reopen the startup window.
 	if !d.upOpen[owner] && !d.reportedForgot[owner] {
 		if d.reportedSince == nil {
 			d.reportedSince = map[string]bool{}
@@ -503,6 +506,10 @@ func (h *Hub) devicesConnected(owner string) {
 		d.conns = map[string]uint64{}
 	}
 	d.conns[owner]++
+	if d.upOpen[owner] {
+		delete(d.up, owner)
+		delete(d.upOpen, owner)
+	}
 	d.mu.Unlock()
 	for _, m := range h.machinesNow() {
 		m.mu.Lock()

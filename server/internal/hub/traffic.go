@@ -176,6 +176,9 @@ func (h *Hub) observeClientRequest(next http.Handler, w http.ResponseWriter, r *
 	key.minute = time.Now()
 	key.action = "completed"
 	key.status = writer.status
+	if clientAbandoned(r, key.status) {
+		key.action = "canceled"
+	}
 	if key.status == 0 {
 		key.status = http.StatusOK
 	}

@@ -446,6 +446,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	stop() // a refused token ends Run before ctx: the computers and the extensions stop with it
 	<-done
 	<-extDone
+	svc.DrainFleet()
 	if rejoin.Load() && deploy == managerconf.DeployService {
 		return errRejoin
 	}

@@ -211,6 +211,8 @@ func (e *edge) switchTo(r switchReq) error {
 	e.setActive(nil)
 	green.send(Msg{T: MsgActivate})
 	if err := e.await(green, MsgReady, e.o.ActivateWait); err != nil {
+		e.hold()
+		e.setActive(nil)
 		e.kill(green)
 		back := m.Prev
 		if selected != nil {

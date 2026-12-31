@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -184,5 +185,25 @@ func TestSwitchWhileASlotDrains(t *testing.T) {
 	long.resume()
 	if r := <-long.result; r.err != nil || r.body != wholeStream(chunks, "v1", first) {
 		t.Fatalf("the long answer across two switches: %q, %v", r.body, r.err)
+	}
+}
+
+func TestSwitchWaitsForThisSlotsManagerAdmission(t *testing.T) {
+	for _, pid := range []int{41, 42} {
+		synctest.Test(t, func(t *testing.T) {
+			e := &edge{ctx: t.Context(), held: true, gate: make(chan struct{})}
+			p := &proc{hello: Msg{PID: 42}, msgs: make(chan Msg, 2)}
+			p.msgs <- Msg{T: MsgReady, Admission: true}
+			result := make(chan error, 1)
+			go func() { result <- e.await(p, MsgReady, time.Minute) }()
+			synctest.Wait()
+			if e.current() != p || e.held || len(result) != 0 {
+				t.Fatal("transport and admission were not separated")
+			}
+			p.msgs <- Msg{T: MsgAdmitted, PID: pid, ManagerSince: 1, Version: "manager"}
+			if err := <-result; (err == nil) != (pid == 42) {
+				t.Fatalf("receipt PID %d: %v", pid, err)
+			}
+		})
 	}
 }

@@ -173,9 +173,11 @@ is stopped. That is the owner's decision.
 ## The hub's switch
 
 **Rule.** During a local source switch or rollback, install a child Manager before the Hub starts it.
-Replace an independent Manager's watched executable only after the edge confirms the serving slot.
-**Reject** a single order for both deployments. An early service reload strands requests on the departing
-slot, while a late child replacement starts the wrong generation. See [source switch tests](../scripts/test/test_source.py).
+Replace an independent Manager's watched executable only after the serving slot admits that service
+on a fresh connection. Verify the source epoch, Hub identity, current Manager version and join, local
+inventory, schemas, API and web assets. Report remote machines still reconnecting separately.
+**Reject** retiring the service on listener readiness alone, accepting a stale join or rolling back healthy
+core components for a delayed remote. See [source switch tests](../scripts/test/test_source.py).
 
 The edge starts the new hub next to the one serving and lets it check itself (its configuration, its database) before
 anything changes. Its standby then says whether it would apply a migration to the hub's database: it overlaps only when

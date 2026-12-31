@@ -12,6 +12,12 @@ The local lock order is coordinator metadata, admission, runtime registry, then 
 
 Fence preparation follows ownership from Hub toward Agent within the affected scope. Completion, checkpoint, and handover receipts flow back up as messages. Retain those paths throughout the drain. Keep health, interaction answers, MCP completions, and owner admission available. An operation that requests activation returns after staging. Its own request or tool lease cannot be required to complete while it waits for activation.
 
+**Rule.** Open the slot transport for the Manager handshake before foreground admission. Bind admission
+to the slot and the Manager connection that answered. Drain foreground requests before closing the bus,
+then join ordered node events and their archive writes before closing the Manager database.
+**Reject** dispatch based on a prior connection, replay of a write after a lost reply, or closing the
+store while a queued observation can still write ([swap tests](../server/internal/hub/swap_continuity_test.go)).
+
 ## Owner input
 
 Authenticate owner input before assigning it priority. Persist the intent and its client message ID before scheduling it. Preserve order among owner inputs for one logical session and reserve capacity across the scheduler, transport, and Node admission. Yield new automatic work while owner input waits. Invoke only the adapter's negotiated steer or checkpoint operation and address the verified native turn. Within three seconds of admission, return the observed application, deferral, or uncertain disposition and its reason. Measure first output separately. A native acceptance reply and a transcript application receipt are separate events. Authorize a turn to act for the owner only after the native receipt proves that the turn received the authenticated input.

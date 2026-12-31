@@ -29,6 +29,7 @@ type publicState struct {
 	fp          string
 	certificate *tls.Certificate
 	server      *http.Server
+	serving     []*http.Server
 	listener    net.Listener
 	// testPlaintext is an already-bound listener injected by a test. serveHTTP takes ownership of it as it does of a
 	// listener it opened itself; nil keeps the production bind unchanged.
@@ -259,6 +260,12 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 		stopSessions = func() {}
 		return err
 	}
+	needsManager := h.slot != nil && h.slot.Standby && !h.isMember() && !h.cfg.Assistant.External
+	if needsManager {
+		h.bus.mu.Lock()
+		h.bus.holdManager(time.Now().Add(devicesWarmGrace))
+		h.bus.mu.Unlock()
+	}
 	handler := idleBodies(h.routes()) // a body that stops coming is answered and let go (bodyidle.go)
 	plain := newHubHTTPServer(h.cfg.Listen, handler)
 	plain.BaseContext = func(net.Listener) context.Context { return requestCtx }
@@ -283,10 +290,22 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 	ln = h.proxyListener(ln, func(p *proxyPolicy) bool { return p.http })
 	servers = append(servers, plain)
 	listeners = append(listeners, ln)
+	h.public.mu.Lock()
+	h.public.serving = servers
+	h.public.mu.Unlock()
 	go func() { errs <- plain.Serve(ln) }()
 	h.logf("personad hub %s listening on %s (%s)", h.version, h.cfg.Listen, h.cfg.PublicURL)
-	if h.slot != nil {
-		h.logf("hub: slot %s, relayed by the hub's edge: the route moves here now", h.slot.Name)
+	if needsManager {
+		h.slot.Listening()
+		c := h.admittedManager(ctx)
+		if c == nil {
+			return fmt.Errorf("slot %s: Manager did not admit requests", h.slot.Name)
+		}
+		h.bus.mu.Lock()
+		p := c.presence
+		h.bus.mu.Unlock()
+		h.slot.Admitted(p.Version, p.Since)
+	} else if h.slot != nil {
 		h.slot.Ready()
 	} else {
 		logUnclaimedInherited(h.logf) // behind the edge, the edge took the passed sockets (hub_edge.go Serve)

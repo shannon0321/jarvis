@@ -268,3 +268,28 @@ func TestAnAnnouncedReloadShowsAsBeforeOverALinkToo(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionItemsCrossResidentHandover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(newTestDevices(t), MachineConfig{ID: "computer", Kind: "local"})
+		a, b := net.Pipe()
+		defer a.Close()
+		defer b.Close()
+		m.peer = rpc.New("m", a)
+		m.reloadUntil = time.Now().Add(announcedReloadGrace)
+		node := rpc.New("n", b)
+		var attempts atomic.Int32
+		node.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+			if attempts.Add(1) == 1 {
+				return nil, &rpc.Error{Code: nodeproto.CodeRestarting, Message: nodeproto.CodeRestarting}
+			}
+			return map[string]int{"to_seq": 7}, nil
+		}
+		go m.peer.Serve(t.Context(), a)
+		go node.Serve(t.Context(), b)
+		var got map[string]int
+		if err := m.call(t.Context(), "session.items", nil, &got); err != nil || got["to_seq"] != 7 || attempts.Load() != 2 {
+			t.Errorf("session.items: %v, %v attempts=%d", err, got, attempts.Load())
+		}
+	})
+}

@@ -42,7 +42,8 @@ const (
 	// slot -> edge
 	MsgHello     = "hello"     // first thing: Proto, Version, Build, PID
 	MsgStandby   = "standby"   // a standby slot checked itself (config, database) and waits for activate
-	MsgReady     = "ready"     // listening on its sockets: the route may move to it
+	MsgReady     = "ready"     // listening on its sockets: the Manager can reconnect
+	MsgAdmitted  = "admitted"  // this slot's Manager accepted a foreground RPC
 	MsgFailed    = "failed"    // could not start (Reason); it exits
 	MsgSwitch    = "switch"    // the active slot asks to be replaced by Binary (Kind update or rollback)
 	MsgConfirmed = "confirmed" // the update this slot is the result of is confirmed (selfupdate.go confirm)
@@ -90,6 +91,8 @@ type Msg struct {
 	SourceFrom    string `json:"source_from,omitempty"`
 	Child         bool   `json:"child,omitempty"`
 	SourceBarrier bool   `json:"source_barrier,omitempty"`
+	Admission     bool   `json:"admission,omitempty"`     // ready: a Manager receipt follows
+	ManagerSince  int64  `json:"manager_since,omitempty"` // admitted: bus connection epoch
 }
 
 // lineWriter writes messages whole, one per line, from any goroutine.

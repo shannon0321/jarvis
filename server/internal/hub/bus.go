@@ -89,7 +89,11 @@ type busState struct {
 	current  map[string]*busConn   // the roster: identity id -> the connection whose handshake went through last
 	detached map[string]*busConn   // revoked current connections still draining serveBus; busEnded finishes cleanup unless replaced
 	stopping bool
-	stopped  chan struct{} // closed by stopBus (busPause)
+	// admission holds foreground calls until the built-in Manager has
+	// answered on its current connection. The deadline belongs to the gap.
+	admission  chan struct{}
+	admitUntil time.Time
+	stopped    chan struct{} // closed by stopBus (busPause)
 	// Tests shorten these; zero is the protocol's (internal/bus).
 	pingEvery, pingTimeout, helloTimeout time.Duration
 	// idents keeps the identities instead of h.store (tests without Postgres).
@@ -469,6 +473,7 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	delete(h.bus.detached, c.ident.ID)
 	c.presence = p
 	if old != nil && old != c {
+		h.holdDepartingManager(old)
 		old.replaced = true
 	}
 	h.bus.mu.Unlock()
@@ -484,7 +489,7 @@ func (h *Hub) busAccept(ctx context.Context, c *busConn, p busPresence) error {
 	h.busSeen(ctx, c.ident.ID, &hubstore.BusIdentity{Host: p.Host, OS: p.OS, Arch: p.Arch, Deploy: p.Deploy, Version: p.Version})
 	h.busRosterChanged(ctx, c)
 	if c.ident.ID == assistantwire.AssistantID {
-		h.nodeWorkers.Go(h.assistantConnected)
+		h.nodeWorkers.Go(func() { h.assistantConnected(c) })
 	} else {
 		h.managerReconnected(c.ident.ID) // its tools are asked for again (manager_state.go)
 	}
@@ -517,6 +522,7 @@ func (h *Hub) busEnded(c *busConn) {
 	current := h.bus.current[c.ident.ID] == c
 	if current {
 		delete(h.bus.current, c.ident.ID)
+		h.holdDepartingManager(c)
 	} else if h.bus.detached[c.ident.ID] == c {
 		delete(h.bus.detached, c.ident.ID)
 		current = true
@@ -633,6 +639,48 @@ func (c *busConn) rosterSender() {
 	r.mu.Unlock()
 }
 
+// holdDepartingManager is called with bus.mu held for the serving connection.
+func (h *Hub) holdDepartingManager(c *busConn) {
+	if c.ident.ID == busAssistant && c.ready.Load() && !h.bus.stopping && !h.stopping.Load() &&
+		(c.presence.Deploy == "service" || c.presence.Deploy == "child") {
+		h.bus.holdManager(time.Now().Add(devicesGoneGrace))
+	}
+}
+
+// holdManager starts one admission window under bus.mu. A failed handshake
+// must not renew the wait or strand callers on a superseded channel.
+func (b *busState) holdManager(until time.Time) {
+	if b.admission == nil {
+		b.admission = make(chan struct{})
+		b.admitUntil = until
+	}
+}
+
+func (h *Hub) admittedManager(ctx context.Context) *busConn {
+	var deadline time.Time
+	for {
+		h.bus.mu.Lock()
+		wait, until, c := h.bus.admission, h.bus.admitUntil, h.bus.current[busAssistant]
+		h.bus.mu.Unlock()
+		if wait == nil {
+			return c
+		}
+		if deadline.IsZero() {
+			deadline = until
+		}
+		timer := time.NewTimer(time.Until(deadline))
+		select {
+		case <-wait:
+			timer.Stop()
+		case <-timer.C:
+			return nil
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		}
+	}
+}
+
 // callBus calls method on service id's current connection: errBusOffline while it has none, or when it drops
 // meanwhile (errBusDropped, which is errBusOffline too, when the request had gone out). Without a deadline on ctx it
 // gives up after two minutes.
@@ -648,7 +696,12 @@ func (h *Hub) callBus(ctx context.Context, id, method string, params, out any) e
 // callBusAsIs is callBus with ctx's own deadline, or none: a call to a machine's node through the manager waits as
 // long as its caller would have for the node itself (a plugin's nodes.call, an upload).
 func (h *Hub) callBusAsIs(ctx context.Context, id, method string, params, out any) error {
-	c := h.busConnOf(id)
+	var c *busConn
+	if id == busAssistant {
+		c = h.admittedManager(ctx)
+	} else {
+		c = h.busConnOf(id)
+	}
 	if c == nil {
 		return fmt.Errorf("%s: %w", id, errBusOffline)
 	}
@@ -656,6 +709,18 @@ func (h *Hub) callBusAsIs(ctx context.Context, id, method string, params, out an
 		params = map[string]any{}
 	}
 	err := c.peer.Call(ctx, method, params, out)
+	if err != nil && id == busAssistant && managerNotAdmitted(err) {
+		// A service may close admission one RPC before its socket closes.
+		// Cross at most one replacement, never an ambiguous write.
+		h.bus.mu.Lock()
+		if h.bus.current[id] == c && c.presence.Deploy == "service" {
+			h.holdDepartingManager(c)
+		}
+		h.bus.mu.Unlock()
+		if next := h.admittedManager(ctx); next != nil && next != c {
+			err = next.peer.Call(ctx, method, params, out)
+		}
+	}
 	switch {
 	case errors.Is(err, rpc.ErrDropped):
 		return fmt.Errorf("%s: %w", id, errBusDropped)
@@ -663,6 +728,18 @@ func (h *Hub) callBusAsIs(ctx context.Context, id, method string, params, out an
 		return fmt.Errorf("%s: %w", id, errBusOffline)
 	}
 	return err
+}
+
+func managerNotAdmitted(err error) bool {
+	if errors.Is(err, rpc.ErrNotSent) && errors.Is(err, rpc.ErrClosed) {
+		return true
+	}
+	var refusal *rpc.Error
+	var data struct {
+		Reloading bool `json:"manager_reloading"`
+	}
+	return errors.As(err, &refusal) && refusal.Code == assistantwire.CodeAssistantOffline &&
+		json.Unmarshal(refusal.Data, &data) == nil && data.Reloading
 }
 
 // notifyBus sends service id a one-way event on its current connection.
@@ -750,6 +827,10 @@ func (h *Hub) stopBus() []*busConn {
 	defer h.bus.mu.Unlock()
 	if !h.bus.stopping {
 		h.bus.stopping = true
+		if h.bus.admission != nil {
+			close(h.bus.admission)
+			h.bus.admission = nil
+		}
 		close(stopped)
 	}
 	out := make([]*busConn, 0, len(h.bus.live))

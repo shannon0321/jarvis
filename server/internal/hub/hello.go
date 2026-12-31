@@ -1,13 +1,16 @@
 package hub
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -31,7 +34,8 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 		response["update"] = map[string]any{"confirmed": h.upd == nil || h.upd.isConfirmed()} // the watchdog waits for this
 	}
 	if src == sourceLoopback && h.cfg != nil && h.cfg.dir != "" {
-		if state := sourceStatus(h.cfg.dir); state != nil {
+		state := sourceStatus(h.cfg.dir)
+		if state != nil {
 			response["source_update"] = state
 			if state["phase"] != "active" && state["phase"] != "partial" {
 				response["update"] = map[string]any{"confirmed": false}
@@ -39,6 +43,9 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 		}
 		if r.URL.Query().Has("source_probe") && h.cfg.Token != "" &&
 			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.cfg.Token)) == 1 {
+			if state != nil {
+				response["source_admission"] = h.sourceAdmission(r.Context(), state["epoch"])
+			}
 			response["source_inventory"] = h.sourceInventory()
 			response["source_build_url"] = h.build.UpdateURL
 			if store, ok := h.store.(*hubstore.Store); ok {
@@ -49,6 +56,27 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 		}
 	}
 	writeJSON(w, response)
+}
+
+// sourceAdmission witnesses an RPC admitted after the source epoch was read.
+// Use the same read as the slot handshake, including for a predecessor service.
+// Replacing a connection while the probe runs invalidates its answer.
+func (h *Hub) sourceAdmission(ctx context.Context, epoch any) map[string]any {
+	c := h.busConnOf(busAssistant)
+	if c == nil || !c.ready.Load() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if c.peer.Call(ctx, assistantwire.MethodTools, struct{}{}, nil) != nil {
+		return nil
+	}
+	h.bus.mu.Lock()
+	defer h.bus.mu.Unlock()
+	if h.bus.current[busAssistant] != c || h.bus.stopping {
+		return nil
+	}
+	return map[string]any{"epoch": epoch, "version": c.presence.Version, "since": c.presence.Since}
 }
 
 // sourceStatus projects the executor's durable decision. The process commit

@@ -38,6 +38,7 @@ type agentNativeArchive = nativearchive.Record
 
 type agentNativeBook struct {
 	queue     nativearchive.Queue
+	workers   sync.WaitGroup
 	inventory map[string]nativearchive.Inventory
 	mu        sync.Mutex
 	saveMu    sync.Mutex                    // serializes durable wishes and their results
@@ -176,7 +177,7 @@ func (svc *Service) nativeArchiveKick(key string, rec agentNativeArchive) {
 	}
 	b.running[key] = make(chan struct{})
 	if b.queue.Admit(rec.MachineID, key) {
-		go svc.nativeArchiveRun(rec.MachineID, key)
+		b.workers.Go(func() { svc.nativeArchiveRun(rec.MachineID, key) })
 	}
 }
 
@@ -191,7 +192,7 @@ func (svc *Service) nativeArchiveRun(machine, key string) {
 		if rec.Archived {
 			method = deviceSessionArchive
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), nativeArchiveCallTimeout)
+		ctx, cancel := context.WithTimeout(svc.runCtx(), nativeArchiveCallTimeout)
 		var res nativearchive.Answer
 		err := svc.nodeCall(ctx, machine, method, map[string]any{"session_id": rec.SessionID}, &res)
 		cancel()

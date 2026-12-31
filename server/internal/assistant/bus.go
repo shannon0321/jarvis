@@ -197,12 +197,17 @@ func loopbackHub(hub string) bool {
 // Run keeps the connection to the hub up and serves it with svc, and runs svc's own work (its schedule) from when it
 // first connected (it needs the hub's hello: where it runs, the user's time zone), until ctx ends.
 func (b *BusHub) Run(ctx context.Context, svc *Service) error {
-	go func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	workers.Go(func() {
 		if b.client.Wait(ctx) == nil {
 			svc.Run(ctx)
 		}
-	}()
-	return b.Serve(ctx, svc)
+	})
+	err := b.Serve(ctx, svc)
+	cancel()
+	workers.Wait()
+	return err
 }
 
 // Serve is Run without svc's own work: the connection alone. It lets svc's knowledge base go for good when it ends.
@@ -210,12 +215,17 @@ func (b *BusHub) Serve(ctx context.Context, svc *Service) error {
 	if svc.devs != nil {
 		b.opts.Devices = svc.devs
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	b.mu.Lock()
 	b.svc, b.ctx = svc, ctx
 	b.mu.Unlock()
-	go b.takeEvents(ctx)
-	go b.runOutbox(ctx) // what was made while the hub was away, once it is back (outbox.go)
-	return b.client.Run(ctx)
+	var workers sync.WaitGroup
+	workers.Go(func() { b.takeEvents(ctx) })
+	workers.Go(func() { b.runOutbox(ctx) })
+	err := b.client.Run(ctx)
+	cancel()
+	workers.Wait()
+	return err
 }
 
 // Connected: the connection to the hub is up now .
@@ -518,7 +528,8 @@ func (b *BusHub) answer(ctx context.Context, method string, params json.RawMessa
 	b.mu.Lock()
 	if b.reloading {
 		b.mu.Unlock()
-		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: i18n.T(i18n.From(ctx), "hub-assistant_link.offline")}
+		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: i18n.T(i18n.From(ctx), "hub-assistant_link.offline"),
+			Data: json.RawMessage(`{"manager_reloading":true}`)}
 	}
 	b.admitted++
 	b.answering++

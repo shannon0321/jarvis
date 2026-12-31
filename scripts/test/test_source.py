@@ -46,6 +46,7 @@ class SourceInstall(unittest.TestCase):
                 (source.update, "edge", self.edge),
                 (source.update.Live, "roster", lambda _: ([], {"since": "before", "deploy": "service", "version": self.serving})),
                 (source.update.Live, "fleet_platforms", lambda: set()),
+                (source.update.Live, "before_service_reload", lambda *_: None),
                 (source.update.Live, "smoke", self.smoke),
                 (source.update, "database_versions", lambda _: {"hub": 1, "manager": 1})):
             stub = patch.object(target, method, side_effect=result)
@@ -782,10 +783,63 @@ class ResidentSourceUpdate(unittest.TestCase):
                                                     deploy="service")]},
             "/api/v1/health?source_probe=1": dict(ok=True, commit="old", version="old", hub_schema=1,
                                                  source_inventory={"local": inventory},
+                                                 source_admission=dict(epoch=pending.get("epoch"), version=manager,
+                                                                       since=manager + phase),
                                                  source_update=dict(phase=phase, epoch=pending.get("epoch"), commit=commit)),
             "/": b"shell", "/api/v1/assistant": {},
         }
         return bodies[path], {}
+
+    def test_remote_convergence_is_reported_without_reversing_core(self):
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if "pending" not in self.executor.state:
+                if path == "/api/v1/machines":
+                    data["machines"].append(dict(id="remote", online=True, kind="ssh"))
+                if path.endswith("source_probe=1"):
+                    data["source_inventory"]["remote"] = "old"
+            return data, headers
+
+        with patch.object(self.executor.live, "read", side_effect=read), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.executor.activate(self.after)
+        self.assertEqual(self.executor.state["active"], self.after)
+        self.assertIn("fleet pending: remote", output.getvalue())
+
+    def test_stale_admission_reverses_a_healthy_looking_switch(self):
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if path.endswith("source_probe=1") and data["source_update"]["phase"] == "verifying":
+                data["source_admission"]["epoch"] -= 1
+            return data, headers
+
+        with patch.object(self.executor.live, "read", side_effect=read), self.assertRaisesRegex(ValueError, "admission"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+
+    def test_switched_hub_must_admit_the_service_before_its_binary_changes(self):
+        target = self.generation("next")
+        target.update(admission=True)
+        target["roles"]["node"] = self.before["roles"]["node"]
+        service = self.root / "bin/persona-manager"
+        original = service.stat().st_ino
+        observations = []
+
+        def edge(root, request, deadline):
+            if request["t"] == "status":
+                return dict(binary="persona-hub", version="old", pid=42)
+            observations.append((request["kind"], service.stat().st_ino))
+
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if path.endswith("source_probe=1") and data["source_update"]["phase"] == "verifying":
+                data.update(commit="next", version="next", source_admission=None)
+            return data, headers
+
+        with patch.object(source.update, "edge", edge), patch.object(self.executor.live, "read", side_effect=read), \
+                self.assertRaisesRegex(TimeoutError, "probe would wait"):
+            self.executor.activate(target)
+        self.assertEqual(observations, [("deploy", original), ("rollback", original)])
+        self.assert_restored()
 
     def test_manager_executable_at_the_edge_switch(self):
         import time

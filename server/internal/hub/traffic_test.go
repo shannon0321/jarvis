@@ -114,3 +114,23 @@ func TestTrafficStreamingWriter(t *testing.T) {
 		}
 	}
 }
+
+func TestTrafficSeparatesAbandonedReadsFromGatewayFailures(t *testing.T) {
+	var output bytes.Buffer
+	h := &Hub{logger: log.New(&output, "", 0)}
+	for _, abandon := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if abandon {
+				cancel()
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		})
+		h.observeClientRequest(handler, httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/items", nil), principal{ID: "test", Role: roleFull})
+		cancel()
+	}
+	h.flushTraffic(time.Now(), true)
+	if got := output.String(); !strings.Contains(got, "action=canceled status=502 count=1") || !strings.Contains(got, "action=completed status=502 count=1") {
+		t.Errorf("traffic: %s", got)
+	}
+}

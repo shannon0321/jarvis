@@ -15,6 +15,14 @@ func (h *Hub) beginStop() {
 	if h.stopping.Swap(true) {
 		return
 	}
+	// Retire idle connections before the restart notice creates new reads.
+	// Active handlers keep their connections until they finish.
+	h.public.mu.RLock()
+	servers := h.public.serving
+	h.public.mu.RUnlock()
+	for _, srv := range servers {
+		srv.SetKeepAlivesEnabled(false)
+	}
 	b, _ := json.Marshal(map[string]any{"type": "hub_restarting", "back_in_ms": restartBackIn.Milliseconds()})
 	h.mu.Lock()
 	clients := make([]*client, 0, len(h.clients))
@@ -35,6 +43,9 @@ func (h *Hub) beginStop() {
 		if !pending {
 			break
 		}
+	}
+	if h.slot != nil {
+		h.shutdown.step(h, "foreground requests", h.foreground.pause)
 	}
 	h.shutdown.step(h, "manager replies", h.drainManagerReplies)
 	h.shutdown.step(h, "machine handover", func(ctx context.Context) error {
