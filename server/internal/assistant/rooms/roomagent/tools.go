@@ -18,6 +18,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/mcpwait"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 // trackMax is the longest title a to-do that waits for an answer takes.
@@ -185,7 +186,7 @@ func (d *Domain) outgoing(ctx context.Context, session, room, text string) (stri
 	if err != nil {
 		return "", err
 	}
-	if _, echoed := rooms.CutPromptEcho(out); echoed {
+	if _, echoed := textfmt.CutPromptEcho(out); echoed {
 		return "", errors.New("private prompt in room message")
 	}
 	return out, nil

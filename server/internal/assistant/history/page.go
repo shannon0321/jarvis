@@ -162,7 +162,7 @@ func (p *Page) ApplyPresentation(params Params) {
 }
 
 func historyItem(row conversationlog.Item, h *conversationlog.ConversationHistory) proto.Item {
-	it := row.Item
+	it := ProjectReply(row.Item)
 	if !row.Complete {
 		it.Stored = &proto.StoredItem{Complete: false, SourceBytes: row.SourceBytes,
 			MachineID: h.MachineID, SessionID: h.SessionID, History: h.History, ItemID: it.ID}
@@ -419,7 +419,7 @@ func ProjectHandoff(ctx context.Context, st PageStore, h *conversationlog.Conver
 		}
 	}
 	for _, row := range rows {
-		it := row.Item
+		it := ProjectReply(row.Item)
 		if !row.Complete {
 			result.Partial = true
 			if !allowPartial {

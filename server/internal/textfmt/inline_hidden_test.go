@@ -47,3 +47,14 @@ func TestTranscriptProseStripsPersonaEnvelopes(t *testing.T) {
 		t.Fatalf("TranscriptProse(clipped) = %q, want %q", got, "Visible text")
 	}
 }
+
+func TestReplyCanNameAFrameWithoutOpeningOne(t *testing.T) {
+	t.Parallel()
+	const report = "The example `user\\n<USER_REQUEST>` names the frame. See `<ADDITIONAL_METADATA>`."
+	if got, cut := CutPromptEcho(report); cut || got != report {
+		t.Fatalf("clipped the explanation: %q", got)
+	}
+	if got, cut := CutPromptEcho(report + "\nuser\n<USER_REQUEST>private"); !cut || got != report {
+		t.Fatalf("missed the next frame: %q", got)
+	}
+}

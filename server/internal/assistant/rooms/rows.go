@@ -327,16 +327,12 @@ func (d *Domain) lines(ctx context.Context, room string, before int64, limit int
 // ownerView is a line as the owner's page reads it, with what never crosses: why it is held and its to-do.
 func ownerView(l roomstore.Line) assistantwire.RoomLineView {
 	v := assistantwire.RoomLineView{ID: l.ID, Seq: l.Seq, Kind: l.Kind, Side: l.Side, Assistant: l.Assistant, At: l.At,
-		Body: l.Body, Held: l.Held, ReplyTo: l.ReplyTo}
+		Body: visibleBody(l), Held: l.Held, ReplyTo: l.ReplyTo}
 	if l.Kind == assistantwire.RoomKindTask {
 		v.TodoID = l.Todo
 	}
 	if l.Kind == assistantwire.RoomKindSaid {
-		body, clipped := readSaid(l)
-		if clipped {
-			v.Body, _ = json.Marshal(body)
-		}
-		v.HumanMentions = addressed(l, body.Text).humans
+		v.HumanMentions = addressed(l, saidBody(l).Text).humans
 	}
 	if l.Held == assistantwire.RoomHeldFiveSeconds {
 		leaves := l.At.Add(fiveSeconds)

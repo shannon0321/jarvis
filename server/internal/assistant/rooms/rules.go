@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/roomstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
 const (
@@ -157,24 +158,69 @@ func lineText(l roomstore.Line) string {
 
 func moveBody(l roomstore.Line) (a assistantwire.RoomTaskAction) {
 	_ = json.Unmarshal(l.Body, &a)
+	projectAction(&a)
 	return a
 }
 
-func saidBody(l roomstore.Line) assistantwire.RoomSaidBody {
-	b, _ := readSaid(l)
+// A numbered line must carry text for the peer to accept it.
+func projectField(field *string) bool {
+	text, clipped := textfmt.CutPromptEcho(*field)
+	if !clipped {
+		return false
+	}
+	if text == "" || text == prompts.RoomSilent {
+		text = "…"
+	}
+	*field = text
+	return true
+}
+
+func projectAction(a *assistantwire.RoomTaskAction) bool {
+	fields := []*string{&a.Text, &a.Title, &a.Goal, &a.Acceptance}
+	if a.Step != nil {
+		fields = append(fields, &a.Step.PublicTitle)
+	}
+	for i := range a.Links {
+		fields = append(fields, &a.Links[i].Label)
+	}
+	changed := false
+	for _, field := range fields {
+		if projectField(field) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func saidBody(l roomstore.Line) (b assistantwire.RoomSaidBody) {
+	_ = json.Unmarshal(l.Body, &b)
+	if l.Assistant {
+		projectField(&b.Text)
+	}
 	return b
 }
 
-// Older installations stored whole generated turns. Keep their line identities on replay.
-func readSaid(l roomstore.Line) (b assistantwire.RoomSaidBody, clipped bool) {
-	_ = json.Unmarshal(l.Body, &b)
-	if l.Assistant {
-		b.Text, clipped = CutPromptEcho(b.Text)
-		if clipped && (b.Text == "" || b.Text == prompts.RoomSilent) {
-			b.Text = "…" // A numbered line must carry text for the peer to accept it.
+// A timeline and a task detail expose the same public fields as a replay.
+// Preserve unrelated payloads, including unknown extensions, byte for byte.
+func visibleBody(l roomstore.Line) json.RawMessage {
+	if !l.Assistant {
+		return l.Body
+	}
+	switch l.Kind {
+	case assistantwire.RoomKindSaid:
+		var b assistantwire.RoomSaidBody
+		if json.Unmarshal(l.Body, &b) == nil && projectField(&b.Text) {
+			raw, _ := json.Marshal(b)
+			return raw
+		}
+	case assistantwire.RoomKindRoomTask:
+		var a assistantwire.RoomTaskAction
+		if json.Unmarshal(l.Body, &a) == nil && a.Known() && projectAction(&a) {
+			raw, _ := json.Marshal(a)
+			return raw
 		}
 	}
-	return b, clipped
+	return l.Body
 }
 
 func taskBody(l roomstore.Line) (b assistantwire.RoomTaskBody) {

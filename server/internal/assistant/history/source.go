@@ -8,6 +8,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // PhysicalRead addresses a native session. A logical segment uses the configured
@@ -71,7 +72,23 @@ func (d *Domain) read(ctx context.Context, req PhysicalRead, out any) error {
 	if err != nil || out == nil || len(raw) == 0 && !req.UseConfiguredDevices {
 		return err
 	}
-	return json.Unmarshal(raw, out)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return err
+	}
+	switch v := out.(type) {
+	case *Page:
+		room := false
+		for i := range v.Items {
+			it := &v.Items[i]
+			if it.Role == "user" && it.Kind == proto.KindText {
+				room = transcript.IsRoomInput(*it)
+			}
+			projectText(it.Role, it.Kind, &it.Text, room)
+		}
+	case *proto.Item:
+		*v = ProjectReply(*v)
+	}
+	return nil
 }
 
 // Deliver passes typed source records directly to segment readers. The bus

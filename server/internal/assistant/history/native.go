@@ -8,6 +8,8 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/textfmt"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
 // UnversionedEmpty matches the node's empty reply for a session awaiting its
@@ -31,13 +33,30 @@ func (d *Domain) ReadSourcePage(ctx context.Context, machine string, raw json.Ra
 	return d.read(ctx, PhysicalRead{Machine: machine, Method: assistantwire.DeviceSessionItems, Params: query.Params}, out)
 }
 
-// A native relay owns only receipt lookup fields. Everything else, including
+// ProjectReply also handles records written by earlier nodes and managers.
+// Keep item identities, source coverage and non-reply payloads intact.
+func ProjectReply(it proto.Item) proto.Item {
+	projectText(it.Role, it.Kind, &it.Text, false)
+	return it
+}
+
+func projectText(role, kind string, text *string, room bool) bool {
+	if role != "assistant" || kind != proto.KindText && kind != "" {
+		return false
+	}
+	visible, echoed := transcript.ReplyText(*text, room)
+	*text = visible
+	return echoed
+}
+
+// A native relay owns reply text and receipt lookup fields. Everything else, including
 // nested values from a newer node, passes through without normalization.
 type nativeItem struct {
 	ID      string                   `json:"id,omitempty"`
 	Role    string                   `json:"role,omitempty"`
 	Kind    string                   `json:"kind,omitempty"`
 	Text    string                   `json:"text,omitempty"`
+	Source  json.RawMessage          `json:"source,omitempty"`
 	Receipt *proto.TranscriptReceipt `json:"receipt,omitempty"`
 	Extra   jsontext.Value           `json:",embed"`
 }
@@ -47,13 +66,24 @@ type NativePage struct {
 	Extra jsontext.Value `json:",embed"`
 }
 
-func (p *NativePage) AttachReceipts(ctx context.Context, r Receipts) bool {
+func (p *NativePage) Project(ctx context.Context, r Receipts) bool {
+	changed, room := false, false
 	var batch receiptBatch
 	for i := range p.Items {
 		it := &p.Items[i]
+		if it.Role == "user" && it.Kind == proto.KindText {
+			input := proto.Item{Role: it.Role, Kind: it.Kind, Text: it.Text}
+			if it.Source != nil {
+				_ = json.Unmarshal(it.Source, &input.Source)
+			}
+			room = transcript.IsRoomInput(input)
+		}
+		if projectText(it.Role, it.Kind, &it.Text, room) {
+			changed = true
+		}
 		batch.add(r.Session, it.ID, it.Role, it.Kind, it.Text, &it.Receipt)
 	}
-	return r.resolve(ctx, batch)
+	return r.resolve(ctx, batch) || changed
 }
 
 // ReadPublic handles a native response that bypasses durable history. Unmatched
@@ -65,12 +95,12 @@ func (d *Domain) ReadPublic(ctx context.Context, req PhysicalRead, receipts Rece
 	}
 	if req.Method == assistantwire.DeviceSessionItems {
 		var page NativePage
-		if json.Unmarshal(raw, &page) == nil && page.AttachReceipts(ctx, receipts) {
+		if json.Unmarshal(raw, &page) == nil && page.Project(ctx, receipts) {
 			return Deliver(page, out)
 		}
 	} else {
 		page := NativePage{Items: make([]nativeItem, 1)}
-		if json.Unmarshal(raw, &page.Items[0]) == nil && page.AttachReceipts(ctx, receipts) {
+		if json.Unmarshal(raw, &page.Items[0]) == nil && page.Project(ctx, receipts) {
 			return Deliver(page.Items[0], out)
 		}
 	}
@@ -97,7 +127,7 @@ func (p *LivePage) ProjectLive(seg conversationlog.Segment, machine, session, hi
 			return err
 		}
 		if visible {
-			items = append(items, projected)
+			items = append(items, ProjectReply(projected))
 		}
 	}
 	p.Items = items
@@ -120,8 +150,21 @@ func (p *LivePage) ProjectLive(seg conversationlog.Segment, machine, session, hi
 type LiveEvent struct {
 	MachineID *string        `json:"machine_id,omitempty"`
 	SessionID string         `json:"session_id"`
+	Text      *string        `json:"text,omitempty"`
+	Phase     string         `json:"phase,omitempty"`
 	InputSeq  livePosition   `json:"input_seq,omitzero"`
 	Extra     jsontext.Value `json:",embed"`
+}
+
+// ProjectDelta operates on the reconstructed snapshot, never individual patches.
+func (e *LiveEvent) ProjectDelta() bool {
+	if e.Text == nil || e.Phase != "" && e.Phase != "answer" {
+		return false
+	}
+	visible := textfmt.LiveReply(*e.Text)
+	changed := visible != *e.Text
+	e.Text = &visible
+	return changed
 }
 
 // A legacy peer can explicitly clear an input anchor. Keep that null distinct

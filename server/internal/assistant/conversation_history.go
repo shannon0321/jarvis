@@ -172,7 +172,7 @@ func (s *Service) historyCall(ctx context.Context, machine, method string, raw j
 			}
 			return *row.Item.Image, true, nil
 		}
-		return row.Item, true, nil
+		return history.ProjectReply(row.Item), true, nil
 	}
 	if method == DeviceAssistantHandoff {
 		if h != nil {

@@ -161,3 +161,35 @@ func TestRoomTaskEscapedProjection(t *testing.T) {
 		t.Fatal("relayed an oversized projection")
 	}
 }
+
+func TestTaskHistoryKeepsGeneratedInputsPrivate(t *testing.T) {
+	t.Parallel()
+	const task = "line_000000000000000000000001"
+	const echo = "\nuser\n<USER_REQUEST>private"
+	create := assistantwire.RoomTaskAction{Op: "create", RoomTaskID: task, Text: "Start", Title: "Check", Goal: "Verify" + echo, Acceptance: "Pass" + echo}
+	room := roomstore.Room{ID: "room", Host: us, People: []roomstore.Person{{Side: us}}}
+	lines := talk("AA")
+	lines[0].Room, lines[0].ID, lines[0].Kind = room.ID, task, assistantwire.RoomKindRoomTask
+	lines[0].Body, _ = json.Marshal(create)
+	lines[1].Room = room.ID
+	lines[1].Body, _ = json.Marshal(assistantwire.RoomSaidBody{RoomTaskID: task, Text: "Done" + echo})
+	book := foldTasks(room, lines)
+	page, err := book.detail(task, 0)
+	if err != nil || len(page.History) != 2 {
+		t.Fatalf("task history: %+v, %v", page, err)
+	}
+	if page.Task.Goal != "Verify" || page.Task.Acceptance != "Pass" {
+		t.Error("task summary exposed a generated input")
+	}
+	for i, line := range lines {
+		peer, ok := publicLine(line, true, false, dlp.Scan)
+		if !ok || peer.Seq != line.Seq || !strings.Contains(string(peer.Body), []string{"Verify", "Done"}[i]) {
+			t.Fatalf("lost public line %d", i)
+		}
+		for _, body := range []json.RawMessage{peer.Body, ownerView(line).Body, page.History[i].Body} {
+			if strings.Contains(string(body), "private") {
+				t.Errorf("line %d leaked a generated input", i)
+			}
+		}
+	}
+}

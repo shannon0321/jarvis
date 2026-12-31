@@ -162,9 +162,14 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 	if err != nil {
 		return false
 	}
+	deltaChanged := event == "session.delta" && p.ProjectDelta()
 	if c == nil {
+		if deltaChanged {
+			s.logicalEmit(machine, event, p)
+			return false
+		}
 		var page history.NativePage
-		if event == DeviceSessionItems && json.Unmarshal(raw, &page) == nil && page.AttachReceipts(ctx, s.receipts(machine, sid)) {
+		if event == DeviceSessionItems && json.Unmarshal(raw, &page) == nil && page.Project(ctx, s.receipts(machine, sid)) {
 			s.logicalEmit(machine, event, page)
 			return false
 		}

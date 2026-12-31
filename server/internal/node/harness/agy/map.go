@@ -13,7 +13,6 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
-	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -187,8 +186,7 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 				it := add("0", "user", proto.KindText, withRolloverCheckpoint(step.Content, text))
 				it.ClientMsgID = step.ClientMsgID
 				it.Facets.Input = &proto.InputFacet{Via: inputVia}
-				source := prompts.ItemSource(*it)
-				roomTurn = source != nil && source.Kind == proto.SourceRoom
+				roomTurn = transcript.IsRoomInput(*it)
 				if h.usage.first == "" {
 					h.usage.first = text
 					h.firstAt = nativeTime(step.CreatedAt)
@@ -218,7 +216,8 @@ func (h *Projection) mapSteps(steps []agyStep, fallback time.Time) {
 			}
 			// A room's silent reply is a delivery receipt. Only the room
 			// reader can decide whether its final text should be posted.
-			if text := textfmt.TranscriptProse(step.Content); text != "" && (roomTurn || !textfmt.LegacySilentReply(text)) {
+			reply, _ := transcript.ReplyText(step.Content, roomTurn)
+			if text := textfmt.TranscriptProse(reply); text != "" && (roomTurn || !textfmt.LegacySilentReply(text)) {
 				said()
 				it := add(proto.KindText, "assistant", proto.KindText, agyAssistantText(text))
 				it.Model = stepModel

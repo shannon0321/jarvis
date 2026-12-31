@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/transcript"
 	"github.com/shannon0321/jarvis/server/internal/turnmodel"
 )
 
@@ -69,10 +70,10 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 			return rooms.ErrIncomplete
 		}
 	}
-	text, echoed := rooms.CutPromptEcho(reply.text)
+	text, _ := transcript.ReplyText(reply.text, true)
 	if reply.failed || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
 		text = ""
-	} else if text == prompts.RoomSilent || echoed && text == "" {
+	} else if text == prompts.RoomSilent {
 		return nil
 	}
 	return d.publish(ctx, session, room, id, answers, text)

@@ -43,6 +43,12 @@ launcher also supports assistant conversations. Apply the node's per-launcher en
 Adapters start agent processes on demand.
 Background discovery and reconnect only read saved state or attach to processes the user already started.
 
+**Rule.** Apply the same reply boundary to cumulative assistant text, final transcript items and
+Manager history, including records from older runners. Preserve the input position and genuine
+user and tool records. See `textfmt.CutPromptEcho` and `assistant/history`.
+**Reject** treating a generated input frame as part of a reply, applying the rule to individual
+transport patches, or relying on a renderer to hide private text.
+
 ## The hub is only a communication center
 
 The hub authenticates, routes, relays and serves files. It calls no model, reads no manager file, owns no product

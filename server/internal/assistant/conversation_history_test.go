@@ -251,3 +251,29 @@ func TestConversationHistoryRereadsAnExchangeLongerThanAPage(t *testing.T) {
 		t.Fatalf("stored history: %+v, %v", h, err)
 	}
 }
+
+func TestMainReplyStopsAtGeneratedSupervision(t *testing.T) {
+	s, _, db, rt := historyFixture(t)
+	const frame = "\n\nuser\n<USER_REQUEST>\nSupervision: a task needs you\n</USER_REQUEST>\n<ADDITIONAL_METADATA>later clock</ADDITIONAL_METADATA>"
+	const answer = "Sending the revised draft."
+	rt.items[1].Text = answer + frame
+	rt.items[2].Text = "Real next input" + frame
+	ctx := t.Context()
+	row := proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100}
+	if err := s.historySync(ctx, s.historyDB(ctx), "server", row); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := db.ConversationItem(ctx, "server", row.SessionID, rt.history, "a1")
+	if err != nil || stored == nil || stored.Item.Text != answer {
+		t.Errorf("stored reply: %+v, %v", stored, err)
+	}
+	for _, strict := range []bool{true, false} {
+		var page historyPage
+		if err := s.call(ctx, "server", DeviceSessionItems, map[string]any{"session_id": row.SessionID, "strict_read": strict}, &page); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) != 6 || page.Items[1].Text != answer || page.Items[2].Text != rt.items[2].Text {
+			t.Errorf("strict=%v: reply or following input crossed a turn boundary", strict)
+		}
+	}
+}

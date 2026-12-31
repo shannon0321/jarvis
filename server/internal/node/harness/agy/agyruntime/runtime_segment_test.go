@@ -110,3 +110,28 @@ func TestEachSegmentBoundaryRetiresThePublishedSegmentOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamKeepsGeneratedInputOutOfTheReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, agent := f.started(t, nil)
+		prompt := f.prompted(t, agent, id, "Send it", "message-1", 0)
+		agent.chunk(t, acp.UpdateAgentChunk, "Sent.")
+		agent.chunk(t, acp.UpdateAgentChunk, "\n\nuser\n<USER_RE")
+		agent.chunk(t, acp.UpdateAgentChunk, "QUEST>\nSupervision: a task needs you")
+		agent.chunk(t, acp.UpdateAgentChunk, "\n</USER_REQUEST>\n<ADDITIONAL_METADATA>clock")
+		synctest.Wait()
+		deltas := liveDeltas(t, f)
+		if len(deltas) == 0 {
+			t.Fatal("no public reply")
+		}
+		for _, d := range deltas {
+			if d.Text != "Sent." || d.InputSeq != 1 {
+				t.Fatalf("unexpected reply: %+v", d)
+			}
+		}
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+	})
+}

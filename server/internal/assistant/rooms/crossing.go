@@ -32,7 +32,6 @@ const (
 )
 
 var (
-	promptFrame = lazyre.New(`(?m)(?:^[ \t]*user\s+)?<(?:USER_REQUEST|ADDITIONAL_METADATA)>`)
 	taskURLs    = lazyre.New(`(?i)[a-z][a-z0-9+.-]*://[^[:space:]<>"]+`)
 	wordPattern = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`) // a kind, a card's state or an event, of this version or a newer
 	lookPattern = lazyre.New(`^[a-z0-9-]{0,40}$`)
@@ -55,20 +54,6 @@ func clean(s string, limit int) string {
 		return strings.TrimSpace(string(runes[:limit]))
 	}
 	return strings.TrimSpace(s)
-}
-
-// CutPromptEcho ends an assistant reply at the start of a generated input frame.
-// Everything from there belongs to the simulated turn, even if the export ends mid-frame.
-func CutPromptEcho(text string) (string, bool) {
-	for _, at := range promptFrame.FindAllStringIndex(text, -1) {
-		start, end := at[0], at[1]
-		// An inline code span naming only the tag carries no input.
-		if start > 0 && end < len(text) && text[start-1] == '`' && text[end] == '`' {
-			continue
-		}
-		return strings.TrimSpace(text[:start]), true
-	}
-	return text, false
 }
 
 // cleanText keeps a message's lines and drops its other control characters.
@@ -378,7 +363,11 @@ func taskAction(raw json.RawMessage, id string, assistant bool, guard func(strin
 	if a.Known() && (a.Op == assistantwire.RoomTaskCreate) != (id == a.RoomTaskID) {
 		return a, false
 	}
-	return a, ValidRoomTaskAction(a, guard)
+	if !ValidRoomTaskAction(a, guard) {
+		return a, false
+	}
+	projectAction(&a)
+	return a, true
 }
 
 // bounded is a text of at most limit characters without control characters but line ends; false for a longer one.

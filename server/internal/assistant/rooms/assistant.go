@@ -378,7 +378,7 @@ func (d *Domain) ReadTask(ctx context.Context, room, task string, after int64) (
 	for _, l := range page.History {
 		for _, reply := range c.answersFor(l.ID) {
 			if reply.Seq <= page.AsOfSeq {
-				out.Replies[l.ID] = append(out.Replies[l.ID], assistantwire.RoomLine{ID: reply.ID, Side: reply.Side, Seq: reply.Seq, Assistant: true, Kind: reply.Kind, At: reply.At, Body: reply.Body})
+				out.Replies[l.ID] = append(out.Replies[l.ID], assistantwire.RoomLine{ID: reply.ID, Side: reply.Side, Seq: reply.Seq, Assistant: true, Kind: reply.Kind, At: reply.At, Body: visibleBody(reply)})
 			}
 		}
 	}

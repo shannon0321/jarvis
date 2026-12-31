@@ -116,7 +116,7 @@ func (b taskBook) detail(task string, after int64) (w.RoomTaskDetail, error) {
 			out.Next, out.More = out.History[pageLines-1].Seq, true
 			break
 		}
-		out.History = append(out.History, w.RoomLine{ID: l.ID, Seq: l.Seq, Side: l.Side, Assistant: l.Assistant, At: l.At, Kind: l.Kind, ReplyTo: l.ReplyTo, Body: l.Body})
+		out.History = append(out.History, w.RoomLine{ID: l.ID, Seq: l.Seq, Side: l.Side, Assistant: l.Assistant, At: l.At, Kind: l.Kind, ReplyTo: l.ReplyTo, Body: visibleBody(l)})
 	}
 	out.Complete = !out.More && !b.gap
 	return out, nil

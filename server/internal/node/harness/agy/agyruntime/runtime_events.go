@@ -329,10 +329,18 @@ func (r *Runtime) startTurnLocked(id string, t *turn) {
 	seq := t.seq()
 	_ = r.peer.Notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: id, Turn: seq, InputSeq: seq, ClientMessageID: t.cursor.ClientMessage})
 	// A buffered segment can have ended before the transcript exposed this input.
-	if text := t.segment.String(); t.open && text != "" {
-		t.rev++
-		_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: text, LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
+	if t.open && t.segment.Len() > 0 {
+		r.publishSegmentLocked(id, t)
 	}
+}
+
+func (r *Runtime) publishSegmentLocked(id string, t *turn) {
+	if !t.started {
+		return
+	}
+	t.rev++
+	seq := t.seq()
+	_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: textfmt.LiveReply(t.segment.String()), LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
 }
 
 // closeSegmentLocked ends the reply text written since the last tool call or
@@ -576,11 +584,7 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 				changed = true
 			}
 		}
-		if t.started {
-			t.rev++
-			seq := t.seq()
-			_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: t.segment.String(), LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
-		}
+		r.publishSegmentLocked(id, t)
 		if current.TurnErrorCode != "" {
 			current.TurnErrorCode, current.TurnError, current.TurnErrorKind = "", "", ""
 			changed = true
@@ -793,11 +797,7 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	case t.holding:
 		// Reply text that only looked like a failure notice.
 		t.segment.WriteString(t.warning.String())
-		if t.started {
-			t.rev++
-			seq := t.seq()
-			_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, Text: t.segment.String(), LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev}})
-		}
+		r.publishSegmentLocked(id, t)
 	}
 	retired := r.retireInputLocked(&current, t.cursor)
 	foregroundDone := before.ActiveTurn != current.ActiveTurn
