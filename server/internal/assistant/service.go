@@ -282,29 +282,30 @@ type Service struct {
 	// hookRules is persona_settings' hooks and the stored rules the lifecycle hooks run (extensions.go).
 	hookRules *bricks.Hooks
 	// legoBundle is persona_settings' lego_bundle; roles are the derived roles sessions were born with (fleet_tools.go).
-	legoBundle   *bricks.Bundle
-	roles        *sessioncap.Assignments
-	toolDocs     *tooldocs.Store
-	policies     sessioncap.Compiled
-	wiringTrace  *wiring.Trace         // what this manager saw since it started, for Settings › Wiring
-	pauses       pauseBook             // the owner's hook pauses as last read (extensions.go)
-	guard        *dispatchguard.Domain // assistant/dispatchguard
-	main         mainBook              // start.go
-	archived     archiveBook           // conversations.go
-	origins      originBook            // origins.go
-	guests       guestBook             // guest.go
-	relays       relayBook             // conversations.go
-	chatReplies  chatReplyBook         // chat_reply.go: what conversations that wrote as the user were told of the chats
-	undelivered  undeliveredBook       // undelivered.go: the owner's messages that could not go in
-	avail        availBook             // availability.go
-	quiet        quietBook             // quiet.go
-	taskWorkflow *tasks.Domain
-	supervise    superviseBook   // supervise_signals.go
-	turns        *quietturn.Book // supervision batches and push holds (supervise_finish.go)
-	preempt      preempt.Book    // owner_preempt.go
-	turnCtx      turnctx.Book    // what started each conversation's turn (assistant/turnctx)
-	causal       *causality.Domain
-	tbriefs      taskBriefBook // task_brief.go
+	legoBundle     *bricks.Bundle
+	roles          *sessioncap.Assignments
+	toolDocs       *tooldocs.Store
+	policies       sessioncap.Compiled
+	wiringTrace    *wiring.Trace         // what this manager saw since it started, for Settings › Wiring
+	pauses         pauseBook             // the owner's hook pauses as last read (extensions.go)
+	guard          *dispatchguard.Domain // assistant/dispatchguard
+	main           mainBook              // start.go
+	archived       archiveBook           // conversations.go
+	origins        originBook            // origins.go
+	guests         guestBook             // guest.go
+	relays         relayBook             // conversations.go
+	chatReplies    chatReplyBook         // chat_reply.go: what conversations that wrote as the user were told of the chats
+	undelivered    undeliveredBook       // undelivered.go: the owner's messages that could not go in
+	avail          availBook             // availability.go
+	quiet          quietBook             // quiet.go
+	taskWorkflow   *tasks.Domain
+	supervise      superviseBook     // supervise_signals.go
+	deliveryProbes deliveryProbeBook // supervise_review_delivery.go
+	turns          *quietturn.Book   // supervision batches and push holds (supervise_finish.go)
+	preempt        preempt.Book      // owner_preempt.go
+	turnCtx        turnctx.Book      // what started each conversation's turn (assistant/turnctx)
+	causal         *causality.Domain
+	tbriefs        taskBriefBook // task_brief.go
 
 	supervisionFlow *supervision.Domain
 

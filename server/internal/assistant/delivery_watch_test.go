@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +20,10 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-const watchedPull = "https://code.example.com/team/repo/pull/9"
+const (
+	watchedPull  = "https://code.example.com/team/repo/pull/9"
+	watchedPull2 = "https://code.example.com/team/repo/pull/11"
+)
 
 // watchStore keeps the condition engine's state beside the repository links.
 type watchStore struct {
@@ -63,65 +67,174 @@ func (w *watchStore) streams(t *testing.T) []conditions.Watch {
 	return out
 }
 
-// argsDevs are computers whose nodes take condition probes, with per-watch arguments and/or delivery_link when set.
-type argsDevs struct {
-	*fleetDevs
-	args         bool
-	deliveryLink bool
+type logCapture struct {
+	mu    sync.Mutex
+	lines []string
 }
 
-func (d argsDevs) NodeAnnounced(_, capability string) bool {
+func (l *logCapture) printf(format string, args ...any) {
+	l.mu.Lock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	l.mu.Unlock()
+}
+
+func (l *logCapture) countContaining(sub string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, line := range l.lines {
+		if strings.Contains(line, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// argsDevs are computers whose nodes take condition probes, with configurable capabilities and connection timestamp.
+type argsDevs struct {
+	*fleetDevs
+	mu           sync.Mutex
+	args         bool
+	probeCaps    bool
+	deliveryLink bool
+	connectedAt  time.Time
+}
+
+func (d *argsDevs) NodeAnnounced(_, capability string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	return capability == nodeproto.Conditions ||
 		d.args && capability == nodeproto.ConditionArgs ||
+		d.probeCaps && capability == nodeproto.ConditionProbeCaps ||
 		d.deliveryLink && capability == nodeproto.ConditionDeliveryLink
 }
 
-// acceptedWithPull is a closed to-do whose delivery is the pull request watchedPull, on an assistant whose computer
-// answers the delivery_link probe with state (an error when state is "").
-func acceptedWithPull(t *testing.T, args, deliveryLink bool, state *string) (*Service, *watchStore, Todo, *int) {
+func (d *argsDevs) ConnectedAt(string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.connectedAt
+}
+
+func (d *argsDevs) setConnection(args, probeCaps, deliveryLink bool, connectedAt time.Time) {
+	d.mu.Lock()
+	d.args, d.probeCaps, d.deliveryLink, d.connectedAt = args, probeCaps, deliveryLink, connectedAt
+	d.mu.Unlock()
+}
+
+type deliveryWatchFixture struct {
+	s       *Service
+	st      *watchStore
+	devs    *argsDevs
+	logs    *logCapture
+	todo    Todo
+	mu      sync.Mutex
+	probes  int
+	state   string
+	probeEr error
+}
+
+func (fx *deliveryWatchFixture) probeCount() int {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	return fx.probes
+}
+
+func (fx *deliveryWatchFixture) setProbeResult(state string, err error) {
+	fx.mu.Lock()
+	fx.state, fx.probeEr = state, err
+	fx.mu.Unlock()
+}
+
+func newDeliveryWatchService(t testing.TB, st Store, logf func(string, ...any)) (*Service, *fakeHub) {
+	t.Helper()
+	old := quietNoticeDelay
+	quietNoticeDelay = 30 * time.Millisecond
+	t.Cleanup(func() { quietNoticeDelay = old })
+	f := newFakeHub()
+	f.sessions["box"] = nil
+	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: logf}))
+	s.supervise.digestMu.Lock()
+	s.agentReach = agentReachPolicy{2, time.Millisecond, 200 * time.Millisecond}
+	s.supervise.digestMu.Unlock()
+	shortSupervise(t, s)
+	f.mu.Lock()
+	f.hello.Assistant.MachineID = "server"
+	f.known["conv1"] = true
+	f.mu.Unlock()
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
+	return s, f
+}
+
+// acceptedWithPulls is a closed to-do whose delivery links are links (plus a reference link), on an assistant whose
+// computer answers delivery_link probes with state/probeErr.
+func acceptedWithPulls(t *testing.T, args, probeCaps, deliveryLink bool, state string, probeErr error, links ...string) *deliveryWatchFixture {
 	t.Helper()
 	st := &watchStore{memRepoStore: newMemRepoStore()}
-	s, f := newQuietServiceOn(t, st)
+	logs := &logCapture{}
+	s, f := newDeliveryWatchService(t, st, logs.printf)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	s.devs = argsDevs{fleetDevs: newFleetDevs(), args: args, deliveryLink: deliveryLink}
-	probes := 0
+	devs := &argsDevs{
+		fleetDevs:    newFleetDevs(),
+		args:         args,
+		probeCaps:    probeCaps,
+		deliveryLink: deliveryLink,
+		connectedAt:  time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
+	}
+	s.devs = devs
+	fx := &deliveryWatchFixture{s: s, st: st, devs: devs, logs: logs, state: state, probeEr: probeErr}
+	if len(links) == 0 {
+		links = []string{watchedPull}
+	}
+	allowed := map[string]bool{}
+	repoLinks := make([]repository.LinkInput, 0, len(links)+1)
+	for _, u := range links {
+		allowed[u] = true
+		repoLinks = append(repoLinks, repository.LinkInput{URL: u})
+	}
+	repoLinks = append(repoLinks, repository.LinkInput{URL: "https://code.example.com/team/repo/pull/10", Role: "reference"})
+
 	f.answerNode(proto.MethodConditionProbe, func(device string, raw json.RawMessage) (any, error) {
 		var p proto.ConditionProbe
 		_ = json.Unmarshal(raw, &p)
-		probes++
-		if device != "server" || p.Command != "delivery_link" || len(p.Args) != 3 || p.Args[2] != watchedPull {
+		fx.mu.Lock()
+		fx.probes++
+		curState, curErr := fx.state, fx.probeEr
+		fx.mu.Unlock()
+		if device != "server" || p.Command != "delivery_link" || len(p.Args) != 3 || !allowed[p.Args[2]] {
 			t.Errorf("probe on %s: %+v", device, p)
 		}
-		if *state == "" {
-			return nil, errors.New("probe is not configured on this node")
+		if curErr != nil {
+			return nil, curErr
 		}
-		return proto.ConditionSample{State: "exit:0", Matched: true, Value: *state}, nil
+		return proto.ConditionSample{State: "exit:0", Matched: true, Value: curState}, nil
 	})
 	todo, err := s.createTodo(ctx, "Fix the export", "", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetTodoRepositoryLinks(ctx, todo.ID, "repo_team_repo", repository.LinksInput{Links: []repository.LinkInput{
-		{URL: watchedPull}, {URL: "https://code.example.com/team/repo/pull/10", Role: "reference"}}}); err != nil {
+	if _, err := st.SetTodoRepositoryLinks(ctx, todo.ID, "repo_team_repo", repository.LinksInput{Links: repoLinks}); err != nil {
 		t.Fatal(err)
 	}
 	if closed, err := s.closeTodo(ctx, todo.ID, reviewClose(true, "accepted"), nil); err != nil || !closed {
 		t.Fatalf("close: %v, %v", closed, err)
 	}
-	return s, st, todoNow(s, todo.ID), &probes
+	fx.todo = todoNow(s, todo.ID)
+	return fx
 }
 
 func TestAnAcceptedTodosOpenRequestIsWatchedPastItsClosureAndToldOncePerState(t *testing.T) {
-	state := `{"state":"open","review":"pending"}`
-	s, st, todo, probes := acceptedWithPull(t, true, true, &state)
+	fx := acceptedWithPulls(t, true, true, true, `{"state":"open","review":"pending"}`, nil)
+	s, st, todo := fx.s, fx.st, fx.todo
 	holdDigests(s) // inspect each queued update before the background dispatcher consumes it
 	ctx := context.Background()
 	s.watchDelivery(ctx, todo)
 	s.watchDelivery(ctx, todo) // accepted again after a reopen: still one watch
 	watches := st.streams(t)
-	if len(watches) != 1 || watches[0].Label != watchedPull || watches[0].Owner.Todo != todo.ID || *probes != 1 {
-		t.Fatalf("watches %+v after %d probes", watches, *probes)
+	if len(watches) != 1 || watches[0].Label != watchedPull || watches[0].Owner.Todo != todo.ID || fx.probeCount() != 1 {
+		t.Fatalf("watches %+v after %d probes", watches, fx.probeCount())
 	}
 	if todoNow(s, todo.ID).DoneAt == nil {
 		t.Fatal("the to-do is open")
@@ -175,27 +288,123 @@ func TestAnAcceptedTodosOpenRequestIsWatchedPastItsClosureAndToldOncePerState(t 
 	golden(t, "supervise.delivery_update", prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{entry}}))
 }
 
-func TestAnAcceptedTodoWithoutTheCapabilityAProbeOrAnOpenRequestIsNotWatched(t *testing.T) {
+func TestAnAcceptedTodoDeliveryWatchCapabilityMatrix(t *testing.T) {
+	openState := `{"state":"open"}`
+	runtimeErr := &rpc.Error{Code: "timeout", Message: "probe timed out"}
 	for _, c := range []struct {
 		name         string
 		args         bool
+		probeCaps    bool
 		deliveryLink bool
 		state        string
+		probeErr     error
+		wantWatches  int
 		wantProbes   int
+		wantLogs     int
 	}{
-		{"node without per-watch arguments", false, true, `{"state":"open"}`, 0},
-		{"node without delivery_link capability", true, false, "", 0},
-		{"configured probe failed at runtime", true, true, "", 1},
-		{"request merged already", true, true, `{"state":"merged"}`, 1},
+		{"node without per-watch arguments", false, true, true, openState, nil, 0, 0, 0},
+		{"upgraded configured node watches open request", true, true, true, openState, nil, 1, 1, 0},
+		{"upgraded unconfigured node skips with zero probes", true, true, false, openState, nil, 0, 0, 0},
+		{"upgraded configured node skips merged request", true, true, true, `{"state":"merged"}`, nil, 0, 1, 0},
+		{"upgraded configured node logs runtime error", true, true, true, "", runtimeErr, 0, 1, 1},
+		{"legacy configured node stays compatible", true, false, false, openState, nil, 1, 1, 0},
+		{"legacy unconfigured plain error stays quiet", true, false, false, "", errors.New("probe is not configured on this node"), 0, 1, 0},
+		{"legacy unconfigured coded error stays quiet", true, false, false, "", &rpc.Error{Code: nodeproto.CodeProbeNotConfigured, Message: "probe is not configured on this node"}, 0, 1, 0},
+		{"legacy genuine runtime error is logged", true, false, false, "", runtimeErr, 0, 1, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s, st, todo, probes := acceptedWithPull(t, c.args, c.deliveryLink, &c.state)
-			s.watchDelivery(context.Background(), todo)
-			if got := st.streams(t); len(got) != 0 || *probes != c.wantProbes {
-				t.Fatalf("watches=%+v probes=%d (want %d)", got, *probes, c.wantProbes)
+			fx := acceptedWithPulls(t, c.args, c.probeCaps, c.deliveryLink, c.state, c.probeErr)
+			fx.s.watchDelivery(context.Background(), fx.todo)
+			if gotW, gotP, gotL := len(fx.st.streams(t)), fx.probeCount(), fx.logs.countContaining("not watched"); gotW != c.wantWatches || gotP != c.wantProbes || gotL != c.wantLogs {
+				t.Fatalf("watches=%d probes=%d not_watched_logs=%d, want %d/%d/%d", gotW, gotP, gotL, c.wantWatches, c.wantProbes, c.wantLogs)
 			}
 		})
 	}
+}
+
+func TestAnAcceptedTodoLegacyUnconfiguredProbeCachesPerConnectionAndResetsOnReconnect(t *testing.T) {
+	ctx := context.Background()
+	t1 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+
+	t.Run("suppresses repeated probes on same connection and resets on new connection identity", func(t *testing.T) {
+		fx := acceptedWithPulls(t, true, false, false, "", errors.New("probe is not configured on this node"), watchedPull, watchedPull2)
+		fx.devs.setConnection(true, false, false, t1)
+
+		// First call on t1 probes once across 2 links, caches unconfigured, and logs nothing.
+		fx.s.watchDelivery(ctx, fx.todo)
+		// Second call on the same connection t1 makes zero probes.
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 || len(fx.st.streams(t)) != 0 || fx.logs.countContaining("not watched") != 0 {
+			t.Fatalf("same connection: probes=%d watches=%d logs=%d, want 1/0/0", fx.probeCount(), len(fx.st.streams(t)), fx.logs.countContaining("not watched"))
+		}
+
+		// Reconnect with a new connection timestamp (now configured on legacy node) invalidates the cache.
+		fx.devs.setConnection(true, false, false, t2)
+		fx.setProbeResult(`{"state":"open"}`, nil)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 3 || len(fx.st.streams(t)) != 2 || fx.logs.countContaining("not watched") != 0 {
+			t.Fatalf("after reconnect: probes=%d watches=%d logs=%d, want 3/2/0", fx.probeCount(), len(fx.st.streams(t)), fx.logs.countContaining("not watched"))
+		}
+	})
+
+	t.Run("resets on NodeDetached even with unchanged connection timestamp", func(t *testing.T) {
+		fx := acceptedWithPulls(t, true, false, false, "", &rpc.Error{Code: nodeproto.CodeProbeNotConfigured, Message: "probe is not configured on this node"})
+		fx.devs.setConnection(true, false, false, t1)
+		fx.s.watchDelivery(ctx, fx.todo)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 {
+			t.Fatalf("before detach: probes=%d, want 1", fx.probeCount())
+		}
+
+		fx.s.NodeDetached("server")
+		fx.setProbeResult(`{"state":"open"}`, nil)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 2 || len(fx.st.streams(t)) != 1 {
+			t.Fatalf("after detach: probes=%d watches=%d, want 2/1", fx.probeCount(), len(fx.st.streams(t)))
+		}
+	})
+
+	t.Run("genuine runtime error on legacy node is logged and never cached", func(t *testing.T) {
+		fx := acceptedWithPulls(t, true, false, false, "", errors.New("command exited 1"))
+		fx.devs.setConnection(true, false, false, t1)
+
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 || fx.logs.countContaining("not watched") != 1 {
+			t.Fatalf("first runtime failure: probes=%d logs=%d, want 1/1", fx.probeCount(), fx.logs.countContaining("not watched"))
+		}
+
+		// Recovery on the same connection t1 still probes and watches because runtime errors are not cached.
+		fx.setProbeResult(`{"state":"open"}`, nil)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 2 || len(fx.st.streams(t)) != 1 || fx.logs.countContaining("not watched") != 1 {
+			t.Fatalf("after recovery on same connection: probes=%d watches=%d logs=%d, want 2/1/1", fx.probeCount(), len(fx.st.streams(t)), fx.logs.countContaining("not watched"))
+		}
+	})
+
+	t.Run("upgrading from cached legacy node uses authoritative capabilities", func(t *testing.T) {
+		fx := acceptedWithPulls(t, true, false, false, "", errors.New("probe is not configured on this node"))
+		fx.devs.setConnection(true, false, false, t1)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 {
+			t.Fatalf("legacy initial: probes=%d, want 1", fx.probeCount())
+		}
+
+		// Upgraded unconfigured node: zero probes and stale cache entry cleared.
+		fx.devs.setConnection(true, true, false, t2)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 1 || len(fx.st.streams(t)) != 0 {
+			t.Fatalf("upgraded unconfigured: probes=%d watches=%d, want 1/0", fx.probeCount(), len(fx.st.streams(t)))
+		}
+
+		// Upgraded configured node: probes and registers watch.
+		fx.devs.setConnection(true, true, true, t2.Add(time.Minute))
+		fx.setProbeResult(`{"state":"open"}`, nil)
+		fx.s.watchDelivery(ctx, fx.todo)
+		if fx.probeCount() != 2 || len(fx.st.streams(t)) != 1 {
+			t.Fatalf("upgraded configured: probes=%d watches=%d, want 2/1", fx.probeCount(), len(fx.st.streams(t)))
+		}
+	})
 }
 
 func TestOnlyALeaseOwnersUnretriedFailureCountsAsFailed(t *testing.T) {

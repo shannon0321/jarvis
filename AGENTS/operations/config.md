@@ -513,9 +513,12 @@ requests an accepted to-do delivered. When a to-do is accepted, each of its deli
 node runs the command with the link's kind, number and URL appended to its configured arguments, and the command prints
 one JSON object `{"artifact": {"state": "open", "review": "…", "checks": "…", "head": "…"}}` with `state` one of `open`,
 `merged` or `closed`. An open request gets a watch that lives until it is merged or closed, or for seven days, whatever becomes of the to-do; each new state it reports is told once to the
-conversation that dispatched the to-do. A node announces `condition_delivery_link_v1` only when `delivery_link` maps to
-an absolute executable path in `PERSONA_WATCH_COMMANDS`; without it, or on a node without per-watch arguments, nothing
-is probed or watched.
+conversation that dispatched the to-do. A node announces `condition_probe_caps_v1` alongside `condition_delivery_link_v1` when `delivery_link` maps to an
+absolute executable path in `PERSONA_WATCH_COMMANDS`. When `condition_probe_caps_v1` is announced without
+`condition_delivery_link_v1`, or when per-watch arguments (`condition_args_v1`) are absent, accepting a to-do skips
+registering new delivery watches without probing. Older nodes that announce only `condition_args_v1` remain probed when
+configured and cache an unconfigured response for the current node connection. Already-persisted stream watches continue
+polling via `assistant/conditions` until their request becomes terminal or reaches its deadline.
 
 Reserve a named resource with `lease_acquire` before accessing it. A waiting request lets the session end
 its turn and resumes it when granted or timed out. Shared holders can coexist. A queued exclusive request

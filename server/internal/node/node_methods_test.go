@@ -280,6 +280,9 @@ func TestAndroidStatusRegistrationKeepsDisabledNodeIdle(t *testing.T) {
 
 func TestDeliveryLinkCapabilityMatchesConfiguredProbe(t *testing.T) {
 	t.Parallel()
+	if !slices.Contains(nodeproto.Announced, nodeproto.ConditionProbeCaps) || slices.Contains(nodeproto.Required, nodeproto.ConditionProbeCaps) {
+		t.Fatalf("%s must be statically announced and non-required", nodeproto.ConditionProbeCaps)
+	}
 	if slices.Contains(nodeproto.Announced, nodeproto.ConditionDeliveryLink) || slices.Contains(nodeproto.Required, nodeproto.ConditionDeliveryLink) {
 		t.Fatal("optional delivery_link probe became a default or required capability")
 	}
@@ -300,7 +303,11 @@ func TestDeliveryLinkCapabilityMatchesConfiguredProbe(t *testing.T) {
 		{"valid absolute path", &Node{conditions: nodeconditions.New(nodeconditions.Dependencies{Environment: func(string) string { return string(validEnv) }})}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := slices.Contains(tc.node.capabilities(), nodeproto.ConditionDeliveryLink); got != tc.want {
+			caps := tc.node.capabilities()
+			if !slices.Contains(caps, nodeproto.ConditionProbeCaps) {
+				t.Fatalf("missing static capability %s in %v", nodeproto.ConditionProbeCaps, caps)
+			}
+			if got := slices.Contains(caps, nodeproto.ConditionDeliveryLink); got != tc.want {
 				t.Fatalf("announced %s = %t, want %t", nodeproto.ConditionDeliveryLink, got, tc.want)
 			}
 		})
