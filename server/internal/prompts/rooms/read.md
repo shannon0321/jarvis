@@ -28,7 +28,7 @@ Lines, oldest first:
 {{- if .Replies}}
 First answer from each requested side
 {{- range .Replies}}
-{{template "rooms/line" .}}
+{{if $.HasLine .ID}}See #{{.Seq}}{{else}}{{.ID}} {{template "rooms/line" .}}{{end}}
 {{- end}}
 {{- end}}
 {{- end}}

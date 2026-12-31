@@ -46,6 +46,21 @@ func TestRoomReadSaysTheTeam(t *testing.T) {
 	}
 }
 
+func TestRoomReadShowsEachAnswerOnceAcrossPageBoundaries(t *testing.T) {
+	t.Parallel()
+	first := rooms.LineOf{ID: "line_a", Seq: 3, Name: "Kira", Text: "Same answer", Kind: assistantwire.RoomKindSaid}
+	second := rooms.LineOf{ID: "line_b", Seq: 5, Name: "Otto", Text: first.Text, Kind: assistantwire.RoomKindSaid}
+	call := rooms.LineOf{ID: "line_call", Seq: 2, Text: "Check", Kind: assistantwire.RoomKindSaid, Replies: []rooms.LineOf{first, second}}
+	chat := oneChat{page: rooms.Page{More: true, Lines: []rooms.LineOf{call, first}}}
+	d := roomagent.New(roomagent.Dependencies{Rooms: func() roomagent.Rooms { return chat }})
+	out, err := d.Tool(t.Context(), "chat", assistantwire.RoomReadTool, []byte(`{"after":1}`))
+	if err != nil || strings.Count(out, first.Text) != 2 || strings.Count(out, "[#3 ") != 1 ||
+		!strings.Contains(out, "line_a [#3 ") || !strings.Contains(out, "line_b [#5 ") ||
+		!strings.Contains(out, "First answer from each requested side\nSee #3") || !strings.Contains(out, "room_read with after 3.") {
+		t.Fatalf("answer references and page cursor: %q %v", out, err)
+	}
+}
+
 func TestRoomReadSkipsLegacyControlsAndAdvances(t *testing.T) {
 	t.Parallel()
 	chat := oneChat{page: rooms.Page{More: true, Lines: []rooms.LineOf{

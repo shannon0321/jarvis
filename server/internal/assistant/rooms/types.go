@@ -169,6 +169,7 @@ var ErrIncomplete = errors.New("rooms: incomplete transcript")
 
 // Terminal is the evidence that can change the outcome of an idle input.
 type Terminal struct {
+	Revision              int64
 	Updated, Completed    time.Time
 	Status, Failure, Kind string
 	Interrupted, Missing  bool

@@ -303,6 +303,11 @@ A question ending and a public check finishing each return to the asker.
 Reject greeting turns, bare-name wakes and treating unrelated lines or elapsed time as answers.
 TestRoomCallsAndReturns and TestRoomSendWaitsForAnActualAnswer cover partial and late replies.
 
+**Rule.** In `room_read`, reference a first answer by number when its line ID appears on the page.
+Keep the ID and full answer in the summary when it falls outside the page.
+**Reject** quoting an answer twice, merging distinct lines with equal text or advancing the cursor
+past an off-page answer. See TestRoomReadShowsEachAnswerOnceAcrossPageBoundaries.
+
 ## Quoting a message
 
 **Rule.** The owner's post and `room_send` accept an optional `reply_to` line ID. `room_read` shows
@@ -378,6 +383,13 @@ logs the unresolved delivery and alerts the local owner unless muted.
 **Reject.** Filtering the room receipt as a legacy patrol reply, reading a later private turn as the answer,
 treating a lookup error as publication or polling on identical idle lists. See TestRoomSilentReturnDrainsMentionsAfterReload,
 TestRoomReplyFollowsInputAcrossPages and TestRoomIdleRecoveryStopsUntilEvidenceChanges.
+
+**Rule.** Keep a silent delivery pending while its own non-daemon background command can resume it.
+Match the wake to the launch by task ID within the admitted input. A changed transcript revision can
+complete the delivery even if the foreground end time stays unchanged.
+**Reject** settling on the foreground silent marker alone while that command runs, publishing an
+unrelated wake or waiting on a daemon. See TestRoomSilentBackgroundReplySurvivesIdleAndReload
+and TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand.
 
 - **Tools** `room_read` looks up earlier lines. `room_send` posts directly. `room_confirm` asks the named
   people a question. Only they can answer it.

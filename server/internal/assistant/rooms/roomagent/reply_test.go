@@ -241,6 +241,76 @@ func TestRoomRecoveryMatchesHistoryAndSettlesRefusals(t *testing.T) {
 	}
 }
 
+func TestRoomSilentReplyFollowsOnlyItsOwnBackgroundCommand(t *testing.T) {
+	t.Parallel()
+	const room, line = "room_x", "line_x"
+	id := rooms.DeliveryID(room, line, line)
+	input := proto.Item{Role: "user", Kind: proto.KindText, Source: RoomSource("chat", id)}
+	launch := proto.Item{Role: "assistant", Kind: proto.KindToolUse, Facets: &proto.ItemFacets{
+		Task: &proto.TaskFacet{ID: "job", Kind: proto.TaskKindShell, Status: proto.TaskStatusRunning}}}
+	daemon := launch
+	daemon.Facets = &proto.ItemFacets{Task: &proto.TaskFacet{ID: "server", Kind: proto.TaskKindShell, Status: proto.TaskStatusRunning, BackgroundKind: proto.BackgroundTaskKindDaemon}}
+	wake := func(id string) proto.Item {
+		return proto.Item{Role: "system", Kind: proto.KindNotice, Wake: true, Facets: &proto.ItemFacets{
+			Task: &proto.TaskFacet{ID: id, Kind: proto.TaskKindShell, Status: proto.TaskStatusCompleted}}}
+	}
+	ended := wake("job")
+	ended.Wake = false
+	cancelled := wake("job")
+	cancelled.Wake = false
+	cancelled.Facets.Task.Status = proto.TaskStatusCancelled
+	silent := proto.Item{Role: "assistant", Kind: proto.KindText, Text: prompts.RoomSilent}
+	answer := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready"}
+	other := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Unrelated"}
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		wait  bool
+		want  string
+	}{
+		{"running", []proto.Item{input, launch, silent}, true, ""},
+		{"completion before planner", []proto.Item{input, launch, silent, ended}, true, ""},
+		{"other wake", []proto.Item{input, launch, silent, wake("other"), other}, true, ""},
+		{"own after other", []proto.Item{input, launch, silent, wake("other"), other, wake("job"), answer}, false, answer.Text},
+		{"own wake", []proto.Item{input, launch, silent, wake("job"), answer}, false, answer.Text},
+		{"cancelled", []proto.Item{input, launch, silent, cancelled}, false, ""},
+		{"interrupted", []proto.Item{input, launch, silent, roomNotice(proto.NoticeCodeInterrupted), wake("job"), other}, false, ""},
+		{"silent again", []proto.Item{input, launch, silent, wake("job"), silent}, false, ""},
+		{"private input", []proto.Item{input, launch, silent, {Role: "user", Kind: proto.KindText}, wake("job"), other}, false, ""},
+		{"explicit answer", []proto.Item{input, launch, answer}, false, answer.Text},
+		{"daemon", []proto.Item{input, daemon, silent}, false, ""},
+		{"already done", []proto.Item{input, launch, ended, silent}, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			captured := &captureReply{}
+			d := New(Dependencies{
+				Rooms:         func() Rooms { return captured },
+				Conversations: replyConversation{row: proto.Session{Status: proto.StatusIdle}},
+				Page: func(_ context.Context, _ string, before int) ([]proto.Item, bool, error) {
+					if before == 0 {
+						before = len(tc.items) + 1
+					}
+					item := tc.items[before-2]
+					item.Seq = before - 1
+					return []proto.Item{item}, item.Seq > 1, nil
+				},
+				Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+			})
+			err := d.Finish(t.Context(), "session", room, line, line, false)
+			var wantErr error
+			if tc.wait {
+				wantErr = rooms.ErrIncomplete
+			}
+			if !errors.Is(err, wantErr) {
+				t.Errorf("finish=%v, want %v", err, wantErr)
+			}
+			if tc.want == "" && len(captured.sent) != 0 || tc.want != "" && (len(captured.sent) != 1 || captured.sent[0].Text != tc.want) {
+				t.Errorf("got posts=%v, want %q", captured.sent, tc.want)
+			}
+		})
+	}
+}
+
 func TestRoomReplyFollowsInputAcrossPages(t *testing.T) {
 	t.Parallel()
 	const id = "room:room_x:line_x"

@@ -74,6 +74,9 @@ func (d *Domain) Finish(ctx context.Context, session, room, line, answers string
 	if reply.failed || utf8.RuneCountInString(text) > assistantwire.RoomTextMax {
 		text = ""
 	} else if text == prompts.RoomSilent {
+		if reply.pending {
+			return rooms.ErrIncomplete
+		}
 		return nil
 	}
 	return d.publish(ctx, session, room, id, answers, text)
@@ -83,6 +86,7 @@ type reply struct {
 	text                              string
 	inputAt, toolAt                   time.Time
 	latest, stopped, failed, awaiting bool
+	pending                           bool // a command launched by this input can still wake it
 }
 
 // readReply walks toward older input until it finds the admitted delivery.
@@ -107,11 +111,70 @@ func (d *Domain) readReply(ctx context.Context, session, id string) (reply, erro
 	}
 }
 
-// A page can split a turn anywhere. Scan backwards, keeping only the last
-// outcome and terminal evidence since the nearest real user input.
+// A page can split a turn anywhere. Keep one outcome per wake and the
+// task transitions needed to trace it back to the admitted input.
 type replyScan struct {
 	reply
 	outcome bool
+	work    []replyTask
+}
+
+type replyTask struct {
+	id     string
+	launch bool
+	wake   *reply
+}
+
+// Only a non-daemon command launched by a tool can extend the public input.
+func (s *replyScan) command(it proto.Item) replyTask {
+	if it.Facets == nil || it.Facets.Task == nil {
+		return replyTask{}
+	}
+	task := it.Facets.Task
+	if task.Kind != proto.TaskKindShell || task.BackgroundKind == proto.BackgroundTaskKindDaemon {
+		return replyTask{}
+	}
+	switch task.Status {
+	case proto.TaskStatusRunning:
+		if it.Kind == proto.KindToolUse || it.Kind == proto.KindToolResult {
+			return replyTask{id: task.ID, launch: true}
+		}
+	case proto.TaskStatusCompleted, proto.TaskStatusFailed:
+		// A notice can arrive before the response that marks it as a wake.
+		// Until then it cannot settle an earlier silent reply by itself.
+		if it.Wake || s.outcome || it.Kind == proto.KindToolResult {
+			return replyTask{id: task.ID}
+		}
+	case proto.TaskStatusCancelled:
+		return replyTask{id: task.ID}
+	}
+	return replyTask{}
+}
+
+// The transcript arrives newest first. Replay task ownership in launch
+// order so an unrelated wake cannot supply a reply or launch public work.
+func (s *replyScan) resume() {
+	running := make(map[string]bool)
+	public := true
+	for i := len(s.work) - 1; i >= 0; i-- {
+		step := s.work[i]
+		if step.wake != nil {
+			public = running[step.id]
+			if public && !s.stopped {
+				s.reply = *step.wake
+			}
+		}
+		if !public {
+			continue
+		}
+		if step.launch {
+			running[step.id] = true
+		} else {
+			delete(running, step.id)
+		}
+	}
+	s.pending = s.latest && len(running) > 0
+	s.latest = s.latest && public
 }
 
 func (s *replyScan) page(items []proto.Item, id string) bool {
@@ -120,14 +183,25 @@ func (s *replyScan) page(items []proto.Item, id string) bool {
 		if it.Role == "user" && it.Kind == proto.KindText && !it.Queued && !it.Wake {
 			source := prompts.ItemSource(it)
 			if source != nil && source.Kind == proto.SourceRoom && source.TurnID == id {
-				s.inputAt = it.TS
 				if !s.outcome && it.TurnEndedAt != nil {
 					s.awaiting = false
 				}
+				s.resume()
+				s.inputAt = it.TS
 				return true
 			}
 			*s = replyScan{reply: reply{awaiting: true}}
 			continue
+		}
+		step := s.command(it)
+		if it.Wake {
+			step.wake = new(s.reply)
+			s.work = append(s.work, step)
+			s.reply, s.outcome = reply{latest: s.latest, awaiting: true}, false
+			continue
+		}
+		if step.id != "" {
+			s.work = append(s.work, step)
 		}
 		if turnmodel.IsInterruptedNotice(it) {
 			s.stopped = true
@@ -219,7 +293,7 @@ func (d *Domain) Listed(list []proto.Session) {
 		}
 		d.say(c.SessionID, d.at(ctx, room, c.SessionID, c))
 		if d.idle(c) {
-			evidence := rooms.Terminal{Updated: c.UpdatedAt, Status: c.Status, Failure: c.TurnError, Kind: c.TurnErrorKind, Interrupted: c.TurnInterrupted}
+			evidence := rooms.Terminal{Revision: c.Rev, Updated: c.UpdatedAt, Status: c.Status, Failure: c.TurnError, Kind: c.TurnErrorKind, Interrupted: c.TurnInterrupted}
 			if c.CompletedAt != nil {
 				evidence.Completed = *c.CompletedAt
 			}

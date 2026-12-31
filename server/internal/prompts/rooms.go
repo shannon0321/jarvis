@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -135,6 +136,11 @@ type RoomRead struct {
 	Left      bool  // older lines were left out
 	More      bool  // newer ones were left out
 	Next      int64 // read on after this
+}
+
+// HasLine lets a first-answer summary point to the chronological copy on this page.
+func (d RoomRead) HasLine(id string) bool {
+	return slices.ContainsFunc(d.Lines, func(l RoomLine) bool { return l.ID == id })
 }
 
 // RenderRoomTasks quotes a projection from this installation's numbered history.

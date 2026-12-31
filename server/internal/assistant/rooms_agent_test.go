@@ -957,6 +957,81 @@ func TestRoomToolRejectsPromptFrames(t *testing.T) {
 	}
 }
 
+func TestRoomSilentBackgroundReplySurvivesIdleAndReload(t *testing.T) {
+	ctx := t.Context()
+	r := newRoomFixture(t)
+	session := r.open()
+	call := r.receive(bobSide, assistantwire.RoomKindSaid, assistantwire.RoomSaidBody{Text: "@Friday check the export"})
+	r.tick()
+	id := rooms.DeliveryID(testRoom, call, "")
+	input := prompts.MessageSourceText("Check the export", roomagent.RoomSource("Bob", id))
+	ref := agy.Ref{Root: t.TempDir(), Conversation: bareConversation}
+	path := filepath.Join(ref.Root, "brain", ref.Conversation, agy.TranscriptPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const task = bareConversation + "/task-2"
+	const answer = "The export passed."
+	var log bytes.Buffer
+	logInput, _ := json.Marshal(input)
+	fmt.Fprintf(&log, `{"step_index":0,"type":"USER_INPUT","status":"DONE","content":%s}`+"\n", logInput)
+	fmt.Fprintln(&log, `{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"check"}}]}`)
+	fmt.Fprintln(&log, `{"step_index":2,"type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: `+task+`"}`)
+	fmt.Fprintln(&log, `{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","content":"[silent]"}`)
+	load := func(r *roomFixture) proto.Session {
+		t.Helper()
+		if err := os.WriteFile(path, log.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h, err := agy.New(agy.Dependencies{}).Read(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := r.list(session, proto.StatusIdle)
+		h.Apply(&row, false)
+		row.UpdatedAt = time.Unix(100, 0) // Only the transcript revision changes on the wake.
+		r.f.setSessions("server", row)
+		r.f.setItems(h.Items()...)
+		return row
+	}
+	if row := load(r); len(row.Background) != 1 || row.Background[0].ID != task {
+		t.Fatalf("missing background launch: %+v", row.Background)
+	}
+	r.s.TurnEnded(ctx, SessionRef{MachineID: "server", SessionID: session})
+	r.s.roomRuns.Wait()
+	if room, _, err := r.st.Room(ctx, testRoom); err != nil || room.Pending != call || len(r.said(testRoom)) != 0 {
+		t.Errorf("foreground end: pending=%q posts=%v err=%v", room.Pending, r.said(testRoom), err)
+	}
+
+	again := newRoomFixtureOn(t, r.db)
+	again.f.known[session] = true
+	before := load(again)
+	again.tick()
+	again.s.roomAgent.Listed([]proto.Session{before})
+	again.s.roomRuns.Wait()
+	fmt.Fprintln(&log, `{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","content":"[Message] sender=`+task+` priority=MESSAGE_PRIORITY_HIGH content=Task id \"`+task+`\" finished with result:\nCommand exited with code 0."}`)
+	fmt.Fprintln(&log, `{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","content":"`+answer+`"}`)
+	row := load(again)
+	again.s.roomAgent.Listed([]proto.Session{row})
+	again.s.roomRuns.Wait()
+	if got := again.said(testRoom); !slices.Equal(got, []string{answer}) {
+		t.Errorf("idle reconciliation: posts=%v", got)
+	}
+	again.s.roomAgent.TurnEnded(session)
+	again.s.roomRuns.Wait()
+	lines := again.linesOfKind(aliceSide, assistantwire.RoomKindSaid)
+	if len(lines) != 1 {
+		t.Fatalf("resumed posts=%d, want 1", len(lines))
+	}
+	var body assistantwire.RoomSaidBody
+	if err := json.Unmarshal(lines[0].Body, &body); err != nil || body.Text != answer || body.Answers != call {
+		t.Fatalf("resumed reply=%+v err=%v", body, err)
+	}
+	if room, _, err := again.st.Room(ctx, testRoom); err != nil || room.Pending != "" {
+		t.Fatalf("after replay: pending=%q err=%v", room.Pending, err)
+	}
+}
+
 func TestRoomFinalDelivery(t *testing.T) {
 	const echo = "\nuser\n<USER_REQUEST>\nA peer calls you in #42.\nPrivate instructions\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nClock\n</ADDITIONAL_METADATA>"
 	for _, tc := range []struct {
@@ -1829,6 +1904,8 @@ func TestGoldenRoomPrompts(t *testing.T) {
 	golden(t, "room_turn.lines", prompts.RenderRoomTurn(prompts.RoomTurn{RoomPeople: people, ID: "room:room_x:2-6", Title: "Chat with Bob",
 		Room: "room_x", Call: alice, Returned: true, Lines: []prompts.RoomLine{kira},
 		Waiting: []prompts.RoomTodo{{ID: "todo_x", Title: "Ask when it ships"}}}))
+	kira.ID = "line_000000000000000000000004"
+	bob.Replies = []prompts.RoomLine{kira}
 	golden(t, "room_read", prompts.RenderRoomRead(prompts.RoomRead{RoomPeople: people, Room: "room_x", State: "open",
 		TasksReady: true, Tasks: `{"tasks":[],"complete":true}`, Cards: []prompts.RoomLine{card}, Lines: []prompts.RoomLine{bob, kira, mine}, Left: true, More: true, Next: 4})+
 		"\n---\n"+prompts.RenderRoomRead(prompts.RoomRead{RoomPeople: people, Room: "room_x", State: "open", After: 9})+
