@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -169,6 +171,135 @@ func TestARefusalFromAServerWithModelsStands(t *testing.T) {
 		synctest.Wait()
 		if stopped(agent) || len(f.agents) != 0 {
 			t.Fatal("the server was replaced")
+		}
+		f.close()
+	})
+}
+
+const staleKeyWarning = "\n⚠ agent executor error: failed to construct executor: unknown model key MODEL_PLACEHOLDER_M123: model not found\n"
+
+func TestStaleModelKeyResumesTheSameConversationOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		id, agent := f.started(t, map[string]any{"model": "example-neon-xhigh", "is_main": true, "assistant": true})
+		f.stored(t)
+		send := f.call(t, "session.send", id, map[string]any{"text": "hello", "client_msg_id": "input-1"})
+		selectModel := func(a *fakeAgent) {
+			set := a.expect(t, acp.MethodSessionSetModel)
+			if got := decode[acp.SetModelRequest](t, set.Params).ModelID; got != "example-neon-xhigh" {
+				t.Fatalf("model=%s", got)
+			}
+			a.reply(t, set.ID, map[string]any{})
+		}
+		selectModel(agent)
+		first := agent.expect(t, acp.MethodSessionPrompt)
+		agent.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+		agent.reply(t, first.ID, map[string]any{"stopReason": "end_turn"})
+		if err := send.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(f.agents) != 1 {
+			s := f.session(id)
+			t.Fatalf("fresh servers=%d, kind=%q error=%q", len(f.agents), s.TurnErrorKind, s.TurnError)
+		}
+		fresh := f.agent(t)
+		resume := fresh.open(t, acp.MethodSessionResume)
+		if !stopped(agent) || decode[acp.SessionRequest](t, resume.Params).SessionID != fixtureConversation {
+			t.Fatal("failed to resume the original conversation")
+		}
+		selectModel(fresh)
+		next := fresh.expect(t, acp.MethodSessionPrompt)
+		// The native store has the user step and an error. Neither appears in the JSONL export.
+		blocks := decode[acp.PromptRequest](t, next.Params).Prompt
+		if len(blocks) != 1 || blocks[0].Text != prompts.RenderModelRetry() {
+			t.Fatalf("expected only a continuation, got %s", next.Params)
+		}
+		f.writeStep(t, 2, "USER_INPUT")
+		fresh.chunk(t, acp.UpdateAgentChunk, "Done.")
+		fresh.reply(t, next.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		started := f.host.of(proto.EventTurnStarted)
+		if len(started) != 1 || decode[proto.TurnBoundary](t, started[0]).ClientMessageID != "" || len(f.host.of(proto.EventTurnEnded)) != 1 {
+			t.Fatalf("turn boundaries=%s", started)
+		}
+		if s := f.session(id); s.Status != proto.StatusIdle || s.TurnError != "" || s.Model != "example-neon-xhigh" || s.Effort != "xhigh" {
+			t.Fatalf("status=%s, error=%q, model=%s/%s", s.Status, s.TurnError, s.Model, s.Effort)
+		}
+		f.close()
+	})
+}
+
+func TestStaleModelKeyStopsAfterOneContinuation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		id, agent := f.started(t, map[string]any{"is_main": true, "assistant": true})
+		f.stored(t)
+		send := f.call(t, "session.send", id, map[string]any{"text": "hello", "client_msg_id": "input-1"})
+		for attempt := 0; attempt < 2; attempt++ {
+			if attempt > 0 {
+				agent = f.agent(t)
+				agent.open(t, acp.MethodSessionResume)
+			}
+			prompt := agent.expect(t, acp.MethodSessionPrompt)
+			agent.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+			agent.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		}
+		if err := send.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		s := f.session(id)
+		if len(f.agents) != 0 || s.Status != proto.StatusIdle || s.TurnErrorKind != proto.TurnErrorTransient || s.TurnError == "" {
+			t.Fatalf("servers=%d, status=%s, kind=%s, error=%q", len(f.agents), s.Status, s.TurnErrorKind, s.TurnError)
+		}
+		f.close()
+	})
+}
+
+func TestStaleModelKeyDoesNotContinueAfterToolWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		id, agent := f.started(t, map[string]any{"is_main": true, "assistant": true})
+		f.stored(t)
+		prompt := f.prompted(t, agent, id, "hello", "input-1", 0)
+		agent.update(t, map[string]any{"sessionUpdate": acp.UpdateToolCall, "toolCallId": "call-1", "title": "Read file", "kind": "read", "status": "completed"})
+		agent.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		s := f.session(id)
+		if len(f.agents) != 0 || len(agent.frames) != 0 || s.Status != proto.StatusIdle || s.TurnErrorKind != proto.TurnErrorTransient || s.TurnErrorCode != "model_catalog_unavailable" {
+			t.Fatalf("servers=%d status=%s kind=%s code=%s", len(f.agents), s.Status, s.TurnErrorKind, s.TurnErrorCode)
+		}
+		f.close()
+	})
+}
+
+func TestStaleModelKeyCannotDowngradeOnAPartialCatalog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		id, agent := f.started(t, map[string]any{"model": "example-neon-xhigh", "is_main": true, "assistant": true})
+		f.stored(t)
+		send := f.call(t, "session.send", id, map[string]any{"text": "hello", "client_msg_id": "input-1"})
+		set := agent.expect(t, acp.MethodSessionSetModel)
+		agent.reply(t, set.ID, map[string]any{})
+		prompt := agent.expect(t, acp.MethodSessionPrompt)
+		agent.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+		agent.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		if err := send.wait(t); err != nil {
+			t.Fatal(err)
+		}
+		fresh := f.agent(t)
+		init := fresh.expect(t, acp.MethodInitialize)
+		fresh.reply(t, init.ID, map[string]any{"protocolVersion": 1})
+		resume := fresh.expect(t, acp.MethodSessionResume)
+		models := fixtureModels()
+		models["availableModels"] = models["availableModels"].([]map[string]string)[:1]
+		fresh.reply(t, resume.ID, map[string]any{"sessionId": fixtureConversation, "models": models})
+		synctest.Wait()
+		s := f.session(id)
+		if len(fresh.frames) != 0 || s.Model != "example-neon-xhigh" || s.TurnErrorKind != proto.TurnErrorTransient {
+			t.Fatalf("frames=%d model=%s kind=%s", len(fresh.frames), s.Model, s.TurnErrorKind)
 		}
 		f.close()
 	})

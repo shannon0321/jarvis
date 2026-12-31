@@ -858,6 +858,14 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	if foregroundDone && settle {
 		r.closeTurnInteractions(id)
 	}
+	// The CLI stores the input before constructing its executor, even when
+	// the export omits both the input and the failure. Never replay its blocks.
+	// Only a tracked Main input can initiate recovery. The continuation has no
+	// client message ID, so another lookup failure ends the attempt.
+	if foregroundDone && settle && current.Main && current.TurnErrorCode == modelCatalogUnavailable &&
+		t.cursor.ClientMessage != "" && !t.hadTools && !t.steer && resp.Usage == nil && r.bridge.IsFinishSignal(resp.StopReason) {
+		r.continueAfterCatalogFailure(current, t.n)
+	}
 	r.publish()
 	if started && r.cfg.OnTurnCompleted != nil &&
 		((failure == nil && !cancelled) || (failure != nil && failure.Kind == proto.TurnErrorUsageLimit)) {

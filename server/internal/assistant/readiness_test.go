@@ -790,3 +790,36 @@ func TestReadinessUnknownStatusNotWaitedFor(t *testing.T) {
 		return readinessStep(t, getReadiness(t, s, "", ""), StepModel).State == StepOK
 	})
 }
+
+// An older runner marked the internal catalog lookup as a user error. Merely
+// correcting the kind cannot stop the launcher classifier from reading its text.
+func TestReadinessRejectsFalseModelRoutes(t *testing.T) {
+	const key = "agent executor error: unknown model key MODEL_PLACEHOLDER_M123: model not found"
+	for _, tc := range []struct {
+		name, text, kind string
+		blocked          bool
+	}{
+		{"previous runner", key, proto.TurnErrorUser, false},
+		{"transient kind", key, proto.TurnErrorTransient, false},
+		{"outage", "API Error: 503 model example not available, service unavailable", proto.TurnErrorTransient, false},
+		{"reconnect", "model list not available: connection reset by peer", proto.TurnErrorTransient, false},
+		{"wrong selection", "Unknown model ID: missing-model", proto.TurnErrorUser, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			main := proto.Session{SessionID: "m1", Assistant: true, Launcher: "agy", Agent: "agy", Model: "example-neon-xhigh", Effort: "xhigh", State: proto.StateIdle, Status: proto.StatusIdle, UpdatedAt: time.Now().Add(-time.Minute), LastText: "Done."}
+			f, s, _ := readyMachine(t, main)
+			f.zshrc = map[string][]proto.Launcher{"server": {{Name: "agy", Agent: "agy", Source: "agy", Assistant: true, Model: main.Model}}}
+			setModel(t, s, "assistant", ModelBinding{Provider: "launcher.agy", Model: main.Model, Effort: main.Effort})
+			if r := getReadiness(t, s, "", "en"); !r.Ready || r.Launcher != "agy" {
+				t.Fatalf("initial readiness = %+v", r)
+			}
+			main.TurnError, main.TurnErrorKind, main.TurnErrorCode, main.UpdatedAt = tc.text, tc.kind, "agy_turn_failed", time.Now()
+			f.setSessions("server", main)
+			r := getReadiness(t, s, "", "en")
+			m := readinessStep(t, r, StepModel)
+			if r.Ready == tc.blocked || (m.Code == proto.TurnErrorModelRoute) != tc.blocked {
+				t.Fatalf("ready=%t, model=%+v, want blocked=%t", r.Ready, m, tc.blocked)
+			}
+		})
+	}
+}

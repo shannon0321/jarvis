@@ -14,6 +14,12 @@ var permanentStatusCodes = []string{"400", "401", "402", "403", "404", "405", "4
 var temporaryStatus = lazyre.New(`\b(?:408|429|500|502|503|504|520|521|522|523|524|529)\b`)
 var upstream5xxStatusCodes = []string{"500", "502", "503", "504", "520", "521", "522", "523", "524", "529"}
 var rateLimitStatusCodes = []string{"429"}
+var missingCatalogKey = lazyre.New(`(?i)\bunknown model key MODEL_PLACEHOLDER_\w+: model not found\b`)
+
+// MissingCatalogKey identifies the executor's internal lookup failure. Older
+// runners passed this diagnostic through as a rejection of the selected model.
+func MissingCatalogKey(text string) bool { return missingCatalogKey.MatchString(text) }
+
 var explicitHTTPStatus = lazyre.New(`(?i)\b(?:http(?:/[0-9.]+)?(?: status(?: code)?| error)?|(?:http_)?status(?:[ _]code)?|api error|returned(?: status)?)\b\s*["=: (]*\s*(5[0-9]{2})\b`)
 
 func isASCIIWordByte(b byte) bool {

@@ -37,6 +37,11 @@ An accepted update can remain at `pending_reload` across Manager replacement. A 
 
 ## Recovery, tools, and supervision
 
+**Rule.** Treat an executor's missing internal catalog key as a temporary failure. Continue only in the same
+conversation on the same native variant, under the input reservation, with a bounded attempt.
+**Reject** replaying the owner's message because its export is missing, changing effort during recovery or
+blocking the composer on a transient diagnostic. See the [catalog replay](../server/internal/node/harness/agy/agyruntime/cold_models_test.go).
+
 Persist the stable public session ID, native identity, launcher configuration revision, incarnation, stop provenance, and last confirmed cursor. Admission serializes recovery and mutation by the public session ID. A restart may restore the same session. An uncertain input remains uncertain until a native receipt or a durable record resolves it. Absence in a partial inventory has no terminal meaning. A resident host that starts therefore serves no manager until its live runners have listed what they run, within a fixed bound. Preserve unadopted records across host reconnects. A runner that cannot list a record waits for a fresh inventory claim, a generation change or explicit recovery. A mismatched record requires explicit recovery.
 
 Keep the local MCP endpoint stable across controller replacement. Authenticate the current session and runtime owner on every call. Scope the tool catalog and capability to the current Manager authority epoch. Refresh the binding for each surviving session before declaring its tools ready. A temporary transport failure produces a temporary status. Retry read operations and proven unadmitted writes within a bounded budget. Reconcile an ambiguous mutation by operation ID.

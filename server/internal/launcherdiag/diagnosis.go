@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
+	"github.com/shannon0321/jarvis/server/internal/modelretry"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -103,6 +104,11 @@ var launcherErrorKinds = []struct {
 func Class(text string) string {
 	for _, entry := range launcherErrorKinds {
 		if entry.re.MatchString(text) {
+			// A temporary outage can name the model or its internal catalog key.
+			// Neither is evidence that changing the selected model would help.
+			if entry.kind == "model_route" && (modelretry.MissingCatalogKey(text) || modelretry.Temporary(text)) {
+				continue
+			}
 			return entry.kind
 		}
 	}

@@ -99,9 +99,11 @@ func modelSelectionError(model string) error {
 		Data:    assistantwire.LauncherModelUnavailableData(model)}
 }
 
+const modelCatalogUnavailable = "model_catalog_unavailable"
+
 // errModelsUnread: the server has no model list yet, after a passing failure upstream. It refuses no choice.
 func errModelsUnread() error {
-	return &rpc.Error{Code: "model_catalog_unavailable", Message: i18n.T(i18n.Default, "rpc-errors.model_catalog_unavailable"),
+	return &rpc.Error{Code: modelCatalogUnavailable, Message: i18n.T(i18n.Default, "rpc-errors.model_catalog_unavailable"),
 		Data: []byte(`{"delivered":"none","retryable":true}`)}
 }
 

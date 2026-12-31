@@ -75,8 +75,9 @@ type native struct {
 	contextCycles     int // checkpoint count in that export
 	correctedStep     int // last echo addressed by an accepted prompt, serialized by the session input lease
 	a2a               bool
-	// unlisted: the reply that opened the conversation named no model (startListed).
-	unlisted bool
+	// Exact variants offered on this connection. The launcher-wide picker
+	// can already reflect the handshake of a different conversation.
+	models map[string]Model
 	// tools is the Persona catalog the CLI listed when the server started.
 	tools string
 	// signIns are the sign-ins tried when the CLI asks for one.
@@ -217,7 +218,7 @@ func (r *Runtime) startListed(ctx context.Context, s row, profile ServerProfile)
 			n, err = r.startServer(ctx, s, profile)
 			return err
 		})
-		if err != nil || !n.unlisted || !asked || attempt == len(modelWaits) || time.Since(begun)+modelWaits[attempt] > modelPatience {
+		if err != nil || len(n.models) != 0 || !asked || attempt == len(modelWaits) || time.Since(begun)+modelWaits[attempt] > modelPatience {
 			return n, err
 		}
 		r.cfg.Logf("agy: %s: the server listed no model; starting another", s.SessionID)
@@ -335,7 +336,7 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 		n.contextExport, n.contextCycles = baseline.Sequence, baseline.Cycles
 	}
 	catalog := catalogOf(state.Models)
-	n.unlisted = len(catalog.Models) == 0
+	n.models = catalog.Models
 	if state.Models != nil {
 		n.model = state.Models.CurrentModelID
 		r.storeCatalog(cmp.Or(s.Launcher, "agy"), catalog)

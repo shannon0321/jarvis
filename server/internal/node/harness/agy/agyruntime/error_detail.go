@@ -161,6 +161,9 @@ func classifyTurnFailure(display, evidence string) turnFailure {
 		// The conversation's pictures exceed what one request may carry: a Continue resends them and fails again.
 		return turnFailure{Code: proto.TurnErrorImagesTooLarge, Kind: proto.TurnErrorUser, Message: msg}
 	}
+	if modelretry.MissingCatalogKey(combined) {
+		return turnFailure{Code: modelCatalogUnavailable, Kind: proto.TurnErrorTransient, Message: i18n.T(i18n.Default, "rpc-errors.model_catalog_unavailable")}
+	}
 	if modelretry.Permanent(combined) {
 		return turnFailure{Code: "agy_turn_failed", Kind: proto.TurnErrorUser, Message: msg}
 	}

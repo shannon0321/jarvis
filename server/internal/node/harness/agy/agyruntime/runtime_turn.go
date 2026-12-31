@@ -9,6 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
@@ -125,6 +126,29 @@ func (r *Runtime) send(ctx context.Context, id string, p parameters) error {
 func waitingForPriorityInput(s row) bool {
 	return s.ActiveTurn != nil && s.ActiveTurn.Priority && !s.ActiveApplied ||
 		slices.ContainsFunc(s.PendingInputs, func(c *turnCursor) bool { return c.Priority })
+}
+
+// A fresh server reads the catalog immediately. A newer send, an interrupt
+// or work still owned by this server takes precedence over the continuation.
+func (r *Runtime) continueAfterCatalogFailure(failed row, n *native) {
+	id := failed.SessionID
+	ctx, cancel := context.WithTimeout(r.ctx, modelPatience)
+	defer cancel()
+	s, ctx, flight, err := r.lockTurnRPC(ctx, id)
+	if err != nil {
+		return
+	}
+	defer r.finishTurnRPC(id, flight)
+	r.mu.Lock()
+	quiet := r.natives[id] == n && r.quietBlockerLocked(id, r.sessions[id], flight) == ""
+	r.mu.Unlock()
+	if !quiet || s.Archived || s.UpdatedAt != failed.UpdatedAt || s.TurnErrorCode != modelCatalogUnavailable ||
+		s.Model != failed.Model || s.PermissionMode != failed.PermissionMode || !hasNativeStore(r.dataFor(n.conversation), n.conversation) {
+		return
+	}
+	if err := r.sendTurn(ctx, s, flight, parameters{Text: prompts.RenderModelRetry(), Assistant: true}); err != nil && r.cfg.Logf != nil {
+		r.cfg.Logf("agy: %s: could not continue after catalog refresh", id)
+	}
 }
 
 func (r *Runtime) lockTurnRPC(ctx context.Context, id string) (row, context.Context, *turnRPC, error) {

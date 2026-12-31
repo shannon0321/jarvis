@@ -771,10 +771,15 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if running(s) {
 		// A mode change applies to the next turn the session starts idle.
 		policy = anyServer
+	} else if s.TurnErrorCode == modelCatalogUnavailable && hasNativeStore(r.dataFor(s.Conversation), s.Conversation) {
+		policy = freshServer
 	}
 	n, err := r.attach(ctx, s, r.profileFor(s), policy)
 	if err != nil {
 		return err
+	}
+	if policy == freshServer && n.conversation != s.Conversation {
+		return errModelsUnread()
 	}
 	r.mu.Lock()
 	if !p.Assistant && len(p.Images) == 0 && harness.TerminalOnlyCommand(agyEngine.ID, p.Text, n.commands) {
@@ -789,7 +794,13 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if s.StartPhase() != "" {
 		r.startPhase(s.SessionID, proto.StartToolsReady)
 	}
-	if sample, found := r.catalogFor(s.Launcher); found {
+	if policy == freshServer && s.Model != "" && s.Model == before.Model && s.Effort == before.Effort {
+		// Recovery resumes the selected native variant. A partial list must
+		// never negotiate a different effort through the picker.
+		if _, ok := n.models[s.Model]; !ok {
+			return errModelsUnread()
+		}
+	} else if sample, found := r.catalogFor(s.Launcher); found {
 		selection, _, err := sample.catalog.selection(s.Model, s.Effort, p.Effort != "")
 		if err != nil {
 			return err
@@ -803,7 +814,7 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 			if errors.Is(err, acp.ErrClosed) {
 				return acp.ErrUnwritten // model selection cannot submit a prompt
 			}
-			if !n.unlisted || !acp.IsCode(err, acp.CodeInvalidParams) {
+			if len(n.models) != 0 || !acp.IsCode(err, acp.CodeInvalidParams) {
 				return nativeSendFailure(err)
 			}
 			if !running(s) && !hasRuntimeWork(s) {
