@@ -27,28 +27,42 @@ func TestManagerBuildWarningUsesSourceReceipt(t *testing.T) {
 	hubBuild := strings.Repeat("a", 64)
 	managerBuild := strings.Repeat("b", 64)
 	otherBuild := strings.Repeat("c", 64)
-	active := `"active":{"roles":{"hub":{"version":"` + hubBuild + `"},"manager":{"version":"` + managerBuild + `"}}}`
+	newHubBuild := strings.Repeat("d", 64)
+	generation := func(hub, manager string) string {
+		return `{"roles":{"hub":{"version":"` + hub + `"},"manager":{"version":"` + manager + `"}}}`
+	}
+	active := `"active":` + generation(hubBuild, managerBuild)
 	pending := active + `,"pending":{"admit_managers":["` + managerBuild + `","` + otherBuild + `"]}`
+	child := active + `,"pending":{"phase":"verifying","child":true,"candidate":` +
+		generation(newHubBuild, otherBuild) + `,"admit_managers":["` + otherBuild + `"]}`
+	reverting := strings.ReplaceAll(child, `"phase":"verifying"`, `"phase":"reverting"`)
 	for _, tc := range []struct {
-		name, receipt, reported string
-		wantWarning, wantReady  bool
+		name, receipt, hub, reported string
+		wantWarning, wantReady       bool
 	}{
-		{"same generation", active, managerBuild, false, true},
-		{"unexpected build", active, otherBuild, true, true},
-		{"hub hash is not a Manager build", active, hubBuild, true, true},
-		{"admitted predecessor", pending, managerBuild, false, true},
-		{"admitted replacement", pending, otherBuild, false, true},
-		{"outside admission list", pending, hubBuild, true, false},
-		{"missing handshake version", active, "", false, true},
-		{"dev handshake version", active, "dev", false, true},
-		{"legacy common stamp", "", hubBuild, false, true},
-		{"legacy drift", "", otherBuild, true, true},
-		{"adopted single binary drift", `"active":{"roles":{"hub":{"version":"` + hubBuild + `"}}}`, otherBuild, true, true},
+		{"same generation", active, hubBuild, managerBuild, false, true},
+		{"unexpected build", active, hubBuild, otherBuild, true, true},
+		{"hub hash is not a Manager build", active, hubBuild, hubBuild, true, true},
+		{"admitted service predecessor", pending, hubBuild, managerBuild, false, true},
+		{"admitted service replacement", pending, hubBuild, otherBuild, false, true},
+		{"outside service admission list", pending, hubBuild, hubBuild, true, false},
+		{"child predecessor reconnects before switch", child, hubBuild, managerBuild, false, true},
+		{"child predecessor only admits its own build", child, hubBuild, otherBuild, true, false},
+		{"child successor joins matching slot", child, newHubBuild, otherBuild, false, true},
+		{"child successor rejects stale Manager", child, newHubBuild, managerBuild, true, false},
+		{"child reconnects while reversal is being prepared", reverting, hubBuild, managerBuild, false, true},
+		{"missing handshake version", active, hubBuild, "", false, true},
+		{"dev handshake version", active, hubBuild, "dev", false, true},
+		{"missing receipt on split Hub", "", hubBuild, managerBuild, false, true},
+		{"split Manager on legacy Hub without receipt", "", "v1-1", managerBuild, false, true},
+		{"legacy common stamp", "", "v1-1", "v1-1", false, true},
+		{"legacy drift", "", "v1-1", "v1-2", true, true},
+		{"adopted single binary drift", `"active":{"roles":{"hub":{"version":"v1-1"}}}`, "v1-1", "v1-2", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logs bytes.Buffer
-				h := &Hub{cfg: &Config{dir: t.TempDir()}, version: hubBuild,
+				h := &Hub{cfg: &Config{dir: t.TempDir()}, version: tc.hub,
 					slot: &hubedge.Slot{}, logger: log.New(&logs, "", 0)}
 				if tc.receipt != "" {
 					path := filepath.Join(h.cfg.dir, "releases", "hub", "source-state.json")

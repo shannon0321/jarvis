@@ -151,6 +151,50 @@ func overlapping(version string, build int64) update.Manifest {
 		NodeCapabilities: nodeproto.Announced}
 }
 
+func TestNodePackageTargetRequiresReceiptForSplitBuild(t *testing.T) {
+	hubVersion := strings.Repeat("a", 64)
+	nodeVersion := strings.Repeat("b", 64)
+	d, _, _ := packageDevices(t, hubVersion, "")
+	info := proto.NodeInfo{OS: otherOS, Arch: otherArch, Program: nodeproto.ProgramPersonaNode, Version: nodeVersion}
+	if version, known := d.resolvedTargetKnown(t.Context(), info); version != "" || known {
+		t.Fatalf("missing receipt resolved to %q, known=%v", version, known)
+	}
+	if version, err := d.reportedOffer(info); version != "" || err == nil {
+		t.Fatalf("missing receipt offered %q, err=%v", version, err)
+	}
+
+	receipt := update.SourceState{Active: update.SourceGeneration{Packages: map[string]map[string]update.SourceRole{
+		otherOS + "-" + otherArch: {nodeproto.ProgramPersonaNode: {
+			Version: nodeVersion, InputKey: nodeVersion, FileSHA256: strings.Repeat("c", 64),
+			Path: "releases/hub/fixture/persona-node",
+		}},
+	}}}
+	path := filepath.Join(identity.HomeDir(), "releases", "hub", "source-state.json")
+	if err := update.Save(path, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if version, known := d.resolvedTargetKnown(t.Context(), info); version != nodeVersion || !known {
+		t.Fatalf("restored receipt resolved to %q, known=%v", version, known)
+	}
+	version, err := d.reportedOffer(info)
+	if version != nodeVersion || err != nil || nodeMismatch(version, info) {
+		t.Fatalf("current Node: offered %q, err=%v", version, err)
+	}
+	info.Version = strings.Repeat("d", 64)
+	if !nodeMismatch(version, info) {
+		t.Fatal("resolved package did not expose Node drift")
+	}
+}
+
+func TestNodePackageTargetPreservesLegacyStampWithoutReceipt(t *testing.T) {
+	d, _, _ := packageDevices(t, "v1-2", "")
+	info := proto.NodeInfo{OS: otherOS, Arch: otherArch, Program: nodeproto.ProgramPersonaNode, Version: "v1-1"}
+	d.sourceState()
+	if target, err := d.reportedOffer(info); target != "v1-2" || err != nil || !nodeMismatch(target, info) {
+		t.Fatalf("legacy offer was %q, err=%v", target, err)
+	}
+}
+
 // Fetches go through node_packages.proxy (internal/netproxy, never the environment's), with a timeout; a proxy
 // that does not read stops them.
 func TestNodePackagesProxyAndTimeout(t *testing.T) {

@@ -28,6 +28,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/sessionlist"
+	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
 // The assistant (internal/assistant) is a process of its own on the bus; the hub
@@ -641,7 +642,7 @@ func (h *Hub) assistantConnected(c *busConn) {
 	h.managerConnected() // agents_link.go
 	h.fleetConnected()   // what of the apps it needs (fleet_link.go)
 	toolsErr := c.peer.Call(ctx, assistantwire.MethodTools, map[string]any{}, &res)
-	expected, handover, err := h.expectedManagerBuilds()
+	expected, err := h.expectedManagerBuilds()
 	managed := h.managedSlot()
 	if err != nil {
 		h.logf("Manager build expectation: %v", err)
@@ -655,8 +656,8 @@ func (h *Hub) assistantConnected(c *busConn) {
 		return
 	}
 	version := c.presence.Version
-	matches := slices.Contains(expected, version)
-	if toolsErr == nil && (!managed || !handover || matches) {
+	matches := slices.Contains(expected.versions, version)
+	if toolsErr == nil && (!managed || !expected.handover || matches) {
 		a := &h.assistant
 		a.toolsMu.Lock()
 		a.tools = res.Tools
@@ -668,8 +669,9 @@ func (h *Hub) assistantConnected(c *busConn) {
 		}
 	}
 	h.bus.mu.Unlock()
-	if len(expected) != 0 && !matches && version != "" && version != "dev" {
-		h.logf("assistant: its build %q differs from the expected Manager builds %q: the Agents triage may run in both or in neither", version, expected)
+	if len(expected.versions) != 0 && !matches && version != "" && version != "dev" &&
+		(!expected.sharedStamp || !update.IsSourceRoleVersion(version)) {
+		h.logf("assistant: its build %q differs from the expected Manager builds %q: the Agents triage may run in both or in neither", version, expected.versions)
 	}
 }
 

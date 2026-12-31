@@ -14,6 +14,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
 // health answers GET /api/v1/health, the one route without authentication.
@@ -81,45 +82,75 @@ func (h *Hub) sourceAdmission(ctx context.Context, epoch any) map[string]any {
 }
 
 type sourceState struct {
-	Epoch  uint64
-	Active struct {
-		Commit  string
-		Partial bool
-		Roles   map[string]struct{ Version string }
-	}
+	Epoch   uint64
+	Active  sourceGeneration
 	Pending *struct {
 		Phase      string
-		Candidate  struct{ Commit string }
+		Candidate  sourceGeneration
+		Child      bool
 		Managers   []string `json:"admit_managers"`
 		HandoverBy int64    `json:"handover_by"`
 	}
 }
 
-// expectedManagerBuilds uses the publisher's role receipt for both the warning
-// and the pending admission fence. Unmanaged releases stamp a shared version.
-func (h *Hub) expectedManagerBuilds() (builds []string, handover bool, err error) {
-	version := h.version
+type sourceGeneration struct {
+	Commit  string
+	Partial bool
+	Roles   map[string]struct{ Version string }
+}
+
+func (g sourceGeneration) managerVersion() string {
+	if manager, ok := g.Roles["manager"]; ok {
+		return manager.Version
+	}
+	// An adopted single-binary generation has only a Hub role.
+	return g.Roles["hub"].Version
+}
+
+type managerBuildExpectation struct {
+	versions    []string
+	handover    bool
+	sharedStamp bool
+}
+
+func (s sourceState) managerBuilds(hubVersion string) managerBuildExpectation {
+	p := s.Pending
+	if p == nil || len(p.Managers) == 0 {
+		if version := s.Active.managerVersion(); version != "" && version != "dev" {
+			return managerBuildExpectation{versions: []string{version}}
+		}
+		return managerBuildExpectation{}
+	}
+	if p.Child {
+		activeHub, candidateHub := s.Active.Roles["hub"].Version, p.Candidate.Roles["hub"].Version
+		if activeHub != candidateHub {
+			// Each slot starts its own child. The admission list may already
+			// point at the other slot, in either direction of the switch.
+			switch hubVersion {
+			case activeHub:
+				return managerBuildExpectation{versions: []string{s.Active.managerVersion()}, handover: true}
+			case candidateHub:
+				return managerBuildExpectation{versions: []string{p.Candidate.managerVersion()}, handover: true}
+			}
+		}
+	}
+	return managerBuildExpectation{versions: p.Managers, handover: true}
+}
+
+func (h *Hub) expectedManagerBuilds() (managerBuildExpectation, error) {
 	if h.cfg != nil && h.cfg.dir != "" {
 		state, err := readSourceState(h.cfg.dir)
 		switch {
 		case err == nil:
-			if p := state.Pending; p != nil && len(p.Managers) != 0 {
-				return p.Managers, true, nil
-			}
-			role, split := state.Active.Roles["manager"]
-			if !split {
-				// An adopted single-binary generation has only a Hub role.
-				role = state.Active.Roles["hub"]
-			}
-			version = role.Version
+			return state.managerBuilds(h.version), nil
 		case !errors.Is(err, os.ErrNotExist):
-			return nil, false, err
+			return managerBuildExpectation{}, err
 		}
 	}
-	if version == "" || version == "dev" {
-		return nil, false, nil
+	if h.version == "" || h.version == "dev" || update.IsSourceRoleVersion(h.version) {
+		return managerBuildExpectation{}, nil
 	}
-	return []string{version}, false, nil
+	return managerBuildExpectation{versions: []string{h.version}, sharedStamp: true}, nil
 }
 
 func readSourceState(root string) (sourceState, error) {

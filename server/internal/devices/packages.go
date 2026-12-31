@@ -172,6 +172,10 @@ func (d *Devices) keyForSource(source *nodeSource, goos, arch, program string) p
 		return k
 	}
 	cfg := d.config()
+	if update.IsSourceRoleVersion(cfg.HubVersion) {
+		k.unavailable = true
+		return k
+	}
 	k.hub, k.base = cfg.HubVersion, cfg.NodePackagesURL
 	return k
 }

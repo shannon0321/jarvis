@@ -18,10 +18,11 @@ then join ordered node events and their archive writes before closing the Manage
 **Reject** dispatch based on a prior connection, replay of a write after a lost reply, or closing the
 store while a queued observation can still write ([swap tests](../server/internal/hub/swap_continuity_test.go)).
 
-**Rule.** Compare a source-managed peer's build with its role in the publisher's receipt. During a Hub handover,
-use the executor's Manager admission list. Legacy bundles share one version stamp. The Manager owns Node update
+**Rule.** Compare a source-managed peer's build with its role in the publisher's receipt. During a Hub switch,
+bind each child Manager to its Hub's generation. Use the executor's admission list for a service Manager or
+a handover within the same Hub build. Legacy bundles share one version stamp. The Manager owns Node update
 status and compares a Node with the package for its program and platform.
-**Reject** comparing independently built Hub, Manager, or Node role keys to each other
+**Reject** comparing independent role keys, including using a Hub role key as a shared stamp when its receipt is missing
 ([Manager build warning replay](../server/internal/hub/swap_continuity_test.go)).
 
 ## Owner input

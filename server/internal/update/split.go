@@ -206,8 +206,8 @@ type SourceGeneration struct {
 	Packages map[string]map[string]SourceRole `json:"packages"`
 }
 
-// SourceState reads only the installation owner's receipt. A missing file denotes
-// a legacy installation. A damaged receipt never authorizes legacy selection.
+// SourceState is the installation owner's receipt for independently built roles.
+// A missing receipt leaves their build pairing unknown.
 type SourceState struct {
 	Active  SourceGeneration `json:"active"`
 	Pending *struct {
@@ -232,8 +232,12 @@ func ReadSourceState(root string) (*SourceState, error) {
 
 var roleKey = lazyre.New(`^[0-9a-f]{64}$`)
 
+// IsSourceRoleVersion identifies the input key stamped by the source publisher.
+// Bundled releases use a shared version stamp instead.
+func IsSourceRoleVersion(version string) bool { return roleKey.MatchString(version) }
+
 func (r SourceRole) valid() bool {
-	return roleKey.MatchString(r.InputKey) && r.Version == r.InputKey && roleKey.MatchString(r.FileSHA256)
+	return IsSourceRoleVersion(r.Version) && r.Version == r.InputKey && roleKey.MatchString(r.FileSHA256)
 }
 
 // NodePackage selects the installed node on its own platform, or the executor's
