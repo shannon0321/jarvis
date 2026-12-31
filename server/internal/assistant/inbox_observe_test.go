@@ -476,7 +476,7 @@ func TestInboxSpecialistFoldAndVersionScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	round("a", "first alert")
+	round("a", "first alert"+strings.Repeat("x", 18000)+"tail of original")
 	first := s.inbox.List(true)[0]
 	clock.move(500 * time.Millisecond)
 	round("b", "repeat alert")
@@ -487,6 +487,11 @@ func TestInboxSpecialistFoldAndVersionScope(t *testing.T) {
 	}
 	sid := hub.agentSent[0]["session_id"].(string)
 	hub.setSessions("server", proto.Session{SessionID: sid, MachineID: "server", Status: proto.StatusWorking, Cwd: "/work"})
+	old := first.Version + ":" + first.ID
+	opened := s.mcpCall(ctx, "server", sid, "inbox_get", json.RawMessage(`{"item_id":"`+old+`"}`), false)
+	if opened.IsError || !strings.Contains(opened.Content[0].Text, "tail of original") || strings.Contains(opened.Content[0].Text, "repeat alert") {
+		t.Fatal("the folded original could not be opened in full")
+	}
 	// Reopen the folded thread so its next message updates this very same ID.
 	if _, err := s.inbox.SetDone(ctx, first.ID, false, false); err != nil {
 		t.Fatal(err)
@@ -501,7 +506,6 @@ func TestInboxSpecialistFoldAndVersionScope(t *testing.T) {
 	if len(hub.starts) != 1 || len(hub.agentSent) != 2 {
 		t.Fatal("new arrival did not reach the same session")
 	}
-	old := first.Version + ":" + first.ID
 	for name, args := range map[string]string{
 		"inbox_mark":           `{"item_id":"` + old + `","state":"archived"}`,
 		"report_to_supervisor": `{"kind":"question","text":"Check this?","evidence":["` + old + `"]}`,

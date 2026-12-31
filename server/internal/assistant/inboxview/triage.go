@@ -126,7 +126,7 @@ func (d *Domain) Mark(ctx context.Context, id string, m Mark, by string) (Detail
 		return Detail{}, err
 	}
 	v, ok := d.Get(ctx, id)
-	if !ok {
+	if !ok || v.folded {
 		return Detail{}, errNoItem
 	}
 	if st := d.store(); st != nil {

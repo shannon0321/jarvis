@@ -45,7 +45,8 @@ type Flow interface {
 
 // Dependencies are the view's collaborators.
 type Dependencies struct {
-	Book Book
+	Book  Book
+	Event func(context.Context, string, string) (assistantwire.InboxEvent, bool, error)
 	// Handle files only the exact version delivered to a specialist.
 	Handle func(context.Context, string, string) error
 	// Store: nil keeps no triage records (every filed item is archived).
@@ -122,6 +123,7 @@ type Item struct {
 
 // Detail is one item opened: its whole text and the channel it came from.
 type Detail struct {
+	folded bool
 	Item
 	Content string          `json:"content"`
 	Channel json.RawMessage `json:"channel,omitempty"`
@@ -378,11 +380,20 @@ func (d *Domain) Get(ctx context.Context, id string) (Detail, bool) {
 		return Detail{}, false
 	}
 	v, ok := decode(raw)
-	if !ok || d.agent != "" && v.version != version {
+	if !ok {
 		return Detail{}, false
 	}
+	if d.agent != "" && v.version != version {
+		// A folded update can leave a first alert owed to an observer. Its
+		// snapshot is readable, but cannot settle the newer stored item.
+		ev, found, err := d.d.Event(ctx, id, version)
+		if err != nil || !found || ev.ItemID != id || ev.Version != version {
+			return Detail{}, false
+		}
+		v = Detail{Item: Item{ID: id, Source: ev.Source, Sender: ev.Sender, Title: ev.Title, DeepLink: ev.URL, UpdatedAt: ev.ArrivedAt, version: version}, Content: ev.Text, folded: true}
+	}
 	one := []Item{v.Item}
-	if err := d.triage(ctx, one); err != nil {
+	if !v.folded && d.triage(ctx, one) != nil {
 		return Detail{}, false
 	}
 	if err := d.deliveries(ctx, one); err != nil {

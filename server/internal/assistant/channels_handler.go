@@ -158,7 +158,7 @@ func (s *Service) channelsCatchUp(ctx context.Context) {
 		}
 	}
 	for _, ix := range missed {
-		if !quiet[[2]string{ix.MachineID, ix.SessionID}] {
+		if !quiet[[2]string{ix.MachineID, ix.SessionID}] && !s.inboxWorker(ctx, ix.MachineID, ix.SessionID) {
 			s.InteractionAnnounced(ctx, InteractionAnnounced{Interaction: ix})
 		}
 	}

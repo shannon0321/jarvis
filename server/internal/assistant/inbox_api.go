@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -245,32 +244,15 @@ func (s *Service) inboxAgentReport(ctx context.Context, machine, session, kind, 
 		return "", errors.New("give the delivery_id first in evidence")
 	}
 	ref := "session:" + s.canonical(machine) + "/" + session
-	version, itemID, _ := strings.Cut(evidence[0], ":")
-	item, ok, err := s.inbox.Event(ctx, itemID, version)
-	if err != nil {
-		return "", err
-	}
-	if !ok || item.Version != version || item.ItemID != itemID {
+	item, ok := s.inboxView().ForAgent(ref).Get(ctx, evidence[0])
+	if !ok {
 		return "", errors.New("no such delivery to this worker")
 	}
-	rows, err := s.consumers.Deliveries(ctx, map[string]string{itemID: version})
-	if err != nil {
-		return "", err
-	}
-	var run string
-	for _, row := range rows[itemID] {
-		if row.AddressedTo(ref) {
-			run = row.RunID
-			break
-		}
-	}
-	if run == "" {
-		return "", errors.New("no such delivery to this worker")
-	}
+	itemID, run := item.ID, item.Deliveries[0].RunID
 	id := run + "-escalation"
 	msg := prompts.RenderInboxEscalation(prompts.ExternalInboxMessage{ID: id, ItemID: itemID, Source: item.Source, Title: item.Title, Content: text})
 	ctx = causality.WithContext(ctx, hookwire.CausalContext{RootID: run, DispatchGen: 1, Trust: hookwire.TrustExternalUntrusted})
-	_, _, err = (inboxIngestAdapter{s}).DeliverMain(ctx, inboxingest.MainMessage{ItemID: itemID, OnceID: id, Source: item.Source, Title: item.Title, Text: msg})
+	_, _, err := (inboxIngestAdapter{s}).DeliverMain(ctx, inboxingest.MainMessage{ItemID: itemID, OnceID: id, Source: item.Source, Title: item.Title, Text: msg})
 	if err != nil {
 		return "", err
 	}
@@ -430,7 +412,7 @@ func (s *Service) deliverFallbackRelay(ctx context.Context, machineID, convID st
 
 // inboxView is the owner's Inbox view (assistant/inboxview), with its triage records; it keeps no state of its own.
 func (s *Service) inboxView() *inboxview.Domain {
-	return inboxview.New(inboxview.Dependencies{Book: s.inbox, Handle: s.inbox.Handle, Store: storeOf[inboxview.Store](s), Flow: s.consumers})
+	return inboxview.New(inboxview.Dependencies{Book: s.inbox, Event: s.inbox.Event, Handle: s.inbox.Handle, Store: storeOf[inboxview.Store](s), Flow: s.consumers})
 }
 
 func (s *Service) newInboxIngestDomain() *inboxingest.Domain {

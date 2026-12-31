@@ -121,7 +121,14 @@ func TestInboxWorkerKeepsNativeCardsLocalAndFinishesQuietly(t *testing.T) {
 		t.Fatal("quiet completion left a pending notification")
 	}
 	ix := proto.Interaction{ID: "approval", MachineID: "mac", SessionID: c.SessionID, Kind: proto.IxPermission, CreatedAt: now}
+	s.fleet.mu.Lock()
+	s.fleet.interactions = map[string]*pending{ix.ID: {ix: ix}}
+	s.fleet.mu.Unlock()
 	s.announce(ix)
+	cards, told := s.pendingCards()
+	if len(cards) != 1 || told[ix.ID] || !s.chans.announced[ix.ID] {
+		t.Fatal("pending specialist card can ring through Link or channels")
+	}
 	ft.f.mu.Lock()
 	defer ft.f.mu.Unlock()
 	for _, notice := range ft.f.told {
