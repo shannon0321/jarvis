@@ -129,6 +129,31 @@ func (b *Book) ObserveBoundary(machine, session string, turn uint32, ended bool,
 	return b.persist(key, completion)
 }
 
+type TerminalStore interface {
+	LogicalConversation(context.Context, string, string) (*managerstore.LogicalConversation, error)
+	MarkTerminalPublished(context.Context, string, string, int64, string) error
+	CommitTerminalTurn(context.Context, string, string, int64, proto.TerminalTurn) (bool, error)
+}
+
+var _ TerminalStore = (*managerstore.Store)(nil)
+
+// Replay accepts native evidence even when its start was missed. It never
+// consumes a different turn that started before the old end was replayed.
+func (b *Book) Replay(ctx context.Context, st TerminalStore, machine, session string, epoch int64, end proto.TerminalTurn) (bool, error) {
+	fresh, err := st.CommitTerminalTurn(ctx, machine, session, epoch, end)
+	if err != nil || !fresh {
+		return false, err
+	}
+	key := [2]string{machine, session}
+	b.mu.Lock()
+	if b.native[key].id == end.Turn {
+		delete(b.native, key)
+	}
+	b.advanceLocked(key, end.At)
+	b.mu.Unlock()
+	return true, nil
+}
+
 // Complete uses an inventory transition when the source has no native boundary, or its end has not arrived.
 func (b *Book) Complete(machine, session string, at time.Time) {
 	key := [2]string{machine, session}

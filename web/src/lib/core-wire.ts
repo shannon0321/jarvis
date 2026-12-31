@@ -837,6 +837,7 @@ export interface SessionCapabilitiesWire {
   stop_cause?: string;
   takeover?: CodexTakeoverWire;
   terminal: boolean;
+  turn_receipts?: TurnReceiptsWire;
   ultracode?: boolean;
 }
 
@@ -1147,6 +1148,16 @@ export interface TaskNoteWire {
   tool_use_id?: string;
 }
 
+export interface TerminalTurnWire {
+  client_msg_id?: string;
+  ended_at: string;
+  input_seq?: number;
+  native_turn_id: string;
+  session_id: string;
+  turn: number;
+  turn_cursor: number;
+}
+
 export interface TimerSpecWire {
   condition?: string;
   cron?: string;
@@ -1227,6 +1238,12 @@ export interface TurnDurationWire {
   source: string;
   turn_id?: string;
   user_item_id?: string;
+}
+
+export interface TurnReceiptsWire {
+  cursor: number;
+  foreground?: number;
+  pending?: TerminalTurnWire[];
 }
 
 export interface TurnStateWire {

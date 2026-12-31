@@ -3,6 +3,7 @@ package proto
 import (
 	"iter"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -34,6 +35,57 @@ type TurnBoundary struct {
 	Turn            uint32 `json:"turn"`
 	InputSeq        uint32 `json:"input_seq,omitempty"`
 	ClientMessageID string `json:"client_msg_id,omitempty"`
+}
+
+// TerminalTurn names an observed native end. Turn and InputSeq can be absent
+// when a prompt finished before its native transcript was exported.
+type TerminalTurn struct {
+	TurnBoundary
+	NativeID string    `json:"native_turn_id"`
+	Cursor   int64     `json:"turn_cursor"`
+	At       time.Time `json:"ended_at"`
+}
+
+// TurnPublication is the Manager-to-Hub envelope. A retry after reconnect
+// keeps its native identity, logical epoch and position. The Hub relays
+// just the public boundary to clients.
+type TurnPublication struct {
+	TerminalTurn
+	Epoch int64 `json:"logical_epoch,omitempty"`
+}
+
+// TurnReceipts is immutable once published. Keep the cursor after acknowledging
+// a prefix so the next end has a distinct position even after a rewind.
+type TurnReceipts struct {
+	// Foreground is the event that closed the current foreground. A new
+	// turn clears it even while older receipts await acknowledgement.
+	Foreground int64          `json:"foreground,omitempty"`
+	Cursor     int64          `json:"cursor"`
+	Pending    []TerminalTurn `json:"pending,omitempty"`
+}
+
+func (s Session) TurnReceipts() *TurnReceipts {
+	if s.Capabilities == nil {
+		return nil
+	}
+	return s.Capabilities.TurnReceipts
+}
+
+func (s *Session) SetTurnReceipts(receipts *TurnReceipts) {
+	var caps SessionCapabilities
+	if s.Capabilities != nil {
+		caps = *s.Capabilities
+	}
+	caps.TurnReceipts = receipts
+	s.Capabilities = &caps
+}
+
+const MethodAckTurns = "runtime.ack_turns"
+
+type TurnAck struct {
+	SessionID string `json:"session_id"`
+	Cursor    int64  `json:"turn_cursor"`
+	NativeID  string `json:"native_turn_id"`
 }
 
 // SessionLive is what a working Claude's status line says right now ("✻ Frosting… (16m 15s · ↓ 22.8k tokens ·

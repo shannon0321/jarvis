@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -40,6 +41,7 @@ func (r *Runtime) wakeLocked(s *row, n *native, prompt *turn, result *liveCall, 
 		w.silent = time.AfterFunc(wakeSilence, func() { r.silentWake(id, w) })
 		r.wakes[id] = w
 		if s.ActiveTurn == nil {
+			harness.BeginTurn((*proto.Session)(&s.sessionRow))
 			s.WokeByTask, s.TurnErrorCode, s.TurnError, s.TurnErrorKind = true, "", "", ""
 		}
 	} else if result != nil || planner || w.generation != awaitingPlanner {

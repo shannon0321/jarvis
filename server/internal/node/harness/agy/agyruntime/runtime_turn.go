@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -37,7 +38,7 @@ func (s *row) clearForeground() {
 }
 
 // retireInputLocked reconciles the accepted order with the prompts still in
-// flight. Between turnAccepted and prompt an input belongs to its RPC alone.
+// flight. Between reserveInput and prompt an input belongs to its RPC alone.
 // Never reconstruct the queue from turns: an interrupt has already withdrawn
 // those cursors even if the server has yet to reply.
 func (r *Runtime) retireInputLocked(s *row, ended *turnCursor) bool {
@@ -97,9 +98,18 @@ func (r *Runtime) send(ctx context.Context, id string, p parameters) error {
 		return err
 	}
 	defer r.finishTurnRPC(id, flight)
-	if p.MessageID != "" && (s.ActiveTurn != nil && s.ActiveTurn.ClientMessage == p.MessageID ||
-		slices.ContainsFunc(s.PendingInputs, func(c *turnCursor) bool { return c.ClientMessage == p.MessageID })) {
-		return nil
+	if p.MessageID != "" {
+		r.mu.Lock()
+		for _, t := range r.turns[id] {
+			if t.cursor.ClientMessage == p.MessageID {
+				r.mu.Unlock()
+				if !t.accepted() {
+					return nativeSendFailure(context.DeadlineExceeded)
+				}
+				return nil
+			}
+		}
+		r.mu.Unlock()
 	}
 	if p.WaitForIdle && (running(s) || len(s.PendingInputs) != 0) || p.Automatic && waitingForPriorityInput(s) {
 		return &rpc.Error{Code: assistantwire.CodeConversationBusy, Data: json.RawMessage(`{"delivered":"none"}`)}
@@ -307,11 +317,11 @@ func (r *Runtime) publishInterrupt(id string, at time.Time) {
 	r.publish()
 }
 
-func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) (row, bool) {
+func (r *Runtime) reserveInput(before, sent row, flight *turnRPC, at time.Time) bool {
 	r.mu.Lock()
 	if r.pending[sent.SessionID] != flight {
 		r.mu.Unlock()
-		return row{}, false
+		return false
 	}
 	s := r.sessions[sent.SessionID]
 	if flight.cursor != nil {
@@ -319,6 +329,7 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 			// Input sent while the agent works steers its running turn.
 			s.PendingInputs = append(s.PendingInputs, flight.cursor)
 		} else {
+			harness.BeginTurn((*proto.Session)(&s.sessionRow))
 			s.ActiveTurn, s.ActiveApplied = flight.cursor, false
 			// What the CLI is at on its own goes into this turn (prompt): a call of it that runs is still what it does.
 			if wake := r.wakes[sent.SessionID]; wake == nil || !r.liveLocked(sent.SessionID).runsInFront(wake.calls) {
@@ -349,15 +360,15 @@ func (r *Runtime) turnAccepted(before, sent row, flight *turnRPC, at time.Time) 
 	s.TurnErrorCode, s.TurnError, s.TurnErrorKind = "", "", ""
 	err := r.persistLocked(s)
 	if err != nil {
-		// The CLI already took this input. Keep observing it and do not send it again.
+		// Keep the reservation visible to interrupt and input observers.
 		r.sessions[s.SessionID] = s
 	}
 	r.mu.Unlock()
 	if err != nil {
-		r.cfg.Logf("agy: save accepted turn: %v", err)
+		r.cfg.Logf("agy: save input reservation: %v", err)
 	}
 	r.publish()
-	return s, true
+	return true
 }
 
 func (r *Runtime) startPhase(id, phase string) {

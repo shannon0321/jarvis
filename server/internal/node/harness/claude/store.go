@@ -31,6 +31,7 @@ const storedFor = 7 * 24 * time.Hour
 
 // stored is one session in State.
 type stored struct {
+	Turns       *proto.TurnReceipts  `json:"turn_receipts,omitempty"`
 	Binding     *proto.LaunchBinding `json:"context_binding,omitempty"`
 	Isolated    bool                 `json:"isolated,omitempty"`
 	TaskWorker  bool                 `json:"task_worker,omitempty"`
@@ -96,7 +97,9 @@ func (r *Runtime) readState() ([]stored, error) {
 
 // listed: State's record is young enough to list again after a restart. A hand-over does not ask: the session was
 // listed until then, and one refused for its age would belong to no runner.
-func (v stored) listed(now time.Time) bool { return now.Sub(v.UpdatedAt) <= storedFor }
+func (v stored) listed(now time.Time) bool {
+	return v.Turns != nil && len(v.Turns.Pending) > 0 || now.Sub(v.UpdatedAt) <= storedFor
+}
 
 // restored is the session the record v keeps, not running; nil for an invalid record.
 func (r *Runtime) restored(v stored) *session {
@@ -124,6 +127,9 @@ func (r *Runtime) restored(v stored) *session {
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = v.Title, v.TitleSource, v.TitleManual
 	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
 	s.row.TurnInterrupted = v.TurnInterrupted
+	if v.Turns != nil {
+		s.row.SetTurnReceipts(v.Turns)
+	}
 	harness.RestoreOffline(&s.row, v.LastStatus)
 	if v.Binding != nil || v.Context != nil {
 		s.setFacets(func(f *proto.SessionFacets) { f.ContextBinding, f.NativeContext = v.Binding, v.Context })
@@ -141,7 +147,7 @@ func (s *session) record() stored {
 	rec := stored{Binding: l.Binding, Isolated: l.Isolated, TaskWorker: l.TaskWorker, Session: row.SessionID, Native: l.NativeID, Launcher: l.Launcher, Cwd: row.Cwd, Workspace: row.WorkspaceID,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: l.Mode, Model: l.Model,
 		Effort: l.Effort, Archived: row.Archived, LastStatus: harness.LastForegroundStatus(&row, s.turn != ""),
-		TurnError: row.TurnError, TurnInterrupted: row.TurnInterrupted, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
+		TurnError: row.TurnError, TurnInterrupted: row.TurnInterrupted, Turns: row.TurnReceipts(), StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 	if o := contextpolicy.Native(row); o != nil && o.UsableWindowTokens > 0 {
 		rec.Context = o
 	}

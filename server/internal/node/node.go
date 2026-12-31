@@ -99,6 +99,7 @@ type Node struct {
 	managerInfoOnce  sync.Once // Only initial node.info negotiates source delivery.
 	sourceSend       atomic.Bool
 	streamText       atomic.Bool
+	turnReceipts     atomic.Bool
 	managerHooks     atomic.Bool
 	usageFileWindows atomic.Bool
 	managerMCPHooks  atomic.Bool          // the manager judges Persona's tool calls (hookwire.ManagerMCPHooksV1)
@@ -1188,6 +1189,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if json.Unmarshal(params, &p) == nil {
 				n.sourceSend.Store(slices.Contains(p.ManagerFeatures, nodeproto.SourcePermissions))
 				n.streamText.Store(slices.Contains(p.ManagerFeatures, proto.FeatureSessionStream))
+				n.turnReceipts.Store(slices.Contains(p.ManagerFeatures, nodeproto.TurnReceipts))
 				n.managerHooks.Store(slices.Contains(p.ManagerFeatures, hookwire.NodeRelayV1))
 				n.usageFileWindows.Store(slices.Contains(p.ManagerFeatures, nodeproto.UsageFileWindows))
 				n.managerMCPHooks.Store(slices.Contains(p.ManagerFeatures, hookwire.ManagerMCPHooksV1))

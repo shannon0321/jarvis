@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/hub/liveframes"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -382,5 +383,31 @@ func TestFollowUpInputKeepsThePriorLiveSuffixUntilNativeCloseout(t *testing.T) {
 		LiveAnchor: proto.LiveAnchor{Turn: 7, InputSeq: 7, Rev: 1}})
 	if got := h.deltas[key].Text; got != "Full follow-up reply." {
 		t.Fatalf("new reply = %q", got)
+	}
+}
+
+func TestReplayedTerminalPublicationReachesSubscriberOnce(t *testing.T) {
+	key := [2]string{"machine", "session"}
+	c := &client{out: make(chan []byte, 5), subs: map[[2]string]bool{key: true}, urlFeatures: map[string]bool{proto.FeatureSessionTurns: true}}
+	h := &Hub{clients: map[*client]struct{}{c: {}}}
+	relay := func(native string, epoch int64) {
+		m := newMachine(h, MachineConfig{ID: key[0]})
+		m.info = proto.NodeInfo{Protocol: 1, Capabilities: []string{nodeproto.SessionTurns}}
+		frame := proto.TurnPublication{Epoch: epoch, TerminalTurn: proto.TerminalTurn{TurnBoundary: proto.TurnBoundary{SessionID: key[1], Turn: 1}, Cursor: 1, NativeID: native}}
+		raw, err := json.Marshal(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.onEvent(proto.EventTurnEnded, raw)
+	}
+	relay("first", 1)
+	relay("first", 1) // Manager restarted before marking the publication.
+	if len(c.out) != 1 {
+		t.Fatalf("duplicate terminal deliveries: %d", len(c.out))
+	}
+	relay("next", 1) // history restored at the same cursor
+	relay("next", 2)
+	if len(c.out) != 3 {
+		t.Fatalf("suppressed distinct native identity or epoch: %d", len(c.out))
 	}
 }

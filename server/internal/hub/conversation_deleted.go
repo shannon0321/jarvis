@@ -65,6 +65,7 @@ func (h *Hub) conversationDeletedPush(m *Machine, id string) {
 	owner := h.machineOwner(m.cfg.ID)
 	h.liveTextMu.Lock()
 	h.liveInputs.Remove(h.deltas, key)
+	delete(h.livePublications, key)
 	h.mu.Lock()
 	if h.deletedConversationContent == nil {
 		h.deletedConversationContent = map[[2]string]bool{}

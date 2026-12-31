@@ -385,10 +385,11 @@ func (r *Runtime) finishFailedRecovery(s *companionSession, rec *activeRecovery,
 				},
 			})
 		}
-		if s.liveTurn.Turn > 0 {
-			r.notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: s.liveTurn.Turn})
-		}
+		end := r.endTurn(s, rec.failedTurn)
 		r.keepLocked()
+		if end.Turn > 0 {
+			r.notify(proto.EventTurnEnded, end)
+		}
 		r.publishLocked()
 	}
 	sessionID := s.row.SessionID

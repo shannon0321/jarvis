@@ -850,7 +850,18 @@ func (n *Node) runtimeToolLifecycle(ctx context.Context, session, name string, a
 	return result
 }
 
-func init() { nodeRPC(proto.MethodBackgroundTaskStop, (*Node).stopRuntimeBackgroundTask) }
+func init() {
+	nodeRPC(proto.MethodBackgroundTaskStop, (*Node).stopRuntimeBackgroundTask)
+	nodeRPC(proto.MethodAckTurns, (*Node).ackTurns)
+}
+
+func (n *Node) ackTurns(ctx context.Context, ack proto.TurnAck) (json.RawMessage, error) {
+	row, h, ok := n.runtimes.rowOf(ack.SessionID)
+	if !ok || row.TurnReceipts() == nil || ack.Cursor <= 0 || ack.NativeID == "" {
+		return nil, &rpc.Error{Code: proto.CodeNotFound}
+	}
+	return runtimePeerCall(ctx, h, proto.MethodAckTurns, ack)
+}
 
 func (n *Node) stopRuntimeBackgroundTask(ctx context.Context, p proto.BackgroundTaskStopParams) (json.RawMessage, error) {
 	if !runtime.ValidBackgroundTaskStop(p) {

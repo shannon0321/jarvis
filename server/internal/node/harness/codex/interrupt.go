@@ -134,25 +134,24 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 			input.cancel()
 		}
 		if recovery != nil {
-			boundary := s.liveTurn
+			boundary := r.endTurn(s, recovery.failedTurn)
 			s.row.Status = proto.StatusIdle
 			s.row.TurnInterrupted = true
 			s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
 			s.row.SetStartPhase("")
 			s.row.SetTurnPhase("", "")
 			s.toolsOver()
-			s.liveTurn, s.liveInputTurn = proto.LiveAnchor{}, ""
+			r.keepLocked()
 			r.mu.Unlock()
 			go func() {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				if s.turn == "" && s.recovery == nil && s.ready {
 					if boundary.Turn != 0 {
-						r.notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: boundary.Turn})
+						r.notify(proto.EventTurnEnded, boundary)
 					}
 					r.deltaLocked(s, "", "")
 				}
-				r.keepLocked()
 				r.publishLocked()
 			}()
 			return ack, nil
@@ -171,18 +170,19 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 	if input != nil {
 		input.cancel()
 	}
-	boundary := s.liveTurn
+	boundary := r.endTurn(s, turn)
 	s.row.Status, s.turn = proto.StatusIdle, ""
 	s.row.TurnInterrupted = true
 	s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
 	s.row.SetStartPhase("")
 	s.row.SetTurnPhase("", "")
 	s.toolsOver()
-	s.liveTurn, s.liveInputTurn = proto.LiveAnchor{}, ""
+
 	clear(s.deltas)
 	clear(s.reasoning)
 	app.turnStateLocked(s, nativeTurn{ID: turn}, false)
 	accepted := stop.accepted
+	r.keepLocked()
 	r.mu.Unlock()
 
 	go r.finishInterrupt(s, app, stop, accepted, thread, turn)
@@ -191,11 +191,10 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 		defer r.mu.Unlock()
 		if s.turn == "" && s.ready {
 			if boundary.Turn != 0 {
-				r.notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: boundary.Turn})
+				r.notify(proto.EventTurnEnded, boundary)
 			}
 			r.deltaLocked(s, "", "")
 		}
-		r.keepLocked()
 		r.publishLocked()
 	}()
 	return ack, nil

@@ -64,6 +64,7 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		return // hello first
 	}
 	var about struct {
+		Cursor    int64  `json:"turn_cursor"`
 		SessionID string `json:"session_id"`
 	}
 	if event != "session.items" && json.Unmarshal(params, &about) == nil && about.SessionID != "" && n.runtimeSessionBlocked(about.SessionID, "") {
@@ -140,6 +141,11 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		}
 	case proto.EventTurnStarted, proto.EventTurnEnded:
 		n.flushRuntimeText(about.SessionID)
+		// The negotiated Manager commits terminal events from runtime.sessions.
+		// Never race that path with an unacknowledged live copy.
+		if event == proto.EventTurnEnded && about.Cursor > 0 && n.turnReceipts.Load() {
+			return
+		}
 		if n.peer != nil && n.streamText.Load() && n.runtimes.owns(h, about.SessionID) {
 			n.tell(&h.out, event, params, nil)
 		}

@@ -880,7 +880,7 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if s.StartPhase() != "" {
 		s.SetStartPhase(proto.StartFirstInput)
 	}
-	if _, accepted := r.turnAccepted(before, s, flight, sentAt); !accepted {
+	if !r.reserveInput(before, s, flight, sentAt) {
 		return nativeSendFailure(context.Canceled)
 	}
 	if err := r.prompt(ctx, before, n, cursor, blocks); err != nil {
@@ -891,9 +891,13 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 }
 
 // turnRefused withdraws an input the CLI did not take.
-func (r *Runtime) turnRefused(before row, cursor *turnCursor) {
-	id := before.SessionID
+func (r *Runtime) turnRefused(before row, t *turn) bool {
+	id, cursor := before.SessionID, t.cursor
 	r.mu.Lock()
+	if t.accepted() {
+		r.mu.Unlock()
+		return false
+	}
 	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool { return t.cursor == cursor })
 	s := r.sessions[id]
 	// A refused continuation didn't supersede the failure it tried to fix.
@@ -914,6 +918,7 @@ func (r *Runtime) turnRefused(before row, cursor *turnCursor) {
 	r.startPendingLocked(id)
 	r.mu.Unlock()
 	r.publish()
+	return true
 }
 
 func (r *Runtime) launcher(c Catalog) map[string]any {
@@ -989,6 +994,15 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		defer done()
 	}
 	switch method {
+	case proto.MethodAckTurns:
+		var ack proto.TurnAck
+		if err := json.Unmarshal(raw, &ack); err != nil {
+			return nil, err
+		}
+		return nil, r.change(s.SessionID, func(current *row) error {
+			harness.AckTurns((*proto.Session)(&current.sessionRow), ack)
+			return nil
+		})
 	case proto.MethodSessionCatalog:
 		r.mu.Lock()
 		defer r.mu.Unlock()

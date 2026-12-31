@@ -70,7 +70,7 @@ func nativeSendFailure(err error) error {
 		return &rpc.Error{Code: "unavailable", Message: err.Error(), Data: []byte(`{"delivered":"none"}`)}
 	}
 	var refusal *acp.Error
-	if errors.As(err, &refusal) {
+	if errors.As(err, &refusal) && deliveredNone(refusal) {
 		code := "invalid_argument"
 		switch refusal.Code {
 		case acp.CodeAuthRequired:
@@ -80,9 +80,6 @@ func nativeSendFailure(err error) error {
 		case acp.CodeInternal:
 			code = "failed_precondition"
 			if waitingForAnswer(refusal.Message) || beingCancelled(refusal.Message) {
-				if !deliveredNone(refusal) {
-					return &rpc.Error{Code: assistantwire.CodeDeliveryUnknown, Message: refusal.Message, Data: []byte(`{"delivered":"unknown"}`)}
-				}
 				code = assistantwire.CodeConversationBusy
 				if waitingForAnswer(refusal.Message) {
 					code = proto.CodeInteractionPending

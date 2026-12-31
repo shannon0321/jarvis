@@ -1,14 +1,17 @@
 package agyruntime
 
 import (
+	"errors"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime/acp"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // armTimer is the model step that calls schedule. agy reports a step's usage
@@ -158,7 +161,12 @@ func TestHeldChildTerminal(t *testing.T) {
 				if event != "late export" {
 					f.writeStep(t, 0, "USER_INPUT")
 				}
-				if err := send.wait(t); err != nil {
+				if err := send.wait(t); event == "late export" {
+					var wire *rpc.Error
+					if !errors.As(err, &wire) || wire.Code != assistantwire.CodeDeliveryUnknown {
+						t.Fatalf("unexported input: %v", err)
+					}
+				} else if err != nil {
 					t.Fatal(err)
 				}
 				if event == "wake without prompt" {

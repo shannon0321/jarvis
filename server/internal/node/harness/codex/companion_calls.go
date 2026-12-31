@@ -157,6 +157,18 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		return nil, &rpc.Error{Code: proto.CodeNotFound}
 	}
 	switch method {
+	case proto.MethodAckTurns:
+		var ack proto.TurnAck
+		if err := json.Unmarshal(raw, &ack); err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if harness.AckTurns(&s.row, ack) {
+			r.keepLocked()
+			r.publishChangedLocked(s.process)
+		}
+		return nil, nil
 	case proto.MethodSessionCatalog:
 		return r.catalog(ctx, s)
 	case proto.MethodRuntimeInputPermission:
@@ -442,6 +454,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 				p.ContextBinding = cmp.Or(p.ContextBinding, contextpolicy.Binding(existing.row))
 				s.row.SessionID = existing.row.SessionID
 				s.row.Status = harness.ReopenedStatus(&existing.row)
+				s.row.SetTurnReceipts(existing.row.TurnReceipts())
 				s.history = existing.history
 				s.revision = existing.revision
 				s.watched = existing.watched

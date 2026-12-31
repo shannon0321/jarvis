@@ -430,6 +430,18 @@ func (c *connection) request(ctx context.Context, method string, raw json.RawMes
 		return nil, refuse("not_found")
 	}
 	switch method {
+	case proto.MethodAckTurns:
+		var ack proto.TurnAck
+		if err := json.Unmarshal(raw, &ack); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if harness.AckTurns(&s.row, ack) {
+			c.keepLogged(s.record())
+			c.publishSoon()
+		}
+		return nil, nil
 	case proto.MethodSessionCatalog:
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -744,7 +756,7 @@ func (r *Runtime) newSession(l launch) *session {
 	row := proto.Session{SessionID: l.ID, SourceKind: proto.SourceRuntime, Cwd: l.Cwd, Title: untitled, Agent: "claude",
 		AgentSurface: "cli", Launcher: l.Launcher, Model: l.Model, PermissionMode: cmp.Or(l.Mode, proto.ModeDefault), Effort: l.Effort,
 		Status: proto.StatusIdle, StartedByPersona: true, UpdatedAt: now, CanFork: true, Facets: &proto.SessionFacets{InstructionFiles: []string{}},
-		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true, Fork: true, Rename: proto.Bool(true), Close: proto.Bool(true),
+		Capabilities: &proto.SessionCapabilities{TurnReceipts: &proto.TurnReceipts{}, Read: true, Send: true, Interrupt: true, Approve: true, Fork: true, Rename: proto.Bool(true), Close: proto.Bool(true),
 			Rewind: proto.Bool(true), Modes: proto.Bool(true), Model: proto.Bool(true), Harness: &proto.HarnessCapabilities{
 				SendWhileBusy: claudeEngine.SendWhileBusy, ModelSwitchPolicy: claudeEngine.ModelSwitch,
 				LauncherSwitchPolicy: claudeEngine.LauncherSwitch, EngineHandoffTarget: claudeEngine.HandoffTarget,

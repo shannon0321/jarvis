@@ -1174,9 +1174,6 @@ func (d *decoder) result(child string, e envelope) {
 		}
 	}
 	d.finishTurn(s, d.bridge.FinishedTurn(e.Subtype, !failed && !interrupted))
-	if s.modelResult == nil {
-		d.keepLogged(s.record())
-	}
 	d.askContext(s, d.w)
 	if s.modelResult != nil {
 		select {
@@ -1187,13 +1184,24 @@ func (d *decoder) result(child string, e envelope) {
 }
 
 func (c *connection) finishTurn(s *session, status string) {
-	if s.modelResult == nil && s.liveTurn.Turn > 0 {
-		_ = c.peer.Notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: s.liveTurn.Turn})
-	}
+	end := c.terminal(s)
 	s.resetTurn(status)
 	if status == proto.StatusOffline {
 		harness.EndWork(&s.row, c.cfg.Clock.Now().UTC())
 	}
+	if s.modelResult == nil && status != proto.StatusOffline {
+		c.keepLogged(s.record())
+	}
+	if end.Turn > 0 {
+		_ = c.peer.Notify(proto.EventTurnEnded, end)
+	}
+}
+
+func (c *connection) terminal(s *session) proto.TerminalTurn {
+	if s.modelResult != nil || s.turn == "" {
+		return proto.TerminalTurn{}
+	}
+	return harness.EndTurn(&s.row, proto.LifecycleRef(s.transcript(), s.turn), s.liveTurn, c.cfg.Clock.Now(), true)
 }
 
 func (s *session) resetTurn(status string) {

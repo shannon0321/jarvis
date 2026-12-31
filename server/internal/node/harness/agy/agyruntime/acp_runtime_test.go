@@ -676,7 +676,10 @@ func TestInterruptCancelsTheConversationAndSettlesAtOnce(t *testing.T) {
 		if s := f.session(id); s.Status != proto.StatusIdle || s.TurnErrorCode != "" || s.Facets != nil && s.Facets.TurnPhase != "" {
 			t.Fatalf("settled status=%q error=%q facets=%+v", s.Status, s.TurnErrorCode, s.Facets)
 		}
-		next := f.prompted(t, agent, id, "continue", "", 0)
+		if log := proto.Session(f.session(id).sessionRow).TurnReceipts(); log == nil || log.Foreground != 1 || len(log.Pending) != 1 {
+			t.Fatalf("native cancellation did not settle its foreground: %+v", log)
+		}
+		next := f.prompted(t, agent, id, "continue", "", 1)
 		agent.reply(t, next.ID, map[string]any{"stopReason": "end_turn"})
 		synctest.Wait()
 		if _, err := runtimeCall(t, f.r, "session.interrupt", id, nil); err != nil {
@@ -734,6 +737,9 @@ func TestSteeredInputFinishingFirstLeavesNoPendingTurn(t *testing.T) {
 		if s.ActiveTurn == nil || s.ActiveTurn.ClientMessage != "first" || !s.ActiveApplied || s.Facets.TurnPhase != proto.TurnPhaseResponding ||
 			len(s.PendingInputs) != 1 || s.firstPending().ClientMessage != "third" {
 			t.Errorf("out-of-order completion: active=%+v pending=%d phase=%q", s.ActiveTurn, len(s.PendingInputs), s.Facets.TurnPhase)
+		}
+		if log := proto.Session(s.sessionRow).TurnReceipts(); log == nil || len(log.Pending) != 1 || log.Pending[0].InputSeq != 2 || log.Foreground != 0 {
+			t.Fatalf("out-of-order applied input lost its position: %+v", log)
 		}
 		finish(first)
 		if s := f.session(id); s.ActiveTurn == nil || s.ActiveTurn.ClientMessage != "third" || !s.ActiveApplied || len(s.PendingInputs) != 0 {
@@ -873,7 +879,7 @@ func TestInputsExportedTogetherKeepTheirOwnMessage(t *testing.T) {
 			return agent.expect(t, acp.MethodSessionPrompt)
 		}
 		first := send("first")
-		time.Sleep(acceptWait + 50*time.Millisecond)
+		time.Sleep(admissionWait + 50*time.Millisecond)
 		second := send("second")
 		time.Sleep(60 * time.Millisecond)
 		f.writeStep(t, 0, "USER_INPUT")
@@ -1877,27 +1883,17 @@ func TestArchivedAgentAcceptsInputAfterNativeRestore(t *testing.T) {
 	})
 }
 
-func TestSegmentGrantWaitsForNativeStartAfterIdleAcceptance(t *testing.T) {
+func TestSegmentGrantWaitsForNativeStartAfterAdmissionDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, nil)
 		defer f.close()
 		id, agent := f.started(t, nil)
-		type response struct {
-			body any
-			err  error
-		}
-		sent := make(chan response, 1)
-		go func() {
-			out, err := runtimeCall(t, f.r, "session.send", id, map[string]any{"text": "hello", "client_msg_id": "owner", "dispatch_id": "grant"})
-			sent <- response{out, err}
-		}()
+		sent := f.call(t, "session.send", id, map[string]any{"text": "hello", "client_msg_id": "owner", "dispatch_id": "grant"})
 		frame := agent.expect(t, acp.MethodSessionPrompt)
-		reply := <-sent
-		raw, _ := json.Marshal(reply.body)
-		var ack struct{ Accepted, Queued bool }
-		if reply.err != nil || json.Unmarshal(raw, &ack) != nil || !ack.Accepted || !ack.Queued || len(f.host.of(assistantwire.SegmentInputOutcome)) != 0 {
-			t.Fatalf("early application: %s %v", raw, reply.err)
+		var wire *rpc.Error
+		if err := sent.wait(t); !errors.As(err, &wire) || wire.Code != assistantwire.CodeDeliveryUnknown || len(f.host.of(assistantwire.SegmentInputOutcome)) != 0 {
+			t.Fatalf("unobserved grant: %v", err)
 		}
 		f.writeStep(t, 0, "USER_INPUT")
 		agent.chunk(t, acp.UpdateAgentChunk, "Ready")

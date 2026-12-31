@@ -301,7 +301,8 @@ func TestStoredSessionResumesOnSend(t *testing.T) {
 			launcher := dialect + "-relay"
 			state := filepath.Join(t.TempDir(), "sessions.json")
 			writeState(t, state, stored{Session: id, Thread: storedThread, Launcher: launcher, Cwd: cwd,
-				Mode: proto.ModePlan, Model: model, Effort: effort, UpdatedAt: time.Unix(900, 0)})
+				Mode: proto.ModePlan, Model: model, Effort: effort, UpdatedAt: time.Unix(900, 0),
+				Turns: &proto.TurnReceipts{Cursor: 7, Foreground: 7, Pending: []proto.TerminalTurn{{Cursor: 7, NativeID: "older"}}}})
 			f := newStoreFixture(t, Config{Dialect: dialect, State: state, Profiles: []Profile{{Name: launcher}}})
 			f.listed(func(r listedRow) bool {
 				return r.SessionID == id && r.Status == proto.StatusOffline && r.CodexThread == storedThread
@@ -355,6 +356,9 @@ func TestStoredSessionResumesOnSend(t *testing.T) {
 				t.Fatalf("same client message must reuse the native receipt: %v", err)
 			}
 			got := f.listed(func(r listedRow) bool { return r.SessionID == id && r.Status == proto.StatusWorking })
+			if log := got.TurnReceipts(); log == nil || log.Cursor != 7 || log.Foreground != 0 || len(log.Pending) != 1 {
+				t.Fatalf("resume lost the previous receipt or inherited its foreground: %+v", log)
+			}
 			if got.CodexThread != storedThread || got.Launcher != launcher || got.PermissionMode != proto.ModePlan {
 				t.Fatalf("resumed row = %+v, thread %s", got.Session, got.CodexThread)
 			}

@@ -20,6 +20,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness/claude"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
+	"github.com/shannon0321/jarvis/server/internal/node/sessiondigest"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -382,5 +383,30 @@ func TestRuntimeOwnSocketWithoutResidentNode(t *testing.T) {
 	rt := dialRuntime(t, n, dshHello())
 	if hub, _ := rt.helloR["hub"].(bool); !hub {
 		t.Fatal("hello on a node serving a hub said no hub")
+	}
+}
+
+// The runtime connection outlives the node's Manager connection. Only the
+// built-in driver's inventory can carry a receipt through this interval.
+func TestHostKeepsTerminalReceiptsWithoutAManager(t *testing.T) {
+	rh, h, _ := runtimePush(t, 0)
+	h.builtin = "fixture"
+	row := proto.Session{SessionID: "session-1", Status: proto.StatusIdle}
+	end := harness.EndTurn(&row, "native-turn", proto.LiveAnchor{Turn: 4, ClientMessageID: "input"}, time.Unix(100, 0), true)
+	older := row
+	older.SetTurnReceipts(&proto.TurnReceipts{})
+	if sessiondigest.Key([]proto.Session{older}, 0) == sessiondigest.Key([]proto.Session{row}, 0) {
+		t.Fatal("coalescing hid the boundary")
+	}
+	payload, err := json.Marshal(map[string]any{"sessions": []proto.Session{row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rh.event(h, "runtime.sessions", payload)
+	raw, _ := json.Marshal(end)
+	rh.event(h, proto.EventTurnEnded, raw)
+	got, _, ok := rh.reg.rowOf(row.SessionID)
+	if !ok || got.TurnReceipts() == nil || !slices.Equal(got.TurnReceipts().Pending, []proto.TerminalTurn{end}) {
+		t.Fatalf("registry dropped receipt: %+v", got.TurnReceipts())
 	}
 }

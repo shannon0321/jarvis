@@ -341,12 +341,14 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			return "malformed_turn", nil, nil
 		}
 		if s.turn == "" || s.turn == e.Turn.ID {
-			if s.lastTurn == e.Turn.ID || !s.contextEvents.CompleteTurn(s.turn, e.Turn.ID) {
+			// A completion can be redelivered after a later turn. Imported
+			// turns and already closed live turns are both in the thread.
+			if s.turn == "" && slices.Contains(s.turns, e.Turn.ID) || s.lastTurn == e.Turn.ID || !s.contextEvents.CompleteTurn(s.turn, e.Turn.ID) {
 				return "", nil, nil
 			}
 			s.lastTurn = e.Turn.ID
 		}
-		defer r.keepLocked() // the session was used now: a restart lists it for as long again (companion_store.go)
+		var end proto.TerminalTurn
 		if !slices.Contains(s.turns, e.Turn.ID) {
 			s.turns = append(s.turns, e.Turn.ID)
 		}
@@ -395,6 +397,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 				clear(s.reasoning)
 				r.deltaLocked(s, "", "")
 				p.cancelCardsLocked(s, e.Turn.ID)
+				r.keepLocked()
 				if changed && s.ready {
 					if activity {
 						s.row.UpdatedAt = r.cfg.Clock.Now().UTC()
@@ -430,9 +433,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			clear(s.deltas)
 			clear(s.reasoning)
 			r.deltaLocked(s, "", "")
-			if s.liveTurn.Turn > 0 {
-				r.notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: s.liveTurn.Turn})
-			}
+			end = r.endTurn(s, e.Turn.ID)
 			status := e.Turn.Status
 			if failed {
 				status = "failed"
@@ -453,10 +454,14 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			p.itemLocked(s, key, item)
 		}
 		p.cancelCardsLocked(s, e.Turn.ID)
+		if activity && changed && s.ready {
+			s.row.UpdatedAt = r.cfg.Clock.Now().UTC()
+		}
+		r.keepLocked()
+		if end.Turn > 0 {
+			r.notify(proto.EventTurnEnded, end)
+		}
 		if changed && s.ready {
-			if activity {
-				s.row.UpdatedAt = r.cfg.Clock.Now().UTC()
-			}
 			r.publishChangedLocked(p)
 		}
 		return "", nil, exhausted
@@ -568,6 +573,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 }
 
 func (s *companionSession) startForegroundTurn(id string) {
+	harness.BeginTurn(&s.row)
 	s.turn, s.row.Status = id, proto.StatusWorking
 	s.row.TurnInterrupted = false
 }
@@ -886,7 +892,7 @@ func (p *companion) applyItemLocked(s *companionSession, turn string, item nativ
 				r.deltaLocked(s, "", "")
 			}
 			seq := uint32(len(s.items) + 1)
-			s.liveTurn = proto.LiveAnchor{Turn: seq}
+			s.liveTurn = proto.LiveAnchor{Turn: seq, ClientMessageID: it.ClientMsgID}
 			s.liveInputTurn = turn
 			if source == itemCompleted {
 				r.notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: seq, InputSeq: seq, ClientMessageID: it.ClientMsgID})

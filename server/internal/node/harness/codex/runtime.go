@@ -419,7 +419,7 @@ func (r *Runtime) newSession(profile Profile, cwd string) *companionSession {
 	row := proto.Session{SessionID: id, Agent: r.cfg.Dialect, Launcher: profile.Name,
 		SourceKind: proto.SourceRuntime, SourceInstanceID: r.cfg.Dialect, StartedByPersona: true,
 		CanFork: true, Status: proto.StatusIdle, Cwd: cwd, UpdatedAt: at,
-		Capabilities: &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true, Fork: true,
+		Capabilities: &proto.SessionCapabilities{TurnReceipts: &proto.TurnReceipts{}, Read: true, Send: true, Interrupt: true, Approve: true, Fork: true,
 			Harness: &proto.HarnessCapabilities{
 				SendWhileBusy: r.engine.SendWhileBusy, ModelSwitchPolicy: r.engine.ModelSwitch,
 				SupportedPermissionModes: []string{proto.ModeDefault, proto.ModePlan, proto.ModeBypass, "auto"},
@@ -439,6 +439,18 @@ func (r *Runtime) newSession(profile Profile, cwd string) *companionSession {
 		row: row, history: id, deltas: make(map[string]string), live: make(map[string]int),
 		processIDs: make(map[string]string), cards: make(map[string]activeCard), deliveries: make(map[string]delivery),
 	}
+}
+
+func (r *Runtime) endTurn(s *companionSession, id string) proto.TerminalTurn {
+	input := s.liveTurn
+	if s.liveInputTurn != id {
+		input = proto.LiveAnchor{}
+	}
+	s.liveTurn, s.liveInputTurn = proto.LiveAnchor{}, ""
+	if s.row.IsSubagent || id == "" {
+		return proto.TerminalTurn{}
+	}
+	return harness.EndTurn(&s.row, proto.LifecycleRef(s.row.SourceThreadID, id), input, r.cfg.Clock.Now(), true)
 }
 
 func (r *Runtime) notify(method string, params any) {

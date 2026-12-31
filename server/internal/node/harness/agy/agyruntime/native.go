@@ -358,13 +358,13 @@ func (r *Runtime) open(ctx context.Context, n *native, s row) error {
 // with a method that needs no browser: an API key or cloud credentials from
 // the launcher's environment.
 func (r *Runtime) authed(ctx context.Context, n *native, method string, params any, observed func(json.RawMessage, error) error) error {
-	err := n.conn.CallObserved(ctx, method, params, observed)
+	err := n.conn.CallObserved(ctx, method, params, nil, observed)
 	if !acp.IsCode(err, acp.CodeAuthRequired) {
 		return err
 	}
 	for _, id := range n.signIns {
 		if n.conn.Call(ctx, acp.MethodAuthenticate, acp.AuthenticateRequest{MethodID: id}, nil) == nil {
-			return n.conn.CallObserved(ctx, method, params, observed)
+			return n.conn.CallObserved(ctx, method, params, nil, observed)
 		}
 	}
 	return err

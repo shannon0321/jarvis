@@ -325,3 +325,26 @@ func TestSessionWorkDoesNotRestoreLegacyReportRequestsAsWakes(t *testing.T) {
 		t.Fatalf("old work state: %+v, %v", rows, err)
 	}
 }
+
+func TestNativeHistoryRestoredAtCursorOneStillCommitsNewEnds(t *testing.T) {
+	ctx, d := t.Context(), open(t)
+	at := time.Unix(100, 0)
+	commit := func(native string, cursor int64, want bool) {
+		t.Helper()
+		end := proto.TerminalTurn{NativeID: native, Cursor: cursor, At: at}
+		fresh, err := d.CommitTerminalTurn(ctx, "machine", "session", 1, end)
+		if err != nil || fresh != want {
+			t.Fatalf("%s at %d: pending %v, err %v", native, cursor, fresh, err)
+		}
+		if fresh {
+			if err := d.MarkTerminalPublished(ctx, "machine", "session", 1, native); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	commit("first", 17, true)
+	at = at.Add(8 * 24 * time.Hour)
+	commit("after-history-resume", 1, true)
+	commit("first", 17, false)
+	commit("after-history-resume", 1, false)
+}

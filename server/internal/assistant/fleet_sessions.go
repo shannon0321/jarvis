@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,13 +19,17 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/askroute"
 	"github.com/shannon0321/jarvis/server/internal/assistant/fleettext"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rollover"
+	"github.com/shannon0321/jarvis/server/internal/assistant/sessionread"
 	"github.com/shannon0321/jarvis/server/internal/assistant/sessionwait"
 	"github.com/shannon0321/jarvis/server/internal/assistant/turnpush"
 	"github.com/shannon0321/jarvis/server/internal/assistant/usagelimit"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
+	"github.com/shannon0321/jarvis/server/internal/conversationlog"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
@@ -78,6 +83,10 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.noteUpstreamRow(machine, sess, now) // consecutive upstream 5xx / pool-exhaustion turns (fleet_upstream.go)
 		s.availSeen(machine, &sess, was, now) // the owner's wait for a reply (availability.go)
 		prev := was.Status
+		receipts := sess.TurnReceipts()
+		if receipts != nil && len(receipts.Pending) > 0 {
+			s.inOrder(func() { s.replayTurns(machine, sess) })
+		}
 		s.workerLostIf(machine, was, sess, now) // a bound worker lost mid-run: its supervisor hears at once (stallWatch)
 		// The turn stopped on background work and its report woke it again within one of the node's list ticks: the
 		// stop never showed, only the woken flag turning on. It is held work all the same (#4187, #4419). By the
@@ -97,6 +106,9 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			s.replyWorked(machine, sess.SessionID) // answered: a question it asks next is a new one (agents_reply.go)
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 			s.inOrder(func() { s.turnStartedObserved(context.Background(), ref, newTurn, now) }) // after the items that came before it
+		case prev == proto.StatusWorking && (receipts != nil || was.NativeTurns):
+			// Only a committed receipt can end a tracked turn. A stopped
+			// inventory is also possible after a failed attachment.
 		case prev == proto.StatusWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) && reconnected:
 			unsure = append(unsure, sess) // reconnectedTurnEnd, once the list is kept
 		case prev == proto.StatusWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle):
@@ -168,10 +180,96 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time) {
 	ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 	s.sessionReads.Complete(machine, sess.SessionID, now)
-	s.notifyFinished(machine, sess.SessionID, s.turnsBook().Ended(machine+"/"+sess.SessionID, now, backgroundRunning(sess)))
-	// A new assistant conversation is named after its first turn; a task from one may be done. After the items of the
-	// turn (a channel's answer is read from them).
+	s.finishedTurn(machine, sess, now)
 	s.inOrder(func() { s.queueTurnEnded(context.Background(), ref, now) })
+}
+
+func (s *Service) finishedTurn(machine string, sess proto.Session, now time.Time) {
+	s.notifyFinished(machine, sess.SessionID, s.turnsBook().Ended(machine+"/"+sess.SessionID, now, backgroundRunning(sess)))
+}
+
+// replayTurns runs on the ordered fleet queue. The physical source owns
+// the cursor, the Manager owns the epoch and the visible input position.
+func (s *Service) replayTurns(machine string, sess proto.Session) {
+	st, ok := s.store().(sessionread.TerminalStore)
+	if !ok {
+		return
+	}
+	ctx := context.Background()
+	id := sess.SessionID
+	c, err := st.LogicalConversation(ctx, machine, id)
+	if err != nil {
+		s.logf("turn receipts: resolve session: %v", err)
+		return
+	}
+	physical, sid, epoch := machine, id, int64(1)
+	var segment conversationlog.Segment
+	if c != nil {
+		segment, ok = c.Active()
+		if !ok || c.Deleted || c.MachineID != machine || c.SessionID != id {
+			return
+		}
+		physical, sid, epoch = segment.MachineID, segment.SessionID, c.Epoch
+	}
+	log := sess.TurnReceipts()
+	for _, end := range log.Pending {
+		if end.SessionID != sid || end.Cursor <= 0 || end.NativeID == "" || end.At.IsZero() {
+			return
+		}
+		if end.InputSeq > 0 {
+			seq, visible, err := segment.ProjectSeq(int(end.InputSeq))
+			if err != nil || !visible {
+				return
+			}
+			end.InputSeq = uint32(seq)
+		}
+		fresh, err := s.sessionReads.Replay(ctx, st, machine, id, epoch, end)
+		if err != nil {
+			s.logf("turn receipts: commit: %v", err)
+			return
+		}
+		if !fresh {
+			continue
+		}
+		foreground := end.Cursor == log.Foreground
+		if foreground && end.Turn > 0 {
+			if err := s.causal.End(ctx, s.canonical(machine), id, strconv.FormatUint(uint64(end.Turn), 10)); err != nil {
+				s.logf("causality: native turn boundary: %v", err)
+				return
+			}
+		}
+		if end.Turn > 0 {
+			end.SessionID = id
+			raw, err := json.Marshal(proto.TurnPublication{TerminalTurn: end, Epoch: epoch})
+			if err == nil {
+				err = s.hub.Tell(devicewire.EventNode, devicewire.NodeEvent{MachineID: machine, Event: proto.EventTurnEnded, Params: raw})
+			}
+			if err != nil {
+				s.logf("turn receipts: publish: %v", err)
+				return
+			}
+		}
+		if foreground {
+			s.finishedTurn(machine, sess, end.At)
+			s.queueTurnEnded(ctx, SessionRef{MachineID: machine, SessionID: id}, end.At)
+			s.publishSessions(machine)
+		}
+		if err := st.MarkTerminalPublished(ctx, machine, id, epoch, end.NativeID); err != nil {
+			s.logf("turn receipts: confirm publication: %v", err)
+			return
+		}
+	}
+	if nodes, ok := s.physicalDevices().(nodeAnnouncer); ok && nodes.NodeAnnounced(physical, nodeproto.TurnReceipts) {
+		last := log.Pending[len(log.Pending)-1]
+		ack := proto.TurnAck{SessionID: sid, NativeID: last.NativeID, Cursor: last.Cursor}
+		go func() {
+			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			if _, err := s.logicalPhysical(ctx, physical, proto.MethodAckTurns, ack); err != nil {
+				s.logf("turn receipts: acknowledge: %v", err)
+			}
+		}()
+	}
 }
 
 // reconnectedTurnEnd takes up the end of a reconnected session's turn when its runtime confirms the interruption or
@@ -197,6 +295,7 @@ type turnPrev struct {
 	NativeContext          *proto.NativeObservation
 	ContextBinding         *proto.LaunchBinding
 	Status                 string
+	NativeTurns            bool
 	WokeByTask, Background bool // Background: it ran background work (BackgroundWorking)
 	Rev                    int64
 	LastText               string
@@ -226,7 +325,7 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	next := make(map[string]turnPrev, len(list))
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
-		next[sess.SessionID] = turnPrev{Status: sess.Status, WokeByTask: sess.WokeByTask, Rev: sess.Rev,
+		next[sess.SessionID] = turnPrev{Status: sess.Status, NativeTurns: sess.TurnReceipts() != nil, WokeByTask: sess.WokeByTask, Rev: sess.Rev,
 			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Launcher: sess.Launcher, Background: sess.BackgroundWorking,
 			NativeContext: contextpolicy.Native(*sess), ContextBinding: contextpolicy.Binding(*sess)}
 	}
@@ -563,6 +662,9 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	s.sessionReads.Decorate(machine, list)
 	dir := m.assistantCwd()
 	for i := range list {
+		if list[i].TurnReceipts() != nil {
+			list[i].SetTurnReceipts(nil)
+		}
 		isSupervisor := supervisors[[2]string{machine, list[i].SessionID}]
 		list[i].Assistant = !isSupervisor && isAssistantSession(&list[i], dir, m.manager)
 		if isSupervisor {

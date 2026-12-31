@@ -153,6 +153,9 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		if p.Builtin && s.Status == proto.StatusOffline && own.StopCause == proto.StopIdle {
 			rowCaps.StopCause = proto.StopIdle
 		}
+		if p.Builtin {
+			rowCaps.TurnReceipts = own.TurnReceipts
+		}
 		rowCaps.Harness = own.Harness
 		rowCaps.NativeSteer = caps.Send && caps.Steer && !sub && !s.Archived
 		if rowCaps.NativeSteer && own.Harness != nil {
@@ -167,7 +170,7 @@ func (p Profile) Normalize(list []proto.Session) ([]proto.Session, map[string]st
 		}
 		s.ReadOnlyReason, s.Attached, s.CodexRoute, s.CodexRouteNote = readOnly, false, "", ""
 		if agy && s.Archived {
-			s.Capabilities = &proto.SessionCapabilities{Read: true}
+			s.Capabilities = &proto.SessionCapabilities{Read: true, TurnReceipts: rowCaps.TurnReceipts}
 			s.ReadOnlyReason = i18n.T(i18n.Default, "rpc-errors.agy_archived")
 		}
 		// The pane is the engine's to show (pi.go joins it with the engine's pane), not part of the runtime's row.

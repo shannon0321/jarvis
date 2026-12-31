@@ -306,6 +306,12 @@ func (w *keyWriter) caps(c *proto.SessionCapabilities) {
 	if c.QueueNextTurn {
 		w.b.WriteString(" queue_next_turn=true")
 	}
+	if log := c.TurnReceipts; log != nil {
+		w.b.WriteString(" turns=")
+		w.int(log.Cursor, '/')
+		w.int(log.Foreground, '/')
+		w.int(int64(len(log.Pending)), ' ')
+	}
 	if c.StopCause != "" {
 		w.b.WriteString(" stop_cause=")
 		w.b.WriteString(string(c.StopCause))

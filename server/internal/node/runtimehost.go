@@ -482,8 +482,8 @@ func (rh *RuntimeHost) ask(ctx context.Context, h *runtimeConn, params json.RawM
 	}
 }
 
-// event takes a runtime's push: its list is kept whether or not a hub is connected; the rest goes to the hub, or
-// nowhere between connections.
+// The registry retains the list, including unacknowledged native endings,
+// across Manager connections. Live text is scoped to a connection.
 func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessage) {
 	h.mu.Lock()
 	ready := h.ready

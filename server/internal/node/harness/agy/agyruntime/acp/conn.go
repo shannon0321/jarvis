@@ -12,6 +12,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 // JSON-RPC error codes the agent returns.
@@ -71,7 +72,19 @@ type reply struct {
 	err    error
 }
 
+// Request tracks the native ID of a written request. A refusal withdraws
+// the ID before later ACP frames can be attributed to a retry.
+type Request struct{ id atomic.Pointer[string] }
+
+func (r *Request) ID() string {
+	if id := r.id.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
+
 type pendingCall struct {
+	request  *Request
 	done     chan reply
 	observed func(json.RawMessage, error) error
 }
@@ -139,7 +152,7 @@ func (c *Conn) finish(err error) {
 
 // Call sends a request and decodes its result into out, which may be nil.
 func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
-	result, err := c.call(ctx, method, params, nil)
+	result, err := c.call(ctx, method, params, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -152,12 +165,12 @@ func (c *Conn) Call(ctx context.Context, method string, params, out any) error {
 // CallObserved applies a result or RPC error on the reader before it dispatches
 // later notifications. Like Handler.Notification, observed must not block on
 // the connection.
-func (c *Conn) CallObserved(ctx context.Context, method string, params any, observed func(json.RawMessage, error) error) error {
-	_, err := c.call(ctx, method, params, observed)
+func (c *Conn) CallObserved(ctx context.Context, method string, params any, request *Request, observed func(json.RawMessage, error) error) error {
+	_, err := c.call(ctx, method, params, request, observed)
 	return err
 }
 
-func (c *Conn) call(ctx context.Context, method string, params any, observed func(json.RawMessage, error) error) (json.RawMessage, error) {
+func (c *Conn) call(ctx context.Context, method string, params any, request *Request, observed func(json.RawMessage, error) error) (json.RawMessage, error) {
 	ch := make(chan reply, 1)
 	c.mu.Lock()
 	if c.err != nil {
@@ -166,11 +179,18 @@ func (c *Conn) call(ctx context.Context, method string, params any, observed fun
 	}
 	c.next++
 	id := strconv.FormatInt(c.next, 10)
-	c.pending[id] = pendingCall{done: ch, observed: observed}
+	c.pending[id] = pendingCall{request: request, done: ch, observed: observed}
 	c.mu.Unlock()
 	if err := c.write(frame{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: encode(params)}); err != nil {
 		c.forget(id)
 		return nil, err
+	}
+	if request != nil {
+		c.mu.Lock()
+		if _, ok := c.pending[id]; ok {
+			request.id.Store(&id)
+		}
+		c.mu.Unlock()
 	}
 	select {
 	case r := <-ch:
@@ -280,8 +300,16 @@ func (c *Conn) dispatch(line []byte) {
 		c.handler.Notification(f.Method, f.Params)
 	case len(f.ID) > 0:
 		c.mu.Lock()
-		call, ok := c.pending[string(f.ID)]
-		delete(c.pending, string(f.ID))
+		id := string(f.ID)
+		call, ok := c.pending[id]
+		delete(c.pending, id)
+		if call.request != nil {
+			if f.Error != nil {
+				call.request.id.Store(nil)
+			} else {
+				call.request.id.Store(&id)
+			}
+		}
 		c.mu.Unlock()
 		if !ok {
 			return

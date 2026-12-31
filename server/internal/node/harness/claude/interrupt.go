@@ -100,14 +100,15 @@ func (c *connection) interrupt(ctx context.Context, s *session, clear bool) (any
 	stop.result = sync.OnceFunc(func() { close(stop.drained) })
 	s.interruption = stop
 	s.cancelCards(stop.worker)
-	id, turn := s.row.SessionID, s.liveTurn
+	turn := c.terminal(s)
 	s.resetTurn(proto.StatusIdle)
 	s.row.TurnInterrupted = true
 	s.row.Compaction = nil
 	s.row.UpdatedAt = c.cfg.Clock.Now().UTC()
+	c.keepLogged(s.record())
 	s.mu.Unlock()
 	go c.finishInterrupt(s, stop)
-	go c.publishInterrupt(id, turn.Turn)
+	go c.publishInterrupt(turn)
 	return receipt, nil
 }
 
@@ -118,7 +119,7 @@ func (c *connection) endWorker(s *session) int {
 	w := s.worker
 	s.worker = nil
 	s.cancelCards(w)
-	id, turn := s.row.SessionID, s.liveTurn.Turn
+	turn := c.terminal(s)
 	if s.turn != "" {
 		s.row.TurnInterrupted = true
 	}
@@ -134,13 +135,13 @@ func (c *connection) endWorker(s *session) int {
 		w.stop()
 	}
 	c.keepLogged(rec)
-	go c.publishInterrupt(id, turn)
+	go c.publishInterrupt(turn)
 	return cancelled
 }
 
-func (c *connection) publishInterrupt(id string, turn uint32) {
-	if turn != 0 {
-		_ = c.peer.NotifyContext(c.ctx, proto.EventTurnEnded, proto.TurnBoundary{SessionID: id, Turn: turn})
+func (c *connection) publishInterrupt(turn proto.TerminalTurn) {
+	if turn.Turn != 0 {
+		_ = c.peer.NotifyContext(c.ctx, proto.EventTurnEnded, turn)
 	}
 	c.publishSoon()
 }

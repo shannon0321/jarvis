@@ -35,7 +35,7 @@ func (o Occupancy) Apply(s *proto.Session) {
 	if o == Available {
 		return
 	}
-	s.Capabilities = &proto.SessionCapabilities{Read: s.Capabilities.Read}
+	s.Capabilities = &proto.SessionCapabilities{Read: s.Capabilities.Read, TurnReceipts: s.TurnReceipts()}
 	s.ReadOnlyReason = o.Reason(i18n.Default)
 	if o == ExternalTerminal {
 		s.AgentSurface = transcript.SurfaceCLI

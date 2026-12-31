@@ -143,13 +143,14 @@ type Hub struct {
 	stopping atomic.Bool
 	// slot is set when the edge owns the sockets and replaces this process; inFlight closes once the HTTP requests in
 	// flight at its stop ended (overlap.StopHTTP: later than the stop itself when the edge drains it).
-	slot        *hubedge.Slot
-	inFlight    <-chan struct{}
-	liveTextMu  sync.Mutex // orders live text batching, subscriber replay and retirement
-	deltas      map[[2]string]proto.SessionTextDelta
-	liveBatches liveframes.Batches
-	liveInputs  liveframes.Inputs
-	ttft        hubTTFTTracker
+	slot             *hubedge.Slot
+	inFlight         <-chan struct{}
+	liveTextMu       sync.Mutex // orders live text batching, subscriber replay and retirement
+	deltas           map[[2]string]proto.SessionTextDelta
+	liveBatches      liveframes.Batches
+	liveInputs       liveframes.Inputs
+	livePublications liveframes.Publications
+	ttft             hubTTFTTracker
 
 	// helloWrites persists client metadata in ordered, coalescing consumers (hello_writes.go).
 	helloWrites helloWriteWorkers

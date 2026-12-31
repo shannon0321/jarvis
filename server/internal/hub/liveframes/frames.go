@@ -203,6 +203,31 @@ func ownerInput(item proto.Item) bool {
 	return item.Seq > 0 && item.Role == "user" && !item.Queued && (item.Kind == proto.KindText || item.Kind == proto.KindImage)
 }
 
+// Publications suppresses a repeated delivery on the same subscriber
+// stream. The sender advances in order and allows one outstanding end per
+// session. Unnumbered frames belong to the legacy live stream.
+type Publications map[[2]string]publication
+
+type publication struct {
+	epoch  int64
+	native string
+}
+
+func (p *Publications) Accept(key [2]string, frame proto.TurnPublication) bool {
+	if frame.Epoch == 0 || frame.NativeID == "" {
+		return true
+	}
+	id := publication{frame.Epoch, frame.NativeID}
+	if (*p)[key] == id {
+		return false
+	}
+	if *p == nil {
+		*p = make(Publications)
+	}
+	(*p)[key] = id
+	return true
+}
+
 type Boundary struct {
 	Type      string `json:"type"`
 	MachineID string `json:"machine_id"`

@@ -24,8 +24,11 @@ type nativeRow struct {
 	ActiveApplied   bool          `json:"native_active_applied,omitempty"`
 	ActiveTurn      *turnCursor   `json:"active_turn,omitempty"`
 	PendingInputs   []*turnCursor `json:"native_pending_inputs,omitempty"`
-	Watermark       *int64        `json:"native_step_watermark,omitempty"`
-	ForkHistory     forkHistory   `json:"fork_history,omitempty"`
+	// Each earlier prompt that finished before export still owns one native
+	// USER_INPUT. Keep its lower bound until the next applied input.
+	Unexported  []int64     `json:"unexported_inputs,omitempty"`
+	Watermark   *int64      `json:"native_step_watermark,omitempty"`
+	ForkHistory forkHistory `json:"fork_history,omitempty"`
 	// MediaNotice is the highest media budget notice the conversation was given since its last compaction (media_budget.go).
 	MediaNotice int `json:"media_budget_notice,omitempty"`
 	// Generation is the runner that wrote the row to State (RuntimeConfig.Generation); no list has it.
@@ -56,6 +59,9 @@ func (s *row) setConversation(conv string) bool {
 	}
 	prev := s.Conversation
 	changed := prev != conv
+	if changed {
+		s.Unexported = nil
+	}
 	s.Conversation = conv
 	canonical := "agy-" + conv
 	if s.SessionID == canonical {
@@ -95,12 +101,16 @@ func (s row) forList() row {
 	fork := s.forkable() && s.ForkHistory == forkHasReply
 	s.ActiveTurn, s.PendingInputs, s.ArchiveOverride, s.InterruptedAt = nil, nil, false, time.Time{}
 	s.ForkHistory, s.ActiveApplied, s.Generation = forkUnknown, false, ""
+	s.Unexported = nil
 	if s.StartedByPersona && !s.IsSubagent {
 		caps := proto.SessionCapabilities{}
 		if s.Capabilities != nil {
 			caps = *s.Capabilities
 		}
 		// A message sent while a turn runs is another session/prompt, which agy takes into the running turn; an idle one starts it.
+		if caps.TurnReceipts == nil {
+			caps.TurnReceipts = &proto.TurnReceipts{}
+		}
 		caps.Harness = &proto.HarnessCapabilities{
 			SendWhileBusy: agyEngine.SendWhileBusy, ModelSwitchPolicy: agyEngine.ModelSwitch,
 			SupportedPermissionModes: []string{proto.ModeDefault, proto.ModePlan, proto.ModeBypass},

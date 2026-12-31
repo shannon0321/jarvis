@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/contextpolicy"
@@ -19,9 +19,9 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
-// acceptWait bounds how long a send waits for the CLI to take or refuse a
-// prompt before it reports the prompt as accepted.
-const acceptWait = 1500 * time.Millisecond
+// admissionWait bounds the RPC only. After it expires the original prompt
+// remains reserved until native evidence determines its disposition.
+const admissionWait = 1500 * time.Millisecond
 
 // wakeQuiet is how long a turn stays open after its last model step's usage when no prompt's reply ends it: the
 // CLI holds the prompt behind the agent's back (releaseTurn), or started the work on its own (releaseWake).
@@ -42,6 +42,7 @@ type turn struct {
 	cursor  *turnCursor // nil: the CLI started the work itself
 	input   int64       // native step index of its user input; -1 until exported
 	inputAt time.Time
+	request acp.Request
 	steer   bool // this prompt joined a running generation, even if it ended before export
 	started bool
 	rev     uint32
@@ -65,18 +66,30 @@ type turn struct {
 	silent       *time.Timer     // a woke turn's end when it says nothing more (silentWake)
 	source       *turnCursor     // prompt whose detached result this wake owns
 
-	observed atomic.Bool
-	refused  atomic.Bool
-	decided  chan struct{} // closes when the send knows whether the CLI took the prompt
-	found    chan struct{} // closes when the input is exported
-	answered chan struct{} // closes when the CLI answers the prompt: at its turn's end, or at once as it takes a newer one
+	admitted chan struct{} // a reply or input observation for this prompt
 	drained  chan struct{} // closes when a draining turn's generation ends
 	done     chan struct{} // closes when the reply arrives
 }
 
 func newTurn(n *native, cursor *turnCursor) *turn {
-	return &turn{n: n, cursor: cursor, input: -1, calls: make(map[string]bool), decided: make(chan struct{}), found: make(chan struct{}),
-		answered: make(chan struct{}), drained: make(chan struct{}), done: make(chan struct{})}
+	return &turn{n: n, cursor: cursor, input: -1, calls: make(map[string]bool), admitted: make(chan struct{}),
+		drained: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (t *turn) accepted() bool {
+	select {
+	case <-t.admitted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Only the ACP reader and export observer admit a prompt, both under r.mu.
+func (t *turn) admit() {
+	if !t.accepted() {
+		close(t.admitted)
+	}
 }
 
 // drainWait bounds how long a released turn waits for its generation to end.
@@ -89,15 +102,9 @@ func (t *turn) seq() uint32 { return uint32(t.input + 1) }
 func (r *Runtime) prompt(ctx context.Context, before row, n *native, cursor *turnCursor, blocks []acp.ContentBlock) error {
 	id := before.SessionID
 	t := newTurn(n, cursor)
-	var taken chan struct{} // the running prompt's answer, which says that the CLI took this one; nil: none runs
 	r.mu.Lock()
-	for _, other := range r.turns[id] {
-		if other.n == n && !other.draining && !other.closed {
-			taken = other.answered
-		}
-	}
 	wake := r.wakes[id]
-	t.steer = taken != nil || wake != nil && wake.n == n
+	t.steer = r.activePromptLocked(id, n) != nil || wake != nil && wake.n == n
 	r.turns[id] = append(r.turns[id], t)
 	r.mu.Unlock()
 	replied := make(chan error, 1)
@@ -105,7 +112,7 @@ func (r *Runtime) prompt(ctx context.Context, before row, n *native, cursor *tur
 		defer n.used.Touch(time.Now()) // the turn's end, however it ends
 		var finish func()
 		err := r.promptAgain(id, n, t, func() error {
-			return n.conn.CallObserved(r.ctx, acp.MethodSessionPrompt, acp.PromptRequest{SessionID: n.conversation, Prompt: blocks}, func(raw json.RawMessage, err error) error {
+			return n.conn.CallObserved(r.ctx, acp.MethodSessionPrompt, acp.PromptRequest{SessionID: n.conversation, Prompt: blocks}, &t.request, func(raw json.RawMessage, err error) error {
 				var resp acp.PromptResponse
 				if err == nil {
 					err = json.Unmarshal(raw, &resp)
@@ -114,51 +121,40 @@ func (r *Runtime) prompt(ctx context.Context, before row, n *native, cursor *tur
 				return err
 			})
 		})
-		replied <- err
-		// The turn is the row's active turn before the prompt is sent; a
-		// refusal undoes that in the send instead.
-		<-t.decided
-		if t.refused.Load() {
-			close(t.done)
-			return
-		}
 		if err != nil {
+			var refusal *acp.Error
+			unwritten := errors.Is(err, acp.ErrUnwritten)
+			if (unwritten || errors.As(err, &refusal) && deliveredNone(refusal)) && r.turnRefused(before, t) {
+				close(t.done)
+				if !unwritten {
+					err = nativeSendFailure(err)
+				}
+				replied <- err
+				return
+			}
+			if !t.accepted() {
+				replied <- nativeSendFailure(err)
+			}
 			r.finishTurn(id, t, acp.PromptResponse{}, err)
 			return
 		}
 		finish()
 	}()
-	defer close(t.decided)
 	go r.followInput(id, t)
-	timer := time.NewTimer(acceptWait)
-	defer timer.Stop()
+	wait, cancel := context.WithTimeout(ctx, admissionWait)
+	defer cancel()
 	select {
 	case err := <-replied:
-		var refusal *acp.Error
-		unwritten := errors.Is(err, acp.ErrUnwritten)
-		if (unwritten || errors.As(err, &refusal)) && !t.observed.Load() {
-			t.refused.Store(true)
-			r.turnRefused(before, cursor)
-			if unwritten {
-				return err
-			}
-			return nativeSendFailure(err)
-		}
-		if errors.Is(err, acp.ErrClosed) && !t.observed.Load() {
-			return nativeSendFailure(err)
-		}
-	case <-t.found:
-	case <-taken:
-	case <-timer.C:
-	case <-ctx.Done():
-		// The prompt is on its way; its fate is not known here.
-		return nativeSendFailure(ctx.Err())
+		return err
+	case <-t.admitted:
+		return nil
+	case <-wait.Done():
+		return nativeSendFailure(wait.Err())
 	}
-	return nil
 }
 
 // promptRetries are the pauses before a prompt goes again after a transient
-// refusal. Together with the calls they stay well inside acceptWait.
+// refusal. Together with the calls they stay well inside admissionWait.
 var promptRetries = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond}
 
 // promptAgain sends a prompt and sends it again while the CLI refuses it for
@@ -169,7 +165,7 @@ func (r *Runtime) promptAgain(id string, n *native, t *turn, send func() error) 
 	err := send()
 	for _, pause := range promptRetries {
 		refusal, waiting := transientRefusal(err)
-		if refusal == nil || t.observed.Load() {
+		if refusal == nil || t.accepted() {
 			return err
 		}
 		if waiting {
@@ -251,6 +247,7 @@ func (r *Runtime) discoverInput(id string, t *turn) bool {
 		r.mu.Unlock()
 		return true
 	}
+	earlier := r.sessions[id].Unexported
 	floor, older := t.cursor.Before, true
 	for _, other := range r.turns[id] {
 		if other == t {
@@ -264,7 +261,7 @@ func (r *Runtime) discoverInput(id string, t *turn) bool {
 		floor = max(floor, other.input)
 	}
 	r.mu.Unlock()
-	index, at, ok := exportedInputAfter(r.dataFor(t.n.conversation), t.n.conversation, floor)
+	index, at, ok := exportedInputAfter(r.dataFor(t.n.conversation), t.n.conversation, floor, earlier)
 	if !ok {
 		return false
 	}
@@ -280,8 +277,12 @@ func (r *Runtime) applyInput(id string, t *turn, index int64, at time.Time) {
 		r.mu.Unlock()
 		return
 	}
+	if current := r.sessions[id]; len(current.Unexported) != 0 {
+		current.Unexported = nil
+		r.sessions[id] = current
+	}
 	t.input, t.inputAt = index, at
-	close(t.found)
+	t.admit()
 	if seen, ok := r.watermarks[id]; !ok || index > seen {
 		r.watermarks[id] = index
 	}
@@ -311,6 +312,7 @@ func (r *Runtime) startTurnLocked(id string, t *turn) {
 		return // interrupted while waiting for the export or an earlier turn
 	}
 	if current.ActiveTurn == t.cursor && !current.ActiveApplied {
+		harness.BeginTurn((*proto.Session)(&current.sessionRow))
 		current.ActiveApplied = true
 		r.sessions[id] = current
 	}
@@ -396,13 +398,14 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 		return nil, err // promptAgain owns refusals until the send is decided
 	}
 	finished := r.bridge.IsFinishSignal(resp.StopReason)
-	if finished { // a cancelled prompt's answer says nothing of the one after it
-		close(t.answered)
-	}
+	t.admit()
 	unsettled := t.generation == awaitingUsage || (t.generation == initialGeneration && resp.Usage == nil)
 	if unsettled && finished && !t.holding {
 		turns := r.turns[id]
-		if i := slices.Index(turns, t); i >= 0 && slices.ContainsFunc(turns[i+1:], func(next *turn) bool { return next.n == t.n }) {
+		if i := slices.Index(turns, t); i >= 0 && i+1 < len(turns) && turns[i+1].n == t.n && turns[i+1].request.ID() != "" {
+			// ACP releases the prior RPC on a steer. This acknowledges only
+			// its immediate successor. Its application still needs export.
+			turns[i+1].admit()
 			t.draining = true
 			return func() {
 				select {
@@ -559,7 +562,6 @@ func (r *Runtime) observe(n *native, note acp.SessionNotification) {
 		}
 		var owner *turnCursor
 		if t != nil {
-			t.observed.Store(true)
 			owner = t.cursor
 		}
 		if u.Kind == acp.UpdateToolCall || u.Kind == acp.UpdateToolCallUpdate {
@@ -839,7 +841,26 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	if t.segment.Len() > 0 && current.ForkHistory == forkEmpty {
 		current.ForkHistory = forkHasReply
 	}
-	if retired || workChanged || failure != nil || before.ForkHistory != current.ForkHistory {
+	var end proto.TerminalTurn
+	// A prompt result may precede (or never have) an exported input.
+	// Retain the native completion without inventing a transcript position.
+	var refusal *acp.Error
+	if err == nil || t.accepted() && errors.As(err, &refusal) {
+		native := proto.LifecycleRef(t.n.contextGeneration, t.request.ID())
+		input := proto.LiveAnchor{ClientMessageID: t.cursor.ClientMessage}
+		if t.input >= 0 {
+			native = proto.LifecycleRef(t.n.conversation, strconv.FormatInt(t.input, 10))
+			input.Turn = t.seq()
+		} else if failure == nil && !cancelled {
+			current.Unexported = append(slices.Clip(current.Unexported), t.cursor.Before)
+		}
+		// A reservation still being refused cannot inherit the foreground.
+		// Applied or natively admitted successors own their own end.
+		successor := slices.ContainsFunc(r.turns[id], func(next *turn) bool { return next.cursor == current.ActiveTurn && next.accepted() })
+		closed := foregroundDone && !successor && r.wakes[id] == nil || cancelled && current.TurnInterrupted && settle
+		end = harness.EndTurn((*proto.Session)(&current.sessionRow), native, input, now, closed)
+	}
+	if end.Cursor != 0 || retired || workChanged || failure != nil || before.ForkHistory != current.ForkHistory {
 		current.UpdatedAt = now
 		if err := r.persistLocked(current); err != nil {
 			r.cfg.Logf("agy: save finished turn: %v", err)
@@ -850,10 +871,17 @@ func (r *Runtime) finishTurn(id string, t *turn, resp acp.PromptResponse, err er
 	if started {
 		seq := t.seq()
 		_ = r.peer.Notify("session.delta", proto.SessionTextDelta{SessionID: id, LiveAnchor: proto.LiveAnchor{Turn: seq, InputSeq: seq, Rev: t.rev + 1}})
-		_ = r.peer.Notify(proto.EventTurnEnded, proto.TurnBoundary{SessionID: id, Turn: seq, InputSeq: seq, ClientMessageID: t.cursor.ClientMessage})
+	}
+	if end.Turn > 0 {
+		_ = r.peer.Notify(proto.EventTurnEnded, end)
 	}
 	r.startPendingLocked(id)
 	r.mu.Unlock()
+	if end.Cursor != 0 {
+		if err := r.syncState(); err != nil {
+			r.cfg.Logf("agy: persist turn receipt: %v", err)
+		}
+	}
 	if retired {
 		r.traceInput(t, "completed")
 	}
@@ -952,21 +980,36 @@ func (r *Runtime) traceInput(t *turn, phase string) {
 	}
 }
 
-// exportedInputAfter finds the first user input the CLI exported after step floor.
-func exportedInputAfter(data, conversation string, floor int64) (int64, time.Time, bool) {
+// Native exports are ordered, but can arrive after the corresponding ACP
+// replies. Consume the completed prompts' slots first. The two export files
+// can overlap and a step index belongs to exactly one prompt.
+func exportedInputAfter(data, conversation string, floor int64, earlier []int64) (int64, time.Time, bool) {
 	if data == "" || !isUUID(conversation) {
 		return 0, time.Time{}, false
 	}
-	var best int64 = -1
-	var at time.Time
+	var inputs []exportedStep
 	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
 		for _, step := range tailSteps(transcriptPath(data, conversation, name)) {
-			if step.index > floor && agy.StepType(step.kind) == "USER_INPUT" && (best < 0 || step.index < best) {
-				best, at = step.index, step.at
+			if agy.StepType(step.kind) == "USER_INPUT" {
+				inputs = append(inputs, step)
 			}
 		}
 	}
-	return best, at, best >= 0
+	slices.SortFunc(inputs, func(a, b exportedStep) int { return cmp.Compare(a.index, b.index) })
+	after := int64(-1)
+	for _, step := range inputs {
+		if len(earlier) > 0 {
+			if step.index > max(earlier[0], after) {
+				after = step.index
+				earlier = earlier[1:]
+			}
+			continue
+		}
+		if step.index > max(floor, after) {
+			return step.index, step.at, true
+		}
+	}
+	return 0, time.Time{}, false
 }
 
 // An available command update replaces the menu without marking the conversation active.

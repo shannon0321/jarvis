@@ -961,10 +961,17 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 		}
 		m.hub.publishLiveDelta(m.cfg.ID, p)
 	case proto.EventTurnStarted, proto.EventTurnEnded:
-		var p proto.TurnBoundary
+		var p proto.TurnPublication
 		if m.announces(nodeproto.SessionTurns) && json.Unmarshal(params, &p) == nil && p.SessionID != "" && p.Turn != 0 {
-			m.hub.flushLiveDelta([2]string{m.cfg.ID, p.SessionID}, nil)
-			m.hub.toSubscribersWith(m.cfg.ID, p.SessionID, proto.FeatureSessionTurns, liveframes.Boundary{Type: event, MachineID: m.cfg.ID, TurnBoundary: p})
+			key := [2]string{m.cfg.ID, p.SessionID}
+			m.hub.liveTextMu.Lock()
+			accept := m.hub.livePublications.Accept(key, p)
+			m.hub.liveTextMu.Unlock()
+			if !accept {
+				return
+			}
+			m.hub.flushLiveDelta(key, nil)
+			m.hub.toSubscribersWith(m.cfg.ID, p.SessionID, proto.FeatureSessionTurns, liveframes.Boundary{Type: event, MachineID: m.cfg.ID, TurnBoundary: p.TurnBoundary})
 		}
 	case sessionInventoryEvent:
 		m.rememberCodexInventory(params)

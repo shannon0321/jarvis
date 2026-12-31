@@ -31,6 +31,7 @@ const storedFor = 7 * 24 * time.Hour
 
 // stored is one session in State.
 type stored struct {
+	Turns          *proto.TurnReceipts  `json:"turn_receipts,omitempty"`
 	ContextBinding *proto.LaunchBinding `json:"context_binding,omitempty"`
 	Session        string               `json:"session_id"`
 	Thread         string               `json:"thread"`
@@ -111,7 +112,9 @@ func StoredThreadLaunchers(path string) map[string]string {
 
 // listed: State's record is young enough to list again after a restart. A hand-over does not ask: the session was
 // listed until then, and one refused for its age would belong to no runner.
-func (v stored) listed(now time.Time) bool { return now.Sub(v.UpdatedAt) <= storedFor }
+func (v stored) listed(now time.Time) bool {
+	return v.Turns != nil && len(v.Turns.Pending) > 0 || now.Sub(v.UpdatedAt) <= storedFor
+}
 
 // restored is the session the record v keeps, not running; nil for an invalid record.
 func (r *Runtime) restored(v stored) *companionSession {
@@ -129,6 +132,9 @@ func (r *Runtime) restored(v stored) *companionSession {
 	s.row.Archived = v.Archived
 	s.row.UpdatedAt, s.row.TurnError = v.UpdatedAt, v.TurnError
 	s.row.TurnInterrupted = v.TurnInterrupted
+	if v.Turns != nil {
+		s.row.SetTurnReceipts(v.Turns)
+	}
 	harness.RestoreOffline(&s.row, v.LastStatus)
 	s.row.SetStartedAt(v.StartedAt)
 	s.ready, s.stored = true, true
@@ -184,7 +190,7 @@ func (s *companionSession) record() stored {
 	return stored{ContextBinding: contextpolicy.Binding(row), Unknown: unknown, Session: row.SessionID, Thread: row.SourceThreadID, Launcher: row.Launcher, Cwd: row.Cwd,
 		Title: row.Title, TitleSource: row.TitleSource, TitleManual: row.TitleManual, Mode: row.PermissionMode,
 		Model: row.Model, Effort: row.Effort, Switch: row.PendingSwitch, Archived: row.Archived,
-		LastStatus: harness.LastForegroundStatus(&row, s.turn != "" || s.recovery != nil), TurnError: row.TurnError, TurnInterrupted: row.TurnInterrupted,
+		LastStatus: harness.LastForegroundStatus(&row, s.turn != "" || s.recovery != nil), TurnError: row.TurnError, TurnInterrupted: row.TurnInterrupted, Turns: row.TurnReceipts(),
 		ResumeOnSend: s.resumeOnSend, StartedAt: row.StartedAt(), UpdatedAt: row.UpdatedAt}
 }
 
