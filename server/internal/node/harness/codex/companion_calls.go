@@ -542,6 +542,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 		return nil, &rpc.Error{Code: "fork_mismatch"}
 	}
 	contextConfig := app.contextSource.ReadThreadContext(ctx, app.wire.Call, cmp.Or(thread.Cwd, p.Cwd), config)
+	history := r.projectHistory(thread.Turns)
 	r.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		r.mu.Unlock()
@@ -584,17 +585,7 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	app.used.Touch(r.cfg.Clock.Now())
 	app.ephemeral = thread.Ephemeral
 	app.threads[thread.ID], r.sessions[s.row.SessionID] = s, s
-	var unknown []nativeItem
-	for _, turn := range thread.Turns {
-		if !slices.Contains(s.turns, turn.ID) {
-			s.turns = append(s.turns, turn.ID)
-		}
-		for _, item := range turn.Items {
-			if !app.projectLocked(s, turn.ID, item, false) {
-				unknown = append(unknown, item)
-			}
-		}
-	}
+	unknown := app.appendHistoryLocked(s, history)
 	for _, item := range s.items {
 		if item.Role == "user" && item.Kind == proto.KindText {
 			s.restrictedState.NoteInitialPrompt(item.Text)

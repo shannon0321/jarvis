@@ -60,7 +60,7 @@ func TestCallResult(t *testing.T) {
 		{&rpc.Error{Code: "terminal_not_ready", Message: "no"}, callError},
 		{errors.New("boom"), callError},
 	} {
-		if got := callResult(c.err); got != c.want {
+		if got := callResult("session.start", c.err); got != c.want {
 			t.Errorf("callResult(%v) = %s, want %s", c.err, got, c.want)
 		}
 	}
@@ -134,5 +134,24 @@ func TestOneLineErrCutsOnWholeCharacter(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "好…") || len(got) > 300+len("…") {
 		t.Fatalf("got %d bytes: %q", len(got), got)
+	}
+}
+
+func TestMissingGitHubCLIIsANegativeProbe(t *testing.T) {
+	d := newTestDevices(t)
+	var log logLines
+	d.logf = log.logf
+	m := newMachine(d, MachineConfig{ID: "m1", Kind: "local"})
+	missing := &rpc.Error{Code: "no_gh", Message: "unrelated executable"}
+	for range 5 {
+		m.logCall("credential.gh_token", missing, time.Millisecond, 1)
+	}
+	m.logCall("credential.gh_token", missing, callSlow, 1)
+	m.logCall("credential.gh_token", &rpc.Error{Code: "not_signed_in"}, time.Millisecond, 1)
+	m.logCall("git.pr", missing, time.Millisecond, 1)
+	if len(log.lines) != 3 || len(log.with("method=credential.gh_token result=unavailable", "code=no_gh")) != 1 ||
+		len(log.with("method=credential.gh_token result=error", "code=not_signed_in")) != 1 ||
+		len(log.with("method=git.pr result=error", "code=no_gh")) != 1 || len(log.with("unavailable", "err=")) != 0 {
+		t.Fatalf("probe classification: %v", log.lines)
 	}
 }

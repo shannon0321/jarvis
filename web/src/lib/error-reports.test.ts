@@ -426,3 +426,25 @@ it("sends only the classification and the five innermost application frames to t
   });
   expect(JSON.stringify(sent)).not.toMatch(/secret|private|forged|https:\/\/|prefix|external/i);
 });
+
+it("keeps safe window error reasons and the event location when no stack is usable", async () => {
+  const { r, sent } = setup();
+  r.setFeatures(["web_error_reports"]);
+  const filename = ORIGIN + "/prefix/assets/main-Abcd1234.js?key=private";
+  const error = new TypeError("private is not a function");
+  error.stack = undefined;
+  r.captureWindowError({ error, filename, lineno: 42, colno: 8, message: "Uncaught TypeError: private is not a function" });
+  r.captureWindowError({ error: null, filename, lineno: 43, colno: 9, message: "Uncaught private" });
+  r.captureWindowError({ error: null, filename: "", lineno: 0, colno: 0, message: "ResizeObserver loop completed with undelivered notifications." });
+  r.captureWindowError({ error: null, filename: "https://external.test/assets/main-Abcd1234.js", lineno: 1, colno: 2, message: "private" });
+  r.setFeatures(["web_error_reports"]);
+  await r.flush();
+  const reports = sent.flat();
+  expect(reports).toHaveLength(4);
+  expect(reports[0]).toMatchObject({ tags: { reason: "not_callable" },
+    exceptions: [{ type: "TypeError", frames: [{ file: "/assets/main-Abcd1234.js", line: 42, column: 8 }] }] });
+  expect(reports[1].exceptions?.[0].frames).toEqual([{ file: "/assets/main-Abcd1234.js", line: 43, column: 9, in_app: true }]);
+  expect(reports[2].tags?.reason).toBe("resize_observer_loop");
+  expect(reports[3].exceptions?.[0]?.frames).toBeUndefined();
+  expect(JSON.stringify(sent)).not.toMatch(/private|external|prefix|https:/);
+});

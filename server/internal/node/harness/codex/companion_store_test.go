@@ -590,3 +590,45 @@ func writeState(t *testing.T, path string, list ...stored) {
 		t.Fatal(err)
 	}
 }
+
+// Reading a transferred thread reconstructs its positions without announcing
+// every old input as a new turn to the host.
+func TestAdoptedTailReadDoesNotStartPastTurns(t *testing.T) {
+	f := newStoreFixture(t, Config{Dialect: "codex"})
+	const id = "moved-session"
+	record, _ := json.Marshal(stored{Session: id, Thread: storedThread, Launcher: "codex"})
+	if err := f.driver.Adopt(id, record); err != nil {
+		t.Fatal(err)
+	}
+	f.listed(func(row listedRow) bool { return row.SessionID == id })
+	var page struct {
+		Items []proto.Item
+		To    int `json:"to_seq"`
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- f.node.Call(f.ctx, "session.items", map[string]any{"session_id": id, "limit": 1, "lazy_images": true}, &page)
+	}()
+	app := f.spawned().app
+	app.answer(app.receive("thread/turns/list"), json.RawMessage(`{"data":[
+		{"id":"old","items":[{"id":"q","type":"userMessage","content":[{"type":"text","text":"request"}]},
+		{"id":"a","type":"agentMessage","text":"answer"}]}]}`))
+	if err := <-done; err != nil || len(page.Items) != 1 || page.To != 2 || page.Items[0].ID != "a" || page.Items[0].Seq != 2 || page.Items[0].Text != "answer" {
+		t.Fatalf("tail = %+v, %v", page, err)
+	}
+	// A subsequent notification fences the events from the read on the same connection.
+	f.driver.notify("test.barrier", nil)
+	for {
+		select {
+		case e := <-f.events:
+			if e.method == proto.EventTurnStarted {
+				t.Fatal("reading the tail published a historical turn start")
+			}
+			if e.method == "test.barrier" {
+				return
+			}
+		case <-f.ctx.Done():
+			t.Fatal(f.ctx.Err())
+		}
+	}
+}

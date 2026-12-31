@@ -316,8 +316,9 @@ func (r *Runtime) readStored(ctx context.Context, s *companionSession) error {
 		if err != nil {
 			return err
 		}
+		history := r.projectHistory(turns)
 		r.mu.Lock()
-		unknown := app.restoreLocked(s, turns)
+		unknown := app.restoreLocked(s, history)
 		s.stored = false
 		r.mu.Unlock()
 		for _, item := range unknown {

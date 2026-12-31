@@ -373,8 +373,8 @@ func TestLocalWebSummaryAcceptsUncaughtAndFreeze(t *testing.T) {
 				Exceptions: []wire.ErrorException{{Type: "TypeError", Frames: []wire.ErrorFrame{frame}}},
 			},
 			wantOK:    true,
-			wantFP:    "onerror:uncaught stack=[renderRow /assets/index-Ab12Cd34.js:42:7]",
-			wantStack: " stack=[renderRow /assets/index-Ab12Cd34.js:42:7]",
+			wantFP:    "onerror:uncaught type=TypeError stack=[renderRow /assets/index-Ab12Cd34.js:42:7]",
+			wantStack: " type=TypeError stack=[renderRow /assets/index-Ab12Cd34.js:42:7]",
 		},
 		{
 			name: "unhandledrejection with chunk_load",

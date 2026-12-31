@@ -104,8 +104,9 @@ func (p *companion) rewind(ctx context.Context, s *companionSession, thread stri
 		p.r.unhandled(s, "session.rewind", "", "invalid_rewind_response")
 		return nil, &rpc.Error{Code: "rewind_mismatch"}
 	}
+	history := r.projectHistory(retained)
 	r.mu.Lock()
-	unknown := p.restoreLocked(s, retained)
+	unknown := p.restoreLocked(s, history)
 	r.mu.Unlock()
 	for _, item := range unknown {
 		r.unhandled(s, "session.rewind", item.Type, "unknown_or_malformed_item")
@@ -195,7 +196,48 @@ func (r *Runtime) read(s *companionSession, method string, p runtimeParams) (any
 	return result, nil
 }
 
-func (p *companion) restoreLocked(s *companionSession, turns []nativeTurn) []nativeItem {
+type projectedHistory struct {
+	turns []nativeTurn
+	rows  int
+}
+
+// Consume the native payloads before taking the runtime-wide lock. A cold
+// thread's tool output must not block other sessions' reads or live events.
+func (r *Runtime) projectHistory(turns []nativeTurn) projectedHistory {
+	h := projectedHistory{turns: turns}
+	for _, turn := range turns {
+		for j := range turn.Items {
+			item := &turn.Items[j]
+			item.project(turn.ID, r.cfg.Clock.Now().UTC())
+			item.Raw = nil
+			h.rows += len(item.rows)
+		}
+	}
+	return h
+}
+
+func (p *companion) appendHistoryLocked(s *companionSession, h projectedHistory) []nativeItem {
+	var unknown []nativeItem
+	s.items = slices.Grow(s.items, h.rows)
+	seen := make(map[string]bool, len(s.turns)+len(h.turns))
+	for _, id := range s.turns {
+		seen[id] = true
+	}
+	for _, turn := range h.turns {
+		if !seen[turn.ID] {
+			seen[turn.ID] = true
+			s.turns = append(s.turns, turn.ID)
+		}
+		for _, item := range turn.Items {
+			if !p.applyItemLocked(s, turn.ID, item, itemReplay) {
+				unknown = append(unknown, item)
+			}
+		}
+	}
+	return unknown
+}
+
+func (p *companion) restoreLocked(s *companionSession, history projectedHistory) []nativeItem {
 	r := p.r
 	s.items, s.turns = nil, nil
 	clear(s.live)
@@ -206,15 +248,7 @@ func (p *companion) restoreLocked(s *companionSession, turns []nativeTurn) []nat
 	s.history = s.row.SessionID + ":" + strconv.Itoa(s.revision)
 	watched := s.watched
 	s.watched = false
-	var unknown []nativeItem
-	for _, turn := range turns {
-		s.turns = append(s.turns, turn.ID)
-		for _, item := range turn.Items {
-			if !p.projectLocked(s, turn.ID, item, false) {
-				unknown = append(unknown, item)
-			}
-		}
-	}
+	unknown := p.appendHistoryLocked(s, history)
 	s.watched = watched
 	if watched {
 		r.replay(s, 0, len(s.items), true)

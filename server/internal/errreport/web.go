@@ -47,6 +47,20 @@ func LocalWebSummary(r wire.ErrorReport) (wire.ErrorReport, string, bool) {
 		return wire.ErrorReport{}, "", false
 	}
 	stack := webStack(r.Kind, r.Exceptions)
+	if mechanism == "onerror" {
+		var detail string
+		if n := len(r.Exceptions); n > 0 {
+			switch name := r.Exceptions[n-1].Type; name {
+			case "Error", "TypeError", "ReferenceError", "RangeError", "SyntaxError", "URIError", "EvalError", "DOMException":
+				detail = " type=" + name
+			}
+		}
+		switch reason := r.Tags["reason"]; reason {
+		case "resize_observer_loop", "not_callable", "not_defined", "stack_overflow", "dom_mutation", "other":
+			detail += " reason=" + reason
+		}
+		stack = detail + stack
+	}
 	return wire.ErrorReport{
 		ID: r.ID, Fingerprint: mechanism + ":" + category + stack, Message: category,
 		Tags: map[string]string{"mechanism": mechanism},

@@ -1637,11 +1637,12 @@ ongoing download if the original request timed out.
 
 The `error_reports` feature enables delivery to authorized extensions. The separate `web_error_reports` feature
 enables local Web diagnostics through the same authenticated endpoint when no extension is taking reports. In that
-mode the Web client sends fixed page and row error categories and up to five same-origin JavaScript exception frames.
-Each frame has a shipped `/assets/` script path, line and column, and a function name when available. The Manager
-validates these fields and deduplicates reports by boundary, category and sanitized stack. It rate-limits reports
-and logs the category, boundary, count and script locations in its journal. The local sink omits exception text,
-component frames, hosts, protocols and query strings.
+mode the Web client sends fixed error and freeze categories and up to five same-origin JavaScript frames.
+Window errors can include a standard exception type and a fixed reason derived from the browser message.
+When there is no usable stack, the event's own script location goes through the same asset filter.
+The Manager validates the type, reason, shipped `/assets/` script paths, positions and optional function names
+before deduplication, rate limiting and logging. Reject arbitrary exception text, component frames, hosts,
+protocols and query strings in local diagnostics.
 Local reports stay on the Manager. Without either feature, the Web client sends nothing.
 
 `POST /api/v1/error-reports` (full device credentials; not pairing tokens or extension tokens)

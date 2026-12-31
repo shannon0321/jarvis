@@ -125,6 +125,26 @@ function localFreezeFrames(frames: readonly ErrorFrame[] = []): ErrorFrame[] {
   }).slice(-5);
 }
 
+type WindowError = Pick<ErrorEvent, "error" | "message" | "filename" | "lineno" | "colno">;
+
+// Use fixed descriptions even for browser-generated messages that have no Error or script location.
+const windowReasons = {
+  resize_observer_loop: /^ResizeObserver loop (?:limit exceeded|completed with undelivered notifications\.?)$/,
+  not_callable: / is not a function\b/,
+  not_defined: / is not defined\b/,
+  stack_overflow: /Maximum call stack size exceeded/,
+  dom_mutation: /Failed to execute '(?:removeChild|insertBefore)'/,
+};
+
+function windowReason(message: string): string {
+  return Object.entries(windowReasons).find(([, pattern]) => pattern.test(message))?.[0] ?? "other";
+}
+
+function eventFrame(event: WindowError, origin: string): ErrorFrame {
+  const { file, inApp } = frameFile(event.filename, origin);
+  return { file, in_app: inApp, line: event.lineno, column: event.colno };
+}
+
 function localExceptionCategory(error: unknown, mechanism?: string): string {
   const cat = errorCategory(error);
   if (cat !== "render") return cat;
@@ -275,21 +295,35 @@ export class ErrorReporter {
     });
   }
 
+  captureWindowError(event: WindowError) {
+    if (!event.error && /^Script error\.?$/.test(event.message)) return;
+    this.capture(event.error ?? event.message, { mechanism: "onerror", event });
+  }
+
   /** Reports an error (anything thrown). Never throws; an error while reporting is not reported. `componentStack`:
    *  where in the component tree a boundary caught it (React's ErrorInfo). */
-  capture(error: unknown, opts: { level?: ErrorLevel; mechanism?: string; componentStack?: string | null } = {}) {
+  capture(error: unknown, opts: { level?: ErrorLevel; mechanism?: string; componentStack?: string | null; event?: WindowError } = {}) {
     if (this.busy || this.gate === "off") return;
     this.guard(() => {
-      const report = this.gate === "local" || (this.gate === "unknown" &&
-        (opts.mechanism === "page_boundary" || opts.mechanism === "row_boundary"))
-        ? localReport({
+      const { mechanism, event } = opts;
+      let report: ErrorReport | null;
+      if (this.gate === "local" || (this.gate === "unknown" && (event || mechanism === "page_boundary" || mechanism === "row_boundary"))) {
+        const frames = exceptionFrames(error, this.deps.origin);
+        if (!frames.length && event?.filename) frames.push(eventFrame(event, this.deps.origin));
+        report = localReport({
           id: this.deps.uuid(), time: new Date(this.deps.now()).toISOString(), source: "web", kind: "exception", level: "error",
           release: typeof document !== "undefined" ? webBuild(document) : "",
-          tags: { mechanism: opts.mechanism ?? "", category: localExceptionCategory(error, opts.mechanism) },
-        }, exceptionFrames(error, this.deps.origin))
-        : this.build(error, opts.level ?? "error", opts.mechanism, opts.componentStack);
+          tags: { mechanism: mechanism ?? "", category: localExceptionCategory(error, mechanism),
+            ...(event && { reason: windowReason(event.message) }) },
+          exceptions: [{ type: error instanceof Error ? error.name : "Error", frames }],
+        });
+      } else {
+        report = this.build(error, opts.level ?? "error", mechanism, opts.componentStack);
+        const inner = report?.exceptions?.at(-1);
+        if (inner && !inner.frames?.length && event?.filename) inner.frames = [eventFrame(event, this.deps.origin)];
+      }
       if (!report) return;
-      const key = `${report.tags?.mechanism}|${report.message}|${topFrame(report)}`;
+      const key = [mechanism, report.message, report.tags?.reason, report.exceptions?.at(-1)?.type, topFrame(report)].join("|");
       const now = this.deps.now();
       for (const [k, at] of this.recent) if (now - at > DEDUPE_MS) this.recent.delete(k);
       if (this.recent.has(key)) return;
@@ -543,12 +577,17 @@ function localReport(report: ErrorReport, frames?: ErrorFrame[]): ErrorReport | 
   if (category !== "chunk_load" && category !== "null_access" && category !== "react_render" && category !== "render" && category !== "uncaught" && category !== "rejection") {
     return null;
   }
-  const usedFrames = frames ?? localExceptionFrames(report.exceptions?.at(-1)?.frames);
+  const inner = report.exceptions?.at(-1);
+  const usedFrames = localExceptionFrames(inner?.frames);
+  const type = inner && /^(?:(?:Type|Reference|Range|Syntax|URI|Eval)Error|DOMException)$/.test(inner.type) ? inner.type : "Error";
+  const reason = mechanism === "onerror" && report.tags?.reason;
+  const tags: Record<string, string> = { mechanism, category };
+  if (reason && (reason === "other" || Object.hasOwn(windowReasons, reason))) tags.reason = reason;
   return {
     id: report.id, source: "web", kind: "exception", time: report.time, release,
     level: category === "chunk_load" || mechanism === "row_boundary" ? "warning" : mechanism === "onerror" || mechanism === "unhandledrejection" ? "error" : "fatal",
-    message: category, tags: { mechanism, category },
-    ...(usedFrames.length ? { exceptions: [{ type: "Error", frames: usedFrames }] } : {}),
+    message: category, tags,
+    ...(usedFrames.length || mechanism === "onerror" ? { exceptions: [{ type, ...(usedFrames.length > 0 && { frames: usedFrames }) }] } : {}),
   };
 }
 
@@ -647,11 +686,7 @@ export function startErrorReports(opts: {
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   });
-  window.addEventListener("error", (e: ErrorEvent) => {
-    // "Script error." with no error: another origin's script, nothing to say
-    if (!e.error && /^Script error\.?$/.test(e.message ?? "")) return;
-    reportError(e.error ?? { name: "Error", message: e.message ?? "", stack: e.filename ? `@${e.filename}:${e.lineno}:${e.colno}` : undefined }, "onerror");
-  });
+  window.addEventListener("error", (e) => reporter?.captureWindowError(e));
   window.addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => {
     const r = e.reason;
     if (r instanceof DOMException && r.name === "AbortError") return;

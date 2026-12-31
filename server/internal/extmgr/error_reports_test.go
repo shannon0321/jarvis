@@ -113,3 +113,29 @@ func TestAuthenticatedWebDiagnosticWithoutAnExtension(t *testing.T) {
 		t.Fatalf("journal included unexpected fields: %v", logs)
 	}
 }
+
+func TestWindowErrorDiagnosticJournalsOnlyKnownReasonsAndShippedLocations(t *testing.T) {
+	var logs []string
+	h := &Manager{opts: Options{Logf: func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}}}
+	body := `{"reports":[
+		{"id":"error-one","source":"web","kind":"exception","message":"private",
+		 "tags":{"mechanism":"onerror","category":"uncaught","reason":"not_callable"},
+		 "exceptions":[{"type":"TypeError","value":"private","frames":[{"file":"/assets/main-Abcd1234.js","in_app":true,"line":42,"column":8}]}]},
+		{"id":"error-two","source":"web","kind":"exception","tags":{"mechanism":"onerror","category":"uncaught","reason":"resize_observer_loop"}},
+		{"id":"error-three","source":"web","kind":"exception","tags":{"mechanism":"onerror","category":"uncaught","reason":"private"},
+		 "exceptions":[{"type":"private","value":"private","frames":[{"file":"/private","in_app":true,"line":1,"column":2}]}]}
+	]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/error-reports", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	h.postErrorReports(w, req.WithContext(withPrincipal(req.Context(), principal{Role: roleFull, ID: "device"})))
+	want := []string{
+		"web diagnostic: onerror uncaught (count=1) type=TypeError reason=not_callable stack=[/assets/main-Abcd1234.js:42:8]",
+		"web diagnostic: onerror uncaught (count=1) reason=resize_observer_loop",
+		"web diagnostic: onerror uncaught (count=1)",
+	}
+	if w.Code != http.StatusAccepted || !slices.Equal(logs, want) {
+		t.Fatalf("journal = %v, response %d", logs, w.Code)
+	}
+}

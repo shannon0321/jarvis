@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -19,12 +20,13 @@ import (
 
 // Result kinds of a call, as the log line's result= field says them.
 const (
-	callOK       = "ok"
-	callDeadline = "deadline" // the caller's wait ran out (or the node answered with those words)
-	callCanceled = "canceled" // the caller stopped waiting
-	callClosed   = "closed"   // the connection closed with the call out, or before it could be written
-	callOffline  = "offline"  // no connection to the machine to send it on
-	callError    = "error"    // the node answered with an error, or the hub refused before sending (an outdated node)
+	callOK          = "ok"
+	callUnavailable = "unavailable" // a negative capability probe
+	callDeadline    = "deadline"    // the caller's wait ran out (or the node answered with those words)
+	callCanceled    = "canceled"    // the caller stopped waiting
+	callClosed      = "closed"      // the connection closed with the call out, or before it could be written
+	callOffline     = "offline"     // no connection to the machine to send it on
+	callError       = "error"       // the node answered with an error, or the hub refused before sending (an outdated node)
 )
 
 // callSlow: a call that worked but took at least this long is logged; a canceled one only after this long (a caller
@@ -36,11 +38,13 @@ const callSlow = 2 * time.Second
 const callLogSample = 200
 
 // callResult classifies err for the log.
-func callResult(err error) string {
+func callResult(method string, err error) string {
 	var re *rpc.Error
 	switch {
 	case err == nil:
 		return callOK
+	case method == "credential.gh_token" && errors.As(err, &re) && re.Code == proto.CodeNoGh:
+		return callUnavailable // the connector caches this normal discovery result until reconnect
 	case errors.Is(err, context.DeadlineExceeded):
 		return callDeadline
 	case errors.Is(err, context.Canceled):
@@ -66,7 +70,7 @@ const callOfflineEvery = time.Minute
 // session start, or sampled. suppressed is how many offline lines were not logged before this one.
 func (m *Machine) shouldLogCall(method, result string, took time.Duration) (ok bool, suppressed int) {
 	switch result {
-	case callOK:
+	case callOK, callUnavailable:
 		return took >= callSlow || devicewire.IsSessionStart(method) || m.callCount.Add(1)%callLogSample == 0, 0
 	case callCanceled:
 		return took >= callSlow, 0
@@ -91,7 +95,7 @@ func (m *Machine) shouldLogCall(method, result string, took time.Duration) (ok b
 //
 //	[m1] rpc call method=session.start result=closed took=1m2.3s via=ssh sent=true tries=1 err="rpc: connection closed"
 func (m *Machine) logCall(method string, err error, took time.Duration, tries int) {
-	result := callResult(err)
+	result := callResult(method, err)
 	ok, suppressed := m.shouldLogCall(method, result, took)
 	if !ok {
 		return
@@ -126,7 +130,7 @@ func (m *Machine) logCall(method string, err error, took time.Duration, tries in
 			fmt.Fprintf(&b, " %s", peer.LaneStats())
 		}
 	}
-	if err != nil {
+	if err != nil && result != callUnavailable {
 		fmt.Fprintf(&b, " err=%q", oneLineErr(err))
 	}
 	m.d.logf("%s", b.String())

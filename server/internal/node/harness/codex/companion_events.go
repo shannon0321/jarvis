@@ -46,7 +46,6 @@ type nativeItem struct {
 	ProcessIDAlt string   `json:"process_id"`
 	Background   bool     `json:"background"`
 	ExitCode     *int     `json:"exitCode"`
-	Output       string   `json:"aggregatedOutput"`
 	DurationMS   *int64   `json:"durationMs"`
 	Tool         string   `json:"tool"`
 	Server       string   `json:"server"` // of an mcpToolCall
@@ -68,6 +67,7 @@ type nativeItem struct {
 	Kind      string          `json:"kind"`
 	Model     string          `json:"model"`
 	Raw       json.RawMessage `json:"-"`
+	rows      []proto.Item
 }
 
 func (i *nativeItem) UnmarshalJSON(raw []byte) error {
@@ -767,12 +767,49 @@ func knownItem(kind string) bool {
 	}
 }
 
+type itemSource int
+
+const (
+	itemStarted itemSource = iota
+	itemCompleted
+	itemReplay
+)
+
+// The companion assigns the final IDs and positions when it upserts the rows.
+func (item *nativeItem) project(turn string, at time.Time) {
+	var projected []proto.Item
+	if record, ok := ThreadItemRecord(at, turn, item.Type, item.Raw); ok {
+		var meta transcript.Meta
+		meta.TrackTurnState()
+		projected = transcript.ProjectCodexRecord(0, record, &meta)
+	}
+	if item.Type == "userMessage" {
+		projected = append(projected, nativeImages(item.Raw, turn, at)...)
+	}
+	if len(projected) == 0 && item.Text != "" {
+		kind := proto.KindText
+		if item.Type == "reasoning" {
+			kind = proto.KindThinking
+		}
+		projected = []proto.Item{{TS: at, Role: "assistant", Kind: kind, Text: item.Text}}
+	}
+	item.rows = projected
+}
+
 func (p *companion) projectLocked(s *companionSession, turn string, item nativeItem, started bool) bool {
+	if started {
+		return p.applyItemLocked(s, turn, item, itemStarted)
+	}
+	item.project(turn, p.r.cfg.Clock.Now().UTC())
+	return p.applyItemLocked(s, turn, item, itemCompleted)
+}
+
+func (p *companion) applyItemLocked(s *companionSession, turn string, item nativeItem, source itemSource) bool {
+	started := source == itemStarted
 	r := p.r
 	if item.ID == "" || !knownItem(item.Type) {
 		return false
 	}
-	at := r.cfg.Clock.Now().UTC()
 	if item.Type == "collabAgentToolCall" || item.Type == "subAgentActivity" {
 		p.collaborationLocked(s, turn, item)
 	}
@@ -816,30 +853,14 @@ func (p *companion) projectLocked(s *companionSession, turn string, item nativeI
 	if started {
 		if item.Type == "commandExecution" || item.Type == "fileChange" || item.Type == "mcpToolCall" || item.Type == "webSearch" {
 			raw, _ := json.Marshal(map[string]string{"command": item.Command})
-			p.itemLocked(s, item.ID, proto.Item{TS: at, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: item.ID,
+			p.itemLocked(s, item.ID, proto.Item{TS: r.cfg.Clock.Now().UTC(), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: item.ID,
 				ToolName: item.Type, ToolInput: raw, Facets: &proto.ItemFacets{TurnID: turn,
 					Tool:   &proto.ToolFacet{Name: item.Type, Status: proto.ToolStatusRunning},
 					Native: &proto.NativeRef{Agent: r.cfg.Dialect, Type: item.Type}}})
 		}
 		return true
 	}
-	var projected []proto.Item
-	if record, ok := ThreadItemRecord(at, turn, item.Type, item.Raw); ok {
-		var meta transcript.Meta
-		meta.TrackTurnState()
-		projected = transcript.ProjectCodexRecord(len(s.items)+1, record, &meta)
-	}
-	if item.Type == "userMessage" {
-		projected = append(projected, nativeImages(item.Raw, turn, at)...)
-	}
-	if len(projected) == 0 && item.Text != "" {
-		kind := proto.KindText
-		if item.Type == "reasoning" {
-			kind = proto.KindThinking
-		}
-		projected = []proto.Item{{TS: at, Role: "assistant", Kind: kind, Text: item.Text,
-			Facets: &proto.ItemFacets{TurnID: turn, Native: &proto.NativeRef{Agent: r.cfg.Dialect, Type: item.Type}}}}
-	}
+	projected := item.rows
 	if item.Type == "reasoning" {
 		delete(s.reasoning, item.ID)
 		if pos, exists := s.live[item.ID]; exists && len(projected) > 0 {
@@ -855,18 +876,19 @@ func (p *companion) projectLocked(s *companionSession, turn string, item nativeI
 		if item.Type == "userMessage" && item.ID == s.pendingInput {
 			it.ClientMsgID = s.pendingInput
 		}
-		if it.Kind == proto.KindToolResult {
-			it.ToolUseID = item.ID
-		}
-		if it.Kind == proto.KindToolUse {
+		if it.Kind == proto.KindToolResult || it.Kind == proto.KindToolUse {
 			it.ToolUseID = item.ID
 		}
 		if item.Type == "userMessage" && turn != "" && s.liveInputTurn != turn {
-			r.deltaLocked(s, "", "")
+			if source == itemCompleted {
+				r.deltaLocked(s, "", "")
+			}
 			seq := uint32(len(s.items) + 1)
 			s.liveTurn = proto.LiveAnchor{Turn: seq}
 			s.liveInputTurn = turn
-			r.notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: seq, InputSeq: seq, ClientMessageID: it.ClientMsgID})
+			if source == itemCompleted {
+				r.notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: seq, InputSeq: seq, ClientMessageID: it.ClientMsgID})
+			}
 		}
 		key := item.ID
 		if it.Kind == proto.KindToolResult {
@@ -882,7 +904,7 @@ func (p *companion) projectLocked(s *companionSession, turn string, item nativeI
 			r.keepLocked()
 		}
 	}
-	if item.Type == "agentMessage" {
+	if source == itemCompleted && item.Type == "agentMessage" {
 		r.deltaLocked(s, "", "answer")
 	}
 	for key := range s.deltas {
