@@ -92,7 +92,7 @@ func (d *Store) MarkSeen(ctx context.Context, machine, session string, view Sess
 }
 
 // seenTimesSQL reads the recent views through session_views_seen; the table keeps every session ever viewed.
-const seenTimesSQL = `SELECT machine_id, session_id, seen_at, last_read_seq, last_read_history FROM session_views WHERE seen_at > persona_shift(persona_now(), -2.592e+06)`
+const seenTimesSQL = `SELECT machine_id, session_id, seen_at, last_read_seq, last_read_history FROM session_views WHERE seen_at > (SELECT persona_shift(persona_now(), -2.592e+06))`
 
 // SeenTimes returns when each session was last looked at (last 30 days).
 func (d *Store) SeenTimes(ctx context.Context) (map[[2]string]SessionView, error) {

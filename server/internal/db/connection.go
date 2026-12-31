@@ -145,7 +145,7 @@ func queryRows(ctx context.Context, ex querier, q string, args []any) (Rows, err
 	if err != nil {
 		return nil, err
 	}
-	return &rows{r}, nil
+	return &rows{Rows: r}, nil
 }
 
 func bindArgs(args []any) ([]any, error) {
@@ -154,10 +154,10 @@ func bindArgs(args []any) ([]any, error) {
 		var value any
 		switch a := arg.(type) {
 		case time.Time:
-			value = a.UTC().Format(clockLayout)
+			value = formatClockTime(a)
 		case *time.Time:
 			if a != nil {
-				value = a.UTC().Format(clockLayout)
+				value = formatClockTime(*a)
 			}
 		case json.RawMessage:
 			if a != nil {
@@ -166,7 +166,7 @@ func bindArgs(args []any) ([]any, error) {
 		case []time.Time:
 			values := make([]string, len(a))
 			for j, moment := range a {
-				values[j] = moment.UTC().Format(clockLayout)
+				values[j] = formatClockTime(moment)
 			}
 			raw, _ := json.Marshal(values)
 			value = string(raw)
@@ -213,69 +213,48 @@ func queryRow(ctx context.Context, ex singleRowQuerier, q string, args []any) Ro
 
 type row struct{ *sql.Row }
 
-func (r row) Scan(dest ...any) error { return r.Row.Scan(scanTargets(dest)...) }
+func (r row) Scan(dest ...any) error { return r.Row.Scan(scanTargets(nil, dest)...) }
 
 type errorRow struct{ err error }
 
 func (r errorRow) Scan(...any) error { return r.err }
 
-type rows struct{ *sql.Rows }
+type rows struct {
+	*sql.Rows
+	targets []any
+}
 
-func (r *rows) Scan(dest ...any) error { return r.Rows.Scan(scanTargets(dest)...) }
+func (r *rows) Scan(dest ...any) error {
+	targets := scanTargets(r.targets, dest)
+	if len(targets) > 0 && &targets[0] != &dest[0] {
+		r.targets = targets
+	}
+	return r.Rows.Scan(targets...)
+}
 
-func scanTargets(dest []any) []any {
+func scanTargets(buf, dest []any) []any {
 	var out []any
 	for i, p := range dest {
 		var target any
 		switch p := p.(type) {
 		case *time.Time:
-			target = scanFunc(func(v any) error { return scanTime(p, v) })
+			target = timeScanner{out: p}
 		case **time.Time:
-			target = scanFunc(func(v any) error {
-				if v == nil {
-					*p = nil
-					return nil
-				}
-				var t time.Time
-				if err := scanTime(&t, v); err != nil {
-					return err
-				}
-				*p = &t
-				return nil
-			})
+			target = nullTimeScanner{out: p}
 		case *json.RawMessage:
-			target = scanFunc(func(v any) error {
-				switch v := v.(type) {
-				case string:
-					*p = json.RawMessage(v)
-				case []byte:
-					*p = append((*p)[:0], v...)
-				case nil:
-					*p = nil
-				default:
-					return fmt.Errorf("scan JSON from %T", v)
-				}
-				return nil
-			})
+			target = rawJSONScanner{out: p}
 		case *[]string:
-			target = scanFunc(func(v any) error {
-				switch v := v.(type) {
-				case string:
-					return json.Unmarshal([]byte(v), p)
-				case []byte:
-					return json.Unmarshal(v, p)
-				case nil:
-					*p = nil
-					return nil
-				default:
-					return fmt.Errorf("scan string list from %T", v)
-				}
-			})
+			target = stringSliceScanner{out: p}
 		default:
 			continue
 		}
 		if out == nil {
-			out = slices.Clone(dest)
+			if cap(buf) >= len(dest) {
+				out = buf[:len(dest)]
+			} else {
+				out = make([]any, len(dest))
+			}
+			copy(out, dest)
 		}
 		out[i] = target
 	}
@@ -285,9 +264,56 @@ func scanTargets(dest []any) []any {
 	return dest
 }
 
-type scanFunc func(any) error
+type timeScanner struct{ out *time.Time }
 
-func (fn scanFunc) Scan(v any) error { return fn(v) }
+func (s timeScanner) Scan(v any) error { return scanTime(s.out, v) }
+
+type nullTimeScanner struct{ out **time.Time }
+
+func (s nullTimeScanner) Scan(v any) error {
+	if v == nil {
+		*s.out = nil
+		return nil
+	}
+	var t time.Time
+	if err := scanTime(&t, v); err != nil {
+		return err
+	}
+	*s.out = &t
+	return nil
+}
+
+type rawJSONScanner struct{ out *json.RawMessage }
+
+func (s rawJSONScanner) Scan(v any) error {
+	switch v := v.(type) {
+	case string:
+		*s.out = json.RawMessage(v)
+	case []byte:
+		*s.out = append((*s.out)[:0], v...)
+	case nil:
+		*s.out = nil
+	default:
+		return fmt.Errorf("scan JSON from %T", v)
+	}
+	return nil
+}
+
+type stringSliceScanner struct{ out *[]string }
+
+func (s stringSliceScanner) Scan(v any) error {
+	switch v := v.(type) {
+	case string:
+		return json.Unmarshal([]byte(v), s.out)
+	case []byte:
+		return json.Unmarshal(v, s.out)
+	case nil:
+		*s.out = nil
+		return nil
+	default:
+		return fmt.Errorf("scan string list from %T", v)
+	}
+}
 
 func scanTime(out *time.Time, value any) error {
 	switch value := value.(type) {
@@ -295,6 +321,10 @@ func scanTime(out *time.Time, value any) error {
 		*out = value.UTC()
 		return nil
 	case string:
+		if t, ok := parseClockTime(value); ok {
+			*out = t
+			return nil
+		}
 		var err error
 		if len(value) == len(time.DateOnly) {
 			*out, err = time.Parse(time.DateOnly, value)
@@ -305,6 +335,83 @@ func scanTime(out *time.Time, value any) error {
 	default:
 		return fmt.Errorf("scan UTC timestamp from %T", value)
 	}
+}
+
+// formatClockTime formats t in UTC using clockLayout ("2006-01-02T15:04:05.000000000Z")
+// without format-string interpretation for ordinary 4-digit years.
+func formatClockTime(t time.Time) string {
+	u := t.UTC()
+	year, month, day := u.Date()
+	if year < 0 || year > 9999 {
+		return u.Format(clockLayout)
+	}
+	hour, minute, sec := u.Clock()
+	nsec := u.Nanosecond()
+	var buf [30]byte
+	buf[0] = byte('0' + year/1000)
+	buf[1] = byte('0' + (year/100)%10)
+	buf[2] = byte('0' + (year/10)%10)
+	buf[3] = byte('0' + year%10)
+	buf[4] = '-'
+	buf[5] = byte('0' + int(month)/10)
+	buf[6] = byte('0' + int(month)%10)
+	buf[7] = '-'
+	buf[8] = byte('0' + day/10)
+	buf[9] = byte('0' + day%10)
+	buf[10] = 'T'
+	buf[11] = byte('0' + hour/10)
+	buf[12] = byte('0' + hour%10)
+	buf[13] = ':'
+	buf[14] = byte('0' + minute/10)
+	buf[15] = byte('0' + minute%10)
+	buf[16] = ':'
+	buf[17] = byte('0' + sec/10)
+	buf[18] = byte('0' + sec%10)
+	buf[19] = '.'
+	for i := 28; i >= 20; i-- {
+		buf[i] = byte('0' + nsec%10)
+		nsec /= 10
+	}
+	buf[29] = 'Z'
+	return string(buf[:])
+}
+
+// parseClockTime parses canonical 30-byte UTC timestamps ("2006-01-02T15:04:05.000000000Z")
+// directly; non-canonical values fall back to time.Parse.
+func parseClockTime(s string) (time.Time, bool) {
+	if len(s) != 30 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != '.' || s[29] != 'Z' {
+		return time.Time{}, false
+	}
+	year, ok1 := parseDigits(s[0:4])
+	month, ok2 := parseDigits(s[5:7])
+	day, ok3 := parseDigits(s[8:10])
+	hour, ok4 := parseDigits(s[11:13])
+	minute, ok5 := parseDigits(s[14:16])
+	sec, ok6 := parseDigits(s[17:19])
+	nsec, ok7 := parseDigits(s[20:29])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
+		return time.Time{}, false
+	}
+	if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || sec > 59 {
+		return time.Time{}, false
+	}
+	t := time.Date(year, time.Month(month), day, hour, minute, sec, nsec, time.UTC)
+	if t.Year() != year || int(t.Month()) != month || t.Day() != day {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+func parseDigits(s string) (int, bool) {
+	n := 0
+	for i := range len(s) {
+		c := s[i] - '0'
+		if c > 9 {
+			return 0, false
+		}
+		n = n*10 + int(c)
+	}
+	return n, true
 }
 
 func RowTo[T any](r Row) (T, error) {

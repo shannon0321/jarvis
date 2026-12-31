@@ -67,7 +67,19 @@ func (d *DB) Setting(ctx context.Context, key string, out any) (bool, error) {
 // instead of a catalog, so dormant and unknown records are not skipped.
 func (d *DB) SettingsPrefix(ctx context.Context, prefix string) (map[string]json.RawMessage, error) {
 	const limit = 100000
-	rows, err := d.pool.Query(ctx, `SELECT key, value FROM `+d.SettingsTable()+` WHERE substr(key,1,length($1))=$1 LIMIT $2`, prefix, limit+1)
+	table := d.SettingsTable()
+	var (
+		rows Rows
+		err  error
+	)
+	switch upper, ok := prefixUpperBound(prefix); {
+	case prefix == "":
+		rows, err = d.pool.Query(ctx, `SELECT key, value FROM `+table+` LIMIT $1`, limit+1)
+	case ok:
+		rows, err = d.pool.Query(ctx, `SELECT key, value FROM `+table+` WHERE key >= $1 AND key < $2 LIMIT $3`, prefix, upper, limit+1)
+	default:
+		rows, err = d.pool.Query(ctx, `SELECT key, value FROM `+table+` WHERE key >= $1 LIMIT $2`, prefix, limit+1)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +100,20 @@ func (d *DB) SettingsPrefix(ctx context.Context, prefix string) (map[string]json
 		return nil, err
 	}
 	return values, nil
+}
+
+// prefixUpperBound returns the smallest string strictly greater than every string starting with prefix
+// under SQLite's BINARY collation, or false if no upper bound exists (empty prefix or all 0xff bytes).
+func prefixUpperBound(prefix string) (string, bool) {
+	for i := len(prefix) - 1; i >= 0; i-- {
+		if prefix[i] < 0xff {
+			b := make([]byte, i+1)
+			copy(b, prefix[:i])
+			b[i] = prefix[i] + 1
+			return string(b), true
+		}
+	}
+	return "", false
 }
 
 // MarshalSetting encodes the value of setting key; jsonb refuses a NUL character anywhere in a document, and the error

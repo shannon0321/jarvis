@@ -243,7 +243,7 @@ func (d *Store) ListTodos(ctx context.Context) ([]TodoRow, error) {
 	if err := images.Err(); err != nil {
 		return nil, err
 	}
-	edges, err := d.Query(ctx, `SELECT value ->> 0, value ->> 1 FROM settings WHERE key LIKE 'todo.related.%'`)
+	edges, err := d.Query(ctx, `SELECT value ->> 0, value ->> 1 FROM settings WHERE key >= 'todo.related.' AND key < 'todo.related/'`)
 	if err != nil {
 		return nil, err
 	}
@@ -682,7 +682,7 @@ func (d *Store) DeleteTodo(ctx context.Context, id string) error {
 }
 
 func removeTodoRelations(ctx context.Context, tx *db.Tx, id string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM settings WHERE key LIKE 'todo.related.%' AND $1 IN (SELECT value FROM json_each(settings.value))`, id)
+	_, err := tx.Exec(ctx, `DELETE FROM settings WHERE key >= 'todo.related.' AND key < 'todo.related/' AND $1 IN (SELECT value FROM json_each(settings.value))`, id)
 	return err
 }
 

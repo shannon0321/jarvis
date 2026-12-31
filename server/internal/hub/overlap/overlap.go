@@ -16,14 +16,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db"
-	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/hubedge"
 )
 
@@ -33,49 +30,25 @@ const Env = "PERSONA_HUB_OVERLAP"
 // drainWait bounds a drained slot's requests in flight (a variable for the tests).
 var drainWait = hubedge.DrainWait
 
-// Check is a standby slot's database check: the hub database at path is readable without changing it (db.Check), and
+// Check is a standby slot's database check: the hub database at path is readable without changing it, and
 // unchanged says whether this build would apply no migration to it, so the slot serving now may be drained beside it.
 // An error is the check failing; unchanged is false whenever it cannot be told.
 func Check(ctx context.Context, path string) (unchanged bool, err error) {
-	if err := db.Check(ctx, path); err != nil {
+	recorded, err := migrations(ctx, path)
+	if err != nil {
 		return false, err
 	}
-	carried, err := carried(ctx)
-	if err != nil {
-		return false, nil
-	}
-	recorded, err := migrations(ctx, path, true)
+	carried, err := db.MigrationNames(db.HubSet)
 	if err != nil {
 		return false, nil
 	}
 	return slices.Equal(carried, recorded), nil
 }
 
-// carried is the hub migrations this build would apply to an empty database: a scratch one gets them all and says
-// which (the migration set itself is the db package's own).
-func carried(ctx context.Context) ([]string, error) {
-	dir, err := os.MkdirTemp("", "persona-schema-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "hub.sqlite")
-	scratch, err := hubstore.Open(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	scratch.Close()
-	return migrations(ctx, path, false)
-}
-
-// migrations is what schema_migrations records for the hub part of the database at path, "<version> <name>" in
-// version order; readOnly opens it without any write (the serving slot's database).
-func migrations(ctx context.Context, path string, readOnly bool) ([]string, error) {
-	open := db.Attach
-	if readOnly {
-		open = db.AttachReadOnly
-	}
-	d, err := open(ctx, path, db.HubSet)
+// migrations opens path read-only (verifying readability and ownership) and returns what schema_migrations records
+// for the hub part, "<version> <name>" in version order.
+func migrations(ctx context.Context, path string) ([]string, error) {
+	d, err := db.AttachReadOnly(ctx, path, db.HubSet)
 	if err != nil {
 		return nil, err
 	}

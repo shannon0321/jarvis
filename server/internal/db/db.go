@@ -199,7 +199,7 @@ func newPool(ctx context.Context, path, mode string, write bool, size int) (*sql
 		name = "/" + name
 	}
 	u := url.URL{Scheme: "file", Path: name, RawQuery: q.Encode()}
-	pool, err := sql.Open("sqlite", u.String())
+	pool, err := openCachedSQLite(u.String())
 	if err != nil {
 		return nil, err
 	}
@@ -344,27 +344,112 @@ type migrationFile struct {
 	version int64
 }
 
-func (d *DB) migrateFrom(ctx context.Context, files fs.FS) error {
+func migrationPlan(files fs.FS, sets Sets) ([]migrationFile, error) {
 	var plan []migrationFile
 	for _, sd := range setDirs {
-		if d.sets&sd.set == 0 {
+		if sets&sd.set == 0 {
 			continue
 		}
 		entries, err := fs.ReadDir(files, "migrations/"+sd.part)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		seen := map[int64]string{}
 		for _, entry := range entries {
 			version, err := migrationVersion(entry.Name())
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if name := seen[version]; name != "" {
-				return fmt.Errorf("migration %s/%s duplicates version of %s", sd.part, entry.Name(), name)
+				return nil, fmt.Errorf("migration %s/%s duplicates version of %s", sd.part, entry.Name(), name)
 			}
 			seen[version] = entry.Name()
 			plan = append(plan, migrationFile{sd.part, entry.Name(), version})
+		}
+	}
+	return plan, nil
+}
+
+// MigrationNames returns the embedded migration ledger entries ("<version> <name>") for sets in version order.
+func MigrationNames(sets Sets) ([]string, error) {
+	plan, err := migrationPlan(migrations, sets)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(plan))
+	for i, f := range plan {
+		out[i] = fmt.Sprintf("%d %s", f.version, f.name)
+	}
+	return out, nil
+}
+
+type migrationKey struct {
+	part    string
+	version int64
+}
+
+func recordedMigrations(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (Rows, error)
+}) (map[migrationKey]string, error) {
+	rows, err := q.Query(ctx, `SELECT part, version, name FROM schema_migrations`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	applied := make(map[migrationKey]string, 64)
+	for rows.Next() {
+		var part, name string
+		var version int64
+		if err := rows.Scan(&part, &version, &name); err != nil {
+			return nil, err
+		}
+		applied[migrationKey{part, version}] = name
+	}
+	return applied, rows.Err()
+}
+
+func (d *DB) checkApplied(applied map[migrationKey]string, plan []migrationFile) (complete bool, err error) {
+	var other string
+	switch d.sets {
+	case HubSet:
+		other = "manager"
+	case ManagerSet:
+		other = "hub"
+	}
+	if other != "" {
+		for k := range applied {
+			if k.part == other {
+				return false, fmt.Errorf("SQLite file belongs to %s", other)
+			}
+		}
+	}
+	complete = true
+	for _, f := range plan {
+		name, ok := applied[migrationKey{f.part, f.version}]
+		if !ok {
+			complete = false
+			continue
+		}
+		if name != f.name {
+			return false, fmt.Errorf("migration %s/%s recorded as %s", f.part, f.name, name)
+		}
+	}
+	return complete, nil
+}
+
+func (d *DB) migrateFrom(ctx context.Context, files fs.FS) error {
+	plan, err := migrationPlan(files, d.sets)
+	if err != nil {
+		return err
+	}
+	// Fast path on already-migrated databases: read the ledger once without acquiring the writer lock.
+	if applied, err := recordedMigrations(ctx, d.pool); err == nil {
+		complete, err := d.checkApplied(applied, plan)
+		if err != nil {
+			return err
+		}
+		if complete {
+			return nil
 		}
 	}
 	return d.Transaction(ctx, func(tx *Tx) error {
@@ -373,20 +458,17 @@ func (d *DB) migrateFrom(ctx context.Context, files fs.FS) error {
 			PRIMARY KEY (part, version))`); err != nil {
 			return err
 		}
-		if err := d.checkOwner(ctx, tx); err != nil {
+		applied, err := recordedMigrations(ctx, tx)
+		if err != nil {
+			return err
+		}
+		complete, err := d.checkApplied(applied, plan)
+		if err != nil || complete {
 			return err
 		}
 		for _, f := range plan {
-			var applied string
-			err := tx.QueryRow(ctx, `SELECT name FROM schema_migrations WHERE part=$1 AND version=$2`, f.part, f.version).Scan(&applied)
-			switch {
-			case err == nil:
-				if applied != f.name {
-					return fmt.Errorf("migration %s/%s recorded as %s", f.part, f.name, applied)
-				}
+			if _, ok := applied[migrationKey{f.part, f.version}]; ok {
 				continue
-			case !errors.Is(err, ErrNoRows):
-				return err
 			}
 			body, err := fs.ReadFile(files, "migrations/"+f.part+"/"+f.name)
 			if err != nil {

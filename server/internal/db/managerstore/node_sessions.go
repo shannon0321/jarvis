@@ -134,10 +134,17 @@ func (d *Store) PutNodeSession(ctx context.Context, machine, id string, s NodeSe
 // settings holds a node_model row for every session ever started, so the row is fetched per session through
 // settings_pkey: a join on the computed key lets the planner hash all of settings instead. The jsonb comes back
 // whole because extracting its fields in an outer SELECT repeats the subquery once per field.
-const nodeSessionsSQL = `SELECT n.session_id, n.pane, n.launcher, n.cwd, n.started_at, n.tasks, n.creation_id, n.incarnation,
-		COALESCE((SELECT s.value FROM settings s WHERE s.key = 'node_model.' || n.machine_id || '.' || n.session_id), '{}')
-		FROM node_sessions n
-		WHERE n.machine_id = $1 AND (n.started_at > persona_shift(persona_now(), -5.184e+06) OR n.creation_id <> '')`
+const nodeSessionsSQL = `WITH cutoff(t) AS (SELECT persona_shift(persona_now(), -5.184e+06)),
+		matched AS (
+			SELECT machine_id, session_id, pane, launcher, cwd, started_at, tasks, creation_id, incarnation
+			FROM node_sessions WHERE machine_id = $1 AND started_at > (SELECT t FROM cutoff)
+			UNION ALL
+			SELECT machine_id, session_id, pane, launcher, cwd, started_at, tasks, creation_id, incarnation
+			FROM node_sessions WHERE machine_id = $1 AND creation_id <> '' AND started_at <= (SELECT t FROM cutoff)
+		)
+		SELECT n.session_id, n.pane, n.launcher, n.cwd, n.started_at, n.tasks, n.creation_id, n.incarnation,
+			COALESCE((SELECT s.value FROM settings s WHERE s.key = 'node_model.' || n.machine_id || '.' || n.session_id), '{}')
+		FROM matched n`
 
 // nodeModel is the node_model.<machine>.<session> settings value PutNodeSession writes.
 type nodeModel struct {

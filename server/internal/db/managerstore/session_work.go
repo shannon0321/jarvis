@@ -240,18 +240,27 @@ func (d *Store) LifecyclePage(ctx context.Context, machine, session, todo string
 		  UNION ALL ` + events + `e.machine_id = $1 AND e.session_id = '' AND e.kind = 'coverage.gap' AND $5 <> ''`
 		args = []any{machine, cursor, since, limit + 1, session}
 	} else {
-		// Screen out unlinked times and sessions before checking each interval. Direct
-		// ownership survives unlinking, and overlapping links count a machine gap once.
+		// Merge bounded indexed scans for direct-todo, linked-session, and machine-gap rows so SQLite stops
+		// after limit+1 rows per branch; UNION deduplicates rows matching both direct ownership and link windows.
+		cols := `SELECT e.revision, e.machine_id, e.session_id, e.incarnation, e.kind,
+	    e.occurred_at, e.received_at, e.source, e.source_ref, e.turn_id, e.outcome, e.duration_ms, e.confidence, e.space_ref, coalesce(e.activity, ''), e.todo_id
+	  FROM agent_lifecycle_events e`
+		tail := ` ORDER BY e.revision ` + order + ` LIMIT $4`
 		query = `WITH links AS (
 		    SELECT machine_id, session_id, linked_at, released_at, dismissed_at FROM todo_agents WHERE todo_id = $1
-		  ) ` + events + `(e.todo_id = $1 OR (
-		    e.occurred_at >= (SELECT min(linked_at) FROM links)
-		    AND ((e.session_id = '' AND e.kind = 'coverage.gap')
-		      OR (e.todo_id = '' AND e.session_id IN (SELECT session_id FROM links WHERE session_id <> '')))
+		  )
+		  SELECT * FROM (` + cols + ` WHERE e.todo_id = $1 AND e.occurred_at >= $3 AND e.revision ` + op + ` $2` + tail + `)
+		  UNION
+		  SELECT * FROM (` + cols + ` JOIN links a ON e.machine_id = a.machine_id AND e.session_id = a.session_id
+		    WHERE a.session_id <> '' AND e.todo_id = '' AND e.occurred_at >= $3 AND e.revision ` + op + ` $2
+		    AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
+		    AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at)` + tail + `)
+		  UNION
+		  SELECT * FROM (` + cols + ` JOIN (SELECT DISTINCT machine_id FROM links) m ON e.machine_id = m.machine_id
+		    WHERE e.session_id = '' AND e.kind = 'coverage.gap' AND e.occurred_at >= $3 AND e.revision ` + op + ` $2
 		    AND EXISTS (SELECT 1 FROM links a WHERE a.machine_id = e.machine_id
-		      AND (e.session_id = '' OR a.session_id = e.session_id)
 		      AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
-		      AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at))))`
+		      AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at))` + tail + `)`
 		args = []any{todo, cursor, since, limit + 1}
 	}
 	rows, err := d.Query(ctx, query+" ORDER BY revision "+order+" LIMIT $4", args...)
