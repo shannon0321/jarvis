@@ -3,14 +3,47 @@ package managerstore
 import (
 	"encoding/json"
 	"errors"
-	"github.com/shannon0321/jarvis/server/internal/db"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
+	"github.com/shannon0321/jarvis/server/internal/db"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestLogicalInputRetriesAfterSQLiteWriterContention(t *testing.T) {
+	d, path := historyDB(t)
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "box", "chat", "root", "codex", "history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.EnqueueConversationInput(ctx, "box", "chat", "owner", 1, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	other, err := openSets(ctx, path, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := d.Exec(ctx, "PRAGMA busy_timeout=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Transaction(ctx, func(*db.Tx) error {
+		input, err := d.ClaimConversationInput(ctx, "box", "chat", 1)
+		t.Logf("claim under another SQLite writer: %v", err)
+		if input != nil || !db.IsBusy(err) || errors.Is(err, ErrConversationSwitchBusy) {
+			t.Errorf("expected SQLite contention without a switch or a claimed input: %+v, %v", input, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input, err := d.ClaimConversationInput(ctx, "box", "chat", 1)
+	if err != nil || input == nil || input.ClientMsgID != "owner" || input.State != "sending" {
+		t.Fatalf("retry did not claim the original input: %+v, %v", input, err)
+	}
+}
 
 func prepareLogicalSwitch(t *testing.T, d *Store) ConversationSwitch {
 	t.Helper()
@@ -65,7 +98,7 @@ func TestLogicalConversationActivationCASAcrossDatabaseConnections(t *testing.T)
 	for err := range results {
 		if err == nil {
 			passed++
-		} else if errors.Is(err, ErrConversationEpoch) || errors.Is(err, ErrConversationSwitchBusy) {
+		} else if errors.Is(err, ErrConversationEpoch) || errors.Is(err, ErrConversationLockBusy) {
 			stale++
 		} else {
 			t.Fatal(err)
@@ -85,7 +118,7 @@ func TestLogicalConversationActivationCASAcrossDatabaseConnections(t *testing.T)
 	if c.Segments[0].ClosePending {
 		t.Fatal("source closed before the first accepted turn")
 	}
-	if err := d.WithConversationEpoch(t.Context(), c.MachineID, c.SessionID, 1, func(*LogicalConversation) error { t.Fatal("stale writer executed"); return nil }); !(errors.Is(err, ErrConversationEpoch) || errors.Is(err, ErrConversationSwitchBusy)) {
+	if err := d.WithConversationEpoch(t.Context(), c.MachineID, c.SessionID, 1, func(*LogicalConversation) error { t.Fatal("stale writer executed"); return nil }); !errors.Is(err, ErrConversationEpoch) {
 		t.Fatal(err)
 	}
 	if err := d.ResolveConversationSwitch(t.Context(), c.MachineID, c.SessionID, op.OperationID, "accepted", ""); err != nil {
@@ -234,7 +267,7 @@ func TestLogicalConversationOverflowAndInteractionFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	op := ConversationSwitch{OperationID: "op", ExpectedEpoch: 1, SourceSegment: "one", Request: json.RawMessage(`{}`)}
-	if err := d.BeginConversationSwitch(ctx, "m", "s", op); !errors.Is(err, ErrConversationSwitchBusy) {
+	if err := d.BeginConversationSwitch(ctx, "m", "s", op); !errors.Is(err, ErrConversationWorkPending) {
 		t.Fatalf("pending approval passed switch: %v", err)
 	}
 	if err := d.FinishConversationInteraction(ctx, "approval"); err != nil {
@@ -314,7 +347,7 @@ func TestLogicalInteractionReservationSurvivesRestartWithoutBlockingForever(t *t
 		t.Fatal(err)
 	}
 	op := ConversationSwitch{OperationID: "switch", ExpectedEpoch: 1, SourceSegment: "one", Request: json.RawMessage(`{}`)}
-	if err = d.BeginConversationSwitch(ctx, "m", "s", op); !errors.Is(err, ErrConversationSwitchBusy) {
+	if err = d.BeginConversationSwitch(ctx, "m", "s", op); !errors.Is(err, ErrConversationWorkPending) {
 		t.Fatalf("pending card allowed activation: %v", err)
 	}
 	// Releasing a request's reservation does not settle its durable card. Another
@@ -322,7 +355,7 @@ func TestLogicalInteractionReservationSurvivesRestartWithoutBlockingForever(t *t
 	if err = d.FinishConversationInteraction(ctx, ix.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.BeginConversationSwitch(ctx, "m", "s", op); !errors.Is(err, ErrConversationSwitchBusy) {
+	if err = d.BeginConversationSwitch(ctx, "m", "s", op); !errors.Is(err, ErrConversationWorkPending) {
 		t.Fatalf("live durable card ignored: %v", err)
 	}
 	restarted, err := openSets(ctx, url, db.ManagerSet)
@@ -497,7 +530,7 @@ func TestConcurrentAdoptionThroughPhysicalAliasesCreatesOnlyOneRoot(t *testing.T
 		err := <-results
 		if err == nil {
 			passed++
-		} else if errors.Is(err, ErrConversationEpoch) || errors.Is(err, ErrConversationSwitchBusy) {
+		} else if errors.Is(err, ErrConversationEpoch) || errors.Is(err, ErrConversationLockBusy) {
 			stale++
 		} else {
 			t.Fatal(err)

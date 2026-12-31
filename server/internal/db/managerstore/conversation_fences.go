@@ -39,7 +39,7 @@ func (d *Store) withConversationWrite(machine, session string, fn func() error) 
 	fence, release := d.conversations.borrow(machine, session)
 	defer release()
 	if !fence.TryLock() {
-		return ErrConversationSwitchBusy
+		return ErrConversationLockBusy
 	}
 	defer fence.Unlock()
 	return fn()
