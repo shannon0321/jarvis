@@ -86,7 +86,8 @@ func (t *turn) seq() uint32 { return uint32(t.input + 1) }
 
 // prompt sends input to the session's conversation and returns once the CLI
 // has accepted it. The reply arrives on its own and ends the turn.
-func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turnCursor, blocks []acp.ContentBlock) error {
+func (r *Runtime) prompt(ctx context.Context, before row, n *native, cursor *turnCursor, blocks []acp.ContentBlock) error {
+	id := before.SessionID
 	t := newTurn(n, cursor)
 	var taken chan struct{} // the running prompt's answer, which says that the CLI took this one; nil: none runs
 	r.mu.Lock()
@@ -137,7 +138,7 @@ func (r *Runtime) prompt(ctx context.Context, id string, n *native, cursor *turn
 		unwritten := errors.Is(err, acp.ErrUnwritten)
 		if (unwritten || errors.As(err, &refusal)) && !t.observed.Load() {
 			t.refused.Store(true)
-			r.turnRefused(id, cursor)
+			r.turnRefused(before, cursor)
 			if unwritten {
 				return err
 			}

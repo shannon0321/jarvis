@@ -301,6 +301,52 @@ func TestStaleModelKeyCannotDowngradeOnAPartialCatalog(t *testing.T) {
 		if len(fresh.frames) != 0 || s.Model != "example-neon-xhigh" || s.TurnErrorKind != proto.TurnErrorTransient {
 			t.Fatalf("frames=%d model=%s kind=%s", len(fresh.frames), s.Model, s.TurnErrorKind)
 		}
+		again := f.call(t, "session.send", id, map[string]any{"text": "next", "model": "example-neon-xhigh"})
+		next := f.agent(t)
+		next.reply(t, next.expect(t, acp.MethodInitialize).ID, map[string]any{"protocolVersion": 1})
+		next.reply(t, next.expect(t, acp.MethodSessionResume).ID, map[string]any{"sessionId": fixtureConversation, "models": models})
+		refusedAsUnread(t, again.wait(t))
+		if len(next.frames) != 0 {
+			t.Fatal("second send changed effort")
+		}
+		f.close()
+	})
+}
+
+func TestStaleModelKeySkipsChangedSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		id, a := f.started(t, map[string]any{"is_main": true, "assistant": true})
+		f.stored(t)
+		prompt := f.prompted(t, a, id, "hello", "input-1", 0)
+		if _, err := runtimeCall(t, f.r, "session.modes", id, map[string]any{"model": "example-neon-xhigh"}); err != nil {
+			t.Fatal(err)
+		}
+		a.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+		a.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		synctest.Wait()
+		if len(f.agents) != 0 || stopped(a) || f.session(id).Model != "example-neon-xhigh" {
+			t.Fatal("recovered across a selection change")
+		}
+		f.close()
+	})
+}
+
+func TestStaleModelKeyKeepsErrorWhenContinuationIsRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		id, a := f.started(t, map[string]any{"is_main": true, "assistant": true})
+		f.stored(t)
+		prompt := f.prompted(t, a, id, "hello", "input-1", 0)
+		a.chunk(t, acp.UpdateAgentChunk, staleKeyWarning)
+		a.reply(t, prompt.ID, map[string]any{"stopReason": "end_turn"})
+		next := f.agent(t)
+		next.open(t, acp.MethodSessionResume)
+		next.fail(t, next.expect(t, acp.MethodSessionPrompt).ID, acp.CodeInternal, "refused")
+		synctest.Wait()
+		if s := f.session(id); s.Status != proto.StatusIdle || s.TurnErrorKind != proto.TurnErrorTransient || s.TurnError == "" {
+			t.Fatalf("status=%s kind=%s error=%q", s.Status, s.TurnErrorKind, s.TurnError)
+		}
 		f.close()
 	})
 }

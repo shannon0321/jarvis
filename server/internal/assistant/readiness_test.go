@@ -803,6 +803,8 @@ func TestReadinessRejectsFalseModelRoutes(t *testing.T) {
 		{"transient kind", key, proto.TurnErrorTransient, false},
 		{"outage", "API Error: 503 model example not available, service unavailable", proto.TurnErrorTransient, false},
 		{"reconnect", "model list not available: connection reset by peer", proto.TurnErrorTransient, false},
+		{"catalog reconnect", "model list not available: reconnecting", proto.TurnErrorTransient, false},
+		{"numeric model", "Unknown model ID: example-503", proto.TurnErrorUser, true},
 		{"wrong selection", "Unknown model ID: missing-model", proto.TurnErrorUser, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

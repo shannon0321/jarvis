@@ -99,6 +99,11 @@ var launcherErrorKinds = []struct {
 	{"cli_outdated", lazyre.New(`(?i)unknown option|unrecognized option|unexpected argument|please (update|upgrade)|(update|upgrade) your|version[^.\n]{0,40}(too old|no longer supported|not supported|outdated)|minimum (required )?version|requires (a )?newer`)},
 }
 
+// A rejected identifier can itself contain a status number, e.g. example-503.
+// A missing list says nothing about any particular identifier.
+var rejectedModelID = lazyre.New(`(?i)\b(?:unknown|invalid) model id:\s*\S+`)
+var unavailableCatalog = lazyre.New(`(?i)\bmodel (?:catalog|list) (?:is )?(?:not available|unavailable|not found)\b`)
+
 // Class is the health class of what a failed CLI or its gateway printed, for the classes no code carries: onboarding,
 // usage_limit, upstream, model_route, auth or cli_outdated; "" for none.
 func Class(text string) string {
@@ -106,7 +111,8 @@ func Class(text string) string {
 		if entry.re.MatchString(text) {
 			// A temporary outage can name the model or its internal catalog key.
 			// Neither is evidence that changing the selected model would help.
-			if entry.kind == "model_route" && (modelretry.MissingCatalogKey(text) || modelretry.Temporary(text)) {
+			if entry.kind == "model_route" && !rejectedModelID.MatchString(text) &&
+				(modelretry.MissingCatalogKey(text) || unavailableCatalog.MatchString(text) || modelretry.Temporary(text)) {
 				continue
 			}
 			return entry.kind

@@ -794,12 +794,13 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if s.StartPhase() != "" {
 		r.startPhase(s.SessionID, proto.StartToolsReady)
 	}
-	if policy == freshServer && s.Model != "" && s.Model == before.Model && s.Effort == before.Effort {
+	if policy == freshServer && s.Model != "" && s.Model == before.Model && (p.Effort == "" || p.Effort == before.Effort) {
 		// Recovery resumes the selected native variant. A partial list must
 		// never negotiate a different effort through the picker.
 		if _, ok := n.models[s.Model]; !ok {
 			return errModelsUnread()
 		}
+		s.Effort = before.Effort
 	} else if sample, found := r.catalogFor(s.Launcher); found {
 		selection, _, err := sample.catalog.selection(s.Model, s.Effort, p.Effort != "")
 		if err != nil {
@@ -867,7 +868,7 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 	if _, accepted := r.turnAccepted(before, s, flight, sentAt); !accepted {
 		return nativeSendFailure(context.Canceled)
 	}
-	if err := r.prompt(ctx, s.SessionID, n, cursor, blocks); err != nil {
+	if err := r.prompt(ctx, before, n, cursor, blocks); err != nil {
 		return err
 	}
 	n.correctedStep = max(n.correctedStep, echo)
@@ -875,10 +876,15 @@ func (r *Runtime) sendTurn(ctx context.Context, s row, flight *turnRPC, p parame
 }
 
 // turnRefused withdraws an input the CLI did not take.
-func (r *Runtime) turnRefused(id string, cursor *turnCursor) {
+func (r *Runtime) turnRefused(before row, cursor *turnCursor) {
+	id := before.SessionID
 	r.mu.Lock()
 	r.turns[id] = slices.DeleteFunc(r.turns[id], func(t *turn) bool { return t.cursor == cursor })
 	s := r.sessions[id]
+	// A refused continuation didn't supersede the failure it tried to fix.
+	if s.ActiveTurn == cursor && before.TurnErrorCode == modelCatalogUnavailable {
+		s.TurnErrorCode, s.TurnErrorKind, s.TurnError = before.TurnErrorCode, before.TurnErrorKind, before.TurnError
+	}
 	r.retireInputLocked(&s, cursor)
 	if n := r.natives[id]; n != nil && len(n.held.children) != 0 && !s.hasInput() {
 		if work := r.liveLocked(id); work.endChildren(time.Now().UTC(), n.held.children, false) {
