@@ -787,6 +787,47 @@ class ResidentSourceUpdate(unittest.TestCase):
         }
         return bodies[path], {}
 
+    def test_manager_executable_at_the_edge_switch(self):
+        import time
+        target = self.generation("next")
+        manager = self.root / "bin/persona-manager"
+        observed = []
+
+        def edge(root, request, deadline):
+            if request["t"] == "status":
+                return dict(binary="persona-hub", version="old", pid=42, source_barrier=True)
+            observed.append((request["child"], request["kind"], manager.read_text()))
+
+        with patch.object(source.update, "edge", edge):
+            for child in (False, True):
+                pending = dict(phase="verifying", changed=["hub", "manager"], child=child, rollback=False)
+                self.executor.switch(self.before, target, pending, time.monotonic() + 5)
+                self.assertEqual(manager.read_text(), "next")
+                pending["phase"] = "reverting"
+                self.executor.switch(target, self.before, pending, time.monotonic() + 5)
+                self.assertEqual(manager.read_text(), "old")
+        self.assertEqual(observed, [(False, "deploy", "old"), (False, "rollback", "next"),
+                                    (True, "deploy", "next"), (True, "rollback", "old")])
+
+    def test_rejected_switch_never_wakes_the_manager_service(self):
+        target = self.generation("next")
+        target["roles"]["node"] = self.before["roles"]["node"]
+        manager = self.root / "bin/persona-manager"
+        original = manager.stat().st_ino
+        switches = []
+
+        def refuse(root, request, deadline):
+            if request["t"] == "status":
+                return dict(binary="persona-hub", version="old", pid=42)
+            switches.append((request["kind"], manager.stat().st_ino))
+            if request["kind"] == "deploy":
+                raise RuntimeError("standby refused")
+
+        with patch.object(source.update, "edge", refuse), self.assertRaisesRegex(RuntimeError, "standby refused"):
+            self.executor.activate(target)
+        self.assertEqual(switches, [("deploy", original), ("rollback", original)])
+        self.assert_restored()
+
     def test_verified_resident_stages_without_waiting_and_can_roll_back(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.executor.activate(self.after)

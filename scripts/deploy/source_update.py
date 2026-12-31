@@ -636,9 +636,16 @@ class Executor:
         recovery = pending["phase"] == "reverting"
         reverse = recovery or pending["rollback"]
         changes = pending["changed"]
+        if "hub" in changes and "child" not in pending:
+            _, joined = self.live.roster(deadline)
+            pending["child"] = child_manager(joined)
+            save(self.receipt, self.state)
+        # The slot starts its child from disk. A service watches that path, so
+        # keep its current executable until the edge has moved the route.
+        order = ("manager", "hub") if pending.get("child") else ("hub", "manager")
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             temp = Path(work)
-            for role in ("node", "manager", "hub", "web"):
+            for role in ("node", *order, "web"):
                 if role not in changes:
                     continue
                 record = after["roles"][role]
@@ -669,10 +676,6 @@ class Executor:
             control(self.root / "run/manager-handover.sock", {"op": "rejoin"}, deadline)
 
     def switch_hub(self, record, prior, pending, recovery, deadline):
-        if "child" not in pending:
-            _, joined = self.live.roster(deadline)
-            pending["child"] = child_manager(joined)
-            save(self.receipt, self.state)
         child = pending["child"]
         request = dict(t="switch", kind="rollback" if recovery or pending["rollback"] else "deploy",
                        binary=str(self.root / record["path"]), prev=str(self.stored(prior)),

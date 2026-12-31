@@ -149,11 +149,11 @@ func (w *trafficWriter) FlushError() error {
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
-// observeClientRequest runs after authentication. Only registered app clients
-// are counted; queries, literal paths, headers, request/response bodies and names
-// never enter the key. body_bytes is before outer gzip, not bytes on the wire.
+// observeClientRequest counts registered clients and scoped devices after authentication.
+// Waiting calls are exempt from slow logs, so these buckets also show their recovery.
+// Only route templates and opaque identities enter the key. Bytes precede outer gzip.
 func (h *Hub) observeClientRequest(next http.Handler, w http.ResponseWriter, r *http.Request, p principal) {
-	if p.ID == "" || p.Role != roleFull {
+	if p.ID == "" || p.Role != roleFull && p.Role != roleScoped {
 		next.ServeHTTP(w, r)
 		return
 	}

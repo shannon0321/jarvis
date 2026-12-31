@@ -11,7 +11,25 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 )
+
+func TestTrafficCountsScopedSyncWithoutRoomData(t *testing.T) {
+	var output bytes.Buffer
+	h := &Hub{logger: log.New(&output, "", 0), apiMux: http.NewServeMux()}
+	h.apiMux.HandleFunc(assistantwire.RoomSyncRoute, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	r := httptest.NewRequest(http.MethodPost, relayedRoomSync, nil)
+	h.observeClientRequest(h.apiMux, httptest.NewRecorder(), r, principal{ID: "private-link", Role: roleScoped})
+	h.flushTraffic(time.Now(), true)
+	got := output.String()
+	if !strings.Contains(got, `route="`+assistantwire.RoomSyncRoute+`" event=http action=completed status=200 count=1`) ||
+		strings.Contains(got, relayedRoomSync) || strings.Contains(got, "private-link") {
+		t.Fatalf("missing or identifying sync counters: %s", got)
+	}
+}
 
 func TestTrafficFastRequestsAndPrivacy(t *testing.T) {
 	var output bytes.Buffer
