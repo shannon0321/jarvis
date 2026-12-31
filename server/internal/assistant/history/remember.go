@@ -18,19 +18,24 @@ type rememberWork struct {
 	params   Params
 	page     Page
 	revision int64
+	onStored func()
 }
 
 // RememberSoon queues source coverage after an interactive read. A source has
 // one ordered writer, and compatible overlapping pages share a batch upsert.
-func (d *Domain) RememberSoon(ctx context.Context, st Store, machine, sid string, previous *conversationlog.ConversationHistory, p Params, page Page, revision int64, report func(error)) {
+func (d *Domain) RememberSoon(ctx context.Context, st Store, machine, sid string, previous *conversationlog.ConversationHistory, p Params, page Page, revision int64, report func(error), onStored ...func()) {
 	key := [2]string{machine, sid}
+	var stored func()
+	if len(onStored) > 0 {
+		stored = onStored[0]
+	}
 	d.rememberMu.Lock()
 	queue, active := d.writes[key]
 	if len(queue) >= 4 || !active && len(d.writes) >= 8 {
 		d.rememberMu.Unlock()
 		return // the revision-driven sweep recovers uncached coverage
 	}
-	d.writes[key] = append(queue, rememberWork{context.WithoutCancel(ctx), previous, p, page, revision})
+	d.writes[key] = append(queue, rememberWork{context.WithoutCancel(ctx), previous, p, page, revision, stored})
 	d.rememberMu.Unlock()
 	if !active {
 		go d.drainWrites(st, key, report)
@@ -57,11 +62,17 @@ func (d *Domain) drainWrites(st Store, key [2]string, report func(error)) {
 
 func (d *Domain) writeQueued(ctx context.Context, st Store, key [2]string, queue []rememberWork, report func(error)) {
 	var ready *conversationlog.ConversationPage
+	var notify []func()
 	flush := func() {
 		if ready != nil {
 			if err := d.storePage(ctx, st, *ready); err != nil {
 				report(err)
+			} else {
+				for _, fn := range notify {
+					fn()
+				}
 			}
+			notify = nil
 		}
 	}
 	for _, w := range queue {
@@ -73,10 +84,16 @@ func (d *Domain) writeQueued(ctx context.Context, st Store, key [2]string, queue
 			continue
 		}
 		if ready != nil && mergePages(ready, batch) {
+			if w.onStored != nil {
+				notify = append(notify, w.onStored)
+			}
 			continue
 		}
 		flush()
 		ready = &batch
+		if w.onStored != nil {
+			notify = append(notify, w.onStored)
+		}
 	}
 	flush()
 }

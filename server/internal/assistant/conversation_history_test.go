@@ -358,12 +358,13 @@ func TestHistorySweepStopsReprobingQuietAndZeroRevConversations(t *testing.T) {
 		t.Fatal("historySignal did not wake sync for quiet row")
 	}
 
-	// Node reconnect dirties quiet rows so they revalidate immediately on the next sweep.
+	// Node reconnect dirties quiet rows so they revalidate immediately on the next sweep:
+	// 2 RPCs each (after_seq + BareSource) for the two rev>0 rows, plus 1 full after_seq=0 read for rev=0.
 	reads.Store(0)
 	s.historyMachineReconnected("server")
 	s.historySweep(ctx, st)
-	if got := reads.Load(); got != 6 {
-		t.Fatalf("post-reconnect sweep across 3 quiet rows issued %d RPCs, want 6", got)
+	if got := reads.Load(); got != 5 {
+		t.Fatalf("post-reconnect sweep across 3 quiet rows issued %d RPCs, want 5", got)
 	}
 
 	// Same-rev cache hit must never bypass conversationAvailable after a durable deletion.
@@ -758,6 +759,253 @@ func TestBareSourceConfirmationReadFailureReturnsRetryableError(t *testing.T) {
 	page, ok := res.(historyPage)
 	if callErr != nil || !handled || !ok || !page.Partial {
 		t.Fatalf("historyCall on failed BareSource confirm: handled=%v page=%+v err=%v", handled, res, callErr)
+	}
+}
+
+func TestHistoryReconnectRevZeroSameSeqEditAndInFlightRace(t *testing.T) {
+	s, f, database, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+	const machine, id = "server", "main-chat"
+	k := historyKey{machine, id}
+
+	row := proto.Session{SessionID: id, Assistant: true, Status: proto.StatusIdle, Rev: 0, UpdatedAt: now.Add(-time.Hour), LastText: "answer three"}
+	f.setSessions(machine, row)
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	s.history.mu.Lock()
+	hashBefore := s.history.synced[k].lastTextHash
+	s.history.mu.Unlock()
+	if hashBefore == 0 {
+		t.Fatal("rev=0 sync did not record lastTextHash")
+	}
+
+	// Same-sequence edit on rev=0 across reconnect (even with identical LastText/UpdatedAt).
+	rt.mu.Lock()
+	rt.items[1].Text = "answer one, edited same-seq"
+	rt.after = nil
+	rt.mu.Unlock()
+	s.historyMachineReconnected(machine)
+	s.history.mu.Lock()
+	hashAfterReconnect := s.history.synced[k].lastTextHash
+	s.history.mu.Unlock()
+	if hashAfterReconnect != hashBefore {
+		t.Fatalf("reconnect discarded lastTextHash: got %d, want %d", hashAfterReconnect, hashBefore)
+	}
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	afterSeqs := slices.Clone(rt.after)
+	rt.mu.Unlock()
+	if len(afterSeqs) == 0 || afterSeqs[0] != 0 {
+		t.Fatalf("rev=0 reconnect did not re-read from seq 0: after=%v", afterSeqs)
+	}
+	stored, err := database.ConversationItem(ctx, machine, id, "h1", "a1")
+	if err != nil || stored == nil || stored.Item.Text != "answer one, edited same-seq" {
+		t.Fatalf("rev=0 same-seq edit missed across reconnect: %+v %v", stored, err)
+	}
+
+	// Concurrent reconnect during an in-flight historySync must not be overwritten by the stale completion.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var blockOnce atomic.Bool
+	blockOnce.Store(true)
+	f.answerNode(DeviceSessionItems, func(m string, raw json.RawMessage) (any, error) {
+		if blockOnce.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		return rt.page(m, raw)
+	})
+	s.historyMachineReconnected(machine) // force an in-flight sync
+	done := make(chan error, 1)
+	go func() { done <- s.historySync(ctx, st, machine, row) }()
+	<-entered
+	// While sync is in flight, node reconnects again and edits seq 2 again.
+	rt.mu.Lock()
+	rt.items[1].Text = "answer one, after concurrent reconnect"
+	rt.mu.Unlock()
+	s.historyMachineReconnected(machine)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("in-flight sync error: %v", err)
+	}
+	// The next sync MUST still observe the newer syncGen and pick up the concurrent edit.
+	if err := s.historySync(ctx, st, machine, row); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = database.ConversationItem(ctx, machine, id, "h1", "a1")
+	if err != nil || stored == nil || stored.Item.Text != "answer one, after concurrent reconnect" {
+		t.Fatalf("in-flight completion overwrote reconnect invalidation: %+v %v", stored, err)
+	}
+}
+
+func TestHistoryCallInteractiveWriteAdvancesObservePending(t *testing.T) {
+	s, f, database, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+	const machine, id = "server", "main-chat"
+	k := historyKey{machine, id}
+
+	if err := database.AdoptConversation(ctx, machine, id, "seg-1", "codex", "h1"); err != nil {
+		t.Fatal(err)
+	}
+	row := proto.Session{SessionID: id, Assistant: true, Status: proto.StatusIdle, Rev: 100, UpdatedAt: now.Add(-time.Hour)}
+	f.setSessions(machine, row)
+	s.historySweep(ctx, st)
+
+	// New turn arrives at rev 200; interactive historyCall persists it via RememberSoon before next sweep.
+	rt.mu.Lock()
+	rt.items = append(rt.items, proto.Item{ID: "a4", Seq: 7, Role: "assistant", Kind: proto.KindText, Text: "interactive tail"})
+	rt.mu.Unlock()
+	row.Rev = 200
+	f.setSessions(machine, row)
+	raw, _ := json.Marshal(historyParams{SessionID: id, LazyImages: true})
+	if _, handled, err := s.historyCall(ctx, machine, DeviceSessionItems, raw, historyParams{SessionID: id, LazyImages: true}); err != nil || !handled {
+		t.Fatalf("interactive historyCall: handled=%v err=%v", handled, err)
+	}
+	waitFor(t, "RememberSoon persists rev 200", func() bool {
+		h, err := database.ConversationHistory(ctx, machine, id)
+		return err == nil && h != nil && h.Revision == 200 && h.TailSeq != nil && *h.TailSeq == 7
+	})
+
+	// Next sweep hits complete DB state (h.Revision == 200) and MUST still advance logical source_revision.
+	s.historySweep(ctx, st)
+	c, err := database.LogicalConversation(ctx, machine, id)
+	if err != nil || c == nil || len(c.Segments) == 0 || c.Segments[0].SourceRevision != 200 {
+		t.Fatalf("interactive write missed logical revision observation: %+v %v", c, err)
+	}
+	s.history.mu.Lock()
+	reqLen, doneLen := len(s.history.observeReq), len(s.history.observeDone)
+	s.history.mu.Unlock()
+	if reqLen != 0 || doneLen != 0 {
+		t.Fatalf("observe maps retained caught-up entries: req=%d done=%d", reqLen, doneLen)
+	}
+	_ = k
+}
+
+func TestHistoryObserveMapsPruneAndStandaloneZeroRetention(t *testing.T) {
+	database := todoTestDB(t)
+	wrapped := &failingObserveStore{Store: database}
+	f := newFakeHub().withMachine()
+	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return wrapped }, Logf: testLogf(t)}))
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+	rt := &historyRuntime{history: "h1", items: []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "hi"},
+		{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "hello"},
+	}}
+	f.answerNode(DeviceSessionItems, rt.page)
+	f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
+		return map[string]any{"summary": "ok"}, nil
+	})
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+
+	// Standalone synced session leaves zero entries in observeReq/observeDone.
+	standalone := proto.Session{SessionID: "side-chat", Assistant: true, Status: proto.StatusIdle, Rev: 10, UpdatedAt: now.Add(-time.Hour)}
+	f.setSessions("server", standalone)
+	s.historySweep(ctx, st)
+	s.history.mu.Lock()
+	reqLen, doneLen := len(s.history.observeReq), len(s.history.observeDone)
+	s.history.mu.Unlock()
+	if reqLen != 0 || doneLen != 0 {
+		t.Fatalf("standalone session retained observe entries: req=%d done=%d", reqLen, doneLen)
+	}
+
+	// Session with failed pending observe is pruned cleanly once absent from the machine's list.
+	wrapped.failRev.Store(1)
+	transient := proto.Session{SessionID: "lead-chat", Assistant: true, Status: proto.StatusIdle, Rev: 10, UpdatedAt: now.Add(-time.Hour)}
+	f.setSessions("server", standalone, transient)
+	s.historySweep(ctx, st)
+	s.history.mu.Lock()
+	_, hadReq := s.history.observeReq[historyKey{"server", "lead-chat"}]
+	s.history.mu.Unlock()
+	if !hadReq {
+		t.Fatal("failed observe did not mark observeReq pending")
+	}
+	f.setSessions("server", standalone)
+	s.historySweep(ctx, st)
+	s.history.mu.Lock()
+	_, stillReq := s.history.observeReq[historyKey{"server", "lead-chat"}]
+	_, stillDone := s.history.observeDone[historyKey{"server", "lead-chat"}]
+	_, stillProbed := s.history.probed[historyKey{"server", "lead-chat"}]
+	_, stillProbedGen := s.history.probedGen[historyKey{"server", "lead-chat"}]
+	s.history.mu.Unlock()
+	if stillReq || stillDone || stillProbed || stillProbedGen {
+		t.Fatalf("absent session not pruned: req=%v done=%v probed=%v probedGen=%v", stillReq, stillDone, stillProbed, stillProbedGen)
+	}
+}
+
+func TestHistorySyncedOverflow4097DoesNotEvictProbedOrThrashRPCs(t *testing.T) {
+	s, f, _, rt := historyFixture(t)
+	ctx := t.Context()
+	st := s.historyDB(ctx)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.history.clock = func() time.Time { return now }
+
+	var reads atomic.Int32
+	f.answerNode(DeviceSessionItems, func(m string, raw json.RawMessage) (any, error) {
+		reads.Add(1)
+		return rt.page(m, raw)
+	})
+	old := now.Add(-2 * time.Hour)
+	first := proto.Session{SessionID: "side-chat", Assistant: true, Status: proto.StatusOffline, Rev: 100, UpdatedAt: old}
+	overflow := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusOffline, Rev: 100, UpdatedAt: old}
+	overflowZero := proto.Session{SessionID: "lead-chat", Assistant: true, Status: proto.StatusOffline, Rev: 0, UpdatedAt: old}
+	f.setSessions("server", first, overflow, overflowZero)
+
+	// Sync first, then fill synced/probed to exact capacity (4096) with synthetic fresh quiet entries.
+	if err := s.historySync(ctx, st, "server", first); err != nil {
+		t.Fatal(err)
+	}
+	s.history.mu.Lock()
+	for i := range historyMaxSynced - 1 {
+		k := historyKey{"server", fmt.Sprintf("pad-%04d", i)}
+		s.history.probed[k] = now
+		s.history.probedGen[k] = 0
+		s.history.synced[k] = historySynced{rev: int64(i + 1), updatedAt: old}
+	}
+	s.history.mu.Unlock()
+
+	// Sync the 4,097th (rev>0) and 4,098th (rev=0) quiet sessions past capacity.
+	if err := s.historySync(ctx, st, "server", overflow); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.historySync(ctx, st, "server", overflowZero); err != nil {
+		t.Fatal(err)
+	}
+	s.history.mu.Lock()
+	syncedLen := len(s.history.synced)
+	probedLen := len(s.history.probed)
+	_, firstStillProbed := s.history.probed[historyKey{"server", "side-chat"}]
+	_, overflowProbed := s.history.probed[historyKey{"server", "main-chat"}]
+	_, overflowZeroProbed := s.history.probed[historyKey{"server", "lead-chat"}]
+	s.history.mu.Unlock()
+	if syncedLen != historyMaxSynced {
+		t.Fatalf("synced len = %d, want capped at %d", syncedLen, historyMaxSynced)
+	}
+	if probedLen != historyMaxSynced+2 || !firstStillProbed || !overflowProbed || !overflowZeroProbed {
+		t.Fatalf("probed evicted on synced cap: len=%d first=%v overflow=%v overflowZero=%v", probedLen, firstStillProbed, overflowProbed, overflowZeroProbed)
+	}
+
+	// Subsequent ticks across cached and overflow (both rev>0 and rev=0) quiet rows must issue ZERO RPCs.
+	reads.Store(0)
+	now = now.Add(31 * time.Second)
+	for range 3 {
+		for _, row := range []proto.Session{first, overflow, overflowZero} {
+			if err := s.historySync(ctx, st, "server", row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("4097+ quiet sessions thrashed with %d RPCs, want 0", got)
 	}
 }
 

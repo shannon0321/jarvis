@@ -624,16 +624,26 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		// The next segment knows nothing its predecessor was told. The memory forgets first: nothing can tell the retired
 		// one more, and a crash in between only has things told twice.
 		s.told.Lost(ctx, continuity.Reader{Machine: c.MachineID, Session: c.SessionID})
+		var targetSeg conversationlog.Segment
+		for _, seg := range c.Segments {
+			if seg.ID == op.TargetSegment {
+				targetSeg = seg
+				break
+			}
+		}
 		if err := st.ActivateConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, c.Epoch); err != nil {
 			return err
 		}
 		s.logicalChanged()
+		if targetSeg.MachineID != "" && targetSeg.SessionID != "" {
+			s.historySegmentChanged(targetSeg.MachineID, targetSeg.SessionID)
+		}
 		var err error
 		c, err = st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 		if err != nil {
 			return err
 		}
-		if active, ok := c.Active(); ok {
+		if active, ok := c.Active(); ok && (active.MachineID != targetSeg.MachineID || active.SessionID != targetSeg.SessionID) {
 			s.historySegmentChanged(active.MachineID, active.SessionID)
 		}
 		s.logicalRebind(ctx, c)
