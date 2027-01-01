@@ -283,7 +283,7 @@ func (s *Service) routeInput(ctx context.Context, cfg Settings, g superviseSigna
 		in.Dispatcher = func() string { return s.dispatcherOf(g.Todo, there) }
 	}
 	if found {
-		in.TodoOrigin, in.ConversationAbove = t.Origin, func() string { return s.conversationAbove(ctx, t) }
+		in.TodoOrigin, in.ConversationAbove = t.Origin, func() string { return s.conversationAboveIn(cfg, t) }
 		if t.Supervision != nil {
 			in.TodoSupervisor, in.TodoSupervisorSource = t.Supervision.Supervisor, t.Supervision.SupervisorSource
 			in.MemberOrAgentSupervised = isMemberSupervised(t) || s.agentSupervised(t)

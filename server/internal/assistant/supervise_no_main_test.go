@@ -737,7 +737,8 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 	t.Run("parent closeout told to old Main", func(t *testing.T) { checkParent(t, true) })
 	t.Run("grouping parent follows Main", func(t *testing.T) { checkParent(t, false) })
 
-	t.Run("supervisor-accepted task awaiting Main closeout", func(t *testing.T) {
+	awaitingMain := func(t *testing.T) (*Service, *fakeHub, string) {
+		t.Helper()
 		s, f, root, _ := seatRequest(t, todoTestDB(t))
 		s.superviseTodo(t.Context(), root.ID, "conv1", []string{"Shipped"}, 0)
 		p := planWithTool(t, s, f, part(root.ID, "reserved", nil))
@@ -754,7 +755,12 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 			s.sendDigest(t.Context())
 			return len(supervisionTo(f, "conv1", supervision.MainCloseout)) == 1
 		})
-		// Old Main is replaced without closing p.ID.
+		return s, f, p.ID
+	}
+
+	t.Run("supervisor-accepted task awaiting Main closeout", func(t *testing.T) {
+		s, f, _ := awaitingMain(t)
+		// Old Main is replaced without closing the piece.
 		putMainAway(t, s, f, "new")
 		next := startNextMain(t, s, f)
 		waitFor(t, "next Main told closeout", func() bool {
@@ -767,6 +773,46 @@ func TestFinishedTaskToldToReplacedMainIsToldAgainToNextMain(t *testing.T) {
 		if told := supervisionTo(f, next, supervision.MainCloseout); len(told) != 1 {
 			t.Fatalf("next Main was told %d closeouts (want 1): %q", len(told), told)
 		}
+	})
+
+	t.Run("digest spanning Main replacement", func(t *testing.T) {
+		s, f, id := awaitingMain(t)
+		ctx := t.Context()
+		// Pause runDigest between its availability check and queue claim.
+		// A timer for the successor must wait for this digest to finish.
+		var next string
+		func() {
+			b := &s.supervise
+			b.digestMu.Lock()
+			defer b.digestMu.Unlock()
+			b.routingMu.RLock()
+			defer b.routingMu.RUnlock()
+			here := s.settings(ctx)
+			putMainAway(t, s, f, "new")
+			next = startNextMain(t, s, f)
+			b.dedupMu.Lock()
+			defer b.dedupMu.Unlock()
+			b.Dispatch(ctx, s.supervisionFlow, &b.mu, here.MachineID, here.Main,
+				queueTiming(s.superviseTimings(), 0), &digestRun{s: s, settings: here})
+		}()
+		checkDeliveries := func() {
+			t.Helper()
+			old, got := supervisionTo(f, "conv1", sigMainCloseout), supervisionTo(f, next, sigMainCloseout)
+			if len(old) != 1 || len(got) != 1 || !strings.Contains(old[0], id) || !strings.Contains(got[0], id) {
+				t.Fatalf("%s for %s: conv1=%d %s=%d, want one each", sigMainCloseout, id, len(old), next, len(got))
+			}
+		}
+		checkDeliveries()
+
+		simulateSupervisionRestart(t, s)
+		reloadTodos(t, s)
+		cur := todoNow(s, id)
+		if !cur.AwaitingMain() || cur.Origin != next || cur.Supervision.Above != next {
+			t.Fatalf("reloaded closeout: origin=%q supervision=%+v", cur.Origin, cur.Supervision)
+		}
+		s.superviseWatch(t.Context(), time.Now())
+		s.sendDigest(t.Context())
+		checkDeliveries()
 	})
 }
 
