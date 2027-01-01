@@ -316,13 +316,20 @@ func (s *Service) planBatch(ctx context.Context, machine, sessionID string, task
 	if err := s.planBriefs(ctx, machine, sessionID, p.Tasks); err != nil {
 		return proto.ToolResult{}, err
 	}
-	receipt := prompts.PlanReceipt{RulesUnread: s.planRules(ctx, p.Tasks)}
+	rulesUnread := s.planRules(ctx, p.Tasks)
 	admission.parent = parent
 	started, err := s.dispatchPlan(ctx, p, admission)
 	if err != nil {
 		return proto.ToolResult{}, err
 	}
-	receipt.Plan = started.ID
+	receipt, dispatch := s.planReceipts(ctx, sessionID, started, scoped, unconfirmed)
+	receipt.RulesUnread = rulesUnread
+	return toolreg.WorkResult(prompts.RenderPlanReceipt(receipt), dispatch, nil)
+}
+
+// planReceipts describes the admitted plan with the owners recorded when the receipt is built.
+func (s *Service) planReceipts(ctx context.Context, sessionID string, started *TaskPlan, scoped *supervisorPlan, unconfirmed map[string]bool) (prompts.PlanReceipt, proto.WorkReceipt) {
+	receipt := prompts.PlanReceipt{Plan: started.ID}
 	if scoped == nil {
 		receipt.Parents = s.planParents(ctx, sessionID, started.Tasks)
 	}
@@ -375,7 +382,7 @@ func (s *Service) planBatch(ctx context.Context, machine, sessionID string, task
 		read.Close()
 		receipt.MainOpen = &direct
 	}
-	return toolreg.WorkResult(prompts.RenderPlanReceipt(receipt), dispatch, nil)
+	return receipt, dispatch
 }
 
 // checkWorkers checks the Agents a task is planned for (workers): their number, each one's role and part, and the criteria
