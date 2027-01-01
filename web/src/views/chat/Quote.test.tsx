@@ -14,7 +14,7 @@ const reply = "## 结论\n\n- **第一条**：改好了\n- 第二条 `code`\n\n>
 
 describe("引用 above the composer", () => {
   it("says who and when, the words without Markdown, and × to drop it", () => {
-    expect(quoteSource({ text: "x", from: "Persona", ts: new Date(2026, 10, 5, 16, 45).toISOString() })).toMatch(/^引用 Persona · (\d+月\d+日 )?16:45$/);
+    expect(quoteSource({ text: "x", from: "Persona", ts: new Date(new Date().getFullYear(), 10, 5, 16, 45).toISOString() })).toMatch(/^引用 Persona · (\d+月\d+日 )?16:45$/);
     expect(quoteSource({ text: "x" })).toBe("引用");
     const html = renderToStaticMarkup(<QuoteBar quote={{ text: reply, from: "Persona" }} onRemove={() => {}} />);
     expect(html).toContain("结论 第一条：改好了 第二条 code 里面的引用");
