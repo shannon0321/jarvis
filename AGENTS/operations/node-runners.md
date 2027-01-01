@@ -102,10 +102,18 @@ until one does the older generation serves. The host (`node/runnergen`) then:
 - moves a live session only at a quiet boundary. A driver advertising `ownership_epoch` snapshots the
   session without stopping it. The successor validates that snapshot. The host journals it, seals the
   unchanged source against native writes, commits the successor registration and epoch, and verifies
-  adoption before releasing the predecessor. A pre-`ownership_epoch` predecessor draining into an
-  `ownership_epoch` successor releases quiet sessions via legacy `runtime.release`, journals the record
-  immediately, and completes adoption on the successor (reconciling via `runtime.ownership`), while
-  active turns stay refused as busy until quiet. If the serving target itself lacks `ownership_epoch`,
+  adoption before releasing the predecessor. Pre-`ownership_epoch` predecessors lack non-destructive
+  live snapshot/seal RPCs (`runtime.prepare_release`/`runtime.seal`) and disable idle reaping while
+  draining: to drain their quiet sessions onto an `ownership_epoch` successor without leaving superseded
+  runners pinned, the host fences host-dispatched mutations and waits out in-flight legacy host calls,
+  snapshots the target's baseline freshness (`runtime.offline_records`), calls legacy `runtime.release`
+  (which the predecessor refuses with `agent_busy` if any turn, command, or card is active), immediately
+  journals a target-fenced `Pending` record, adopts with freshness checks (`runtime.adopt_batch` /
+  `runtime.adopt` plus `runtime.ownership` / `runtime.writer` reconciliation), and commits durable epoch
+  advancement before updating host routing. Because pre-epoch binaries delete the in-memory session inside
+  `runtime.release`, that legacy upgrade bridge has an unavoidable single-RPC `runtime.release` -> journal
+  crash window until all runners advertise `ownership_epoch`; the strict commit-before-release invariant
+  holds unconditionally for all `ownership_epoch` transfers. If the serving target lacks `ownership_epoch`,
   live moves wait without retry storms; processless sessions can still move through the offline batch protocol.
 - keeps each session's epoch and unfinished record in `run/runners/session-ownership.json`. The host
   imports `session-epochs.json` on first use. A legacy host can rewrite its own journal during rollback

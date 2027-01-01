@@ -16,6 +16,10 @@ const codeUnsupported = "unsupported"
 // retains its process and the target has only validated the record. Afterwards
 // recovery can only finish the committed transfer, never undo it on a timeout.
 func (c *Coordinator) move(ctx context.Context, from, to Runner, id string) error {
+	return c.moveWithBatch(ctx, from, to, id, nil)
+}
+
+func (c *Coordinator) moveWithBatch(ctx context.Context, from, to Runner, id string, batch func(Runner) OfflineRunner) error {
 	source, target := from.Conn(), to.Conn()
 	if source.Drain != Draining || target.Drain != Serving || source.Kind != target.Kind {
 		return ErrMoving
@@ -29,13 +33,13 @@ func (c *Coordinator) move(ctx context.Context, from, to Runner, id string) erro
 		}
 	}
 	if !supportsOwnershipEpoch(from) {
-		return c.moveLegacy(ctx, from, to, id)
+		return c.moveLegacy(ctx, from, to, id, batch)
 	}
-	epoch, ok := c.reserve(id, source, target)
+	epoch, tok, ok := c.reserve(id, source, target)
 	if !ok {
 		return ErrMoving
 	}
-	defer c.Moves.End(id, false)
+	defer c.Moves.releaseToken(id, tok)
 	record, err := c.snapshot(ctx, from, id, epoch)
 	if err != nil {
 		return err
@@ -106,11 +110,11 @@ func (c *Coordinator) restore(ctx context.Context, r Runner, id string, e epoch)
 	if conn.Drain != Serving || c.SourceGone == nil || !c.SourceGone(e.Handoff.Kind, e.Handoff.To) {
 		return 0, ErrMoving
 	}
-	n, ok := c.Moves.Begin(id)
+	n, tok, ok := c.Moves.beginToken(id, nil)
 	if !ok {
 		return 0, ErrMoving
 	}
-	defer c.Moves.End(id, false)
+	defer c.Moves.releaseToken(id, tok)
 	if n != e.N || c.Moves.Owner(id) != e.Handoff.To {
 		return 0, ErrMoving
 	}
@@ -200,16 +204,48 @@ func (c *Coordinator) transfer(ctx context.Context, id string, p *Pending, from,
 }
 
 // moveLegacy drains a quiet session off a pre-ownership_epoch predecessor onto an ownership_epoch successor.
-// Pre-epoch runners lack runtime.prepare_release/seal and disable idle reaping while draining, so releasing at a
-// quiet boundary (which the runner refuses with agent_busy if any turn, command, or open card is active) and
-// immediately journaling Pending before adoption lets superseded pre-epoch runners drain cleanly without cutting turns.
-func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string) error {
+// Pre-epoch runners lack runtime.prepare_release/seal and disable idle reaping while draining, so the host fences
+// host mutations via Moves.activeCalls/moving, captures target freshness before touching the predecessor, invokes
+// legacy runtime.release (which the predecessor refuses with agent_busy if any turn/command/card is active),
+// immediately journals a target-fenced Pending record, adopts with freshness checks, and commits durably before OnMoved.
+func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string, batch func(Runner) OfflineRunner) error {
 	source, target := from.Conn(), to.Conn()
-	curEpoch, ok := c.reserve(id, source, target)
+	curEpoch, tok, ok, busy := c.reserveLegacy(id, source, target)
 	if !ok {
+		if busy {
+			return &rpc.Error{Code: codeBusy, Message: "the session has a host command in flight"}
+		}
 		return ErrMoving
 	}
-	defer c.Moves.End(id, false)
+	defer c.Moves.releaseToken(id, tok)
+	pair := handoff{Kind: source.Kind, From: registration(source), To: registration(target)}
+	staleCopy := pair.To != 0 && c.Moves.Owner(id) == pair.To && !from.Owns(id)
+	if batch == nil {
+		batch = newBatchPeers(ctx)
+	}
+	toBatch := batch(to)
+	var before *string
+	var commitRetained bool
+	if !staleCopy && toBatch != nil {
+		baseline, err := offlineCall(ctx, toBatch.SnapshotOffline, []OfflineMove{{ID: id, Epoch: curEpoch}})
+		if err != nil {
+			return err
+		}
+		switch {
+		case baseline[0].Err == nil && baseline[0].Before != nil:
+			b := *baseline[0].Before
+			before = &b
+		case baseline[0].Err != nil && baseline[0].Err.Code == proto.CodeNotFound:
+			empty := ""
+			before = &empty
+		case baseline[0].Err != nil && baseline[0].Err.Code == codeBusy && to.Owns(id) && !from.Owns(id) &&
+			c.confirm(ctx, to, "runtime.writer", id, curEpoch, nil) == nil:
+			staleCopy = true
+			commitRetained = true
+		default:
+			return baseline[0].Err
+		}
+	}
 	var released struct {
 		ID     string          `json:"session_id"`
 		Epoch  int64           `json:"epoch"`
@@ -217,7 +253,8 @@ func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string
 	}
 	if err := c.call(ctx, from, "runtime.release", map[string]any{"session_id": id, "epoch": curEpoch}, &released); err != nil {
 		var refused *rpc.Error
-		if errors.As(err, &refused) && refused.Code == proto.CodeNotFound {
+		if errors.As(err, &refused) && refused.Code == proto.CodeNotFound && c.OnAbsent != nil {
+			c.OnAbsent(id, from)
 			return nil
 		}
 		return err
@@ -225,45 +262,123 @@ func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string
 	if (released.ID != "" && released.ID != id) || released.Epoch != curEpoch || len(released.Record) == 0 || string(released.Record) == "null" {
 		return fmt.Errorf("invalid legacy release for %s at epoch %d", id, curEpoch)
 	}
-	pair := handoff{Kind: source.Kind, From: registration(source), To: registration(target)}
-	// A stale copy on a pre-epoch runner after the target already owns id: releasing it cleaned up the
-	// predecessor without overwriting the target's live state.
-	if pair.To != 0 && c.Moves.Owner(id) == pair.To && !from.Owns(id) {
+	if staleCopy {
+		if commitRetained {
+			if saveErr := c.Moves.persist(id, func(next *epoch) {
+				next.Pending = nil
+				next.assign(curEpoch, pair)
+			}); saveErr != nil {
+				return saveErr
+			}
+			if c.OnMoved != nil {
+				c.OnMoved(id, from, to)
+			}
+			return nil
+		}
+		if c.OnAbsent != nil {
+			c.OnAbsent(id, from)
+		}
 		return nil
 	}
-	p := &Pending{Kind: pair.Kind, From: pair.From, To: pair.To, Record: released.Record}
+	p := &Pending{
+		Kind:         pair.Kind,
+		From:         pair.From,
+		To:           pair.To,
+		SourceEpoch:  curEpoch,
+		Record:       released.Record,
+		Before:       before,
+		LegacySource: true,
+	}
 	if err := c.Moves.storeLive(id, p, false); err != nil {
+		// Pre-epoch release already deleted the session in from; try to hand the record back before returning.
+		if backErr := c.adopt(context.WithoutCancel(ctx), from, id, curEpoch, released.Record); backErr != nil {
+			return errors.Join(err, fmt.Errorf("return released record to legacy runner: %w", backErr))
+		}
 		return err
 	}
-	if to.Conn().Drain != Serving {
+	return c.finishLegacyAdoption(ctx, id, curEpoch, p, from, to, toBatch)
+}
+
+func (c *Coordinator) observeLegacyTarget(ctx context.Context, id string, curEpoch int64, pair handoff, source, target Runner, toBatch OfflineRunner) (*string, bool, error) {
+	baseline, err := offlineCall(ctx, toBatch.SnapshotOffline, []OfflineMove{{ID: id, Epoch: curEpoch}})
+	if err != nil {
+		return nil, false, err
+	}
+	switch {
+	case baseline[0].Err == nil && baseline[0].Before != nil:
+		b := *baseline[0].Before
+		return &b, false, nil
+	case baseline[0].Err != nil && baseline[0].Err.Code == proto.CodeNotFound:
+		empty := ""
+		return &empty, false, nil
+	case baseline[0].Err != nil && baseline[0].Err.Code == codeBusy && target.Owns(id) &&
+		c.confirm(ctx, target, "runtime.writer", id, curEpoch, nil) == nil:
+		if saveErr := c.Moves.persist(id, func(next *epoch) {
+			next.Pending = nil
+			next.assign(curEpoch, pair)
+		}); saveErr != nil {
+			return nil, false, saveErr
+		}
+		if c.OnMoved != nil && source != nil && source.Conn().Serial != target.Conn().Serial {
+			c.OnMoved(id, source, target)
+		}
+		return nil, true, nil
+	default:
+		return nil, false, baseline[0].Err
+	}
+}
+
+func (c *Coordinator) finishLegacyAdoption(ctx context.Context, id string, curEpoch int64, p *Pending, source, target Runner, toBatch OfflineRunner) error {
+	cur := target.Conn()
+	if cur.Drain != Serving {
 		return ErrMoving
 	}
-	if err := c.adopt(ctx, to, id, curEpoch+1, released.Record); err != nil {
-		if c.confirm(context.WithoutCancel(ctx), to, "runtime.ownership", id, curEpoch+1, nil) != nil {
-			var refused *rpc.Error
-			if errors.As(err, &refused) && refused.Code == codeBusy && to.Owns(id) &&
-				c.confirm(context.WithoutCancel(ctx), to, "runtime.writer", id, curEpoch, nil) == nil {
-				if saveErr := c.Moves.persist(id, func(next *epoch) {
-					next.Pending = nil
-					next.assign(curEpoch, pair)
-				}); saveErr != nil {
-					return saveErr
-				}
-				if c.OnMoved != nil {
-					c.OnMoved(id, from, to)
-				}
-				return nil
+	if !supportsOwnershipEpoch(target) {
+		return &rpc.Error{Code: codeUnsupported, Message: "target runner does not support ownership_epoch"}
+	}
+	pair := handoff{Kind: p.Kind, From: p.From, To: registration(cur)}
+	var err error
+	if toBatch != nil && p.Before != nil {
+		var reply []OfflineMove
+		reply, err = offlineCall(ctx, toBatch.AdoptOffline, []OfflineMove{{ID: id, Epoch: curEpoch + 1, Record: p.Record, Before: p.Before}})
+		if err == nil && reply[0].Err != nil {
+			err = reply[0].Err
+		}
+	} else {
+		err = c.adopt(ctx, target, id, curEpoch+1, p.Record)
+	}
+	if err != nil {
+		var refused *rpc.Error
+		if errors.As(err, &refused) && refused.Code == codeBusy && target.Owns(id) &&
+			c.confirm(context.WithoutCancel(ctx), target, "runtime.writer", id, curEpoch, nil) == nil {
+			if saveErr := c.Moves.persist(id, func(next *epoch) {
+				next.Pending = nil
+				next.assign(curEpoch, pair)
+			}); saveErr != nil {
+				return saveErr
 			}
-			c.adoptionFailed(id, pair, from, to, err)
+			if p.LegacySource && c.OnMoved != nil && source != nil && source.Conn().Serial != cur.Serial {
+				c.OnMoved(id, source, target)
+			}
+			return nil
+		}
+		if adoptionWaiting(id, pair, source, target, err) != nil ||
+			c.confirm(context.WithoutCancel(ctx), target, "runtime.ownership", id, curEpoch+1, nil) != nil {
+			c.adoptionFailed(id, pair, source, target, err)
 			return err
 		}
 	}
-	if c.OnMoved != nil {
-		c.OnMoved(id, from, to)
+	// Commit durable epoch advancement BEFORE updating host routing (OnMoved) or releasing the move token.
+	if saveErr := c.Moves.commitToken(id, pair.To); saveErr != nil {
+		return saveErr
 	}
-	if err := c.Moves.end(id, true, pair.To); err != nil {
-		return err
+	if p.LegacySource && c.OnMoved != nil && source != nil && source.Conn().Serial != cur.Serial {
+		c.OnMoved(id, source, target)
 	}
-	c.logf("session %s moved from legacy runner %d to %d (epoch %d)", id, source.Serial, target.Serial, curEpoch+1)
+	if source != nil && source.Conn().Serial != cur.Serial {
+		c.logf("session %s moved from legacy runner %d to %d (epoch %d)", id, source.Conn().Serial, cur.Serial, curEpoch+1)
+	} else {
+		c.logf("session %s: its cut move finished on runner %d (epoch %d)", id, cur.Serial, curEpoch+1)
+	}
 	return nil
 }

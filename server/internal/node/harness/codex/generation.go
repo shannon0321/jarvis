@@ -145,6 +145,9 @@ func (r *Runtime) Adopt(id string, record json.RawMessage) error {
 	if r.adoptionBusyLocked(id) {
 		return harness.ErrBusy
 	}
+	if old := r.sessions[id]; old != nil && !s.row.UpdatedAt.IsZero() && s.row.UpdatedAt.Before(old.row.UpdatedAt) {
+		return nil
+	}
 	if err := r.saveLocked(s); err != nil {
 		return err
 	}

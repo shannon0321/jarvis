@@ -866,3 +866,25 @@ func TestGenerationRejectsStaleNativeWrites(t *testing.T) {
 		t.Fatal("stale release succeeded")
 	}
 }
+
+func TestAdoptDoesNotOverwriteNewerOfflineSession(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(RuntimeConfig{State: filepath.Join(t.TempDir(), "state.json")})
+	const id = "agy-freshness"
+	newer := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	older := newer.Add(-time.Hour)
+	newRec, _ := json.Marshal(row{SessionID: id, Conversation: "c1", Title: "newer", UpdatedAt: newer})
+	oldRec, _ := json.Marshal(row{SessionID: id, Conversation: "c1", Title: "older", UpdatedAt: older})
+	if err := r.Adopt(id, newRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Adopt(id, oldRec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	got := r.sessions[id].Title
+	r.mu.Unlock()
+	if got != "newer" {
+		t.Fatalf("single Adopt overwrote newer offline record: title=%q, want newer", got)
+	}
+}

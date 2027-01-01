@@ -320,12 +320,12 @@ func (r *Runtime) adoptLocked(id string, record json.RawMessage, offline bool, b
 	if prepare {
 		return false, nil
 	}
-	if old, ok := r.sessions[id]; offline && ok && !old.discovered {
+	if old, ok := r.sessions[id]; ok && !old.discovered {
 		if _, elder := r.elders[id]; !elder {
-			if s.UpdatedAt.Before(old.UpdatedAt) {
+			if (offline || !s.UpdatedAt.IsZero()) && s.UpdatedAt.Before(old.UpdatedAt) {
 				return false, nil
 			}
-			if before != nil {
+			if offline && before != nil {
 				current, err := r.releaseRecordLocked(id, old)
 				if err != nil {
 					return false, err

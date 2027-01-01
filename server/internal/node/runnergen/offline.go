@@ -47,7 +47,7 @@ func newBatchPeers(ctx context.Context) func(Runner) OfflineRunner {
 }
 
 // moveOffline reports progress or a fresh admission on the source. Either clears its retirement timer.
-func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, ids []string, previous map[string]retry) bool {
+func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, ids []string, previous map[retryKey]retry) bool {
 	src, dst := source.Conn(), target.Conn()
 	pair := handoff{Kind: src.Kind, From: registration(src), To: registration(dst)}
 	entries := make([]OfflineMove, 0, len(ids))
@@ -58,7 +58,7 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 		if c.deferred(id, pair, previous, source, target) {
 			continue
 		}
-		if epoch, ok := c.reserve(id, src, dst); ok {
+		if epoch, _, ok := c.reserve(id, src, dst); ok {
 			entries = append(entries, OfflineMove{ID: id, Epoch: epoch})
 		}
 	}
@@ -82,7 +82,7 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 		case e.Err == nil && len(e.Record) != 0 && string(e.Record) != "null":
 			released = append(released, e)
 		case e.Err != nil && e.Err.Code == codeBusy:
-			working = working || previous[e.ID].tries == 0
+			working = working || previous[retryKey{id: e.ID, from: pair.From}].tries == 0
 			c.failed(e.ID, pair, previous)
 		default:
 			c.failed(e.ID, pair, previous)
@@ -130,7 +130,7 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 	return working || len(moved) != 0 || len(changed) != 0
 }
 
-func (c *Coordinator) resumeOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, ids []string, unfinished map[string]*Pending, pair handoff, previous map[string]retry) {
+func (c *Coordinator) resumeOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, ids []string, unfinished map[string]*Pending, pair handoff, previous map[retryKey]retry) {
 	entries := make([]OfflineMove, 0, len(ids))
 	for _, id := range ids {
 		p := unfinished[id]
@@ -163,7 +163,7 @@ func (c *Coordinator) retainedWriter(ctx context.Context, target Runner, e Offli
 	}) == nil
 }
 
-func (c *Coordinator) transferOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, entries []OfflineMove, pair handoff, previous map[string]retry) (moved, changed []string, waits map[string]*adoptionWait) {
+func (c *Coordinator) transferOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, entries []OfflineMove, pair handoff, previous map[retryKey]retry) (moved, changed []string, waits map[string]*adoptionWait) {
 	released, changed, err := c.commitOffline(ctx, source, target, from, entries, pair)
 	if err != nil && (source != nil || !errors.Is(err, ErrMoving)) {
 		c.batchFailed("finish release", pair, entries, previous, err)
@@ -254,7 +254,7 @@ func (c *Coordinator) completeOffline(entries []OfflineMove, moved, changed []st
 	}
 }
 
-func (c *Coordinator) batchFailed(action string, pair handoff, entries []OfflineMove, previous map[string]retry, err error) {
+func (c *Coordinator) batchFailed(action string, pair handoff, entries []OfflineMove, previous map[retryKey]retry, err error) {
 	c.logf("runner handoff (%s): %s %d offline sessions: %v", pair.Kind, action, len(entries), err)
 	for _, e := range entries {
 		c.failed(e.ID, pair, previous)

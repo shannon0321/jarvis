@@ -307,3 +307,25 @@ func TestLegacyHostCanUseAnAdoptedSession(t *testing.T) {
 	f.call(t, "runtime.adopt", map[string]any{"session_id": sid, "epoch": 5, "record": stored{Session: sid, Launcher: "wrapped", Cwd: t.TempDir()}}, nil)
 	f.call(t, "session.rename", map[string]any{"session_id": sid, "title": "legacy"}, nil)
 }
+
+func TestAdoptDoesNotOverwriteNewerOfflineSession(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{State: filepath.Join(t.TempDir(), "state.json")})
+	newer := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	older := newer.Add(-time.Hour)
+	dir := t.TempDir()
+	newRec, _ := json.Marshal(stored{Session: sid, Launcher: "wrapped", Cwd: dir, Title: "newer", UpdatedAt: newer})
+	oldRec, _ := json.Marshal(stored{Session: sid, Launcher: "wrapped", Cwd: dir, Title: "older", UpdatedAt: older})
+	if err := r.Adopt(sid, newRec); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Adopt(sid, oldRec); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	got := r.sessions[sid].row.Title
+	r.mu.Unlock()
+	if got != "newer" {
+		t.Fatalf("single Adopt overwrote newer offline record: title=%q, want newer", got)
+	}
+}

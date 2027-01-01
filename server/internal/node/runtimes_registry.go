@@ -1133,3 +1133,19 @@ func (b *runtimeRegistry) moved(id string, from, to *runtimeConn) {
 	}
 	b.recomputeOwners()
 }
+
+// dropSession removes an absent session row from h's inventory (for example when a draining runner answers
+// not_found during handover) so the host does not keep retrying handover on stale inventory.
+func (b *runtimeRegistry) dropSession(id string, h *runtimeConn) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	h.mu.Lock()
+	sessions, _, found := harness.TakeSession(h.sessions, id)
+	if found {
+		h.setSessionsLocked(sessions)
+	}
+	h.mu.Unlock()
+	if found {
+		b.recomputeOwners()
+	}
+}

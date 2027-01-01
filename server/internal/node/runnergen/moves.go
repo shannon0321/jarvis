@@ -18,14 +18,15 @@ import (
 // and an answer for another epoch is not applied. A call about a session waits while it moves (Wait), so its next
 // message reaches the generation it moved to.
 type Moves struct {
-	path    string
-	invalid bool // a damaged journal cannot establish ownership
-	write   func(string, []byte, os.FileMode) error
-	journal sync.Mutex // serializes disk snapshots, independent of admission
-	mu      sync.Mutex
-	epochs  map[string]epoch
-	roles   bool // drain changes exclude move admission
-	moving  map[string]chan struct{}
+	path        string
+	invalid     bool // a damaged journal cannot establish ownership
+	write       func(string, []byte, os.FileMode) error
+	journal     sync.Mutex // serializes disk snapshots, independent of admission
+	mu          sync.Mutex
+	epochs      map[string]epoch
+	roles       bool // drain changes exclude move admission
+	moving      map[string]chan struct{}
+	activeCalls map[string]int // in-flight host mutations on pre-ownership_epoch runners
 }
 
 type epoch struct {
@@ -42,14 +43,15 @@ type epoch struct {
 // Pending keeps the source record until the handover is confirmed.
 type Pending struct {
 	// Epoch pins a live transfer to To. Zero is an offline or legacy record.
-	SourceEpoch int64           `json:"source_epoch,omitempty"`
-	Epoch       int64           `json:"epoch,omitempty"`
-	To          int64           `json:"to,omitempty"`
-	From        int64           `json:"from,omitempty"`
-	Kind        string          `json:"kind"`
-	Record      json.RawMessage `json:"record"`
-	Offline     bool            `json:"offline,omitempty"`
-	Before      *string         `json:"before,omitempty"`
+	SourceEpoch  int64           `json:"source_epoch,omitempty"`
+	Epoch        int64           `json:"epoch,omitempty"`
+	To           int64           `json:"to,omitempty"`
+	From         int64           `json:"from,omitempty"`
+	Kind         string          `json:"kind"`
+	Record       json.RawMessage `json:"record"`
+	Offline      bool            `json:"offline,omitempty"`
+	Before       *string         `json:"before,omitempty"`
+	LegacySource bool            `json:"legacy_source,omitempty"`
 }
 
 // An adoption refusal belongs to the released epoch. Keep it across host
@@ -145,13 +147,35 @@ func (m *Moves) pending(id string) *Pending {
 }
 
 func (m *Moves) begin(id string, pending *Pending) (int64, bool) {
+	n, _, ok := m.beginToken(id, pending)
+	return n, ok
+}
+
+func (m *Moves) beginToken(id string, pending *Pending) (int64, chan struct{}, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.invalid || m.roles || m.moving[id] != nil || m.epochs[id].Pending != pending {
-		return 0, false
+		return 0, nil, false
 	}
-	m.moving[id] = make(chan struct{})
-	return m.epochs[id].N, true
+	tok := make(chan struct{})
+	m.moving[id] = tok
+	return m.epochs[id].N, tok, true
+}
+
+// beginLegacyToken reserves id for a legacy pre-ownership_epoch release only when no legacy host mutation
+// is currently in flight for id, closing the race between host Admit and runtime.release.
+func (m *Moves) beginLegacyToken(id string) (int64, chan struct{}, bool, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.invalid || m.roles || m.moving[id] != nil || m.epochs[id].Pending != nil {
+		return 0, nil, false, false
+	}
+	if m.activeCalls[id] > 0 {
+		return 0, nil, false, true
+	}
+	tok := make(chan struct{})
+	m.moving[id] = tok
+	return m.epochs[id].N, tok, true, false
 }
 
 func (m *Moves) releaseBatch(entries []OfflineMove, source Conn, to int64) error {
@@ -211,17 +235,30 @@ func (m *Moves) update(change func(map[string]epoch) bool) error {
 
 // reserve includes the durable owner check in the admission decision. A
 // different inventory cannot substitute for an absent generation.
-func (c *Coordinator) reserve(id string, source, target Conn) (int64, bool) {
-	epoch, ok := c.Moves.Begin(id)
+func (c *Coordinator) reserve(id string, source, target Conn) (int64, chan struct{}, bool) {
+	epoch, tok, ok := c.Moves.beginToken(id, nil)
 	if !ok {
-		return 0, false
+		return 0, nil, false
 	}
 	owner := c.Moves.Owner(id)
 	if owner != 0 && owner != registration(source) && owner != registration(target) && (c.SourceGone == nil || !c.SourceGone(source.Kind, owner)) {
-		c.Moves.End(id, false)
-		return 0, false
+		c.Moves.releaseToken(id, tok)
+		return 0, nil, false
 	}
-	return epoch, true
+	return epoch, tok, true
+}
+
+func (c *Coordinator) reserveLegacy(id string, source, target Conn) (int64, chan struct{}, bool, bool) {
+	epoch, tok, ok, busy := c.Moves.beginLegacyToken(id)
+	if !ok {
+		return 0, nil, false, busy
+	}
+	owner := c.Moves.Owner(id)
+	if owner != 0 && owner != registration(source) && owner != registration(target) && (c.SourceGone == nil || !c.SourceGone(source.Kind, owner)) {
+		c.Moves.releaseToken(id, tok)
+		return 0, nil, false, false
+	}
+	return epoch, tok, true, false
 }
 
 // Unfinished returns the durable transfer records to reconcile.
@@ -235,6 +272,25 @@ func (m *Moves) Unfinished() map[string]*Pending {
 		}
 	}
 	return out
+}
+
+// commitToken persists durable epoch advancement while holding tok so the caller can run OnMoved
+// before releaseToken wakes Wait() callers.
+func (m *Moves) commitToken(id string, to int64) error {
+	return m.update(func(rows map[string]epoch) bool { advance(rows, id, to); return true })
+}
+
+// releaseToken releases only the caller's exact reservation token, never a newer reservation for id.
+func (m *Moves) releaseToken(id string, tok chan struct{}) {
+	if tok == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.moving[id] == tok {
+		close(tok)
+		delete(m.moving, id)
+	}
+	m.mu.Unlock()
 }
 
 // End ends id's move; moved: it reached the other generation, at the next epoch, and its pending record is done.
@@ -407,25 +463,63 @@ func (m *Moves) Owner(id string) int64 {
 	return 0
 }
 
-// Writer checks the durable receipt at dispatch, including for callers that
-// captured a connection before the move started.
-func (c *Coordinator) Writer(ctx context.Context, id string, r Runner) (int64, error) {
+// Admit checks the durable receipt at dispatch and, for pre-ownership_epoch runners that cannot enforce
+// epochs on the wire, tracks the in-flight host mutation until done() runs so legacy release cannot race it.
+func (c *Coordinator) Admit(ctx context.Context, id string, r Runner) (int64, func(), error) {
 	conn := r.Conn()
 	m := c.Moves
+	legacy := !supportsOwnershipEpoch(r)
 	m.mu.Lock()
 	e := m.epochs[id]
 	moving := m.invalid || m.moving[id] != nil || e.Pending != nil
+	if !moving && legacy {
+		if m.activeCalls == nil {
+			m.activeCalls = map[string]int{}
+		}
+		m.activeCalls[id]++
+	}
 	m.mu.Unlock()
 	if moving {
-		return 0, ErrMoving
+		return 0, nil, ErrMoving
+	}
+	release := func() {}
+	if legacy {
+		var once sync.Once
+		release = func() {
+			once.Do(func() {
+				m.mu.Lock()
+				if m.activeCalls[id] <= 1 {
+					delete(m.activeCalls, id)
+				} else {
+					m.activeCalls[id]--
+				}
+				m.mu.Unlock()
+			})
+		}
 	}
 	if c.ListedOwner != nil {
 		if owner := c.ListedOwner(id); owner != 0 && owner != registration(conn) {
-			return 0, ErrMoving
+			release()
+			return 0, nil, ErrMoving
 		}
 	}
 	if h := e.Handoff; e.Live && h.To != registration(conn) {
-		return c.restore(ctx, r, id, e)
+		release()
+		epoch, err := c.restore(ctx, r, id, e)
+		if err != nil {
+			return 0, nil, err
+		}
+		return epoch, func() {}, nil
 	}
-	return e.N, nil
+	return e.N, release, nil
+}
+
+// Writer checks the durable receipt at dispatch, including for callers that
+// captured a connection before the move started.
+func (c *Coordinator) Writer(ctx context.Context, id string, r Runner) (int64, error) {
+	epoch, done, err := c.Admit(ctx, id, r)
+	if done != nil {
+		done()
+	}
+	return epoch, err
 }

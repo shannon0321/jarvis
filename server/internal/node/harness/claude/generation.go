@@ -204,7 +204,8 @@ func (r *Runtime) Adopt(id string, record json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err := r.installAdoption(id, s, false, nil); err != nil {
+	_, adopted, err := r.installAdoption(id, s, false, nil)
+	if err != nil || !adopted {
 		return err
 	}
 	return r.keep(v)
@@ -259,7 +260,7 @@ func (r *Runtime) installAdoption(id string, s *session, offline bool, before *s
 	if busy || r.sessions[id] != old {
 		return nil, false, harness.ErrBusy
 	}
-	if offline && newer {
+	if newer && (offline || !s.row.UpdatedAt.IsZero()) {
 		return nil, false, nil
 	}
 	r.sessions[id] = s

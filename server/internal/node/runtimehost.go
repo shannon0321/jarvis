@@ -740,6 +740,7 @@ func (rh *RuntimeHost) coordinator() *runnergen.Coordinator {
 			OnBatchMoved: func(ids []string, from, to runnergen.Runner) {
 				rh.reg.movedOffline(ids, from.(genRunner).h, to.(genRunner).h)
 			},
+			OnAbsent: func(id string, from runnergen.Runner) { rh.reg.dropSession(id, from.(genRunner).h) },
 			RetireEmpty: func(r runnergen.Runner) {
 				h := r.(genRunner).h
 				rec := h.runnerRecord()

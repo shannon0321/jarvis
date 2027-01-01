@@ -902,10 +902,11 @@ func (h *runtimeConn) Call(ctx context.Context, method string, params, out any) 
 				}
 			}
 			h.mu.Unlock()
-			epoch, err := h.coordinator.Writer(ctx, id, genRunner{h: h})
+			epoch, done, err := h.coordinator.Admit(ctx, id, genRunner{h: h})
 			if err != nil {
 				return rpc.NotSent(err)
 			}
+			defer done()
 			if enabled {
 				switch request := params.(type) {
 				case map[string]any:

@@ -549,6 +549,7 @@ func TestPreEpochRunnerDrainsThroughRuntimeHostWithoutBlankErrors(t *testing.T) 
 	t.Cleanup(func() { _ = hostEnd.Close(); _ = runnerEnd.Close() })
 	var legacyMu sync.Mutex
 	legacyBusy := map[string]bool{"working": true}
+	legacyAbsent := map[string]bool{}
 	var legacyCalls []string
 	legacyPeer := rpc.New("legacy-runner", runnerEnd)
 	legacyPeer.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
@@ -565,6 +566,9 @@ func TestPreEpochRunnerDrainsThroughRuntimeHostWithoutBlankErrors(t *testing.T) 
 		case "runtime.drain":
 			return map[string]any{"held": 2}, nil
 		case "runtime.release":
+			if legacyAbsent[p.ID] {
+				return nil, &rpc.Error{Code: proto.CodeNotFound, Message: "not found"}
+			}
 			if legacyBusy[p.ID] {
 				return nil, &rpc.Error{Code: "agent_busy", Message: "the session is at work"}
 			}
@@ -625,5 +629,15 @@ func TestPreEpochRunnerDrainsThroughRuntimeHostWithoutBlankErrors(t *testing.T) 
 	}
 	if h, _, _ := rh.reg.belongs("working"); h != current || rh.coordinator().Moves.Epoch("working") != 1 {
 		t.Fatalf("working session after moveNow: owner_is_current=%v epoch=%d", h == current, rh.coordinator().Moves.Epoch("working"))
+	}
+
+	// If legacy reports not_found for a stale row, OnAbsent drops it from runtimeRegistry cleanly.
+	legacyMu.Lock()
+	legacyAbsent["ghost"] = true
+	legacyMu.Unlock()
+	rh.reg.setSessions(legacy, []proto.Session{{SessionID: "ghost", Status: proto.StatusIdle}})
+	rh.generationPass(t.Context())
+	if rh.reg.ownerOf("ghost") != nil {
+		t.Fatal("not_found on legacy release left stale row in runtimeRegistry")
 	}
 }

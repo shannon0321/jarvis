@@ -644,7 +644,7 @@ func TestExhaustedTransferHoldsOnlyItsOwnSession(t *testing.T) {
 	if err := m.storeLive("s", p, true); err != nil {
 		t.Fatal(err)
 	}
-	c := &Coordinator{Moves: m, retries: map[string]retry{"s": {epoch: 1, pair: pair, tries: moveAttempts}}}
+	c := &Coordinator{Moves: m, retries: map[retryKey]retry{{id: "s", from: pair.From}: {epoch: 1, pair: pair, tries: moveAttempts}}}
 	runners := []Runner{a, b}
 	for range 3 {
 		c.Pass(t.Context(), runners)
@@ -897,3 +897,264 @@ type staleCopyRunner struct {
 }
 
 func (r staleCopyRunner) Owns(string) bool { return r.owned }
+
+func TestPreEpochP1Hardening(t *testing.T) {
+	t.Parallel()
+
+	t.Run("P1_1 journal save failure after legacy release returns record to predecessor", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "epochs.json")
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := fixtureRunner("codex", 2, false)
+		m := Open(path)
+		m.write = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
+		c := &Coordinator{Moves: m}
+		legacy.SetDrain(Draining)
+		target.SetDrain(Serving)
+		err := c.Move(t.Context(), legacy, target, "s")
+		if err == nil || !strings.Contains(err.Error(), "disk full") {
+			t.Fatalf("err = %v, want disk full", err)
+		}
+		// Takeback runtime.adopt restored the session on legacy instead of silently stranding it.
+		if !legacy.Owns("s") || target.Owns("s") || len(m.Unfinished()) != 0 {
+			t.Fatalf("after journal failure: legacy=%v target=%v unfinished=%d", legacy.sessions, target.sessions, len(m.Unfinished()))
+		}
+	})
+
+	t.Run("P1_2 Admit and legacy release mutually fence concurrent host RPCs", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "claude", Outdated: true, Drain: Draining},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := fixtureRunner("claude", 2, false)
+		target.SetDrain(Serving)
+		c := &Coordinator{Moves: Open("")}
+
+		// Case A: in-flight legacy Admit blocks legacy release without calling runtime.release.
+		_, done, err := c.Admit(t.Context(), "s", legacy)
+		if err != nil {
+			t.Fatalf("Admit: %v", err)
+		}
+		var busyErr *rpc.Error
+		if err := c.Move(t.Context(), legacy, target, "s"); !errors.As(err, &busyErr) || busyErr.Code != codeBusy {
+			t.Fatalf("Move during active legacy Admit = %v, want agent_busy", err)
+		}
+		if len(legacy.calls) != 0 {
+			t.Fatalf("runtime.release called during active legacy Admit: %v", legacy.calls)
+		}
+		done()
+
+		// Case B: while legacy release is in flight, concurrent Admit returns ErrMoving immediately.
+		entered := make(chan struct{})
+		proceed := make(chan struct{})
+		blocking := &blockingLegacyRunner{legacyEpochRunner: legacy, entered: entered, proceed: proceed}
+		moveDone := make(chan error, 1)
+		go func() { moveDone <- c.Move(t.Context(), blocking, target, "s") }()
+		<-entered
+		if _, _, err := c.Admit(t.Context(), "s", legacy); !errors.Is(err, ErrMoving) {
+			t.Fatalf("Admit during legacy release = %v, want ErrMoving", err)
+		}
+		close(proceed)
+		if err := <-moveDone; err != nil {
+			t.Fatalf("Move after Admit released: %v", err)
+		}
+		if legacy.Owns("s") || !target.Owns("s") || c.Moves.Epoch("s") != 1 {
+			t.Fatalf("post-move: legacy=%v target=%v epoch=%d", legacy.sessions, target.sessions, c.Moves.Epoch("s"))
+		}
+	})
+
+	t.Run("P1_3 crash recovery fences recorded target, checks capability, and runs OnMoved", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "epochs.json")
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true, Drain: Draining},
+			sessions: map[string]bool{},
+		}}
+		target1 := fixtureRunner("codex", 2, true)
+		target2 := fixtureRunner("codex", 3, false)
+		preEpochTarget := &legacyEpochRunner{fakeRunner: fixtureRunner("codex", 4, false)}
+		m := Open(path)
+		p := &Pending{
+			Kind:         "codex",
+			From:         registration(legacy.Conn()),
+			To:           registration(target1.Conn()),
+			SourceEpoch:  0,
+			Record:       json.RawMessage(`{"session":"s"}`),
+			LegacySource: true,
+		}
+		if err := m.storeLive("s", p, false); err != nil {
+			t.Fatal(err)
+		}
+
+		// Recovery against a pre-epoch target skips cleanly with zero adoptions.
+		cPre := &Coordinator{Moves: Open(path)}
+		cPre.Pass(t.Context(), []Runner{legacy, preEpochTarget})
+		if preEpochTarget.adoptions() != 0 || !cPre.Moves.Parked("s") {
+			t.Fatalf("pre-epoch target adopted cut legacy move: adopts=%d parked=%v", preEpochTarget.adoptions(), cPre.Moves.Parked("s"))
+		}
+
+		// Recovery against target2 without SourceGone(target1) refuses to replay onto a different target.
+		cFenced := &Coordinator{Moves: Open(path)}
+		cFenced.Pass(t.Context(), []Runner{legacy, target2})
+		if target2.adoptions() != 0 || !cFenced.Moves.Parked("s") {
+			t.Fatalf("retarget bypassed SourceGone: adopts=%d parked=%v", target2.adoptions(), cFenced.Moves.Parked("s"))
+		}
+
+		// Once SourceGone confirms target1 exited, recovery retargets to target2, commits durably, and calls OnMoved.
+		var movedCalled bool
+		cGone := &Coordinator{
+			Moves:      Open(path),
+			SourceGone: func(_ string, reg int64) bool { return reg == registration(target1.Conn()) },
+			OnMoved: func(id string, _, to Runner) {
+				movedCalled = true
+				disk := Open(path)
+				if disk.Epoch(id) != 1 || disk.Unfinished()[id] != nil {
+					t.Errorf("OnMoved ran before durable commit: epoch=%d unfinished=%v", disk.Epoch(id), disk.Unfinished())
+				}
+			},
+		}
+		cGone.Pass(t.Context(), []Runner{legacy, target2})
+		if !movedCalled || !target2.Owns("s") || cGone.Moves.Epoch("s") != 1 || len(cGone.Moves.Unfinished()) != 0 {
+			t.Fatalf("retarget after SourceGone: moved=%v target2=%v epoch=%d unfinished=%d", movedCalled, target2.sessions, cGone.Moves.Epoch("s"), len(cGone.Moves.Unfinished()))
+		}
+	})
+
+	t.Run("P1_4 tokenized release never clears another reservation and saveErr propagates", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "epochs.json")
+		m := Open(path)
+		_, tok1, ok1 := m.beginToken("s", nil)
+		if !ok1 {
+			t.Fatal("beginToken 1 failed")
+		}
+		m.releaseToken("s", tok1)
+		_, tok2, ok2 := m.beginToken("s", nil)
+		if !ok2 {
+			t.Fatal("beginToken 2 failed")
+		}
+		// Calling releaseToken again with stale tok1 must NOT close tok2.
+		m.releaseToken("s", tok1)
+		if !m.Moving("s") {
+			t.Fatal("stale releaseToken cleared a newer reservation")
+		}
+		m.releaseToken("s", tok2)
+		if m.Moving("s") {
+			t.Fatal("tok2 not released")
+		}
+
+		// Recovery final journal save failure propagates error and does not invoke OnMoved.
+		m2 := Open(path)
+		p := &Pending{Kind: "codex", From: 1, Record: json.RawMessage(`{"session":"s"}`), LegacySource: true}
+		if err := m2.storeLive("s", p, false); err != nil {
+			t.Fatal(err)
+		}
+		m2.write = func(string, []byte, os.FileMode) error { return errors.New("journal write failed") }
+		target := fixtureRunner("codex", 2, false)
+		target.SetDrain(Serving)
+		onMoved := false
+		c := &Coordinator{Moves: m2, OnMoved: func(string, Runner, Runner) { onMoved = true }}
+		if err := c.recover(t.Context(), "s", p, nil, target); err == nil || !strings.Contains(err.Error(), "journal write failed") {
+			t.Fatalf("recover final saveErr = %v, want journal write failed", err)
+		}
+		if onMoved {
+			t.Fatal("OnMoved ran despite final journal commit failure")
+		}
+	})
+
+	t.Run("P1_5 stale legacy copy uses SnapshotOffline before release and passes Before to AdoptOffline", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := &freshnessTarget{batchFixture: &batchFixture{fakeRunner: fixtureRunner("codex", 2, false)}, legacy: legacy}
+		target.sessions["s"], target.offline["s"] = false, true
+		c := &Coordinator{Moves: Open(filepath.Join(t.TempDir(), "epochs.json"))}
+		c.Pass(t.Context(), []Runner{legacy, target})
+		if legacy.Owns("s") || !target.Owns("s") || target.adopts != 1 || !target.snapshotBeforeRelease || target.gotBefore != "fixture" || c.Moves.Epoch("s") != 1 {
+			t.Fatalf("freshness batch adopt: legacy=%v target=%v adopts=%d snapshotBefore=%v gotBefore=%q epoch=%d",
+				legacy.sessions, target.sessions, target.adopts, target.snapshotBeforeRelease, target.gotBefore, c.Moves.Epoch("s"))
+		}
+	})
+
+	t.Run("P1_6 not_found clears stale inventory via OnAbsent and multi-source retries stay bounded", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true, Drain: Draining},
+			sessions: map[string]bool{}, // session missing on runner -> not_found
+		}}
+		target := fixtureRunner("codex", 2, false)
+		target.SetDrain(Serving)
+		var dropped []string
+		c := &Coordinator{Moves: Open(""), OnAbsent: func(id string, _ Runner) { dropped = append(dropped, id) }}
+		if err := c.Move(t.Context(), legacy, target, "ghost"); err != nil || !slices.Equal(dropped, []string{"ghost"}) {
+			t.Fatalf("with OnAbsent: err=%v dropped=%v", err, dropped)
+		}
+		// Without OnAbsent, not_found returns an error so retries remain bounded.
+		cNoHook := &Coordinator{Moves: Open("")}
+		var nf *rpc.Error
+		if err := cNoHook.Move(t.Context(), legacy, target, "ghost"); !errors.As(err, &nf) || nf.Code != "not_found" {
+			t.Fatalf("without OnAbsent: err=%v, want not_found", err)
+		}
+
+		// Two draining sources failing on the same session ID must not reset each other's retry cap.
+		synctest.Test(t, func(t *testing.T) {
+			a := &offlineFakeRunner{fakeRunner: &fakeRunner{
+				conn: Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true}, sessions: map[string]bool{"dup": false},
+			}, releaseBusy: true}
+			b := &offlineFakeRunner{fakeRunner: &fakeRunner{
+				conn: Conn{Serial: 2, Born: time.Unix(2, 0), Kind: "codex", Outdated: true}, sessions: map[string]bool{"dup": false},
+			}, releaseBusy: true}
+			cur := fixtureRunner("codex", 3, false)
+			var paused int
+			c := &Coordinator{
+				Moves: Open(""),
+				Logf: func(f string, args ...any) {
+					if strings.Contains(fmt.Sprintf(f, args...), "automatic handoff paused") {
+						paused++
+					}
+				},
+			}
+			for range moveAttempts + 4 {
+				c.Pass(t.Context(), []Runner{a, b, cur})
+				time.Sleep(time.Minute)
+			}
+			if paused != 2 {
+				t.Fatalf("paused = %d, want 2 (once per draining source)", paused)
+			}
+		})
+	})
+}
+
+type blockingLegacyRunner struct {
+	*legacyEpochRunner
+	entered chan struct{}
+	proceed chan struct{}
+}
+
+func (r *blockingLegacyRunner) Call(ctx context.Context, method string, params, out any) error {
+	if method == "runtime.release" {
+		close(r.entered)
+		<-r.proceed
+	}
+	return r.legacyEpochRunner.Call(ctx, method, params, out)
+}
+
+type freshnessTarget struct {
+	*batchFixture
+	legacy                *legacyEpochRunner
+	snapshotBeforeRelease bool
+	gotBefore             string
+}
+
+func (f *freshnessTarget) SnapshotOffline(ctx context.Context, entries []OfflineMove) ([]OfflineMove, error) {
+	f.legacy.mu.Lock()
+	f.snapshotBeforeRelease = !slices.Contains(f.legacy.calls, "runtime.release s")
+	f.legacy.mu.Unlock()
+	return f.batchFixture.SnapshotOffline(ctx, entries)
+}
+
+func (f *freshnessTarget) AdoptOffline(ctx context.Context, entries []OfflineMove) ([]OfflineMove, error) {
+	if len(entries) == 1 && entries[0].Before != nil {
+		f.gotBefore = *entries[0].Before
+	}
+	return f.batchFixture.AdoptOffline(ctx, entries)
+}
