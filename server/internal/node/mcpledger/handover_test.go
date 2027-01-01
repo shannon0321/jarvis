@@ -366,11 +366,35 @@ func TestAbandonedHeldReceiptsSettleOnlyOnRevertingAndNeverWhenUncertain(t *test
 	if x := observe(); x == nil || !x.Settled {
 		t.Fatalf("reverting failed to settle with only abandoned held + completed: %+v", x)
 	}
+	// Late retry of an abandoned Held attempt after settlement runs detached (fresh, never poisoning settled ledger).
+	lateHeld, err := d.Enter(h.Connection, heldReq, true)
+	if err != nil || lateHeld.Prior {
+		t.Fatalf("late retry of settled held failed: err=%v call=%+v", err, lateHeld)
+	}
+	if err := lateHeld.Dispatch(); err != nil {
+		t.Fatal(err)
+	}
+	lateHeld.Finish()
+	if x := observe(); x == nil || !x.Settled {
+		t.Fatalf("late retry of settled held poisoned ledger: %+v", x)
+	}
 	// Clearing pending retires the settled drain cleanly so future MCP traffic is unblocked.
 	if err := os.WriteFile(path, []byte(`{"epoch":1,"active":{"roles":{"manager":{"version":"old"}}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if x := d.Observe(h); x != nil || d.Armed() {
 		t.Fatalf("settled reverting drain did not retire: proof=%+v armed=%v", x, d.Armed())
+	}
+	// Subsequent Manager handover (epoch 2) opens cleanly without hitting "previous tool handover is unresolved".
+	h.Connection = d.Attach()
+	pin2 := update.ManagerBinding{Resident: d.Generation, Connection: h.Connection, Version: h.Version}
+	p2 := map[string]any{"epoch": 2, "changed": []string{"manager"}, "local_node": h.Machine,
+		"resident": map[string]string{"uid": h.UID, "version": h.Version}, "manager_drain": pin2, "phase": "verifying"}
+	raw2, _ := json.Marshal(map[string]any{"pending": p2})
+	if err := os.WriteFile(path, raw2, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if x := d.Observe(h); x == nil || !x.Complete || x.Epoch != 2 || len(x.Receipts) != 0 {
+		t.Fatalf("epoch 2 failed to open after settled reverting epoch 1: %+v", x)
 	}
 }

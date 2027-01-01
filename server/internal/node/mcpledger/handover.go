@@ -52,6 +52,7 @@ type savedTool struct {
 type retained struct {
 	Epoch      uint64               `json:"epoch"`
 	Generation string               `json:"resident_generation"`
+	Settled    bool                 `json:"settled,omitempty"`
 	Calls      map[string]savedTool `json:"calls"`
 }
 
@@ -79,7 +80,7 @@ func OpenHandover(dir string, epoch uint64, generation string) (*Handover, error
 			return h, nil
 		}
 		for _, call := range h.record.Calls {
-			if call.State == Held || call.State == Uncertain {
+			if call.State == Uncertain || call.State == Held && !h.record.Settled {
 				return nil, errors.New("previous tool handover is unresolved")
 			}
 		}
@@ -134,6 +135,27 @@ func (h *Handover) Receipts() []Receipt {
 	}
 	slices.SortFunc(list, func(a, b Receipt) int { return strings.Compare(a.Attempt, b.Attempt) })
 	return list
+}
+
+// SettleAbandoned marks a withdrawal journal settled on disk when zero
+// uncertain dispatches remain, allowing subsequent handovers to open cleanly.
+func (h *Handover) SettleAbandoned() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, call := range h.record.Calls {
+		if call.State == Uncertain {
+			return errors.New("cannot settle handover with uncertain tool receipts")
+		}
+	}
+	if h.record.Settled {
+		return nil
+	}
+	h.record.Settled = true
+	if err := h.save(); err != nil {
+		h.record.Settled = false
+		return err
+	}
+	return nil
 }
 
 func (h *Handover) save() error {

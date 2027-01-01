@@ -27,6 +27,7 @@ type Proof struct {
 type receiptStore interface {
 	Record(Intent, string) (string, error)
 	Receipts() []Receipt
+	SettleAbandoned() error
 }
 
 type enrollment struct {
@@ -139,9 +140,14 @@ func (d *Drain) retire(epoch uint64) {
 		d.mu.Unlock()
 		return
 	}
-	alreadySettled := c.settled
+	alreadySettled, phase := c.settled, c.phase
 	d.mu.Unlock()
-	if !alreadySettled && !terminal(c.journal.Receipts()) {
+	receipts := c.journal.Receipts()
+	if alreadySettled {
+		if !settled(phase, receipts) {
+			return
+		}
+	} else if !terminal(receipts) {
 		return
 	}
 	d.mu.Lock()
@@ -206,8 +212,17 @@ func (d *Drain) apply(h Host, w update.ManagerWindow, remote bool) *Proof {
 	snapshot.Receipts = c.journal.Receipts()
 	d.mu.Lock()
 	snapshot.Complete = c.sealed && !c.invalid && (released || d.active == 0 && revision == d.revision) && d.connection == h.Connection
-	if w.Settled && released && snapshot.Complete && settled(w.Phase, snapshot.Receipts) {
-		c.settled = true
+	if w.Settled && released && snapshot.Complete {
+		if terminal(snapshot.Receipts) {
+			c.settled = true
+		} else if w.Phase == "reverting" && settled("reverting", snapshot.Receipts) && d.active == 0 && revision == d.revision {
+			d.mu.Unlock()
+			err := c.journal.SettleAbandoned()
+			d.mu.Lock()
+			if err == nil && d.current == c && !c.invalid && d.active == 0 && revision == d.revision && d.connection == h.Connection {
+				c.settled = true
+			}
+		}
 	}
 	snapshot.Settled = c.settled
 	d.mu.Unlock()
@@ -251,6 +266,7 @@ func (d *Drain) Enter(conn string, in Intent, completion bool) (*Call, error) {
 	}
 	c := d.current
 	released := c != nil && c.released
+	wasSettled := c != nil && c.settled
 	retain := c != nil && !released && (c.sealed || Valid(in.Attempt) && !completion)
 	if retain && in.Identified() {
 		c.recording[in.Attempt] = make(chan struct{})
@@ -292,7 +308,7 @@ func (d *Drain) Enter(conn string, in Intent, completion bool) (*Call, error) {
 		call.finish(false)
 		return nil, ErrHeld
 	}
-	if released && prev == "" {
+	if released && (prev == "" || wasSettled && prev == Held) {
 		call.cohort = nil
 	}
 	call.Prior = prev != "" && prev != Held

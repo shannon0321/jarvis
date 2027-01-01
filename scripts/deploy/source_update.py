@@ -1146,6 +1146,8 @@ class Executor:
                     except TimeoutError:
                         remaining(deadline)
                 self.drain_snapshot(pending, deadline, mid, allow_held=True)
+                if any(r["state"] == "held" for r in member["manager_drain"]["receipts"]):
+                    pending["abandoned_held_settled"] = True
             else:
                 self.drain_snapshot(pending, deadline, mid)
         if remote or pending.get("defer_node"):
@@ -1176,13 +1178,13 @@ class Executor:
     def settle(self, generation, pending, deadline, *, allow_abandoned_held=False):
         joined = pending["settlement"]
         revision = joined.get("revision")
+        needs_legacy_reset = False
         for mid, _ in self.members(pending):
             settled_conn = self.drain_snapshot(
                 pending, deadline, mid, settled=True,
                 allow_held=allow_abandoned_held and pending["phase"] == "reverting")
             if settled_conn is None:
-                pending["legacy_held_reset"] = True
-                self.persist()
+                needs_legacy_reset = True
         if revision is not None:
             self.observe_clients(generation, pending, joined, deadline, revision, released=True)
         health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
@@ -1191,6 +1193,9 @@ class Executor:
             raise ValueError("peer membership changed at settlement")
         if self.live.manager(deadline)["since"] != joined["since"]:
             raise ValueError("Manager changed during reconciliation")
+        if needs_legacy_reset:
+            pending["legacy_held_reset"] = True
+            self.persist()
 
     def withdraw_manager(self, generation, pending, deadline):
         # The old watcher can still be draining after the old file is back.
@@ -1350,12 +1355,17 @@ class Executor:
             return observe(ready, deadline)
 
         with budget(deadline):
-            cur = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+            cur = observe(lambda: control(self.root / "node.sock", {"kind": "ping"}, deadline), deadline)
             if cur.get("resident_generation") == old_gen:
                 wait_ready(active, old_node["version"])
                 swap_binary(cand_stored, candidate_node["file_sha256"])
                 wait_generation(candidate_node["version"])
-            cur = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+            # old_gen has exited and zero uncertain receipts exist; clear the orphaned sealed
+            # ledger so subsequent Manager upgrades do not fail OpenHandover on abandoned held rows.
+            if any(r["state"] == "uncertain" for r in pending["manager_drain"].get("receipts", ())):
+                raise ValueError("refusing to clear sealed ledger with uncertain receipts")
+            (self.root / "manager-tools.sealed").unlink(missing_ok=True)
+            cur = observe(lambda: control(self.root / "node.sock", {"kind": "ping"}, deadline), deadline)
             if cur.get("version") != old_node["version"] or digest(live_path) != old_node["file_sha256"]:
                 wait_ready(pending["candidate"], cur.get("version") or candidate_node["version"])
                 swap_binary(old_stored, old_node["file_sha256"])
@@ -1364,7 +1374,7 @@ class Executor:
             self.outcome("rolled_back")
             self.finish()
 
-    def restore_resident(self, active, pending, deadline):
+    def restore_resident(self, active, pending, deadline, *, allow_held=False):
         # Persist settlement before retiring the only host that can account
         # for these attempts. Recovery after this point checks the restored
         # installation without asking a different host for the old ledger.
@@ -1377,7 +1387,7 @@ class Executor:
         if actual != old["file_sha256"]:
             if actual != pending["candidate"]["roles"]["node"]["file_sha256"]:
                 raise ValueError("resident image changed during withdrawal")
-            self.drain_snapshot(pending, deadline, settled=True)
+            self.drain_snapshot(pending, deadline, settled=True, allow_held=allow_held)
             if "settlement" in pending:
                 pending["observer_retiring"] = True
                 self.persist()
@@ -1536,7 +1546,8 @@ class Executor:
                     self.settle(active, pending, deadline, allow_abandoned_held=was_blocked)
                 if not pending.get("legacy_held_reset"):
                     if "manager_drain" in pending and "node" in pending["changed"]:
-                        self.restore_resident(active, pending, deadline)
+                        self.restore_resident(active, pending, deadline,
+                                              allow_held=bool(pending.get("abandoned_held_settled")))
                     self.outcome("rolled_back")
                     self.finish()
             if self.state.get("pending") and self.state["pending"].get("legacy_held_reset"):

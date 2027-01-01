@@ -2192,6 +2192,8 @@ class SourceBridge(unittest.TestCase):
                 )
                 pending["manager_peers"]["remote"]["manager_watch"] = "prev0"
                 self.executor.persist()
+                sealed_ledger = self.root / "manager-tools.sealed"
+                sealed_ledger.write_text("orphaned-ep60-held-entries")
                 local_state = dict(version="old", gen="wedged-old", conn="old1", cycles=[])
                 now = [100.0]
                 remote_timeouts = []
@@ -2265,21 +2267,46 @@ class SourceBridge(unittest.TestCase):
                         saved = json.loads(self.executor.receipt.read_bytes())["pending"]
                         self.assertEqual(saved["phase"], "rollback_blocked")
                         self.assertFalse(saved.get("resident_settled"))
+                        self.assertFalse(saved.get("legacy_held_reset"))
+                        self.assertTrue(sealed_ledger.exists())
                     else:
                         self.executor.recover(now[0] + budget_seconds)
                         self.assertNotIn("pending", self.executor.state)
                         self.assertEqual(self.installed("personad"), "old")
                         if mode == "tight_budget":
                             self.assertAlmostEqual(now[0], 100.0)
+                            self.assertTrue(sealed_ledger.exists())
                         elif mode == "new_resident":
                             self.assertLessEqual(now[0] - 100.0, 0.35)
                             self.assertEqual(local_state["cycles"], [])
                             self.assertTrue(all(t >= 1.5 for t in remote_timeouts))
+                            self.assertTrue(sealed_ledger.exists())
                         else:
                             self.assertLessEqual(now[0] - 100.0, 0.35)
                             self.assertEqual(local_state["cycles"], ["old->next", "next->old"])
                             self.assertNotEqual(local_state["gen"], "wedged-old")
                             self.assertTrue(all(t >= 1.5 for t in remote_timeouts))
+                            self.assertFalse(sealed_ledger.exists())
+
+    def test_settle_does_not_persist_legacy_held_reset_if_remote_peer_fails(self):
+        self.pre_watch_rollback_blocked_state()
+        self.install_role(self.base.before, "node")
+        pending = self.executor.state["pending"]
+        pending.update(
+            epoch=60, phase="reverting", resident_settled=True,
+            settlement=dict(since="s1", version="old", revision=2),
+            manager_release=dict(resident_generation="wedged-old", manager_connection="old1"),
+            manager_drain=dict(resident_generation="wedged-old", manager_connection="old0",
+                               version="old", receipts=[dict(attempt="a1", trace_id="t1", session_id="s1", state="held")]),
+        )
+        pending["manager_peers"]["remote"]["manager_release"] = dict(
+            resident_generation="remote-host", manager_connection="old1")
+        self.executor.persist()
+        with patch.object(self.executor, "drain_snapshot", side_effect=[None, TimeoutError("remote unsettled")]):
+            with self.assertRaises(TimeoutError):
+                self.executor.settle(self.base.before, pending, 100.0, allow_abandoned_held=True)
+        saved = json.loads(self.executor.receipt.read_bytes())["pending"]
+        self.assertFalse(saved.get("legacy_held_reset"))
 
 
 class SourceProbes(unittest.TestCase):
