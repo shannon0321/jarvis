@@ -18,6 +18,11 @@ then join ordered node events and their archive writes before closing the Manage
 **Reject** dispatch based on a prior connection, replay of a write after a lost reply, or closing the
 store while a queued observation can still write ([swap tests](../server/internal/hub/swap_continuity_test.go)).
 
+**Rule.** Fence WebSocket registration before taking the restart snapshot. Give all clients one
+shared deadline for their socket writers to finish the restart notice before the closing handshake.
+**Reject** treating an empty queue as a completed write or waiting a separate timeout per client
+([restart tests](../server/internal/hub/restart_test.go)).
+
 **Rule.** Compare a source-managed peer's build with its role in the publisher's receipt. During a Hub switch,
 bind each child Manager to its Hub's generation. Use the executor's admission list for a service Manager or
 a handover within the same Hub build. Legacy bundles share one version stamp. The Manager owns Node update
