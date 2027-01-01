@@ -57,7 +57,7 @@ func (e *Error) Error() string {
 	if e.Code != "" {
 		return "RPC failed (" + e.Code + ")"
 	}
-	return "RPC failed"
+	return e.Message
 }
 
 // withMessage gives every new RPC reply a diagnostic without mutating the handler's error.

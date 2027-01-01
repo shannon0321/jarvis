@@ -322,7 +322,7 @@ func (r *Runtime) adoptLocked(id string, record json.RawMessage, offline bool, b
 	if prepare {
 		return false, nil
 	}
-	if old, ok := r.sessions[id]; ok && !old.discovered {
+	if old, ok := r.sessions[id]; ok && !old.discovered && old.TurnErrorCode != turnUnobserved {
 		if _, elder := r.elders[id]; !elder {
 			if (offline || !s.UpdatedAt.IsZero()) && s.UpdatedAt.Before(old.UpdatedAt) {
 				return false, nil

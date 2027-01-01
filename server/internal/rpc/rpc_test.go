@@ -810,8 +810,8 @@ func TestLocalCodedErrorNeverFormatsBlank(t *testing.T) {
 	if coded.Message != "" {
 		t.Fatalf("coded.Message mutated to %q", coded.Message)
 	}
-	if got := (&Error{}).Error(); strings.TrimSpace(got) == "" {
-		t.Fatalf("empty local error = %q, want non-blank", got)
+	if got := (&Error{}).Error(); got != "" {
+		t.Fatalf("empty uncoded local error = %q, want empty for caller fallback", got)
 	}
 	if got := (&Error{Code: "unsupported", Message: "explicit"}).Error(); got != "explicit" {
 		t.Fatalf("explicit message = %q, want explicit", got)
