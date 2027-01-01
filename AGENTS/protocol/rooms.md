@@ -425,10 +425,13 @@ of the read. Only the current public input may recover its room binding.
 **Reject** treating an unmarked completion as final while the planner wakes, or using a private
 wake to skip the busy check. See TestRoomCommandCompletionRequiresStableIdleTranscript.
 
-**Rule.** Arm the pending reply wait before reading. A changed idle observation, including a new
-transcript revision with the same foreground end time, consumes that wait and requests a fresh read.
-**Reject** letting the superseded read schedule a delay or exhaust retries for newer evidence.
-See TestRoomNewIdleRevisionWinsDuringFinalRetry.
+**Rule.** Arm the reply wait before sending or reading. Keep an idle observation consumed during
+the send through admission and turn end. A changed idle observation, including a new transcript
+revision with the same foreground end time, requests a fresh read. Report an incomplete transcript
+if the gap persists through a retry pause.
+**Reject** spending another retry on an identical list or letting a superseded read schedule a delay
+or exhaust retries for newer evidence. See TestRoomIdleDuringAdmissionConsumesOneObservation and
+TestRoomNewIdleRevisionWinsDuringFinalRetry.
 
 - **Tools** `room_read` looks up earlier lines. `room_send` posts directly. `room_confirm` asks the named
   people a question. Only they can answer it.

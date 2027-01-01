@@ -427,7 +427,6 @@ func (d *Domain) Free(session string) {
 		if !l.telling && l.retryAt.IsZero() && l.gaveUp == 0 {
 			l.binding = delivery{}
 		}
-		l.idle = nil
 		l.does("")
 		l.recheck()
 	})
@@ -609,7 +608,11 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		return
 	}
 	if err != nil {
-		d.deps.Logf("rooms: %s: reconcile: %v", room, err)
+		// Idle and turn end can both precede the final transcript. Report
+		// a gap that survives a retry pause, and other errors immediately.
+		if paused || !errors.Is(err, ErrIncomplete) {
+			d.deps.Logf("rooms: %s: reconcile: %v", room, err)
+		}
 		if stopped := d.retry(ctx, r, last); stopped && !errors.Is(err, ErrRunning) {
 			d.atWork(room, (*live).over)
 		}
@@ -691,8 +694,12 @@ func (d *Domain) turn(ctx context.Context, room string) {
 	if turn.Call.ID != "" {
 		turn.OnceID = DeliveryID(room, turn.Call.ID, turn.Answers)
 	}
-	// Arm the wait before Tell. Idle or Free can consume it even before Tell returns.
-	d.with(room, func(l *live) { l.busy, l.busyAt, l.modeChanged, l.reply = r.Session, last, false, "" })
+	// Idle or Free can consume this wait during Tell. An observation that
+	// woke a previous attempt must not suppress the new turn's first idle.
+	d.with(room, func(l *live) {
+		l.busy, l.busyAt, l.idle = r.Session, last, nil
+		l.modeChanged, l.reply = false, ""
+	})
 	turn.Bind = func(session, id string) error {
 		// A runtime can allocate a different ID. Persist that conversation
 		// without advancing the input cursor before sending its first call.
@@ -703,7 +710,7 @@ func (d *Domain) turn(ctx context.Context, room string) {
 		}
 		d.with(room, func(l *live) {
 			if session != r.Session && session != l.binding.session {
-				l.busy = session
+				l.busy, l.idle = session, nil
 			}
 			l.binding = delivery{session, id}
 		})
@@ -738,7 +745,11 @@ func (d *Domain) admit(ctx context.Context, st Store, r roomstore.Room, last int
 		return
 	}
 	d.with(room, func(l *live) {
-		l.binding, l.idle = delivery{}, nil
+		// Keep only an idle consumed during this send for the admitted session.
+		if l.busy != "" || pending == "" || (a.opened && l.binding.session != a.session) {
+			l.idle = nil
+		}
+		l.binding = delivery{}
 		l.tries, l.gaveUp, l.retryAt = 0, 0, time.Time{}
 		if pending == "" {
 			l.busy = ""

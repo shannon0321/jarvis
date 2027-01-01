@@ -22,29 +22,89 @@ func (p Tiers) Paired(workerTier string) string {
 	return ""
 }
 
-// WorkerPreset identifies an existing worker by its launcher and current execution settings.
-// A launcher shared by different profiles needs a model match to identify its supervision route.
-func (p Tiers) WorkerPreset(row proto.Session) string {
-	var selected string
-	ambiguous := false
-	for _, name := range slices.Sorted(maps.Keys(p)) {
-		tier := p[name]
-		if row.Launcher == "" || tier.Launcher != row.Launcher || name == "supervisor" || strings.HasPrefix(name, "supervisor-") {
+// Launch identifies the execution settings workers vote on, independent of preset names.
+type Launch struct{ Launcher, Model, Effort string }
+
+type Route struct {
+	Tier string
+	Launch
+}
+
+func (p Tiers) preset(name string) Route {
+	t := p[name]
+	return Route{name, Launch{t.Launcher, t.Model, t.Effort}}
+}
+
+// Worker keeps the plan's tier for pairing. A session without a recorded tier
+// identifies a preset only by matching all three settings.
+func (p Tiers) Worker(name string, launch Launch) Route {
+	if name != "" {
+		p[name].Apply(&launch.Launcher, &launch.Model, &launch.Effort)
+		return Route{name, launch}
+	}
+	if launch.Launcher != "" {
+		for _, tier := range slices.Sorted(maps.Keys(p)) {
+			if tier != "supervisor" && !strings.HasPrefix(tier, "supervisor-") && p.preset(tier).Launch == launch {
+				return Route{tier, launch}
+			}
+		}
+	}
+	return Route{Launch: launch}
+}
+
+// A launcher dedicated to one paired tier retains its supervision boundary
+// across model revisions. This does not bind the worker to an edited preset.
+func (p Tiers) pair(w Route) string {
+	if w.Tier != "" || w.Launcher == "" {
+		return p.Paired(w.Tier)
+	}
+	var pair string
+	for name, t := range p {
+		if name == "supervisor" || strings.HasPrefix(name, "supervisor-") || t.Launcher != w.Launcher {
 			continue
 		}
-		if matchesTier(tier, row) {
-			return name
+		if pair != "" || p.Paired(name) == "" {
+			return ""
 		}
-		if selected == "" {
-			selected = name
-		} else if SupervisorPreset(p, selected) != SupervisorPreset(p, name) {
-			ambiguous = true
+		pair = p.Paired(name)
+	}
+	return pair
+}
+
+// Supervisor prefers the shared tier's pair and the profile's supervisor.
+// Otherwise vote by launch, breaking ties in input order, and honor the winning tier's pair.
+func (p Tiers) Supervisor(workers []Route) Route {
+	var shared string
+	counts := make(map[Launch]int)
+	for i, w := range workers {
+		if i == 0 {
+			shared = p.pair(w)
+		} else if p.pair(w) != shared {
+			shared = ""
+		}
+		if w.Launcher != "" {
+			counts[w.Launch]++
 		}
 	}
-	if ambiguous {
-		return ""
+	if shared != "" {
+		return p.preset(shared)
 	}
-	return selected
+	if _, ok := p["supervisor"]; ok {
+		return p.preset("supervisor")
+	}
+	var best Route
+	for _, w := range workers {
+		if counts[w.Launch] > counts[best.Launch] {
+			best = w
+		}
+	}
+	if paired := p.pair(best); paired != "" {
+		return p.preset(paired)
+	}
+	if best.Tier != "" && p.preset(best.Tier).Launch == best.Launch {
+		return best
+	}
+	return p.Worker("", best.Launch)
 }
 
 func matchesTier(t Tier, row proto.Session) bool {
@@ -54,11 +114,15 @@ func matchesTier(t Tier, row proto.Session) bool {
 
 // AllowsLeader keeps paired supervision within the assigned execution profile.
 // A leader on a dedicated launcher cannot inherit work assigned to a different launcher.
-func (p Tiers) AllowsLeader(workerTier string, leader proto.Session) bool {
-	if paired := p.Paired(workerTier); paired != "" {
+func (p Tiers) AllowsLeader(worker Route, leader proto.Session) bool {
+	if paired := p.pair(worker); paired != "" {
 		return matchesTier(p[paired], leader)
 	}
-	if configured, ok := p[SupervisorPreset(p, workerTier)]; ok && configured.Launcher != leader.Launcher {
+	configured := worker.Launcher
+	if general, ok := p["supervisor"]; ok {
+		configured = general.Launcher
+	}
+	if configured != "" && configured != leader.Launcher {
 		for name := range p {
 			if strings.HasPrefix(name, "supervisor-") && p[name].Launcher == leader.Launcher {
 				return false
@@ -84,34 +148,4 @@ func (p Tiers) AllowsModel(launcher, model string) bool {
 		}
 	}
 	return !found
-}
-
-// WorkerTier uses the root worker's recorded tier, or the tier shared by every supervised piece.
-func WorkerTier[T any](workers []T, root string, tierOf func(T) (id, tier string)) string {
-	var common string
-	for i, worker := range workers {
-		id, tier := tierOf(worker)
-		if id == root && tier != "" {
-			return tier
-		}
-		if i == 0 {
-			common = tier
-		} else if tier != common {
-			common = ""
-		}
-	}
-	return common
-}
-
-// SupervisorPreset finds the first matching key in the active model profile.
-func SupervisorPreset(tiers Tiers, workerTier string) string {
-	if name := tiers.Paired(workerTier); name != "" {
-		return name
-	}
-	for _, name := range [...]string{"supervisor", "simple"} {
-		if _, ok := tiers[name]; ok {
-			return name
-		}
-	}
-	return ""
 }

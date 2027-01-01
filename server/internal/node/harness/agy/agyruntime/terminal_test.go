@@ -82,6 +82,109 @@ func TestAdmissionDeadlineLeavesThePromptUncertain(t *testing.T) {
 	})
 }
 
+// The CLI releases a previous prompt when it queues the next one. Export can
+// lag that receipt until the current tool or model step has finished.
+func TestSteerReceiptDoesNotWaitForExport(t *testing.T) {
+	for _, phase := range []string{"usage reported", "wake executing", "wake waiting"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, nil)
+				defer f.close()
+				id, a := f.started(t, nil)
+				first := f.prompted(t, a, id, "Start", "first", 0)
+				if phase == "usage reported" {
+					a.update(t, usageOf(100))
+				} else {
+					armTimer(t, a)
+					a.chunk(t, acp.UpdateAgentChunk, "Waiting.")
+					a.update(t, usageOf(100))
+					time.Sleep(wakeQuiet)
+					f.wantIdle(t, id, "between steps")
+					timerFires(t, a)
+					if phase == "wake executing" {
+						a.update(t, runs("check", "make test"))
+						f.wantWorking(t, id, "tool running", proto.TurnPhaseExecuting)
+					} else {
+						f.wantWorking(t, id, "timer fired", proto.TurnPhaseThinking)
+					}
+				}
+				synctest.Wait()
+				start := time.Now()
+				fields := map[string]any{"text": "Follow up", "client_msg_id": "second", "dispatch_id": "grant"}
+				var receipt any
+				send := pending{done: make(chan error, 1)}
+				go func() {
+					var err error
+					receipt, err = runtimeCall(t, f.r, "session.send", id, fields)
+					send.done <- err
+				}()
+				second := a.expect(t, acp.MethodSessionPrompt)
+				synctest.Wait()
+				select {
+				case err := <-send.done:
+					t.Fatalf("a write alone admitted the steer: %v", err)
+				default:
+				}
+				a.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn, "usage": map[string]int{"totalTokens": 100}})
+				err := send.wait(t)
+				t.Logf("admission=%s err=%v", time.Since(start), err)
+				if err != nil || time.Since(start) != 0 {
+					t.Fatal("the native receipt did not release the sender")
+				}
+				synctest.Wait()
+				checkQueued := func(reply any, err error) {
+					t.Helper()
+					got, _ := reply.(map[string]any)
+					if err != nil || got["queued"] != true || got["accepted"] != true || got["delivered"] != nil || len(a.frames) != 0 {
+						t.Fatalf("send: %v %v, extra frames=%d", reply, err, len(a.frames))
+					}
+				}
+				checkQueued(receipt, err)
+				checkQueued(runtimeCall(t, f.r, "session.send", id, fields))
+				time.Sleep(35 * time.Second)
+				if s := f.session(id); s.ActiveApplied || len(f.host.of(proto.EventTurnStarted)) != 1 || len(f.host.of(assistantwire.SegmentInputOutcome)) != 0 {
+					t.Fatal("queued input was applied before export")
+				}
+				f.writeStep(t, 2, "USER_INPUT")
+				time.Sleep(100 * time.Millisecond)
+				synctest.Wait()
+				a.reply(t, second.ID, map[string]any{"stopReason": acp.StopEndTurn})
+				synctest.Wait()
+				starts := f.host.of(proto.EventTurnStarted)
+				if len(starts) != 2 || decode[proto.TurnBoundary](t, starts[1]).ClientMessageID != "second" ||
+					len(f.host.of(assistantwire.SegmentInputOutcome)) != 1 || len(f.host.of(proto.EventTurnEnded)) != 2 ||
+					len(a.frames) != 0 || f.session(id).hasInput() {
+					t.Fatalf("steer did not settle exactly once: %s", starts)
+				}
+			})
+		})
+	}
+}
+
+func TestLateFinishAfterInterruptCannotAdmitTheNextPrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, nil)
+		defer f.close()
+		id, a := f.started(t, nil)
+		first := f.prompted(t, a, id, "Start", "first", 0)
+		a.update(t, usageOf(100))
+		synctest.Wait()
+		f.r.interrupt(id)
+		a.expect(t, acp.MethodSessionCancel)
+		send := f.call(t, "session.send", id, map[string]any{"text": "Next", "client_msg_id": "second"})
+		second := a.expect(t, acp.MethodSessionPrompt)
+		synctest.Wait()
+		a.reply(t, first.ID, map[string]any{"stopReason": acp.StopEndTurn})
+		synctest.Wait()
+		a.fail(t, second.ID, acp.CodeInvalidParams, "invalid prompt")
+		var refusal *rpc.Error
+		if err := send.wait(t); !errors.As(err, &refusal) || string(refusal.Data) != `{"delivered":"none"}` {
+			t.Fatalf("a withdrawn prompt acknowledged a refused send: %v", err)
+		}
+	})
+}
+
 // A native result is authoritative about the foreground. Until an export
 // identifies the input there is no application anchor for the transcript.
 func TestNativeReplyWithoutExportNeverInventsAnInput(t *testing.T) {

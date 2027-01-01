@@ -1,0 +1,7 @@
+Queued 3 task(s) for dispatch:
+- Build → todo todo_piece1 on box (dispatching) Subtask of "Release" (todo_example).
+- Verify → todo todo_piece2 on box (dispatching) Subtask of "Release" (todo_example).
+- Document → todo todo_piece3 on box (dispatching) Subtask of "Release" (todo_example).
+One supervisor Agent is pending for this group. You check its pieces until it starts.
+Main directly supervises 4 open piece(s).
+Plan plan_example recorded. This is not confirmation of startup. Check task cards or todo_get before retrying a failed start.

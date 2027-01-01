@@ -27,7 +27,7 @@ func TestDecodeReadsTaskFieldsIncludingResources(t *testing.T) {
 		t.Fatalf("%v %v", tasks, err)
 	}
 	got := tasks[0]
-	if got.MachinePolicy != "flexible" || !got.Supervisor || got.Role != "worker" || got.TodoID != "todo_1" || !slices.Equal(got.Attachments, []int{1, 2}) || got.OnDone != "wake" || len(got.Resources) != 1 || got.Resources[0].Key != "test-output" || got.Resources[0].Mode != "shared" {
+	if got.MachinePolicy != "flexible" || got.Supervisor == nil || !*got.Supervisor || got.Role != "worker" || got.TodoID != "todo_1" || !slices.Equal(got.Attachments, []int{1, 2}) || got.OnDone != "wake" || len(got.Resources) != 1 || got.Resources[0].Key != "test-output" || got.Resources[0].Mode != "shared" {
 		t.Fatalf("task = %+v", got)
 	}
 }
@@ -95,11 +95,32 @@ func TestDecodeReadsTheSupervisorAsAPlainBoolean(t *testing.T) {
 	if err != nil || len(tasks) != 3 {
 		t.Fatalf("%v %v", tasks, err)
 	}
-	if tasks[0].Supervisor || tasks[1].Supervisor || !tasks[2].Supervisor {
+	if tasks[0].Supervisor != nil || tasks[1].Supervisor == nil || *tasks[1].Supervisor || tasks[2].Supervisor == nil || !*tasks[2].Supervisor {
 		t.Fatalf("supervisors = %v %v %v", tasks[0].Supervisor, tasks[1].Supervisor, tasks[2].Supervisor)
 	}
 	if _, err := decode(json.RawMessage(`{"tasks":[{"title":"a","prompt":"p","machine":"box","supervisor":"none"}]}`)); err == nil {
 		t.Fatal("accepted non-boolean supervisor")
+	}
+}
+
+func TestDecodeSupervisorAppliesToTheWholeBatch(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"true", "false", "null", "1"} {
+		tasks, err := decode(json.RawMessage(`{"supervisor":` + value + `,"tasks":[{"title":"a","prompt":"p","machine":"box"},{"title":"b","prompt":"p","machine":"box","supervisor":true}]}`))
+		if value == "null" || value == "1" {
+			if err == nil {
+				t.Fatalf("accepted supervisor=%s", value)
+			}
+			continue
+		}
+		if err != nil || len(tasks) != 2 {
+			t.Fatalf("batch: %v %v", tasks, err)
+		}
+		for _, task := range tasks {
+			if task.Supervisor == nil || *task.Supervisor != (value == "true") {
+				t.Fatalf("supervisor=%s: %+v", value, task)
+			}
+		}
 	}
 }
 

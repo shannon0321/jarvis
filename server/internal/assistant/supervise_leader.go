@@ -19,7 +19,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistant/todo/pieces"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
-	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -494,8 +493,8 @@ func seatChoice(t Todo) taskleader.Choice {
 	return taskleader.Choice(t.SupervisorChoice)
 }
 
-// seatOf is the to-do whose supervisor Agent was chosen to supervise t, "" for its conversation.
-func (s *Service) seatOf(t Todo) string {
+// seatChain preserves an explicit Main choice, which also stops inheritance.
+func (s *Service) seatChain(t Todo) []taskleader.SeatChoice {
 	chain := []taskleader.SeatChoice{{ID: t.ID, Choice: seatChoice(t)}}
 	for _, id := range s.ancestorsOf(t) {
 		r, _ := s.todoNow(id)
@@ -504,7 +503,27 @@ func (s *Service) seatOf(t Todo) string {
 		}
 		chain = append(chain, taskleader.SeatChoice{ID: r.ID, Choice: seatChoice(r)})
 	}
-	return taskleader.SeatChain(chain)
+	return chain
+}
+
+func (s *Service) seatOf(t Todo) string {
+	return taskleader.SeatChain(s.seatChain(t))
+}
+
+// prospectiveParts models an Agent choice on seat without changing the tree.
+// Descendants with an intervening choice keep their own route.
+func (s *Service) prospectiveParts(ctx context.Context, seat Todo) []Todo {
+	return slices.DeleteFunc(s.openSupervisedParts(ctx, seat.ID), func(t Todo) bool {
+		for _, step := range s.seatChain(t) {
+			if step.ID == seat.ID {
+				return false
+			}
+			if step.Choice != taskleader.Follow {
+				return true
+			}
+		}
+		return true
+	})
 }
 
 // hasOwnWork: t has something of its own to check, criteria or an Agent; a request that only groups its parts has not.
@@ -544,28 +563,32 @@ func (s *Service) underSeat(ctx context.Context, seat Todo) []Todo {
 		ref := leaderRef(lead.MachineID, lead.SessionID)
 		return s.openTodos(ctx, func(t *Todo) bool { return supervisorOf(*t) == ref })
 	}
-	parts := slices.DeleteFunc(s.openSupervisedParts(ctx, seat.ID), func(t Todo) bool { return s.seatOf(t) != seat.ID })
-	return s.seatCandidates(ctx, seat, parts)
+	parts := s.prospectiveParts(ctx, seat)
+	return s.seatCandidates(ctx, seat, parts, nil)
 }
 
-// Resolve the root or common worker tier before filtering. Otherwise a request
-// made entirely of paired workers could never start their shared supervisor.
-func (s *Service) seatCandidates(ctx context.Context, seat Todo, parts []Todo) []Todo {
+// Choose a route before filtering so paired workers can share their supervisor.
+func (s *Service) seatCandidates(ctx context.Context, seat Todo, parts []Todo, planned []PlanTask) []Todo {
 	tiers := s.supervisionTiers(ctx)
 	if len(tiers) == 0 {
 		return parts
 	}
-	workerTier := s.todoWorkerTier(ctx)
-	workers := make(map[string]string, len(parts))
-	for _, t := range parts {
-		workers[t.ID] = workerTier(tiers, t)
+	workers := s.workerRoutes(ctx, tiers, parts, planned)
+	// The seat always supervises its own worker. When it has one, that
+	// worker's profile constrains which pieces may share the seat.
+	voters := workers
+	if i := slices.IndexFunc(parts, func(t Todo) bool { return t.ID == seat.ID }); i >= 0 && workers[i].Launcher != "" {
+		voters = workers[i : i+1]
 	}
-	selected := supervision.WorkerTier(parts, seat.ID, func(t Todo) (string, string) { return t.ID, workers[t.ID] })
-	preset := tiers[supervision.SupervisorPreset(tiers, selected)]
-	leader := proto.Session{Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort}
-	return slices.DeleteFunc(parts, func(t Todo) bool {
-		return t.ID != seat.ID && !tiers.AllowsLeader(workers[t.ID], leader)
-	})
+	route := tiers.Supervisor(voters)
+	leader := proto.Session{Launcher: route.Launcher, Model: route.Model, Effort: route.Effort}
+	eligible := parts[:0]
+	for i, t := range parts {
+		if t.ID == seat.ID || tiers.AllowsLeader(workers[i], leader) {
+			eligible = append(eligible, t)
+		}
+	}
+	return eligible
 }
 
 func (s *Service) pendingSeat(ctx context.Context, t, seat Todo) bool {
@@ -635,15 +658,6 @@ func (s *Service) reseatWithProfiles(ctx context.Context, id, told string, profi
 	}
 }
 
-// supervisorNotice writes one line about who supervises request r into the conversation it belongs to, with no turn.
-func (s *Service) supervisorNotice(ctx context.Context, r Todo, key string, args i18n.Args) {
-	if to := s.conversationAbove(ctx, r); to != "" {
-		if _, err := s.appendFeed(ctx, to, feedNotice, "", noticeBody{Text: i18n.T(s.lang(ctx), key, args)}); err != nil {
-			s.logf("task %s: supervisor notice: %v", r.ID, err)
-		}
-	}
-}
-
 // Check the profile on admission. A missing session observation cannot revoke existing supervision.
 func (s *Service) seatSupervisor(ctx context.Context, t Todo, profiles map[string]proto.Session) string {
 	seat, _ := s.todoNow(s.seatOf(t))
@@ -666,7 +680,7 @@ func (s *Service) seatSupervisor(ctx context.Context, t Todo, profiles map[strin
 		row, _ = s.session(ctx, lead.MachineID, lead.SessionID)
 		profiles[ref] = row
 	}
-	if tiers.AllowsLeader(s.todoWorkerTier(ctx)(tiers, t), row) {
+	if tiers.AllowsLeader(s.workerRoutes(ctx, tiers, []Todo{t}, nil)[0], row) {
 		return ref
 	}
 	return ""
@@ -786,18 +800,46 @@ func (s *Service) seatAgent(ctx context.Context, seat Todo) bool {
 		defer s.taskStarting.Add(-1)
 		err := s.startSeat(seat.ID)
 		wait, why := autosupervise.Cooling(err, err != nil && strings.Contains(err.Error(), errStartingAgain))
+		if wait != 0 {
+			s.logf("supervise: request %s: %s: %v", seat.ID, why, err)
+			if gate.StopAfterFailure(seat.ID, proto.WorkRefusalCode(err) == proto.WorkErrorInvalidArguments) &&
+				s.stopSupervisorStart(context.WithoutCancel(ctx), seat, err) {
+				wait = 0
+			}
+		}
 		gate.Wait(seat.ID, wait)
-		if err != nil {
-			s.logf("supervise: request %s: no supervisor Agent (its signals go to the main conversation, no new try for %s): %s: %v", seat.ID, wait, why, err)
-		}
-		if wait == autosupervise.Cooldown && gate.FirstFail(seat.ID) {
-			s.supervisorNotice(context.WithoutCancel(ctx), seat, "assistant-tasks.supervisor_not_started",
-				i18n.Args{"title": oneLine(seat.Title), "reason": clip(oneLine(err.Error()), 200), "minutes": int(wait / time.Minute)})
-		}
 		s.supervise.mu.Lock()
 		s.scheduleDigestLocked(time.Now())
 		s.supervise.mu.Unlock()
 	}()
+	return true
+}
+
+// stopSupervisorStart releases the cooldown only after a durable handoff
+// or when the choice no longer needs a supervisor.
+func (s *Service) stopSupervisorStart(ctx context.Context, seat Todo, cause error) bool {
+	parts := s.underSeat(ctx, seat)
+	_, err := s.editTodoGuarded(ctx, seat.ID, managerstore.TodoEdit{SupervisorChoice: new(string(taskleader.ByMain))}, func(current Todo) error {
+		if _, seated := todoSupervisorAgent(current); seated || !s.leaderOpen(current) || current.SupervisorChoice != string(taskleader.ByAgent) {
+			return autosupervise.ErrNothing
+		}
+		return nil
+	})
+	if errors.Is(err, autosupervise.ErrNothing) {
+		return true
+	}
+	if err != nil {
+		s.logf("supervise: return %s to Main: %v", seat.ID, err)
+		return false
+	}
+	ids := make([]string, len(parts))
+	for i, t := range parts {
+		ids[i] = t.ID
+	}
+	now := time.Now()
+	s.signal(superviseSignal{Todo: seat.ID, Kind: sigWorkerFault, To: cmp.Or(s.conversationAbove(ctx, seat), s.settings(ctx).Main),
+		SupervisorUp: true, FaultKind: taskleader.FaultSupervisorStart,
+		Key: "supervisor-start@" + now.UTC().Format(time.RFC3339Nano), At: now, HandedOver: ids, Detail: oneLine(cause.Error())})
 	return true
 }
 
@@ -883,39 +925,45 @@ func (s *Service) supervisionTiers(ctx context.Context) supervision.Tiers {
 	return p.Tiers
 }
 
-// A qualified model names its launcher even before the worker session exists.
-func (t *PlanTask) workerTier(tiers supervision.Tiers) string {
-	if t.Tier != "" || t.Launcher == "" {
-		return t.Tier
-	}
-	return tiers.WorkerPreset(proto.Session{Launcher: t.Launcher, Model: t.Model, Effort: t.Effort})
+func (t PlanTask) workerRoute(tiers supervision.Tiers) supervision.Route {
+	return tiers.Worker(t.Tier, supervision.Launch{Launcher: t.Launcher, Model: t.Model, Effort: t.Effort})
 }
 
-func (s *Service) todoWorkerTier(ctx context.Context) func(supervision.Tiers, Todo) string {
+// A pending dispatch supersedes the stored assignment. Only workers with no
+// launch in their plan need a session observation.
+func (s *Service) workerRoutes(ctx context.Context, tiers supervision.Tiers, workers []Todo, planned []PlanTask) []supervision.Route {
 	history := s.planHistoryOnce()
-	return func(tiers supervision.Tiers, todo Todo) string {
-		if len(tiers) == 0 {
-			return ""
+	routes := make([]supervision.Route, len(workers))
+	for i, worker := range workers {
+		var task PlanTask
+		if j := slices.IndexFunc(planned, func(t PlanTask) bool { return cmp.Or(t.ReuseTodo, t.ReservedTodoID) == worker.ID }); j >= 0 {
+			task = planned[j]
+		} else if p, j, err := s.currentPlanAssignmentIn(ctx, worker, history); err == nil && p.Tasks[j].Role != roleLeader {
+			task = p.Tasks[j]
 		}
-		if plan, i, err := s.currentPlanAssignmentIn(ctx, todo, history); err == nil && plan.Tasks[i].Role != roleLeader {
-			if tier := plan.Tasks[i].workerTier(tiers); tier != "" {
-				return tier
+		route := task.workerRoute(tiers)
+		if route.Launcher == "" || route.Model == "" && task.Tier == "" {
+			w, ok := workerAgent(worker)
+			if task.Agent != nil {
+				w.MachineID, w.SessionID, ok = task.Agent.Machine, task.Agent.Session, true
+			}
+			if ok {
+				if row, known := s.session(ctx, w.MachineID, w.SessionID); known && (task.Launcher == "" || task.Launcher == row.Launcher) {
+					route = tiers.Worker(task.Tier, supervision.Launch{Launcher: row.Launcher, Model: cmp.Or(task.Model, row.Model), Effort: cmp.Or(task.Effort, row.Effort)})
+				}
 			}
 		}
-		if worker, ok := workerAgent(todo); ok {
-			row, _ := s.session(ctx, worker.MachineID, worker.SessionID)
-			return tiers.WorkerPreset(row)
-		}
-		return ""
+		routes[i] = route
 	}
+	return routes
 }
 
-func (s *Service) leaderAllowsTier(ctx context.Context, tiers supervision.Tiers, workerTier string, lead TodoAgent) bool {
+func (s *Service) leaderAllowsTier(ctx context.Context, tiers supervision.Tiers, worker supervision.Route, lead TodoAgent) bool {
 	if len(tiers) == 0 {
 		return true
 	}
 	row, _ := s.session(ctx, lead.MachineID, lead.SessionID)
-	return tiers.AllowsLeader(workerTier, row)
+	return tiers.AllowsLeader(worker, row)
 }
 
 // autoGate is the book of the supervisors the hub attaches by itself.
@@ -1036,6 +1084,23 @@ func (s *Service) reclaimRemovedSupervisors(ctx context.Context) {
 			s.supervisorGone(ctx, ref, true)
 		}
 	}
+}
+
+// preflightSupervisor validates the same launch as startSupervisorAgent without
+// reserving a start, linking a session or changing the supervision choice.
+func (s *Service) preflightSupervisor(ctx context.Context, seat Todo, parts []Todo, planned []PlanTask) error {
+	if _, seated := todoSupervisorAgent(seat); seated {
+		return nil
+	}
+	t := PlanTask{Role: roleLeader, TodoID: seat.ID, supervising: true}
+	s.leaderDefaults(ctx, &t, parts, planned...)
+	if !s.placeTask(ctx, &t) {
+		return proto.RefuseWork(proto.WorkErrorComputer, fmt.Errorf("no computer for the supervisor Agent (%q)", t.Machine))
+	}
+	if _, _, err := s.fitPlanTask(ctx, &t); err != nil {
+		return fmt.Errorf("supervisor Agent: %w", err)
+	}
+	return nil
 }
 
 // startSupervisorAgent starts the supervisor Agent of to-do seat with the leader defaults (leaderDefaults), linked to it

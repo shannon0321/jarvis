@@ -14,7 +14,8 @@ Read current owner decisions in `todo_get`. Take reversible steps and tell the o
 
 An explicit supervision choice wins. Otherwise a piece follows its parent. Change it with `todo_update(id, supervisor: "agent" | "main" | "parent")` without restarting workers.
 
-- **When to attach a Supervisor Agent**: always set `supervisor: true` for 3+ subtasks, multi-repo or iterative work, or any continuous/standing seat. Persona keeps the chosen supervisor as more subtasks open. Main supervises single tasks and tasks whose acceptance requires the owner directly.
+- Main's `task_plan` assigns one Supervisor Agent when a goal or group reaches three compatible open pieces across batches. An existing choice on the group or its ancestors takes precedence. Use top-level `supervisor: true` to delegate earlier, or `false` to keep checking pieces yourself. Background checks never make this choice.
+- The receipt names who checks the work and counts Main's direct open pieces. A pending supervisor takes over only after startup. If startup stops, Main receives a supervision signal with the reason and piece status. Fix the cause and retry with `todo_update(id, supervisor: "agent")`. Leave running workers in place.
 - **Moving back to Main (`supervisor: "main"`)**: the reply shows where every open subtask stands; inspect already-delivered subtasks immediately because no second wake is sent for them.
 
 ## What counts as proof before `task_review(accept)`

@@ -988,7 +988,7 @@ func (s *Service) handedOverEntry(ctx context.Context, g superviseSignal) (promp
 		return prompts.SuperviseEntry{}, false
 	}
 	return prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, FaultKind: g.FaultKind, Detail: g.Detail,
-		Link: deeplink.Todo(t.ID), Quiet: t.Quiet, Standings: s.standings(ctx, list, false)}, true
+		Link: deeplink.Todo(t.ID), Quiet: t.Quiet, OmitRule: g.FaultKind == taskleader.FaultSupervisorStart, Standings: s.standings(ctx, list, false)}, true
 }
 
 func criterionReadings(v *Supervision) []prompts.SuperviseCriterion {

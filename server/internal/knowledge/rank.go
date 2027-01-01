@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -63,6 +64,8 @@ func prepareSearch(pages []Page) preparedSearch {
 				p.graphAliases = append(p.graphAliases, rankAlias{"entity", page.Metadata.EntityID, ts})
 			}
 		}
+		// All sections share the page's tier for this snapshot. Staleness still uses the query clock.
+		pageTier := sync.OnceValue(func() FreshnessTier { return freshnessTier(page) })
 		for _, section := range page.Sections {
 			fields := section.Fields
 			if fields == nil {
@@ -91,7 +94,7 @@ func prepareSearch(pages []Page) preparedSearch {
 				bodyDF[token]++
 			}
 			totalBody += fields[fieldBody].Length
-			p.chunks = append(p.chunks, searchChunk{page: page, section: section, fields: fields,
+			p.chunks = append(p.chunks, searchChunk{page: page, pageTier: pageTier, section: section, fields: fields,
 				headingKey: headingKey, searchable: strings.ToLower(page.Metadata.Title + "\n" + section.Heading + "\n" + section.Text)})
 		}
 	}
@@ -434,7 +437,7 @@ func (p preparedSearch) chunkScore(c searchChunk, q rankQuery, kind string, doma
 		Hit: Hit{Path: c.page.Path, Title: m.Title, Heading: section.Heading, LineStart: section.Start, LineEnd: section.End,
 			Domain: m.Domain, Summary: m.Summary, Snippet: snippet(text, offset, 520), Confidence: confidence, MatchType: match,
 			EntityType: m.EntityType, Role: m.Role, LastConfirmed: m.LastConfirmed, Source: m.Source,
-			Status: status, SupersededBy: m.SupersededBy, Stale: freshness(c.page, now), Disputed: len(m.Disputed), Reasons: reasons}}
+			Status: status, SupersededBy: m.SupersededBy, Stale: staleByDate(m, now, c.pageTier), Disputed: len(m.Disputed), Reasons: reasons}}
 }
 
 func (p preparedSearch) selectHits(q rankQuery, opts SearchOptions, domains []string, tier string, exact map[string]string, boost map[string]float64, now time.Time) []ScoredHit {

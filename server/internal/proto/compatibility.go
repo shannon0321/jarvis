@@ -76,11 +76,11 @@ func writesRawAsIs(o jsonv2.Options) bool {
 	return raw && !reorder && !ints && !floats && marshalers == nil
 }
 
-// sessionWireIn is a Session as received: its fields and its hierarchy's, with both started keys kept apart (the
+// SessionInput is a Session as received: its fields and its hierarchy's, with both started keys kept apart (the
 // session is embedded by pointer, so it is decoded in place; the hierarchy is decoded into a copy of its own, made
 // only when a key of it comes or the session had one). The canonical key, when present (null included), beats the
 // legacy one.
-type sessionWireIn struct {
+type SessionInput struct {
 	*sessionJSON
 	*SessionHierarchy
 	LegacyStarted    startedKey `json:"started_by_jarvis"`
@@ -91,7 +91,7 @@ type sessionWireIn struct {
 	ReasoningTokens  *int64     `json:"reasoning_tokens"`
 }
 
-var sessionReadScratch = sync.Pool{New: func() any { return new(sessionWireIn) }}
+var sessionReadScratch = sync.Pool{New: func() any { return new(SessionInput) }}
 
 // startedKey is one started key as received: kind is 0 when it was absent, else its value's first byte ('t', 'f',
 // 'n'). Any other value is kept as it came, so it fails, as a bool would, only if it is the key used.
@@ -118,21 +118,37 @@ func (k *startedKey) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // encoding/json's options, as UnmarshalJSON was; a session that fails to decode is left as it was, as before (its
 // error names the field's whole path now).
 func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	was := *s
-	in := sessionReadScratch.Get().(*sessionWireIn)
+	in := sessionReadScratch.Get().(*SessionInput)
 	defer func() {
-		*in = sessionWireIn{}
+		*in = SessionInput{}
 		sessionReadScratch.Put(in)
 	}()
-	in.sessionJSON = (*sessionJSON)(s)
+	was := *s
+	*in = s.InputFields()
+	err := jsonv2.UnmarshalDecode(dec, in, json.DefaultOptionsV1())
+	if err == nil {
+		err = in.Apply()
+	}
+	if err != nil {
+		*s = was
+	}
+	return err
+}
+
+// InputFields binds the session's input fields for decoding alongside
+// runtime-specific fields. Call Apply after decoding the enclosing object.
+func (s *Session) InputFields() SessionInput {
+	in := SessionInput{sessionJSON: (*sessionJSON)(s)}
 	if s.Hierarchy != nil {
-		h := s.hierarchy() // decoded into a copy: the one s holds is shared with its other copies
+		h := s.hierarchy() // Other copies of s share its hierarchy.
 		in.SessionHierarchy = &h
 	}
-	if err := jsonv2.UnmarshalDecode(dec, in, json.DefaultOptionsV1()); err != nil {
-		*s = was
-		return err
-	}
+	return in
+}
+
+// Apply resolves the hierarchy and legacy fields on the bound session.
+func (in *SessionInput) Apply() error {
+	s := (*Session)(in.sessionJSON)
 	if s.Hierarchy = in.SessionHierarchy; s.Hierarchy != nil && s.Hierarchy.empty() {
 		s.Hierarchy = nil
 	}
@@ -146,7 +162,6 @@ func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		s.StartedByPersona = key.kind == 't'
 	default:
 		if err := json.Unmarshal(key.other, &s.StartedByPersona); err != nil {
-			*s = was
 			return err
 		}
 	}
@@ -154,7 +169,7 @@ func (s *Session) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func (in *sessionWireIn) applyLegacyContext(s *Session) {
+func (in *SessionInput) applyLegacyContext(s *Session) {
 	if in.InputTokens == nil && in.CacheReadTokens == nil && in.CacheWriteTokens == nil && in.ReasoningTokens == nil {
 		return
 	}

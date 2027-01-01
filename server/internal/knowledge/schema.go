@@ -178,15 +178,18 @@ func liveNeedsVerify(m Metadata, now time.Time) bool {
 }
 
 func freshness(p Page, now time.Time) bool {
-	m := p.Metadata
+	return staleByDate(p.Metadata, now, func() FreshnessTier { return freshnessTier(p) })
+}
+
+func staleByDate(m Metadata, now time.Time, tier func() FreshnessTier) bool {
 	limit := freshnessDays(m.EntityType)
-	// Only TierDate pages use the date clock: owner words/rules never time-expire, incidents never
-	// expire, code pages use identifier presence, and live_test/command pages warn on read (>7d).
-	if m.Status != "current" || m.LastConfirmed == "" || limit == 0 || freshnessTier(p) != TierDate {
+	if m.Status != "current" || m.LastConfirmed == "" || limit == 0 {
 		return false
 	}
 	confirmed, err := time.Parse(time.DateOnly, m.LastConfirmed)
-	return err != nil || now.UTC().Truncate(24*time.Hour).After(confirmed.AddDate(0, 0, limit))
+	expired := err != nil || now.UTC().Truncate(24*time.Hour).After(confirmed.AddDate(0, 0, limit))
+	// Only an expired date can require scanning the page for code references.
+	return expired && tier() == TierDate
 }
 
 func hasEvidence(sections []Section) bool {

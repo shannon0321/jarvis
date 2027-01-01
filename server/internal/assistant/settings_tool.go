@@ -213,7 +213,7 @@ func (s *Service) ownSettings() []ownSetting {
 		{Setting: Setting{Key: "model_profiles.tiers", Title: "Agent presets (the model profiles' tiers)", Actions: getSet,
 			About: "the Agent presets: each model profile's named tiers, what task_plan's tier and the New Agent " +
 				"form's presets run on (launcher, model, effort) and when to use each. An attached supervisor tries " +
-				"\"supervisor-<tier>\" for the worker's tier, then \"supervisor\", then \"simple\". Get lists every profile's tiers. Set saves the selected tiers together with one receipt",
+				"\"supervisor-<tier>\" for a shared worker tier, then \"supervisor\", then the most common worker launcher, model and effort (earliest on a tie). Get lists every profile's tiers. Set saves the selected tiers together with one receipt",
 			Value: prompts.ModelTiersValue()},
 			get: s.getModelTiers, meta: settings.Meta{ReceiptValue: s.tierReceipt},
 			set: s.setModelTiers, details: s.tierContextSettingsDetails},

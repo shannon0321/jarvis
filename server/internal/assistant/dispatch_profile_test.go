@@ -39,11 +39,14 @@ func TestReusedWorkerGetsTheSupervisorFromItsActiveProfile(t *testing.T) {
 			worker := boxAgent("existing-worker")
 			worker.Launcher, worker.Model, worker.Effort = tiers[tc.workerTier].Launcher, "earlier-example", "high"
 			f.setSessions("box", worker)
-			// The supervisor runs on the tier as it is now, whatever the worker was started with.
+			// A dedicated pair follows the current profile. Unpaired work keeps its actual launch.
 			want := tiers[tc.supervisorTier]
 			want.Model = "current-example"
 			tiers[tc.supervisorTier] = want
 			saveTiers(t, s, tiers)
+			if tc.workerTier == "simple" {
+				want.Model = worker.Model
+			}
 			_, err := giveTask(t, s, "conv1", worker.SessionID, "Check the result", map[string]any{"title": "Check the result", "supervisor": true, "done_when": []string{"Return the result"}})
 			if err != nil {
 				t.Fatal(err)

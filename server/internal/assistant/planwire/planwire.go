@@ -33,7 +33,7 @@ type Task struct {
 	Cwd           string                          `json:"cwd"`
 	CreateDir     bool                            `json:"create_dir"`
 	Repo          string                          `json:"repo"`       // the repository it works on, for the owner's rules
-	Supervisor    bool                            `json:"supervisor"` // true: a Supervisor Agent reviews it; else the planning conversation does
+	Supervisor    *bool                           `json:"supervisor"` // nil inherits the choice or call-time default
 	DoneWhen      []string                        `json:"done_when"`  // checkable results
 	Role          string                          `json:"role"`       // "worker" (the default) or a derived role of tool_policy
 	Tier          string                          `json:"tier"`

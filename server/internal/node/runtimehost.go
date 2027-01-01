@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -520,20 +522,25 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 		return
 	}
 	if event == "runtime.sessions" {
-		var p struct {
-			Sessions []proto.Session `json:"sessions"`
-		}
-		// Decoded into one slice the size of the last list (a few rows to spare), which normalizeRuntimeSessions keeps
-		// in place: not grown row by row from nil and then copied once more.
-		p.Sessions = make([]proto.Session, 0, h.listLen()+4)
-		if json.Unmarshal(params, &p) != nil {
-			return
-		}
+		sessions := make([]proto.Session, 0, h.listLen()+4)
 		var refs rowExtras
 		var agyMoved []string
-		if !h.isDaemon() { // a daemon's offline sessions are not resumed in this machine's terminal engine
+		if h.isDaemon() {
+			// A daemon cannot name local transcripts or threads.
+			p := struct {
+				Sessions []proto.Session `json:"sessions"`
+			}{sessions}
+			if json.Unmarshal(params, &p) != nil {
+				return
+			}
+			sessions = p.Sessions
+		} else {
 			rt := h.id()
-			refs = runtimeRowExtras(params, len(p.Sessions), rt == agyRuntimeID)
+			var err error
+			sessions, refs, err = decodeRuntimeSessions(params, sessions, rt == agyRuntimeID)
+			if err != nil {
+				return
+			}
 			if n != nil {
 				refs.transcripts = n.foundTranscripts(refs.transcripts)
 			}
@@ -550,7 +557,7 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 				forgetOfflineScan() // …nor its past sessions' transcripts (runtimeunlisted.go): the next list reads them again
 			}
 		}
-		list := normalizeRuntimeRows(h, p.Sessions, refs.threads)
+		list := normalizeRuntimeRows(h, sessions, refs.threads)
 		if cap(list) > 2*len(list)+8 { // the list shrank: keep no array of the old size
 			list = append(make([]proto.Session, 0, len(list)), list...)
 		}
@@ -617,78 +624,120 @@ func (rh *RuntimeHost) event(h *runtimeConn, event string, params json.RawMessag
 
 // rowExtras is what a runtime.sessions push says beyond the rows the apps see.
 type rowExtras struct {
-	transcripts map[string]string // session → the Claude transcript its conversation is (runtimeTranscripts)
+	transcripts map[string]string // session → the Claude transcript its conversation is
 	agys        map[string]runtimeAgyFields
-	threads     map[string]string // session → the Codex thread its conversation is (codex.RuntimeThreads)
-	// Claude transcripts of sessions of its own it does not list (unlistedTranscripts), when the push says: one
+	threads     map[string]string // session → the Codex thread its conversation is
+	// Claude transcripts of sessions of its own it does not list, when the push says: one
 	// without the field leaves what the runtime named before.
 	unlisted     map[string]bool
 	unlistedSaid bool
 }
 
-// runtimeRowExtras is runtimeTranscripts, codex.RuntimeThreads and unlistedTranscripts of a
-// runtime.sessions push, read in one pass rather than one each, its rows into a slice of rows rows (the size the
-// push's sessions were decoded into, so it is not grown row by row). A push one of them cannot read (a field of the
-// wrong type) has each read on its own, as before: the others may still read.
-func runtimeRowExtras(params json.RawMessage, rows int, readAgy bool) rowExtras {
-	type extras struct {
-		SessionID   string `json:"session_id"`
-		Transcript  string `json:"transcript"`
-		CodexThread string `json:"codex_thread"`
-		runtimeAgyFields
+// runtimeField isolates a malformed optional reference from the session and
+// the other reference types. A type error invalidates that field across the list.
+type runtimeField[T any] struct {
+	value   T
+	invalid bool
+}
+
+func (f *runtimeField[T]) UnmarshalJSON(raw []byte) error {
+	if json.Unmarshal(raw, &f.value) != nil {
+		f.invalid = true
 	}
+	return nil
+}
+
+type runtimeReferences struct {
+	Transcript  runtimeField[string] `json:"transcript"`
+	CodexThread runtimeField[string] `json:"codex_thread"`
+	runtimeAgyFields
+}
+
+// runtimeRows keeps native references aligned with the public rows as the
+// decoder fills the session slice. A repeated array merges existing elements
+// by position under encoding/json rules. A null or empty array discards both.
+type runtimeRows struct {
+	sessions                 []proto.Session
+	refs                     []runtimeReferences
+	badTranscript, badThread bool
+}
+
+func (r *runtimeRows) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var row struct {
+		proto.SessionInput
+		*runtimeReferences
+	}
+	i := 0
+	read := jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, s *proto.Session) error {
+		if i == len(r.refs) {
+			r.refs = append(r.refs, runtimeReferences{})
+		}
+		row.SessionInput, row.runtimeReferences = s.InputFields(), &r.refs[i]
+		i++
+		if err := jsonv2.UnmarshalDecode(dec, &row, json.DefaultOptionsV1()); err != nil {
+			return err
+		}
+		r.badTranscript = r.badTranscript || row.Transcript.invalid
+		r.badThread = r.badThread || row.CodexThread.invalid
+		return row.Apply()
+	})
+	if err := jsonv2.UnmarshalDecode(dec, &r.sessions, jsonv2.WithUnmarshalers(read)); err != nil {
+		return err
+	}
+	if len(r.sessions) == 0 {
+		r.refs = nil
+	}
+	return nil
+}
+
+// decodeRuntimeSessions decodes each session and its local references together.
+// The caller supplies fresh storage for Normalize to take over after decoding.
+func decodeRuntimeSessions(params []byte, sessions []proto.Session, readAgy bool) ([]proto.Session, rowExtras, error) {
 	var p struct {
-		Sessions []extras `json:"sessions"`
-		Unlisted []string `json:"unlisted_transcripts"`
+		Sessions runtimeRows            `json:"sessions"`
+		Unlisted runtimeField[[]string] `json:"unlisted_transcripts"`
 	}
-	p.Sessions = make([]extras, 0, rows)
-	if json.Unmarshal(params, &p) != nil {
-		unlisted, said := unlistedTranscripts(params)
-		var fallback struct {
-			Sessions []struct {
-				SessionID string `json:"session_id"`
-				runtimeAgyFields
-			} `json:"sessions"`
-		}
-		var agys map[string]runtimeAgyFields
-		if readAgy && json.Unmarshal(params, &fallback) == nil {
-			agys = make(map[string]runtimeAgyFields, len(fallback.Sessions))
-			for _, row := range fallback.Sessions {
-				if runtimeIDRe.MatchString(row.SessionID) {
-					if _, seen := agys[row.SessionID]; !seen {
-						agys[row.SessionID] = row.runtimeAgyFields
-					}
-				}
-			}
-		}
-		return rowExtras{transcripts: runtimeTranscripts(params), agys: agys, threads: codex.RuntimeThreads(params, runtimeIDRe.MatchString), unlisted: unlisted, unlistedSaid: said}
+	p.Sessions = runtimeRows{sessions: sessions, refs: make([]runtimeReferences, 0, cap(sessions))}
+	// The snapshot is private until every row succeeds. Fail on the first
+	// error so the envelope and the array need no separate validation pass.
+	if err := jsonv2.Unmarshal(params, &p, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false)); err != nil {
+		return nil, rowExtras{}, err
 	}
-	x := rowExtras{transcripts: map[string]string{}, unlisted: unlistedSet(p.Unlisted), unlistedSaid: p.Unlisted != nil}
+	rows := p.Sessions
+	x := rowExtras{transcripts: map[string]string{}}
+	if !p.Unlisted.invalid && p.Unlisted.value != nil {
+		x.unlisted, x.unlistedSaid = unlistedSet(p.Unlisted.value), true
+	}
 	if readAgy {
-		x.agys = make(map[string]runtimeAgyFields, len(p.Sessions))
+		x.agys = make(map[string]runtimeAgyFields, len(rows.sessions))
 	}
-	// Normalize keeps the first occurrence. Process references in reverse so
-	// even a missing reference on that row supersedes a later duplicate.
-	for i := len(p.Sessions) - 1; i >= 0; i-- {
-		s := &p.Sessions[i]
-		if readAgy && runtimeIDRe.MatchString(s.SessionID) {
-			x.agys[s.SessionID] = s.runtimeAgyFields
+	// Normalize keeps the first occurrence, even when it has no reference.
+	for i := len(rows.sessions) - 1; i >= 0; i-- {
+		id, r := rows.sessions[i].SessionID, &rows.refs[i]
+		if readAgy && runtimeIDRe.MatchString(id) {
+			x.agys[id] = r.runtimeAgyFields
 		}
-		if namesTranscript(s.SessionID, s.Transcript) {
-			x.transcripts[s.SessionID] = s.Transcript
+		if namesTranscript(id, r.Transcript.value) {
+			x.transcripts[id] = r.Transcript.value
 		} else {
-			delete(x.transcripts, s.SessionID)
+			delete(x.transcripts, id)
 		}
-		if codex.IsUUID(s.CodexThread) && runtimeIDRe.MatchString(s.SessionID) {
+		if codex.IsUUID(r.CodexThread.value) && runtimeIDRe.MatchString(id) {
 			if x.threads == nil {
 				x.threads = map[string]string{}
 			}
-			x.threads[s.SessionID] = s.CodexThread
+			x.threads[id] = r.CodexThread.value
 		} else {
-			delete(x.threads, s.SessionID)
+			delete(x.threads, id)
 		}
 	}
-	return x
+	if rows.badTranscript {
+		x.transcripts = nil
+	}
+	if rows.badThread {
+		x.threads = nil
+	}
+	return rows.sessions, x, nil
 }
 
 // generationPass drains the runners of a build no longer installed to the installed build's, one session at a time

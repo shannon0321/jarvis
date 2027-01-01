@@ -346,3 +346,15 @@ func TestScopedSupervisorDispatchTaint(t *testing.T) {
 		t.Fatalf("offline taint fence let the call through or left a card: %s", resultText(offline))
 	}
 }
+
+func TestScopedSupervisorRefusesTopLevelSupervisor(t *testing.T) {
+	s, f, _ := policyMain(t)
+	_, lead := seatDispatchSupervisor(t, s, f, "")
+	for _, choice := range []bool{true, false} {
+		args := supervisorPlanArgs("test")
+		args["supervisor"] = choice
+		if got := leadCall(s, lead, "task_plan", args); !got.IsError || !strings.Contains(resultText(got), "workers only") || f.agentCount() != 0 {
+			t.Fatalf("supervisor=%t: %s", choice, resultText(got))
+		}
+	}
+}

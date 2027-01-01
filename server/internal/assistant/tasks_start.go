@@ -119,6 +119,16 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	if dispatch.parent.needsResolution() {
 		s.taskParentMu.Lock()
 		defer s.taskParentMu.Unlock()
+		if err := s.refreshDispatchParent(ctx, p, &dispatch); err != nil {
+			return nil, err
+		}
+	}
+	var seats []taskleader.Choice
+	if dispatch.scoped == nil {
+		seats, err = s.seatPlan(ctx, p, dispatch.parent, slots)
+		if err != nil {
+			return nil, planwire.Rejected([]error{err})
+		}
 	}
 	order, err := s.admitPlan(ctx, p, slots, &dispatch)
 	if dispatch.reserved {
@@ -306,7 +316,7 @@ func (s *Service) dispatchPlan(ctx context.Context, p *TaskPlan, options ...plan
 	}
 	s.event(ctx, map[string]any{"type": "task_plan", "plan": s.planWithSpace(ctx, p)})
 	if dispatch.scoped == nil {
-		s.seatPlan(ctx, p) // scoped dispatch already has a seat and cannot start another supervisor
+		s.applyPlanSeats(ctx, p, seats)
 	}
 	for i := range p.Tasks {
 		if p.Tasks[i].joins { // first: its Agent may have a task of its own here as well, which then waits
@@ -329,11 +339,35 @@ func (s *Service) planTodoRow(ctx context.Context, origin, planID string, task P
 	return row
 }
 
-// admitPlan resolves the original request again under the parent lock. An explicit
-// topic holds the inventory write order through validation, commit and publication.
+// Another batch may have created this goal or group since validation.
+// Resolve it under taskParentMu so preflight and admission see the same tree.
+func (s *Service) refreshDispatchParent(ctx context.Context, p *TaskPlan, dispatch *planDispatch) error {
+	parent, scoped := &dispatch.parent, dispatch.scoped
+	var err error
+	switch {
+	case parent.group != "" && scoped != nil:
+		*parent, err = s.resolveSupervisorPlanGroup(ctx, scoped, parent.grandparent, parent.group)
+	case parent.requestedTitle != "" || parent.group != "":
+		ref := cmp.Or(parent.requestedTitle, parent.grandparent)
+		*parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref, Group: parent.group})
+	default:
+		*parent, err = s.refreshTaskParent(ctx, p.Conversation, *parent)
+	}
+	if err != nil {
+		return err
+	}
+	for i := range p.Tasks {
+		p.Tasks[i].PartOf = parent.id
+	}
+	if parent.id == "" && parent.requestedTitle != "" {
+		p.Tasks[0].DeferredParentTitle = parent.requestedTitle
+	}
+	return nil
+}
+
+// An explicit topic holds the inventory write order through validation, commit and publication.
 func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, dispatch *planDispatch) ([]int, error) {
 	parent, scoped := &dispatch.parent, dispatch.scoped
-	resolve := parent.needsResolution()
 	if parent.group != "" {
 		// Claim existing seats before entering the inventory write order. Reconciliation can contact the node.
 		for i := range p.Tasks {
@@ -346,27 +380,6 @@ func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, di
 		}
 		finish := s.todos.BeginWrite()
 		defer finish()
-	}
-	var err error
-	switch {
-	case parent.group != "" && scoped != nil:
-		*parent, err = s.resolveSupervisorPlanGroup(ctx, scoped, parent.grandparent, parent.group)
-	case parent.requestedTitle != "" || parent.group != "":
-		ref := cmp.Or(parent.requestedTitle, parent.grandparent)
-		*parent, err = s.planParent(ctx, p.Conversation, p.Tasks, &planwire.Parent{Ref: ref, Group: parent.group})
-	case parent.title != "":
-		*parent, err = s.refreshTaskParent(ctx, p.Conversation, *parent)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if resolve {
-		for i := range p.Tasks {
-			p.Tasks[i].PartOf = parent.id
-		}
-	}
-	if parent.id == "" && parent.requestedTitle != "" {
-		p.Tasks[0].DeferredParentTitle = parent.requestedTitle
 	}
 	order, problems := s.planPieces(ctx, p.Tasks, slots, *parent)
 	if err := planwire.Rejected(problems); err != nil {
@@ -387,6 +400,7 @@ func (s *Service) admitPlan(ctx context.Context, p *TaskPlan, slots []string, di
 	}
 	p.State = planStarted
 	if parent.group != "" {
+		var err error
 		dispatch.moves, err = s.createTaskGroup(ctx, p, origin, *dispatch, order)
 		return order, err
 	}
@@ -448,28 +462,106 @@ func (s *Service) createTaskGroup(ctx context.Context, p *TaskPlan, origin strin
 	return tree.Moves, nil
 }
 
-// seatPlan has the tasks of plan p supervised by whom they are to be (seatTask), once all of them are there.
-func (s *Service) seatPlan(ctx context.Context, p *TaskPlan) {
-	seats, asked := map[string]Todo{}, map[string]bool{}
-	for _, t := range p.Tasks {
-		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && t.Parent == "" {
-			seat := cmp.Or(todo.PartOf, todo.ID)
-			seats[seat], asked[seat] = todo, asked[seat] || t.AutoSupervisor && s.seatOf(todo) == ""
+// seatPlan decides once, at admission. The plan can still be rejected without
+// saving a choice or starting any workers. Slots survive parent ID resolution.
+func (s *Service) seatPlan(ctx context.Context, p *TaskPlan, parent taskParent, slots []string) ([]taskleader.Choice, error) {
+	groups := map[string][]int{}
+	for i, t := range p.Tasks {
+		if t.Parent != "" || t.joins || t.Error != "" {
+			continue
+		}
+		if t.PartOf == "" && t.ReuseTodo == "" && !t.AutoSupervisor && !t.keepWithMain {
+			continue
+		}
+		id := cmp.Or(t.PartOf, s.partOf(t.ReuseTodo), slots[i])
+		groups[id] = append(groups[id], i)
+	}
+	choices := make([]taskleader.Choice, len(slots))
+	main := s.isMain(ctx, p.Conversation)
+	for id, indices := range groups {
+		seat, ok := s.todoNow(id)
+		if !ok {
+			seat.ID = id
+			if id == parent.id {
+				seat.PartOf = parent.grandparent
+			}
+		}
+		chain := s.seatChain(seat)
+		if taskleader.SeatChain(chain) != "" {
+			continue
+		}
+		choice := taskleader.Follow
+		for _, i := range indices {
+			if p.Tasks[i].AutoSupervisor {
+				choice = taskleader.ByAgent
+				break
+			}
+			if main && p.Tasks[i].keepWithMain {
+				choice = taskleader.ByMain
+			}
+		}
+		if choice == taskleader.Follow && (!main || slices.ContainsFunc(chain, func(c taskleader.SeatChoice) bool { return c.Choice != taskleader.Follow })) {
+			continue
+		}
+		if choice != taskleader.ByMain {
+			parts := s.plannedSeatParts(ctx, seat, p.Tasks, indices, slots, parent)
+			if choice == taskleader.Follow && len(parts) < 3 {
+				continue
+			}
+			if err := s.preflightSupervisor(ctx, seat, parts, p.Tasks); err != nil {
+				return nil, err
+			}
+			choice = taskleader.ByAgent
+		}
+		for _, i := range indices {
+			choices[i] = choice
 		}
 	}
-	for seat, todo := range seats {
-		s.seatTask(ctx, todo, asked[seat], p.Conversation)
-	}
+	return choices, nil
 }
 
-// seatTask has new task t of conversation self supervised by whom it is to be. asked (supervisor: true) chooses a
-// supervisor Agent for the request t is a part of, which its parts share, else for t.
-func (s *Service) seatTask(ctx context.Context, t Todo, asked bool, self string) {
-	seat := cmp.Or(t.PartOf, t.ID)
-	if !asked {
-		s.reseat(ctx, s.rootOf(t), self)
-	} else if err := s.chooseSupervisor(ctx, seat, taskleader.ByAgent, self); err != nil {
-		s.logf("task %s: a supervisor Agent: %v", seat, err) // its conversation supervises it
+// Count a reused piece once, leave out superseded work and include a first
+// batch being grouped by title for the first time.
+func (s *Service) plannedSeatParts(ctx context.Context, seat Todo, tasks []PlanTask, indices []int, slots []string, parent taskParent) []Todo {
+	parts := s.prospectiveParts(ctx, seat)
+	if parent.first != "" && parent.group == "" {
+		if first, ok := s.todoNow(parent.first); ok && first.DoneAt == nil && first.Supervision != nil && seatChoice(first) == taskleader.Follow {
+			parts = append(parts, first)
+		}
+	}
+	for _, i := range indices {
+		t := tasks[i]
+		if t.Supersedes != "" {
+			parts = slices.DeleteFunc(parts, func(part Todo) bool { return part.ID == t.Supersedes })
+		}
+		if t.ReuseTodo != "" {
+			current, _ := s.todoNow(t.ReuseTodo)
+			if current.ID != seat.ID && seatChoice(current) != taskleader.Follow || slices.ContainsFunc(parts, func(part Todo) bool { return part.ID == current.ID }) {
+				continue
+			}
+		}
+		parts = append(parts, Todo{ID: slots[i], PartOf: t.PartOf})
+	}
+	return s.seatCandidates(ctx, seat, parts, tasks)
+}
+
+func (s *Service) applyPlanSeats(ctx context.Context, p *TaskPlan, choices []taskleader.Choice) {
+	seen := map[string]bool{}
+	for i, t := range p.Tasks {
+		todo, ok := s.todoNow(t.TodoID)
+		if !ok || t.Parent != "" || t.Error != "" || t.joins {
+			continue
+		}
+		seat := cmp.Or(todo.PartOf, todo.ID)
+		if seen[seat] {
+			continue
+		}
+		seen[seat] = true
+		if choice := choices[i]; choice == taskleader.Follow {
+			s.reseat(ctx, s.rootOf(todo), p.Conversation)
+		} else if err := s.chooseSupervisor(ctx, seat, choice, p.Conversation); err != nil {
+			s.logf("task %s: choose supervisor: %v", seat, err)
+		}
 	}
 }
 
@@ -984,6 +1076,13 @@ func (s *Service) finishPlanStart(ctx context.Context, conversation string, t Pl
 			s.armStartedCheck(context.WithoutCancel(ctx), t, time.Now()) // its supervision runs from this start
 		}
 		s.remedyStarted(context.WithoutCancel(ctx), planID, conversation, i, t)
+		// A new group had no linked workers when its choice was saved.
+		if t.PartOf != "" {
+			if part, ok := s.todoNow(t.TodoID); ok && s.awaitsSupervisor(ctx, part) {
+				seat, _ := s.todoNow(s.seatOf(part))
+				s.seatAgent(ctx, seat)
+			}
+		}
 		if launched && len(t.Workers) > 0 {
 			s.startPlanWorkersAsync(planID, conversation, i, t, mid, sid)
 		}

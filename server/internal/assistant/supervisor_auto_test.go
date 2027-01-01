@@ -135,7 +135,7 @@ func TestTheFirstReviewLaunchesTheSupervisorOnTheWorkersPreset(t *testing.T) {
 	}{
 		{name: "dedicated preset", workerTier: "custom", model: "custom-leader", effort: "high"},
 		{name: "default supervisor", workerTier: "simple", model: "general-leader"},
-		{name: "simple fallback", workerTier: "simple", noSupervisor: true, model: "simple-model"},
+		{name: "matching worker launch", workerTier: "simple", noSupervisor: true, model: "simple-model"},
 		{name: "paired settings take precedence over the start default", workerTier: "custom", rule: true, model: "custom-leader", effort: "high"},
 		{name: "leader rule without a pair", workerTier: "simple", rule: true, model: "owner-leader", effort: "low"},
 	} {
@@ -331,7 +331,7 @@ func TestSupervisorContractAllHarnesses(t *testing.T) {
 			s, f, todo := newSupervisedServiceOn(t, todoTestDB(t))
 			wantSupervisors(t, s)
 			listAutoAgents(s, f)
-			saveTiers(t, s, map[string]ModelTier{"simple": {Launcher: tc.launcher}})
+			saveTiers(t, s, map[string]ModelTier{"supervisor": {Launcher: tc.launcher}})
 			f.mu.Lock()
 			f.launcherList = []proto.Launcher{{Name: tc.launcher, Agent: tc.agent, Source: "zshrc",
 				Harness: &proto.HarnessCapabilities{PersonaMcp: true, PromptOptional: tc.legacy, InlineFirstPrompt: tc.legacy}}}
@@ -499,7 +499,7 @@ func TestRestartLetsAnOpenTodoInSupervisorCooldownUseItsManagedLauncher(t *testi
 	}
 
 	restarted, f := newQuietServiceOn(t, store)
-	saveTiers(t, restarted, map[string]ModelTier{"simple": {Launcher: "codex"}})
+	saveTiers(t, restarted, map[string]ModelTier{"supervisor": {Launcher: "codex"}})
 	f.mu.Lock()
 	f.agents = 1 // the running worker retains its original ID
 	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc",
@@ -827,4 +827,94 @@ func TestALaterPieceOfAnUnreachableSupervisorComesBackToMainWithTheRest(t *testi
 	if !s.autoGate().Cooling(todo.ID) || f.agentCount() != 2 {
 		t.Fatalf("cooling %v, %d starts", s.autoGate().Cooling(todo.ID), f.agentCount())
 	}
+}
+
+func TestSupervisorUsesAnExplicitWorkerLaunchOnAThreeTierProfile(t *testing.T) {
+	ctx := t.Context()
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	const model = "gpt-6.3-astra"
+	f.mu.Lock()
+	f.zshrc = map[string][]proto.Launcher{"box": {{Name: "codex", Source: "path"}}}
+	f.agentModels = map[string][]proto.AgentModel{"codex": {{ID: model, ExplicitOnly: true, Default: true, Efforts: []string{"xhigh"}}}}
+	f.mu.Unlock()
+	saveTiers(t, s, map[string]ModelTier{
+		"easy":    {Launcher: "codex", Model: "small"},
+		"complex": {Launcher: "codex", Model: model, Effort: "xhigh"},
+		"browser": {Launcher: "agy", Model: "browser-model"},
+	})
+	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.codex", Model: model, Effort: "xhigh"})
+	if _, _, err := s.fitPlanTask(ctx, &PlanTask{Machine: "box"}); proto.WorkRefusalCode(err) != proto.WorkErrorInvalidArguments {
+		t.Fatalf("implicit restricted model was admitted: %v", err)
+	}
+	todo := planWithTool(t, s, f, part("", "review", map[string]any{"tier": "complex"}))
+	choose(t, s, todo.ID, taskleader.ByAgent)
+	if err := s.startSeat(todo.ID); err != nil {
+		t.Fatalf("supervisor start: %v", err)
+	}
+	started := f.started()
+	if len(started) != 2 || started[1]["launcher"] != "codex" || started[1]["model"] != model || started[1]["effort"] != "xhigh" {
+		t.Fatalf("expected two matching explicit launches: %v", started)
+	}
+}
+
+func TestSupervisorStartupStopsAndTellsMainOnceAcrossRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		tries int
+	}{
+		{"invalid", proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("invalid selection")), 1},
+		{"transient", errors.New("unavailable launcher"), 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := todoTestDB(t)
+			s, f, todo := newSupervisedServiceOn(t, store)
+			wantSupervisors(t, s)
+			listAutoAgents(s, f)
+			at := time.Now()
+			s.supervise.autoNow = func() time.Time { return at }
+			f.mu.Lock()
+			f.failStart = tc.err
+			f.mu.Unlock()
+			starts := len(f.started())
+			for i := 0; i < tc.tries; i++ {
+				s.reseat(ctx, todo.ID, "")
+				waitFor(t, "startup attempt", func() bool { return s.taskStarting.Load() == 0 })
+				at = at.Add(autosupervise.Cooldown + time.Second)
+			}
+			cur := todoNow(s, todo.ID)
+			if n := len(f.started()) - starts; n != tc.tries || cur.SupervisorChoice != "main" || s.awaitsSupervisor(ctx, cur) || len(seatNotices(s, "conv1")) != 0 {
+				t.Fatalf("attempts=%d choice=%q pending=%v chat=%q", n, cur.SupervisorChoice, s.awaitsSupervisor(ctx, cur), seatNotices(s, "conv1"))
+			}
+			s.sendDigest(ctx)
+			waitFor(t, "Main's fault signal", func() bool { return len(f.noticesTo("conv1")) > 0 })
+			notices := f.noticesTo("conv1")
+			if len(notices) != 1 || !strings.Contains(notices[0], "Where each stands:") || !strings.Contains(notices[0], "supervisor_start_failed") || !strings.Contains(notices[0], tc.err.Error()) || !strings.Contains(notices[0], "todo_update") || !strings.Contains(notices[0], todo.ID) {
+				t.Fatalf("Main's fault signal: %q", notices)
+			}
+			next, hub := newQuietServiceOn(t, store)
+			reloadTodos(t, next)
+			listAutoAgents(next, hub)
+			next.reseat(ctx, "", "")
+			if rows, err := next.listedTodos(ctx, false); err != nil || len(rows) != 1 || rows[0].SupervisorPending {
+				t.Fatalf("restart pending projection: %+v, err=%v", rows, err)
+			}
+			next.sendDigest(ctx)
+			if todoNow(next, todo.ID).SupervisorChoice != "main" || next.taskStarting.Load() != 0 || len(hub.started()) != 0 || len(hub.notices()) != 0 || len(seatNotices(next, "conv1")) != 0 {
+				t.Fatal("restart repeated a supervisor launch or message")
+			}
+		})
+	}
+}
+
+func TestGoldenPlanGroupReceipt(t *testing.T) {
+	receipt := prompts.PlanReceipt{Plan: "plan_example", MainOpen: new(4)}
+	for i, title := range []string{"Build", "Verify", "Document"} {
+		receipt.Tasks = append(receipt.Tasks, prompts.PlanReceiptTask{
+			TodoID: "todo_piece" + strconv.Itoa(i+1), Title: title, Machine: "box", Group: "todo_example",
+			Parent: prompts.RenderTaskParentReceipt("todo_example", "Release"), Supervisor: "self", Pending: true,
+		})
+	}
+	golden(t, "plan_receipt.group", prompts.RenderPlanReceipt(receipt))
 }

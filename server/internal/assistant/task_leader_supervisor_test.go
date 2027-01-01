@@ -298,7 +298,7 @@ func TestASupervisorsMessageIsMarkedAsSupervision(t *testing.T) {
 
 // A supervisor main hands out with no computer or directory runs on the assistant's own computer, in a home
 // directory, writable and in bypassPermissions (a plan mode would stop each of its tool calls on a card), on the
-// light preset when the profile in use has it and no start-defaults rule decides a leader's start.
+// supervisor preset when the profile in use has it and no start-defaults rule decides a leader's start.
 func TestASupervisorStartsHereOnItsOwnPreset(t *testing.T) {
 	s, _ := newQuietServiceOn(t, &memStore{})
 	ctx := context.Background()
@@ -307,11 +307,11 @@ func TestASupervisorStartsHereOnItsOwnPreset(t *testing.T) {
 	if t1.Machine != s.settings(ctx).MachineID || t1.Machine == "" || t1.Cwd == "" || t1.Permission != "bypassPermissions" || t1.Tier != "" {
 		t.Fatalf("defaults without a preset: %+v", t1)
 	}
-	saveTier(t, s, "simple", ModelTier{Launcher: "agy", Model: "gemini-example"})
+	saveTier(t, s, "supervisor", ModelTier{Launcher: "agy", Model: "gemini-example"})
 	t2 := PlanTask{Role: roleLeader, Machine: "box", Cwd: "/code/app"}
 	s.leaderDefaults(ctx, &t2, nil)
-	if t2.Machine != "box" || t2.Cwd != "/code/app" || t2.Tier != "simple" {
-		t.Fatalf("defaults with the light preset: %+v", t2)
+	if t2.Machine != "box" || t2.Cwd != "/code/app" || t2.Tier != "supervisor" {
+		t.Fatalf("defaults with the supervisor preset: %+v", t2)
 	}
 	t3 := PlanTask{Role: roleLeader, Tier: "architect"}
 	s.leaderDefaults(ctx, &t3, nil)
@@ -337,8 +337,8 @@ func TestLeaderDefaultsUseTheRecordedWorkerTier(t *testing.T) {
 	}{
 		{name: "matching tier", root: "worker-0", workerTiers: []string{"custom"}, hasSupervisor: true, want: "supervisor-custom"},
 		{name: "simple worker", root: "worker-0", workerTiers: []string{"simple"}, hasSupervisor: true, want: "supervisor"},
-		{name: "simple fallback", workerTiers: []string{"other"}, want: "simple"},
-		{name: "root takes precedence", root: "worker-0", workerTiers: []string{"custom", "simple"}, hasSupervisor: true, want: "supervisor-custom"},
+		{name: "no implicit simple tier", workerTiers: []string{"other"}},
+		{name: "mixed work including the root", root: "worker-0", workerTiers: []string{"custom", "simple"}, hasSupervisor: true, want: "supervisor"},
 		{name: "pieces agree", workerTiers: []string{"custom", "custom"}, hasSupervisor: true, want: "supervisor-custom"},
 		{name: "pieces disagree", workerTiers: []string{"custom", "simple"}, hasSupervisor: true, want: "supervisor"},
 		{name: "piece tier unknown", workerTiers: []string{"custom", ""}, hasSupervisor: true, want: "supervisor"},

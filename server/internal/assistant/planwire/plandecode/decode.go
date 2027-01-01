@@ -67,6 +67,7 @@ func DecodeBatch(args, schema json.RawMessage, briefsOptional bool) ([]planwire.
 	for _, field := range []string{"workers", "machine_policy", "part_of"} {
 		itemProperties[field] = map[string]any{}
 	}
+	itemProperties["supervisor"] = properties["supervisor"]
 	itemProperties["effects"] = map[string]any{}
 	itemProperties["phase"] = map[string]any{}
 	itemProperties["role"] = map[string]any{"type": "string"}
@@ -117,6 +118,9 @@ func DecodeBatch(args, schema json.RawMessage, briefsOptional bool) ([]planwire.
 		err := jsonv2.Unmarshal(input.Tasks[i], &tasks[i], jsonv2.RejectUnknownMembers(true),
 			json.ReportErrorsWithLegacySemantics(true), // Keep decoding fields for contextual validation.
 			jsonv2.WithUnmarshalers(jsonv2.JoinUnmarshalers(readPolicy, jsonv2.UnmarshalFunc(attachmentIndex))))
+		if choice, ok := top["supervisor"].(bool); ok {
+			tasks[i].Supervisor = &choice
+		}
 		tasks[i].PartOf = "" // The legacy value was consumed as the plan's parent.
 		if err != nil && schemaOK {
 			problems = append(problems, proto.RefuseWork(proto.WorkErrorInvalidArguments, fmt.Errorf("%s: %w", at, err)))

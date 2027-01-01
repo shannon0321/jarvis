@@ -642,6 +642,12 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	if err != nil {
 		return "", err
 	}
+	if choice == taskleader.ByAgent {
+		parts := s.seatCandidates(ctx, t, s.prospectiveParts(ctx, t), nil)
+		if err := s.preflightSupervisor(ctx, t, parts, nil); err != nil {
+			return "", err
+		}
+	}
 	if !chosen {
 		return s.editToolTodo(ctx, machine, self, t, fields, args)
 	}

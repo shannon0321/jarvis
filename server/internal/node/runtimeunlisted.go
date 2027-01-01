@@ -1,9 +1,6 @@
 package node
 
-import (
-	"encoding/json"
-	"time"
-)
+import "time"
 
 // A runtime that runs Claude Code's command line itself (Paseo) writes transcripts that
 // say "sdk-cli", as a script running `claude -p` does, and the offline list leaves those out (claude_oneshot.go). While
@@ -45,18 +42,6 @@ func unlistedSet(ids []string) map[string]bool {
 		out[ids[i]] = true
 	}
 	return out
-}
-
-// unlistedTranscripts reads the unlisted_transcripts of a runtime.sessions push; said is false when the push does not
-// have the field, or has something else there than a list of ids.
-func unlistedTranscripts(params json.RawMessage) (set map[string]bool, said bool) {
-	var p struct {
-		Unlisted []string `json:"unlisted_transcripts"`
-	}
-	if json.Unmarshal(params, &p) != nil || p.Unlisted == nil {
-		return nil, false
-	}
-	return unlistedSet(p.Unlisted), true
 }
 
 // setUnlisted replaces the transcripts h's runtime names as its own though it does not list them, and says whether

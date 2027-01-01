@@ -90,6 +90,7 @@ type SearchResult struct {
 
 type searchChunk struct {
 	page       Page
+	pageTier   func() FreshnessTier
 	section    Section
 	fields     []searchField
 	headingKey string

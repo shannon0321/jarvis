@@ -203,25 +203,26 @@ func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string
 
 // leaderDefaults selects the placement and preset for an attached supervisor. Its permission mode lets it use
 // its scoped tools without opening approval cards.
-func (s *Service) leaderDefaults(ctx context.Context, t *PlanTask, workers []Todo) {
-	s.placeSupervisor(ctx, t, nil)
+func (s *Service) leaderDefaults(ctx context.Context, t *PlanTask, workers []Todo, planned ...PlanTask) {
+	s.placeSupervisor(ctx, t, planned)
 	// The supervisor coordinates work in its source directory without owning or queuing for a writing workspace.
 	t.Workspace, t.WorkspaceResolved = &TaskWorkspace{Mode: workspaceNone}, nil
 	t.Permission = "bypassPermissions"
 	if t.Tier != "" || t.Launcher != "" || t.Model != "" {
 		return
 	}
-	tiers, workerTier := s.supervisionTiers(ctx), s.todoWorkerTier(ctx)
-	tier := supervision.WorkerTier(workers, t.TodoID, func(worker Todo) (string, string) {
-		return worker.ID, workerTier(tiers, worker)
-	})
-	if tiers.Paired(tier) == "" {
+	tiers := s.supervisionTiers(ctx)
+	route := tiers.Supervisor(s.workerRoutes(ctx, tiers, workers, planned))
+	if !strings.HasPrefix(route.Tier, "supervisor-") {
 		if d, ruled, err := s.startDefaults(ctx, StartFacts{Machine: t.Machine, Role: roleLeader, Supervisor: "main",
 			DoneWhen: len(t.DoneWhen)}); err != nil || ruled && len(d.Presets) > 0 {
 			return
 		}
 	}
-	t.Tier = supervision.SupervisorPreset(tiers, tier)
+	t.Tier = route.Tier
+	if t.Tier == "" {
+		t.Launcher, t.Model, t.Effort = route.Launcher, route.Model, route.Effort
+	}
 }
 
 // leaderTask is the open task agent machine/session leads, with the agent's own row; false for any other agent.
@@ -1038,7 +1039,7 @@ func (s *Service) leaderTaskPlan(ctx context.Context, root Todo, lead TodoAgent,
 	for i, w := range wire {
 		t := planTaskOf(w)
 		check.Tasks = append(check.Tasks, taskleader.ScopeTask{ReuseTodo: t.ReuseTodo, After: t.After, Supersedes: t.Supersedes,
-			RelatedTo: w.RelatedTo, Attachments: w.Attachments, AutoSupervisor: t.AutoSupervisor,
+			RelatedTo: w.RelatedTo, Attachments: w.Attachments, AutoSupervisor: w.Supervisor != nil,
 			Role: t.Role})
 		problems = appendTaskError(problems, i, conditions.ValidateResources(t.Resources))
 		tasks[i] = t
@@ -1057,7 +1058,7 @@ func (s *Service) leaderTaskPlan(ctx context.Context, root Todo, lead TodoAgent,
 		}
 		tiers := s.supervisionTiers(ctx)
 		for _, task := range tasks {
-			if !s.leaderAllowsTier(ctx, tiers, task.workerTier(tiers), lead) {
+			if !s.leaderAllowsTier(ctx, tiers, task.workerRoute(tiers), lead) {
 				return fmt.Errorf("task %q requires a different supervisor. Ask Main to dispatch it", task.Title)
 			}
 		}

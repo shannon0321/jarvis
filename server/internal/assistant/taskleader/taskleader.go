@@ -29,19 +29,20 @@ const (
 
 // The kinds of supervision signals the assistant can dispatch.
 const (
-	KindWorkerStopped  = "worker_stopped"
-	KindWorkerFault    = "worker_fault"
-	KindWorkerInput    = "worker_input"
-	KindCheckDue       = "check_due"
-	KindTodoReady      = "todo_ready"
-	KindParentCloseout = "parent_closeout"
-	KindAccepted       = "accepted"
-	KindMainCloseout   = "ready_for_main_closeout"
-	KindMainReviewed   = KindAccepted // The stall sweep retracts a failed piece handoff after escalation.
-	KindDeliveryUpdate = "delivery_update"
-	ReportProgress     = "progress"
-	FaultStartFailed   = "start_failed"
-	FaultStartUnknown  = "start_unknown"
+	KindWorkerStopped    = "worker_stopped"
+	KindWorkerFault      = "worker_fault"
+	KindWorkerInput      = "worker_input"
+	KindCheckDue         = "check_due"
+	KindTodoReady        = "todo_ready"
+	KindParentCloseout   = "parent_closeout"
+	KindAccepted         = "accepted"
+	KindMainCloseout     = "ready_for_main_closeout"
+	KindMainReviewed     = KindAccepted // The stall sweep retracts a failed piece handoff after escalation.
+	KindDeliveryUpdate   = "delivery_update"
+	ReportProgress       = "progress"
+	FaultStartFailed     = "start_failed"
+	FaultSupervisorStart = "supervisor_start_failed"
+	FaultStartUnknown    = "start_unknown"
 )
 
 var Kinds = []string{KindWorkerStopped, KindWorkerFault, KindWorkerInput, KindCheckDue, KindTodoReady, KindParentCloseout, KindAccepted, KindMainCloseout, KindDeliveryUpdate}

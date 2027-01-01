@@ -385,11 +385,36 @@ func (r *Runtime) olderTurnLocked(id string, t *turn) bool {
 	return false
 }
 
+// admitSteerLocked matches the release of an ACP prompt to its immediate
+// successor. A held prompt can outlive its foreground turn and precede the
+// first remaining turn. A refused attempt has no written request ID.
+func (r *Runtime) admitSteerLocked(id string, prior *turn) bool {
+	s := r.sessions[id]
+	if r.natives[id] != prior.n || !s.tracksInput(prior.cursor) && prior.n.held.cursor != prior.cursor {
+		return false // detached server or an interrupt withdrew the predecessor
+	}
+	turns := r.turns[id]
+	next := slices.Index(turns, prior) + 1
+	if next == len(turns) {
+		return false
+	}
+	t := turns[next]
+	if t.n != prior.n || !t.steer || t.request.ID() == "" || !s.tracksInput(t.cursor) {
+		return false
+	}
+	t.admit()
+	return true
+}
+
 // observePromptResult transfers ownership of the notification stream in ACP
 // frame order. An early result can include usage from previous model steps.
 func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptResponse, err error) (func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Only streaming ownership depends on outstanding usage. Admission
+	// needs the native release, and application still needs input export.
+	finished := err == nil && r.bridge.IsFinishSignal(resp.StopReason)
+	steered := finished && !t.holding && r.admitSteerLocked(id, t)
 	if t.closed {
 		// A later chunk cannot make this frame the end of a reply that had not started.
 		return r.heldPromptResultLocked(id, t, resp, err), nil
@@ -397,25 +422,18 @@ func (r *Runtime) observePromptResult(id string, t *turn, resp acp.PromptRespons
 	if err != nil {
 		return nil, err // promptAgain owns refusals until the send is decided
 	}
-	finished := r.bridge.IsFinishSignal(resp.StopReason)
 	t.admit()
 	unsettled := t.generation == awaitingUsage || (t.generation == initialGeneration && resp.Usage == nil)
-	if unsettled && finished && !t.holding {
-		turns := r.turns[id]
-		if i := slices.Index(turns, t); i >= 0 && i+1 < len(turns) && turns[i+1].n == t.n && turns[i+1].request.ID() != "" {
-			// ACP releases the prior RPC on a steer. This acknowledges only
-			// its immediate successor. Its application still needs export.
-			turns[i+1].admit()
-			t.draining = true
-			return func() {
-				select {
-				case <-t.drained:
-				case <-t.n.conn.Done():
-				case <-time.After(drainWait):
-				}
-				r.finishTurn(id, t, resp, nil)
-			}, nil
-		}
+	if unsettled && steered {
+		t.draining = true
+		return func() {
+			select {
+			case <-t.drained:
+			case <-t.n.conn.Done():
+			case <-time.After(drainWait):
+			}
+			r.finishTurn(id, t, resp, nil)
+		}, nil
 	}
 	t.closed = true
 	// A later wake can start children while finishTurn reads history.

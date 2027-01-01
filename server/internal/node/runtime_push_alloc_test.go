@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
+	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -111,41 +112,133 @@ func TestRuntimeStartAndInputPreserveThePublishedSnapshot(t *testing.T) {
 	}
 }
 
-// Reading resume_argv, transcript and codex_thread in one pass gives what reading them one at a time gives, also for a
-// push where one of the fields has the wrong type and only the others read.
+// BenchmarkRuntimeInventoryDecode includes session fields and local references
+// in the same push. Only the first row or the entire inventory changes.
+func BenchmarkRuntimeInventoryDecode(b *testing.B) {
+	const count = 300
+	_, _, first := runtimePush(b, count)
+	var data struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal(first, &data); err != nil {
+		b.Fatal(err)
+	}
+	for _, changed := range []int{1, count} {
+		b.Run(fmt.Sprintf("changed=%d", changed), func(b *testing.B) {
+			var frames [2][]byte
+			for j := range frames {
+				for i, r := range data.Sessions {
+					if i < changed {
+						r["rev"] = 50 + i + j
+					}
+					if i%4 == 0 {
+						r["codex_thread"] = listID(i + count)
+					}
+				}
+				raw, err := json.Marshal(data)
+				if err != nil {
+					b.Fatal(err)
+				}
+				frames[j] = raw
+			}
+			b.ReportAllocs()
+			i := 0
+			for b.Loop() {
+				rows, refs, err := decodeRuntimeSessions(frames[i%2], make([]proto.Session, 0, count+4), false)
+				if err != nil || len(rows) != count || len(refs.threads) != count/4 || rows[0].Rev != int64(50+i%2) {
+					b.Fatalf("wrong inventory: rows=%d, threads=%d, err=%v", len(rows), len(refs.threads), err)
+				}
+				i++
+			}
+		})
+	}
+}
+
 func TestRuntimeRowExtrasReadsAsEachAlone(t *testing.T) {
-	const id, tr = `"0e000000-0000-4000-8000-000000000001"`, `"0e000000-0000-4000-8000-0000000000ff"`
-	for _, params := range []string{
-		`{"sessions":[{"session_id":` + id + `,"resume_argv":["pi","--resume"],"transcript":` + tr + `},{"session_id":"bad id","transcript":` + tr + `}]}`,
-		`{"sessions":[{"session_id":` + id + `,"resume_argv":"pi","transcript":` + tr + `}]}`,
-		`{"sessions":[{"session_id":` + id + `,"resume_argv":["pi"],"transcript":7}]}`,
-		`{"sessions":[{"session_id":` + id + `,"resume_argv":["pi",""]},{"session_id":` + id + `,"resume_argv":["pi","x"]}]}`,
-		`{"sessions":[{"session_id":"paseo-c1","codex_thread":` + tr + `},{"session_id":"bad id","codex_thread":` + tr + `},{"session_id":"paseo-c2","codex_thread":"not a thread"}]}`,
-		`{"sessions":[{"session_id":"paseo-c1","codex_thread":7,"transcript":` + tr + `}]}`,
-		`{"sessions":[{"session_id":"paseo-c1","codex_thread":` + tr + `,"resume_argv":"pi"}]}`,
-		`{"sessions":[{"session_id":` + id + `,"transcript":` + tr + `}],"unlisted_transcripts":[` + tr + `,"not an id",` + id + `]}`,
-		`{"sessions":[{"session_id":` + id + `,"transcript":` + tr + `}],"unlisted_transcripts":` + tr + `}`,
-		`{"sessions":[{"session_id":` + id + `,"resume_argv":"legacy"}],"unlisted_transcripts":[` + tr + `]}`,
-		`{"sessions":[{"session_id":` + id + `}],"unlisted_transcripts":[]}`,
-		`{"sessions":[{"session_id":` + id + `}],"unlisted_transcripts":null}`,
-		`{"sessions":null}`, `{"sessions":{}}`, `{}`, `[`,
+	const id = "0e000000-0000-4000-8000-000000000001"
+	const tr = "0e000000-0000-4000-8000-0000000000ff"
+	const session = `{"session_id":"` + id + `","transcript":"` + tr + `"}`
+	const thread = `{"session_id":"paseo-c1","codex_thread":"` + tr + `"}`
+	const badID = `{"session_id":"bad id","transcript":"` + tr + `","codex_thread":"` + tr + `"}`
+	for _, tc := range []struct {
+		params             string
+		transcript, thread bool
+		unlisted           []string
+	}{
+		{`{"sessions":[` + session + `,` + badID + `,` + thread + `,{"session_id":"paseo-c2","codex_thread":"x"}]}`, true, true, nil},
+		{`{"sessions":[` + session + `,` + thread + `,{"transcript":7}]}`, false, true, nil},
+		{`{"sessions":[` + session + `,` + thread + `,{"codex_thread":7}]}`, true, false, nil},
+		{`{"sessions":[{"session_id":"` + id + `"},{"session_id":"paseo-c1"},` + session + `,` + thread + `]}`, false, false, nil},
+		{`{"sessions":[` + session + `,` + thread + `,{"session_id":"` + id + `"},{"session_id":"paseo-c1"}]}`, true, true, nil},
+		{`{"sessions":[null,` + session + `,` + thread + `],"unlisted_transcripts":["` + tr + `","not an id","` + id + `"]}`, true, true, []string{tr, id}},
+		{`{"sessions":[` + session + `],"unlisted_transcripts":"x"}`, true, false, nil},
+		{`{"sessions":[{"session_id":"` + id + `","resume_argv":"legacy","transcript":"` + tr + `"}],"unlisted_transcripts":["` + tr + `"]}`, true, false, []string{tr}},
+		{`{"sessions":[` + thread + `],"unlisted_transcripts":[]}`, false, true, []string{}},
+		{`{"unlisted_transcripts":["x"]}`, false, false, []string{}},
+		{`{"unlisted_transcripts":null}`, false, false, nil},
+		{`{"sessions":[` + session + `],"sessions":[{}]}`, true, false, nil},
+		{`{"sessions":[` + thread + `],"sessions":null,"sessions":[{"session_id":"paseo-c1"}]}`, false, false, nil},
+		{`{"sessions":[` + session + `],"sessions":[],"sessions":[{"session_id":"` + id + `"}]}`, false, false, nil},
+		{`{"sessions":[` + thread + `,{"codex_thread":7}],"sessions":[` + thread + `]}`, false, false, nil},
+		{`{"sessions":null}`, false, false, nil},
+		{`{}`, false, false, nil},
 	} {
-		got := runtimeRowExtras(json.RawMessage(params), 4, false)
-		unlisted, said := unlistedTranscripts(json.RawMessage(params))
-		each := rowExtras{transcripts: runtimeTranscripts(json.RawMessage(params)),
-			threads: codex.RuntimeThreads(json.RawMessage(params), runtimeIDRe.MatchString), unlisted: unlisted, unlistedSaid: said}
-		if !reflect.DeepEqual(got, each) {
-			t.Errorf("%s:\nread %+v\nwas  %+v", params, got, each)
+		rows, got, err := decodeRuntimeSessions([]byte(tc.params), make([]proto.Session, 0, 1), false)
+		var want struct {
+			Sessions []proto.Session `json:"sessions"`
+		}
+		want.Sessions = make([]proto.Session, 0, 1)
+		if err != nil || json.Unmarshal([]byte(tc.params), &want) != nil || !reflect.DeepEqual(rows, want.Sessions) {
+			t.Fatalf("%s: session mismatch: %v", tc.params, err)
+		}
+		var transcripts, threads map[string]string
+		if tc.transcript {
+			transcripts = map[string]string{id: tr}
+		}
+		if tc.thread {
+			threads = map[string]string{"paseo-c1": tr}
+		}
+		if !maps.Equal(got.transcripts, transcripts) || !maps.Equal(got.threads, threads) ||
+			got.unlistedSaid != (tc.unlisted != nil) || !maps.Equal(got.unlisted, unlistedSet(tc.unlisted)) {
+			t.Errorf("%s: references %+v", tc.params, got)
 		}
 	}
-	// An empty list says "none"; a push without the field, or with something else there, says nothing.
-	for params, want := range map[string]bool{`{"unlisted_transcripts":[]}`: true, `{"unlisted_transcripts":["x"]}`: true, `{}`: false,
-		`{"unlisted_transcripts":null}`: false, `{"unlisted_transcripts":"x"}`: false} {
-		if _, said := unlistedTranscripts(json.RawMessage(params)); said != want {
-			t.Errorf("%s: said %v, want %v", params, said, want)
+}
+
+func TestRuntimeInventoryRejectsInvalidPublicRows(t *testing.T) {
+	rh, h, params := runtimePush(t, 2)
+	rh.event(h, "runtime.sessions", params)
+	for _, bad := range []string{`[`, `{"sessions":{}}`, `{"sessions":[{"session_id":"new"},{"title":7}]}`,
+		`{"sessions":[{"session_id":"new","started_by_persona":"bad"}]}`,
+		`{"sessions":[{"session_id":"new"}]} {}`, `{"sessions":[{"session_id":"new"}],"unknown":[1,]}`} {
+		rh.event(h, "runtime.sessions", json.RawMessage(bad))
+		if len(h.sessions) != 2 || h.sessions[0].SessionID != listID(0) {
+			t.Fatalf("bad inventory replaced valid rows: %s", bad)
 		}
 	}
-	if got := codex.RuntimeThreads(json.RawMessage(`{"sessions":[{"session_id":"paseo-c1","codex_thread":`+tr+`},{"session_id":"paseo-c2","codex_thread":"x"}]}`), runtimeIDRe.MatchString); len(got) != 1 || got["paseo-c1"] != "0e000000-0000-4000-8000-0000000000ff" {
-		t.Errorf("codex threads read as %v", got)
+}
+
+func TestRuntimeReferencesStayLocalAndFollowTheFirstRow(t *testing.T) {
+	const ref = "0e000000-0000-4000-8000-0000000000ff"
+	const legacyStarted = "started_by_" + compat.FormerName
+	params := []byte(`{"sessions":[
+		{"session_id":"first","agy_conversation":"primary","transcript":"` + ref + `","codex_thread":"` + ref + `","input_tokens":7,"` + legacyStarted + `":true,"started_by_persona":false,"aliases":["previous"]},
+		{"session_id":"first","agy_conversation":"other","agy_root":"other"},
+		{"session_id":"second","agy_root":null,"` + legacyStarted + `":true}
+	],"unlisted_transcripts":["` + ref + `"]}`)
+	rows, refs, err := decodeRuntimeSessions(params, nil, true)
+	if err != nil || len(rows) != 3 || rows[0].StartedByPersona || !rows[2].StartedByPersona || !slices.Equal(rows[0].Aliases(), []string{"previous"}) ||
+		rows[0].Facets == nil || rows[0].Facets.ContextTelemetry == nil || rows[0].Facets.ContextTelemetry.InputTokens == nil || *rows[0].Facets.ContextTelemetry.InputTokens != 7 {
+		t.Fatalf("session fields: %+v, %v", rows, err)
+	}
+	if string(refs.agys["first"].Conversation) != `"primary"` || len(refs.agys["first"].Root) != 0 || string(refs.agys["second"].Root) != "null" ||
+		refs.transcripts["first"] != ref || refs.threads["first"] != ref || !refs.unlisted[ref] {
+		t.Fatalf("local references: %+v", refs)
+	}
+	rh, h, _ := runtimePush(t, 0)
+	h.daemon = "remote"
+	rh.event(h, "runtime.sessions", params)
+	if len(h.sessions) != 2 || h.sessions[0].SessionID != "first" || len(h.transcripts)+len(h.codexThreads)+len(h.agys)+len(rh.reg.unlistedTranscripts()) != 0 {
+		t.Fatal("remote inventory lost rows or claimed local references")
 	}
 }

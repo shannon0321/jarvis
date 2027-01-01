@@ -20,6 +20,7 @@ summary: Choosing machines, tiers, model overrides (<launcher>/<model>), effort,
   - `"<launcher>/<model>"` (for example `"codex/gpt-5"` or `"agy/gemini-pro"`): pins both launcher and model.
   - `"<launcher>/"` (trailing slash, empty model): pins the launcher and uses its default model.
   - Main may name any launcher configured on `machine`, even one no tier references.
+- The shared worker tier's `supervisor-<tier>` comes first, then `supervisor`, then the most common worker launcher, model and effort. The earliest worker breaks ties. Only an exact match names a preset.
 - A subtask with a paired supervisor preset shares the parent's supervisor when its launcher, model and effort match that preset. Otherwise Main keeps it. The receipt names the current supervisor for each task.
 
 ## Failed starts and retries

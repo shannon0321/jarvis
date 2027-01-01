@@ -412,9 +412,57 @@ sleep 5
 	}
 }
 
-// Runtime provenance (#12043 P1): only the verified built-in Antigravity companion is admitted for runtime-backed
-// model.run; external agy runtimes and other runtimes advertising agy or codex launchers are refused and never fall
-// back to findAgyExecutable() or local CLI logins.
+func TestModelRunKeepsTheNativeHeadlessLauncher(t *testing.T) {
+	withShellLaunchers(t)
+	home := t.TempDir()
+	parts := make([]string, 7)
+	parts[2], parts[3], parts[6] = filepath.Join(home, "codex"), filepath.Join(home, "agy"), filepath.Join(home, "claude")
+	output := launcherBegin + strings.Join(parts, "\x1d") + launcherEnd
+	list, _, _, _ := mergeLaunchers(output)
+	launcherCache.Lock()
+	previous, previousHome := launcherCache.native, launcherCache.nativeHome
+	launcherCache.list, launcherCache.native, launcherCache.nativeHome = list, nativePaths(output), userHome()
+	launcherCache.native["alternate"] = launcherCache.native["codex"]
+	launcherCache.Unlock()
+	t.Cleanup(func() {
+		launcherCache.Lock()
+		launcherCache.native, launcherCache.nativeHome = previous, previousHome
+		launcherCache.Unlock()
+	})
+	check := func(launcher, runtime, builtin string, wantLocal bool) {
+		t.Helper()
+		hello := runtimeHello{Runtime: runtime, Launcher: launcher, Agent: runtime}
+		hello.Caps.Start = true
+		reg := newRuntimeRegistry()
+		reg.conns[0] = &runtimeConn{hello: hello, ready: true, builtin: builtin}
+		n := &Node{dir: home, runtimes: reg}
+		got, err := n.modelRunAgent(t.Context(), launcher)
+		if wantLocal {
+			if err != nil || got != launcher {
+				t.Errorf("native %q: agent=%q err=%v", launcher, got, err)
+			}
+		} else if err == nil || got != "" {
+			t.Errorf("launcher=%q runtime=%q builtin=%q authorized local agent %q", launcher, runtime, builtin, got)
+		}
+	}
+	check("codex", "codex", "codex", true)
+	check("claude", "claude", "claude", true)
+	check("codex", "codex", "", false)
+	check("codex", "other", "", false)
+	check("codex", "claude", "claude", false)
+	check("codex", "other", "codex", false)
+	check("agy", "agy", "", false)
+	check("alternate", "codex", "codex", false)
+
+	// The driver can stay connected for history after the executable is gone.
+	launcherCache.Lock()
+	delete(launcherCache.native, "codex")
+	launcherCache.Unlock()
+	check("codex", "codex", "codex", false)
+}
+
+// The verified Antigravity companion can use the local CLI. External
+// runtimes cannot claim the local login by advertising a launcher.
 func TestModelRunRuntimeProvenance(t *testing.T) {
 	if _, err := exec.LookPath("zsh"); err != nil {
 		t.Skip("no zsh")

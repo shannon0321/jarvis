@@ -40,8 +40,8 @@ func planTaskOf(w planwire.Task) PlanTask {
 	t := PlanTask{ContextPolicy: w.ContextPolicy, Title: w.Title, PublicTitle: strings.TrimSpace(w.PublicTitle), Prompt: w.Prompt, Machine: w.Machine, MachinePolicy: strings.TrimSpace(w.MachinePolicy), Cwd: w.Cwd, CreateDir: w.CreateDir, DoneWhen: w.DoneWhen,
 		Role: w.Role, Tier: w.Tier, Model: w.Model, Effort: w.Effort, ReuseTodo: strings.TrimSpace(w.TodoID), Supersedes: strings.TrimSpace(w.Supersedes),
 		PartOf: w.PartOf, After: w.After, OnDone: w.OnDone, Resources: w.Resources,
-		AutoSupervisor: w.Supervisor,
-		Workers:        slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo), who: who, asked: true}
+		AutoSupervisor: w.Supervisor != nil && *w.Supervisor, keepWithMain: w.Supervisor != nil && !*w.Supervisor,
+		Workers: slices.Clone(w.Workers), RepoHint: strings.TrimSpace(w.Repo), who: who, asked: true}
 	for i := range t.Workers {
 		worker := &t.Workers[i]
 		if strings.TrimSpace(worker.Tier) == "" || strings.TrimSpace(worker.Tier) == strings.TrimSpace(w.Tier) {
@@ -346,6 +346,7 @@ func (s *Service) planBatch(ctx context.Context, machine, sessionID string, task
 			row.WaitingOn, row.Away = s.requestBlockersNow(ctx, t), s.agentAway(ctx, t)
 		}
 		if todo, ok := s.todoNow(t.TodoID); ok && t.Error == "" && supervisorOf(todo) != "" {
+			row.Group = todo.PartOf
 			// Only the ledger records a completed handoff. One plan can have several supervisors.
 			switch owner := supervisorOf(todo); {
 			case s.agentSupervised(todo):
@@ -362,6 +363,17 @@ func (s *Service) planBatch(ctx context.Context, machine, sessionID string, task
 			}
 		}
 		receipt.Tasks = append(receipt.Tasks, row)
+	}
+	if sessionID == main && scoped == nil {
+		direct := 0
+		read := s.todos.Read()
+		for _, t := range read.Entries() {
+			if t.DoneAt == nil && !t.Cancelled() && !isAskTodo(t.ID) && supervisorOf(*t) == main && hasOwnWork(*t) {
+				direct++
+			}
+		}
+		read.Close()
+		receipt.MainOpen = &direct
 	}
 	return toolreg.WorkResult(prompts.RenderPlanReceipt(receipt), dispatch, nil)
 }

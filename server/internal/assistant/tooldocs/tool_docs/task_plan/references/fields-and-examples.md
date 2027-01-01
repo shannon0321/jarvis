@@ -14,6 +14,7 @@ summary: Detailed field rules, brief construction, hierarchy (part_of/group), co
 
 - `part_of` (top-level): links every task in the batch under one parent (`todo_` ID or new goal title). For a fix, release, or verification of earlier work, pass the earlier task's `todo_` ID so Persona attaches to (and reopens if needed) its parent.
 - `group` (top-level): requires an open root `todo_` ID in `part_of` or, from Main, a goal title. Creates or reuses a topic group (`goal → group → task`), even for one task. Passing a group ID in `part_of` attaches directly.
+- `supervisor` (top-level): `true` shares one Supervisor Agent for the goal or group. Use `false` to keep checking its pieces. Omit to inherit the nearest choice. With no choice, Main's call delegates from three compatible open pieces across batches. A Supervisor planning inside its tree must omit this field.
 - `title`: short label in the owner's language (narrow screens truncate long titles). Never include model names, machine names, or reply text.
 - `prompt`: complete assignment (goal, owner bounds, facts the Agent cannot discover itself). Persona appends `done_when` and framework rules once.
 - `done_when`: 1–6 checkable outcomes in the owner's language. For read-only tasks, state read-only bounds in `prompt` and what evidence the answer must include. For continuous/standing roles, word `done_when` as continuous ("Iterate in rounds until the owner ends this; each round delivers only what changed, verified, and a round with nothing new is one line saying so").
@@ -23,7 +24,6 @@ summary: Detailed field rules, brief construction, hierarchy (part_of/group), co
 - `related_to` (Main only): link tasks sharing business scope, code, or rollout coordination using existing `todo_` IDs or `"#1"`–`"#8"`, and explain the coordination boundary in each prompt.
 - `supersedes`: existing `todo_` ID that this replacement closes.
 - `resources`: up to 8 named leases (`{"key": "repo:main", "mode": "exclusive" | "shared"}`) to serialize shared branches or scarce resources.
-- `supervisor`: `true` shares an existing Supervisor Agent on the parent or attaches one; omit/`false` follows the nearest explicit choice. Set `true` for 3+ subtasks, multi-repo/iterative work, or standing roles.
 - `on_done`: `"wake"` wakes the parent conversation when a subtask closed by a Supervisor Agent finishes.
 - `attachments`: 1-based indices (up to 8) of files/images the owner sent in the current turn; Persona copies them to the target computer and rewrites mentions. Refused if absent or not an owner-started turn.
 
@@ -51,14 +51,14 @@ Multi-repo goal under one Supervisor Agent with topic grouping and staged depend
 {
   "part_of": "Login token format",
   "group": "Parser changes",
+  "supervisor": true,
   "tasks": [
     {
       "title": "Update server token parser",
       "prompt": "Update token parsing and unit tests in server/auth.",
       "done_when": ["Auth unit tests pass", "Commit SHA reported"],
       "machine": "devbox",
-      "cwd": "~/src/server",
-      "supervisor": true
+      "cwd": "~/src/server"
     },
     {
       "title": "Update web client parser",

@@ -79,18 +79,9 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 	case <-ctx.Done():
 		return nil, timedOut
 	}
-	agent := n.launcherModelsAgent(ctx, p.Launcher, "")
-	_, managed := n.managedLauncher(p.Launcher)
-	rt := n.runtimeOf(p.Launcher)
-	// Permit runtime-backed execution only for the verified built-in Antigravity companion (which wraps the local `agy`
-	// CLI directly). Refuse all other non-managed runtimes (external agy runtimes, Paseo, DSH, etc.) so model.run
-	// never silently executes on a different local account or unsupported runtime backend.
-	if rt != nil && !managed {
-		if agent != agyAgent || !n.isBuiltinAgyRuntime(rt) {
-			return nil, fmt.Errorf("model.run: %s runs on runtime %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", p.Launcher, rt.label())
-		}
-	} else if agent != "claude" && agent != "codex" && agent != agyAgent {
-		return nil, fmt.Errorf("model.run: %s runs %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", p.Launcher, agent)
+	agent, err := n.modelRunAgent(ctx, p.Launcher)
+	if err != nil {
+		return nil, err
 	}
 	if p.Effort == effortAuto {
 		p.Effort = "" // a session's word for its model's own level: the CLI has no such level to be started with
@@ -114,6 +105,32 @@ func (n *Node) modelRun(ctx context.Context, params json.RawMessage) (any, error
 	default:
 		return nil, fmt.Errorf("model.run: unsupported agent %q", agent)
 	}
+}
+
+// modelRunAgent keeps a native CLI available for isolated runs when its
+// built-in driver owns agent sessions. A runtime's advertised name alone
+// never authorizes using a local account.
+func (n *Node) modelRunAgent(ctx context.Context, launcher string) (string, error) {
+	agent := n.launcherModelsAgent(ctx, launcher, "")
+	if !builtinStructuredKind(agent) {
+		return "", fmt.Errorf("model.run: %s runs %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", launcher, agent)
+	}
+	if rt := n.runtimeOf(launcher); rt != nil && !n.isBuiltinModelRunRuntime(rt, agent, launcher) {
+		return "", fmt.Errorf("model.run: %s runs on runtime %s, which can't answer these requests: choose a Claude Code, Codex, or Antigravity launcher", launcher, rt.label())
+	}
+	return agent, nil
+}
+
+func (n *Node) isBuiltinModelRunRuntime(rt *runtimeConn, agent, launcher string) bool {
+	if agent == agyAgent {
+		return n.isBuiltinAgyRuntime(rt)
+	}
+	// Executable discovery can touch disk. Verify the runtime after it completes.
+	path := nativePath(launcher)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.ready && rt.daemon == "" && rt.builtin == agent && rt.hello.Runtime == agent &&
+		launcher == agent && path != ""
 }
 
 func (n *Node) isBuiltinAgyRuntime(h *runtimeConn) bool {

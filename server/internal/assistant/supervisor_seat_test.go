@@ -3,15 +3,19 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
+	"github.com/shannon0321/jarvis/server/internal/assistant/hookengine"
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/hookwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -87,26 +91,32 @@ func seatNotices(s *Service, conversation string) (out []string) {
 	return out
 }
 
-func TestFourthOpenSubtaskKeepsTheExistingSupervisor(t *testing.T) {
-	s, f, root, _ := seatRequest(t, todoTestDB(t), "page", "tests", "docs")
+func TestThirdOpenSubtaskChoosesOneSupervisorAndTheFourthSharesIt(t *testing.T) {
+	s, f, root, _ := seatRequest(t, todoTestDB(t), "page", "tests")
+	if todoNow(s, root.ID).SupervisorChoice != "" || f.agentCount() != 2 {
+		t.Fatal("two pieces triggered a supervisor")
+	}
+	planWithTool(t, s, f, part(root.ID, "docs", nil))
+	requestTestIdle(t, s)
+	lead, ok := supervisorAgentOf(s, root.ID)
+	if !ok || todoNow(s, root.ID).SupervisorChoice != "agent" {
+		t.Fatal("third piece did not attach a supervisor")
+	}
 	planWithTool(t, s, f, part(root.ID, "release", nil))
 	s.reseat(t.Context(), "", "")
-	if _, ok := supervisorAgentOf(s, root.ID); ok || todoNow(s, root.ID).SupervisorChoice != "" || f.agentCount() != 4 || len(seatNotices(s, "conv1")) != 0 {
-		t.Fatalf("unexpected supervisor for four workers: %+v, %d starts", todoNow(s, root.ID), f.agentCount())
-	}
-	for _, task := range s.todosWhere(t.Context(), "*", func(t *Todo) bool { return t.PartOf == root.ID }) {
-		if supervisorOf(task) != "conv1" {
-			t.Fatalf("supervisor changed: %v", task.Supervision)
-		}
+	requestTestIdle(t, s)
+	if !supervises(s, lead, root.ID) || f.agentCount() != 5 || len(seatNotices(s, "conv1")) != 0 {
+		t.Fatalf("expected four workers with one supervisor: %+v, %d starts", todoNow(s, root.ID), f.agentCount())
 	}
 }
 
 // Main chose itself: nothing seats one by itself, however many subtasks are open.
 func TestARequestMainKeepsGetsNoSupervisorByItself(t *testing.T) {
-	s, f, root, _ := seatRequest(t, todoTestDB(t), "page", "tests", "docs")
+	s, f, root, _ := seatRequest(t, todoTestDB(t), "page", "tests")
 	if _, err := runJSON(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "supervisor": "main"}); err != nil {
 		t.Fatal(err)
 	}
+	planWithTool(t, s, f, part(root.ID, "docs", nil))
 	planWithTool(t, s, f, part(root.ID, "release", nil))
 	s.reseat(t.Context(), "", "")
 	if _, ok := supervisorAgentOf(s, root.ID); ok || f.agentCount() != 4 || len(seatNotices(s, "conv1")) != 0 {
@@ -245,12 +255,13 @@ func TestSupervisorSeatInheritsAcrossTopics(t *testing.T) {
 	s, f, root, _ := seatRequest(t, todoTestDB(t))
 	group := createRequestAndPiece(t, s, "conv1", "Visual polish", "", root.ID, nil)
 	first := planWithTool(t, s, f, part(group.ID, "Layout", nil))
-	// Inspect the assignment while the supervisor is starting, then let it take the seat.
-	release := holdLaunchers(t, f)
+	// Reserve the launch through the read-only preflight to inspect the pending assignment.
+	s.autoGate().Begin(root.ID)
 	if out := pieceTool(t, s, "conv1", "todo_update", map[string]any{"id": root.ID, "supervisor": "agent"}); !strings.Contains(out, "1 open to-do") {
 		t.Fatalf("choosing the root's supervisor omitted its grandchild: %s", out)
 	}
-	release()
+	s.autoGate().End(root.ID, true)
+	s.reseat(t.Context(), root.ID, "")
 	waitFor(t, "root supervisor assigned to its grandchild", func() bool { return s.agentSupervised(todoNow(s, first.ID)) })
 	lead, _ := supervisorAgentOf(s, root.ID)
 	second := planWithTool(t, s, f, part(group.ID, "Contrast", map[string]any{"supervisor": true}))
@@ -607,5 +618,249 @@ func TestSubtaskRouteResolvesItsAssignedSupervisor(t *testing.T) {
 	}
 	if route.Supervisor == nil || route.Supervisor.ID != lead.SessionID {
 		t.Fatalf("TodoRoute(%s).Supervisor = %+v, want %s/%s (Worker=%+v)", sub.ID, route.Supervisor, lead.MachineID, lead.SessionID, route.Worker)
+	}
+}
+
+func TestSupervisorPreflightRejectsBeforeWriting(t *testing.T) {
+	ctx := t.Context()
+	s, f, root, _ := seatRequest(t, todoTestDB(t), "build", "check")
+	f.mu.Lock()
+	f.zshrc = map[string][]proto.Launcher{"box": {{Name: "claude", Source: "path"}}}
+	f.mu.Unlock()
+	saveTiers(t, s, map[string]ModelTier{"supervisor": {Launcher: "not-installed"}})
+	before := len(s.todosOf(ctx, "*"))
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"todo_update", map[string]any{"id": root.ID, "supervisor": "agent", "notes": "must not save"}},
+		{"task_plan", map[string]any{"tasks": []any{part(root.ID, "third", nil)}}},
+		{"task_plan", map[string]any{"supervisor": true, "tasks": []any{part("", "single", nil)}}},
+	} {
+		if _, err := runJSON(t, s, "conv1", tc.tool, tc.args); err == nil || !strings.Contains(err.Error(), "supervisor Agent") {
+			t.Fatalf("%s: expected supervisor preflight refusal, got %v", tc.tool, err)
+		}
+		if got := todoNow(s, root.ID); got.SupervisorChoice != "" || got.Notes != root.Notes || len(s.todosOf(ctx, "*")) != before || len(f.started()) != 2 {
+			t.Fatalf("%s wrote before validation", tc.tool)
+		}
+	}
+}
+
+func TestPlanGroupChoosesOnceAndReportsMainsDirectCount(t *testing.T) {
+	for _, tc := range []struct {
+		name, choice string
+		explicit     *bool
+	}{
+		{"default", "agent", nil}, {"opt in", "agent", new(true)}, {"keep", "main", new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, f, root, _ := seatRequest(t, todoTestDB(t))
+			var tasks []map[string]any
+			for _, name := range []string{"build", "check", "publish"} {
+				task := part("", name, nil)
+				delete(task, "part_of")
+				tasks = append(tasks, task)
+			}
+			args := map[string]any{"part_of": root.ID, "group": "Packaging", "tasks": tasks}
+			if tc.explicit != nil {
+				args["supervisor"] = *tc.explicit
+			}
+			receipt, err := runJSON(t, s, "conv1", "task_plan", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requestTestIdle(t, s)
+			group := mustTodo(t, s, "Packaging")
+			if group.SupervisorChoice != tc.choice || todoNow(s, root.ID).SupervisorChoice != "" {
+				t.Fatalf("wrong seat: %s", receipt)
+			}
+			if strings.Count(receipt, "Main directly supervises") != 1 || strings.Contains(receipt, "supervise this task") {
+				t.Fatalf("repeated group: %s", receipt)
+			}
+			if tc.choice == "main" {
+				if !strings.Contains(receipt, "Main directly supervises 3 open") || !strings.Contains(receipt, "You check this group") {
+					t.Fatal(receipt)
+				}
+				planWithTool(t, s, f, part(group.ID, "later", nil))
+				s.reseat(ctx, "", "")
+				if f.agentCount() != 4 || todoNow(s, group.ID).SupervisorChoice != "main" {
+					t.Fatal("lost explicit Main choice")
+				}
+			} else {
+				if strings.Count(strings.ToLower(receipt), "supervisor agent") != 1 {
+					t.Fatal(receipt)
+				}
+				lead, ok := supervisorAgentOf(s, group.ID)
+				if !ok || !supervises(s, lead, group.ID) || f.agentCount() != 4 {
+					t.Fatalf("group supervisor missing: %s", receipt)
+				}
+			}
+		})
+	}
+}
+
+func TestNoSweepOrAncestorOverrideAtThreeOpenPieces(t *testing.T) {
+	s, f, root, _ := seatRequest(t, todoTestDB(t))
+	choose(t, s, root.ID, taskleader.ByMain)
+	group := createRequestAndPiece(t, s, "conv1", "Topic", "", root.ID, nil)
+	for _, name := range []string{"build", "check", "publish"} {
+		planWithTool(t, s, f, part(group.ID, name, nil))
+	}
+	choose(t, s, root.ID, taskleader.Follow)
+	s.reseat(t.Context(), "", "")
+	requestTestIdle(t, s)
+	if f.agentCount() != 3 || todoNow(s, group.ID).SupervisorChoice != "" {
+		t.Fatal("ancestor choice or call-time boundary ignored")
+	}
+}
+
+func TestOnlyMainDefaultsToGroupSupervision(t *testing.T) {
+	ctx := t.Context()
+	s, f, _, _ := seatRequest(t, todoTestDB(t))
+	root, err := s.createTodo(ctx, "Side request", "", "side", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := runJSON(t, s, "side", "task_plan", map[string]any{"tasks": []any{part(root.ID, "a", nil), part(root.ID, "b", nil), part(root.ID, "c", nil)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestTestIdle(t, s)
+	if todoNow(s, root.ID).SupervisorChoice != "" || f.agentCount() != 3 || strings.Contains(receipt, "Main directly supervises") {
+		t.Fatalf("a side conversation chose a supervisor or saw Main's load: %s", receipt)
+	}
+}
+
+// Both calls resolve a missing parent. Hold the later admission at TaskPlanned
+// until the other call has published the first two pieces and its choice.
+func TestConcurrentPlanBatchesShareTheAdmittedSeat(t *testing.T) {
+	for _, tc := range []struct {
+		name, group   string
+		keep, invalid bool
+	}{
+		{name: "group keeps Main", group: "Packaging", keep: true},
+		{name: "group reaches three", group: "Packaging"},
+		{name: "goal reaches three"},
+		{name: "group fails preflight", group: "Packaging", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := newQuietServiceOn(t, todoTestDB(t))
+			if tc.invalid {
+				f.mu.Lock()
+				f.zshrc = map[string][]proto.Launcher{"box": {{Name: "claude", Source: "path"}}}
+				f.mu.Unlock()
+				saveTiers(t, s, map[string]ModelTier{"supervisor": {Launcher: "not-installed"}})
+			}
+			planned, resume := make(chan struct{}), make(chan struct{})
+			var held atomic.Bool
+			s.lifecycleHooks = hookengine.New(hookengine.Dependencies{Rules: func(_ context.Context, in hookwire.Invocation) []hookwire.RuleConfig {
+				if in.Event == hookwire.TaskPlanned && held.CompareAndSwap(false, true) {
+					close(planned)
+					<-resume
+				}
+				return nil
+			}})
+			batch := func(titles ...string) map[string]any {
+				var tasks []map[string]any
+				for _, title := range titles {
+					task := batchTask(title)
+					task["machine"] = "box"
+					tasks = append(tasks, task)
+				}
+				args := map[string]any{"part_of": "Release", "tasks": tasks}
+				if tc.group != "" {
+					args["group"] = tc.group
+				}
+				return args
+			}
+			first, later := batch("Build", "Check"), batch("Publish")
+			if tc.keep {
+				first["supervisor"] = false
+				later = batch("Publish", "Report", "Archive")
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := runJSON(t, s, "conv1", "task_plan", later)
+				done <- err
+			}()
+			select {
+			case <-planned:
+			case err := <-done:
+				t.Fatalf("call did not reach TaskPlanned: %v", err)
+			}
+			_, firstErr := runJSON(t, s, "conv1", "task_plan", first)
+			close(resume)
+			err := <-done
+			requestTestIdle(t, s)
+			if firstErr != nil {
+				t.Fatal(firstErr)
+			}
+			reloadTodos(t, s)
+			seat := mustTodo(t, s, "Release")
+			if tc.group != "" {
+				seat = mustTodo(t, s, tc.group)
+			}
+			lead, active := supervisorAgentOf(s, seat.ID)
+			if tc.invalid {
+				if err == nil || !strings.Contains(err.Error(), "supervisor Agent") || !strings.Contains(err.Error(), "written=false") {
+					t.Errorf("expected supervisor preflight refusal, got %v", err)
+				}
+				plans, readErr := s.conversationPlans(t.Context(), "conv1")
+				pieces := s.openSupervisedParts(t.Context(), seat.ID)
+				if readErr != nil || len(plans) != 1 || len(pieces) != 2 || seat.SupervisorChoice != "" || f.agentCount() != 2 {
+					t.Fatalf("plans=%d (%v) pieces=%d choice=%q starts=%d", len(plans), readErr, len(pieces), seat.SupervisorChoice, f.agentCount())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.keep {
+				if seat.SupervisorChoice != "main" || active || f.agentCount() != 5 {
+					t.Fatalf("lost opt-out: choice=%q starts=%d", seat.SupervisorChoice, f.agentCount())
+				}
+			} else if seat.SupervisorChoice != "agent" || !active || !supervises(s, lead, seat.ID) || f.agentCount() != 4 {
+				t.Fatalf("expected three workers with one supervisor: choice=%q starts=%d", seat.SupervisorChoice, f.agentCount())
+			}
+		})
+	}
+}
+
+func TestMixedGroupKeepsPairedWorkersAndExcludesReusedPersonalWork(t *testing.T) {
+	s, _, _ := dispatchProfile(t)
+	parts := []Todo{{ID: "personal"}, {ID: "build"}, {ID: "check"}, {ID: "publish"}}
+	planned := []PlanTask{
+		{ReuseTodo: "personal", ReservedTodoID: "unused", Tier: "simple"},
+		{ReservedTodoID: "build", Tier: "project"},
+		{ReservedTodoID: "check", Tier: "project"},
+		{ReservedTodoID: "publish", Tier: "project"},
+	}
+	got := s.seatCandidates(t.Context(), Todo{ID: "group"}, parts, planned)
+	if len(got) != 3 || got[0].ID != "build" || got[1].ID != "check" || got[2].ID != "publish" {
+		t.Fatalf("paired supervisor's candidates: %+v", got)
+	}
+}
+
+type failedSupervisorHandoffStore struct{ *managerstore.Store }
+
+func (st failedSupervisorHandoffStore) EditTodo(ctx context.Context, id string, e managerstore.TodoEdit, at time.Time) (*managerstore.TodoRow, error) {
+	if e.SupervisorChoice != nil && *e.SupervisorChoice == "main" {
+		return nil, managerstore.ErrTodoChanged
+	}
+	return st.Store.EditTodo(ctx, id, e, at)
+}
+
+func TestSupervisorHandoffWriteFailureKeepsCooldown(t *testing.T) {
+	s, f, todo := newSupervisedServiceOn(t, failedSupervisorHandoffStore{todoTestDB(t)})
+	wantSupervisors(t, s)
+	listAutoAgents(s, f)
+	f.mu.Lock()
+	f.failStart = proto.RefuseWork(proto.WorkErrorInvalidArguments, errors.New("invalid selection"))
+	f.mu.Unlock()
+	s.reseat(t.Context(), todo.ID, "")
+	requestTestIdle(t, s)
+	if !s.autoGate().Cooling(todo.ID) || todoNow(s, todo.ID).SupervisorChoice != "agent" || len(f.notices()) != 0 {
+		t.Fatal("an uncommitted handoff released the cooldown or notified Main")
 	}
 }

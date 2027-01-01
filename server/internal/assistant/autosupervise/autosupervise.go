@@ -63,17 +63,17 @@ func (f ClockFunc) Now() time.Time { return f() }
 
 // Gate keeps one start per root. It has no package state; its tests drive a fake clock.
 type Gate struct {
-	clock  Clock
-	mu     sync.Mutex
-	flying map[string]bool
-	until  map[string]time.Time // a root's next try, by the time its wait ends
-	failed map[string]bool      // roots whose last start failed
+	clock    Clock
+	mu       sync.Mutex
+	flying   map[string]bool
+	until    map[string]time.Time // a root's next try, by the time its wait ends
+	failures map[string]int
 }
 
 // New is a Gate counting time by clock.
 func New(clock Clock) *Gate {
 	return &Gate{clock: clock, flying: map[string]bool{}, until: map[string]time.Time{},
-		failed: map[string]bool{}}
+		failures: map[string]int{}}
 }
 
 // Begin says what to do about root and, for Start, records that a start is on its way: two callers asking for the same
@@ -111,18 +111,17 @@ func (g *Gate) Wait(root string, d time.Duration) {
 	if d > 0 {
 		g.until[root] = g.clock.Now().Add(d)
 	} else {
-		delete(g.failed, root)
+		delete(g.failures, root)
 	}
 }
 
-// FirstFail records that root's start failed and reports whether the one before it had not: a run of failures is said
-// once.
-func (g *Gate) FirstFail(root string) bool {
+// StopAfterFailure bounds consecutive starts for one choice. The caller
+// persists the handoff before releasing the in-flight reservation.
+func (g *Gate) StopAfterFailure(root string, invalid bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	first := !g.failed[root]
-	g.failed[root] = true
-	return first
+	g.failures[root]++
+	return invalid || g.failures[root] >= 3
 }
 
 // Retry ends root's cooldown: somebody asked for its supervisor, and hears how that goes.
@@ -130,7 +129,7 @@ func (g *Gate) Retry(root string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.until, root)
-	delete(g.failed, root)
+	delete(g.failures, root)
 }
 
 // Cooling is whether root waits out a cooldown now.

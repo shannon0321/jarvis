@@ -4578,7 +4578,14 @@ Owner apps declaring `direct_user_send` in `X-Persona-Features` receive the disp
 
 For a verified device submission with a `client_msg_id`, the Hub offers `interaction_hold` on the Manager call. A native `interaction_pending` refusal with `delivered: "none"` lets the Manager keep that input and subsequent direct messages in order. The Hub returns HTTP 202 with `delivered: "later"` only on a durable receipt. The session's `undelivered` entry has `held_for_interaction: true` and uses the computer's held-message routes for cancellation. Delivery resumes when the interaction clears and the turn is available. Unknown delivery never triggers a resend. Explicit steering remains tied to its active turn.
 
-The built-in Antigravity runtime sends a message that arrives during a turn as another ACP `session/prompt`. agy answers the running prompt at once but keeps streaming its reply until the generation ends, and continues with the new input as the next turn. The runtime ends the earlier turn with its generation, then starts the newer one. The runtime replies with `delivered: "sent"` once the native export records the input, once agy answers the prompt that was running (its receipt for the newer one), or when agy has not refused the prompt within 1.5 seconds. A refused prompt reports nothing delivered. The request sends images as ACP image content blocks with `mimeType` and base64 `data`. Native history supplies the stored images.
+The built-in Antigravity runtime sends a message that arrives during a turn as another ACP `session/prompt`.
+When agy releases the prior prompt with `end_turn`, it acknowledges its immediate written steer on the same
+server. This also applies after usage has arrived or while the CLI holds that prompt open for background work.
+The runtime reports `queued: true` for a tracked input still awaiting its turn. The prior generation keeps
+its remaining output, and only the exported input anchors the next turn. A refusal reports nothing delivered.
+Without native admission evidence after 1.5 seconds, delivery stays unknown and the original request remains
+reserved. Reject acknowledging an input on timeout, cancellation or a withdrawn predecessor's reply.
+The request sends images as ACP image content blocks with `mimeType` and base64 `data`. Native history supplies the stored images.
 
 
 Fields `session.start` carries, each only when set:

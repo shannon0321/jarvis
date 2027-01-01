@@ -234,6 +234,127 @@ func TestReplacementSessionEndsBeforeTellReturns(t *testing.T) {
 	}
 }
 
+func TestRoomIdleBelongsToTheAdmittedTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		replacement, bound bool
+	}{
+		{"retry after busy", false, false},
+		{"replacement with the old session's idle", true, false},
+		{"replacement with its own idle", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, alice, bob, room := pair(t)
+			session := row(t, bob, room).Session.SessionID
+			if tc.replacement {
+				session = "new-session"
+			}
+			reads := 0
+			bob.Configure = func(d *rooms.Dependencies) {
+				d.Finish = func(context.Context, string, string, string, string, bool, bool) error {
+					reads++
+					if reads == 1 {
+						return rooms.ErrBusy
+					}
+					return nil
+				}
+			}
+			bob.Start()
+			bob.Told = nil
+			idle := rooms.Terminal{Revision: 1}
+			bob.Tell = func(turn rooms.Turn) (string, error) {
+				if tc.bound {
+					if err := turn.Bind(session, turn.OnceID); err != nil {
+						t.Fatal(err)
+					}
+					bob.Domain.Idle(room, session, idle)
+				} else if len(bob.Told) == 1 {
+					bob.Domain.Idle(room, turn.Session, idle)
+					if !tc.replacement {
+						return turn.Session, rooms.ErrBusy
+					}
+				} else {
+					bob.Domain.Free(turn.Session)
+				}
+				return session, nil
+			}
+			line := say(t, n, alice, bob, room, "@Kira hello")
+			if reads != 1 {
+				t.Fatalf("finish calls during admission = %d, want 1", reads)
+			}
+			bob.Domain.Idle(room, session, idle)
+			if tc.bound {
+				if reads != 1 {
+					t.Fatal("replacement consumed the same idle twice")
+				}
+				bob.Domain.Idle(room, session, rooms.Terminal{Revision: 2})
+			}
+			r, _, err := bob.Store.Room(t.Context(), room)
+			if err != nil || r.Session != session || r.Pending != "" || reads != 2 || bob.Told[len(bob.Told)-1].Call.ID != line {
+				t.Fatalf("session=%q pending=%q reads=%d err=%v", r.Session, r.Pending, reads, err)
+			}
+		})
+	}
+}
+
+func TestRoomIdleDuringAdmissionConsumesOneObservation(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	session := row(t, bob, room).Session.SessionID
+	inventory := &roomInventory{row: proto.Session{SessionID: session, Status: proto.StatusIdle, Rev: 1}}
+	var items []proto.Item
+	var reads, warnings, replies int
+	agent := roomagent.New(roomagent.Dependencies{
+		Rooms: func() roomagent.Rooms { return bob.Domain }, Conversations: inventory,
+		Page: func(context.Context, string, int) ([]proto.Item, bool, error) {
+			reads++
+			return items, false, nil
+		},
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) { replies++; return text, nil },
+	})
+	list := func() { agent.Listed([]proto.Session{inventory.row}) }
+	bob.Configure = func(d *rooms.Dependencies) {
+		d.Logf = func(format string, args ...any) {
+			if strings.Contains(fmt.Sprintf(format, args...), rooms.ErrIncomplete.Error()) {
+				warnings++
+			}
+		}
+		d.Finish = func(ctx context.Context, session, room, line, answers string, _, posted bool) error {
+			return agent.Finish(ctx, session, room, line, answers, posted)
+		}
+	}
+	bob.Start()
+	bob.Told = nil
+	bob.Tell = func(turn rooms.Turn) (string, error) {
+		items = []proto.Item{{Role: "user", Kind: proto.KindText, Source: roomagent.RoomSource("chat", turn.OnceID)}}
+		list() // The idle list arrives before the send receipt is stored.
+		return session, nil
+	}
+	first := say(t, n, alice, bob, room, "@Kira first")
+	list()
+	r, _, err := bob.Store.Room(t.Context(), room)
+	if err != nil || r.Pending != first || reads != 1 || warnings != 0 {
+		t.Errorf("before pause: pending=%q reads=%d warnings=%d err=%v", r.Pending, reads, warnings, err)
+	}
+	n.Advance(10 * time.Second)
+	if reads != 2 || warnings != 1 {
+		t.Errorf("after pause: reads=%d warnings=%d", reads, warnings)
+	}
+	// Turn end is a new signal, but replaying the same list after it isn't.
+	agent.TurnEnded(session)
+	list()
+	if reads != 3 || warnings != 1 {
+		t.Errorf("after turn end: reads=%d warnings=%d", reads, warnings)
+	}
+	items = append(items, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Ready"})
+	inventory.row.Rev++
+	list()
+	list()
+	r, _, err = bob.Store.Room(t.Context(), room)
+	if err != nil || r.Pending != "" || reads != 4 || len(bob.Told) != 1 || warnings != 1 || replies != 1 {
+		t.Errorf("after reply: pending=%q reads=%d sends=%d replies=%d warnings=%d err=%v", r.Pending, reads, len(bob.Told), replies, warnings, err)
+	}
+}
+
 func TestRoomIdleRecoveryStopsUntilEvidenceChanges(t *testing.T) {
 	n, alice, bob, room := pair(t)
 	session := row(t, bob, room).Session.SessionID

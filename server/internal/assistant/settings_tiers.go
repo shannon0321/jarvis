@@ -217,14 +217,24 @@ func (s *Service) tierContextSettingsDetails(ctx context.Context) any {
 // tierBindings are the worker and supervisor sessions of open tasks under the pre-edit tiers.
 func (s *Service) tierBindings(ctx context.Context, tiers supervision.Tiers) []tiersync.Binding {
 	var out []tiersync.Binding
-	workerTier := s.todoWorkerTier(ctx)
-	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil }) {
-		tier := workerTier(tiers, t)
+	open := s.openTodos(ctx, func(t *Todo) bool { return true })
+	routes := s.workerRoutes(ctx, tiers, open, nil)
+	assigned := make(map[string][]supervision.Route)
+	for i, t := range open {
+		if ref := supervisorOf(t); ref != "" {
+			assigned[ref] = append(assigned[ref], routes[i])
+		}
+	}
+	for i, t := range open {
 		if w, ok := workerAgent(t); ok {
-			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleWorker, Machine: w.MachineID, Session: w.SessionID, Tier: tier})
+			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleWorker, Machine: w.MachineID, Session: w.SessionID, Tier: routes[i].Tier})
 		}
 		if l, ok := t.SupervisorAgent(); ok {
-			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleSupervisor, Machine: l.MachineID, Session: l.SessionID, Tier: supervision.SupervisorPreset(tiers, tier)})
+			workers := assigned[leaderRef(l.MachineID, l.SessionID)]
+			if len(workers) == 0 {
+				workers = routes[i : i+1]
+			}
+			out = append(out, tiersync.Binding{TodoID: t.ID, Role: tiersync.RoleSupervisor, Machine: l.MachineID, Session: l.SessionID, Tier: tiers.Supervisor(workers).Tier})
 		}
 	}
 	return out

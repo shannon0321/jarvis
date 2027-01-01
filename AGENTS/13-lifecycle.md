@@ -118,7 +118,14 @@ send, and every try is rendered from current facts under that ID. A try that is 
 outbox with a back-off for that Agent, and nobody else is told; the stall watch tells Main once when five minutes pass.
 Only an Agent that has stopped for good hands its signals to the conversation above at once.
 
-Only an explicit choice assigns a new supervisor Agent. Missing inventory raises a warning and preserves the
+**Rule.** Honor the nearest supervision choice. With none, Main's `task_plan` assigns a shared Supervisor Agent
+at three compatible open pieces in a goal or group. Persist an explicit opt-out as Main. Validate the launch
+before saving. On invalid arguments or the third failed start, return the choice to Main and signal it once.
+**Reject** choosing supervision in a background sweep, retrying a stopped start after an upgrade or writing
+startup errors into the owner's chat. See the [seat tests](../server/internal/assistant/supervisor_seat_test.go)
+and [startup replay](../server/internal/assistant/supervisor_auto_test.go).
+
+Missing inventory raises a warning and preserves the
 assignment and its questions. Closing a leader leaves its separate workers open for the conversation above.
 A deadline reminds the owner and never selects an answer. Idle cleanup preserves open assignments, active
 turns and background work. Git checkout and branch deletion require an explicit request.

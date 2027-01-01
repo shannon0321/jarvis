@@ -695,9 +695,9 @@ func (s *Service) placeSupervisor(ctx context.Context, task *PlanTask, planned [
 			}
 		}
 		for _, worker := range planned {
-			if worker.Role != roleLeader && (worker.PartOf == root || worker.ReuseTodo == root || s.partOf(worker.PartOf) == root) {
+			if worker.Role != roleLeader && (worker.PartOf == root || worker.ReservedTodoID == root || worker.ReuseTodo == root || s.partOf(worker.PartOf) == root) {
 				work = append(work, supervision.PlacementWork{WorkerPlace: supervision.WorkerPlace{
-					Machine: worker.Machine, Directory: worker.Cwd, Primary: worker.ReuseTodo == root}})
+					Machine: worker.Machine, Directory: worker.Cwd, Primary: worker.ReuseTodo == root || worker.ReservedTodoID == root}})
 			}
 		}
 	}

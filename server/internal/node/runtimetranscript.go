@@ -23,30 +23,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
-// runtimeTranscripts reads transcript identities from SDK runtimes with an external
-// native recorder. Built-in managed runtimes own their item projection themselves.
-func runtimeTranscripts(params json.RawMessage) map[string]string {
-	var p struct {
-		Sessions []struct {
-			SessionID  string `json:"session_id"`
-			Transcript string `json:"transcript"`
-		} `json:"sessions"`
-	}
-	if json.Unmarshal(params, &p) != nil {
-		return nil
-	}
-	out := map[string]string{}
-	for i := len(p.Sessions) - 1; i >= 0; i-- {
-		s := &p.Sessions[i]
-		if namesTranscript(s.SessionID, s.Transcript) {
-			out[s.SessionID] = s.Transcript
-		} else {
-			delete(out, s.SessionID)
-		}
-	}
-	return out
-}
-
 // namesTranscript: a row of session id names Claude session t as its transcript.
 func namesTranscript(id, t string) bool {
 	return t != "" && validID(t) && runtimeIDRe.MatchString(id)

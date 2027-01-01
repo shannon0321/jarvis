@@ -162,15 +162,39 @@ func (b *Book) BoardDelivered(key string, acks []assistantwire.ViewErrorReceipt)
 	return rest
 }
 
-// boardOf lays rows out: the lines the whole block shows within BoardBytes, most urgent first, the view they make,
-// and the ids of every open to-do.
-func boardOf(rows []BoardRow, at string) ([]boardLine, boardView, map[string]bool) {
-	rows = slices.Clone(rows)
-	byID := make(map[string]BoardRow, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
+// boardOrder sorts paths of references, leaving the caller's rows in place.
+// A hidden ancestor is visible when it gives context to a visible child.
+func boardOrder(rows []BoardRow) ([][]*BoardRow, map[string]*BoardRow) {
+	open := make(map[string]*BoardRow, len(rows))
+	for i := range rows {
+		open[rows[i].ID] = &rows[i]
 	}
-	compare := func(a, b BoardRow) int {
+	ancestors := map[*BoardRow]bool{}
+	nodes := make([][3]*BoardRow, len(rows))
+	paths := make([][]*BoardRow, 0, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		path := nodes[i][:1]
+		path[0] = row
+		for id := row.Parent; id != "" && len(path) < cap(path); {
+			parent := open[id]
+			if parent == nil || slices.Contains(path, parent) {
+				break
+			}
+			path = append(path, parent)
+			id = parent.Parent
+			if !row.Hidden && parent.Hidden {
+				ancestors[parent] = true
+			}
+		}
+		slices.Reverse(path)
+		paths = append(paths, path)
+	}
+	paths = slices.DeleteFunc(paths, func(path []*BoardRow) bool {
+		row := path[len(path)-1]
+		return row.Hidden && !ancestors[row]
+	})
+	compare := func(a, b *BoardRow) int {
 		if c := cmp.Compare(actorRank(a.Actor), actorRank(b.Actor)); c != 0 {
 			return c
 		}
@@ -185,32 +209,19 @@ func boardOf(rows []BoardRow, at string) ([]boardLine, boardView, map[string]boo
 		}
 		return strings.Compare(a.ID, b.ID)
 	}
-	paths, visible := map[string][]BoardRow{}, map[string]bool{}
-	for _, row := range rows {
-		path := []BoardRow{row}
-		for parent := byID[row.Parent]; parent.ID != "" && len(path) < 3; parent = byID[parent.Parent] {
-			if slices.ContainsFunc(path, func(r BoardRow) bool { return r.ID == parent.ID }) {
-				break
-			}
-			path = append(path, parent)
-		}
-		slices.Reverse(path)
-		paths[row.ID] = path
-		if !row.Hidden {
-			for _, ancestor := range path {
-				visible[ancestor.ID] = true
-			}
-		}
-	}
-	slices.SortStableFunc(rows, func(a, b BoardRow) int {
-		return slices.CompareFunc(paths[a.ID], paths[b.ID], compare)
+	slices.SortStableFunc(paths, func(a, b []*BoardRow) int {
+		return slices.CompareFunc(a, b, compare)
 	})
-	all, open := make([]boardLine, 0, len(rows)), make(map[string]bool, len(rows))
-	for _, r := range rows {
-		open[r.ID] = true
-		if !visible[r.ID] {
-			continue
-		}
+	return paths, open
+}
+
+// boardOf keeps every open ID for the delta, even when its line does not fit.
+func boardOf(rows []BoardRow, at string) ([]boardLine, boardView, map[string]*BoardRow) {
+	paths, open := boardOrder(rows)
+	var shown []boardLine
+	size := 0
+	for _, path := range paths {
+		r := path[len(path)-1]
 		line := prompts.BoardLine{ID: r.ID, Actor: r.Actor, Phase: r.Phase,
 			Since: stamp(r.Since), Check: stamp(r.Check), Decision: r.Decision, Stalled: clip(r.Stalled, boardStall), Err: clip(r.Err, boardStall),
 			Title: clip(r.Title, boardTitle), Subtask: r.Parent != ""}
@@ -224,30 +235,36 @@ func boardOf(rows []BoardRow, at string) ([]boardLine, boardView, map[string]boo
 			line.Unblocks = append(line.Unblocks, dep.ID)
 		}
 		text := prompts.RenderBoardLine(line)
-		if len(paths[r.ID]) == 3 {
+		if len(path) == 3 {
 			text = "  " + text
 		}
-		all = append(all, boardLine{id: r.ID, text: text})
+		candidate := append(shown, boardLine{id: r.ID, text: text})
+		// Each line adds its text and a newline. The "+N more" footer can
+		// only shrink, so remeasure at the boundary before dropping a line.
+		size += len(text) + 1
+		if len(shown) == 0 || size > BoardBytes {
+			size = len(renderWhole(candidate, boardView{rev: "00000000", more: len(paths) - len(candidate)}, at))
+			if size > BoardBytes {
+				break
+			}
+		}
+		shown = candidate
 	}
-	n := 0 // the revision has a fixed width, so a stand-in measures the block
-	for n < len(all) && len(renderWhole(all[:n+1], boardView{rev: "00000000", more: len(all) - n - 1}, at)) <= BoardBytes {
-		n++
-	}
-	view := boardView{lines: make(map[string]string, n), more: len(all) - n}
+	view := boardView{lines: make(map[string]string, len(shown)), more: len(paths) - len(shown)}
 	h := sha256.New()
-	for _, l := range all[:n] {
+	for _, l := range shown {
 		view.lines[l.id] = l.text
 		h.Write([]byte(l.text + "\n"))
 	}
 	h.Write([]byte("+" + strconv.Itoa(view.more)))
 	view.rev = hex.EncodeToString(h.Sum(nil))[:8]
-	return all[:n], view, open
+	return shown, view, open
 }
 
 // boardDelta is the block that brings a conversation holding held to view: the lines that changed or came, and the
 // to-dos that closed. False when only a whole board can say it: a to-do still open left the lines (others pushed it
 // past the budget), the count past the budget fell to none, or the changes are over the budget.
-func boardDelta(held *boardView, view boardView, shown []boardLine, open map[string]bool, at string) (string, bool) {
+func boardDelta(held *boardView, view boardView, shown []boardLine, open map[string]*BoardRow, at string) (string, bool) {
 	var lines, closed []string
 	for _, l := range shown {
 		if held.lines[l.id] != l.text {
@@ -258,7 +275,7 @@ func boardDelta(held *boardView, view boardView, shown []boardLine, open map[str
 		if _, ok := view.lines[id]; ok {
 			continue
 		}
-		if open[id] {
+		if open[id] != nil {
 			return "", false
 		}
 		closed = append(closed, id)

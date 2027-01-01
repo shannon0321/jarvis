@@ -81,6 +81,7 @@ func RenderCatalogSources() string { return render("tools/catalog_sources", nil)
 // PlanReceipt records dispatch separately from verified startup.
 type PlanReceipt struct {
 	Tasks         []PlanReceiptTask
+	MainOpen      *int // Main only, current direct assignments including pending handoffs
 	Plan, Parents string
 	RulesUnread   bool // the owner's rules could not be read, so none went along
 }
@@ -89,6 +90,7 @@ type PlanReceipt struct {
 // it is read-only, and the limits its launcher or node does not hold by capability.
 type PlanReceiptTask struct {
 	Title, Machine, TodoID, Error, Parent string
+	Group                                 string
 	Away                                  string // the computer of the Agent named for it, while that is away
 	WaitingOn                             []string
 	Catalog                               []string
@@ -98,6 +100,23 @@ type PlanReceiptTask struct {
 	Agent                                 string // the Agent named for it, which joins others there or is resumed for it
 	Joins, Resumed                        bool
 	Follows                               string // the earlier to-do a new Agent's brief points to
+}
+
+// Shared reports a group once. Mixed assignments stay beside their tasks.
+func (in PlanReceipt) Shared() string {
+	if len(in.Tasks) < 2 || in.Tasks[0].Group == "" {
+		return ""
+	}
+	first := in.Tasks[0]
+	for _, t := range in.Tasks {
+		if t.Error != "" || t.Group != first.Group || t.Supervisor != first.Supervisor || t.Pending != first.Pending {
+			return ""
+		}
+	}
+	if first.Pending {
+		return "pending"
+	}
+	return first.Supervisor
 }
 
 // RenderPlanReceipt is task_plan's answer once its plan is queued.

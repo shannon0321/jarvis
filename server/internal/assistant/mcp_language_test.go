@@ -35,12 +35,12 @@ func TestTaskPlanSchemaMatchesAcceptedTaskFields(t *testing.T) {
 	wire := reflect.TypeFor[planwire.Task]()
 	for i := range wire.NumField() {
 		name := wire.Field(i).Tag.Get("json")
-		if _, advertised := tasks.Items.Properties[name]; advertised != (name != "role" && name != "part_of" && name != "workers" && name != "machine_policy" && name != "effects" && name != "phase") {
+		if _, advertised := tasks.Items.Properties[name]; advertised != (name != "role" && name != "supervisor" && name != "part_of" && name != "workers" && name != "machine_policy" && name != "effects" && name != "phase") {
 			t.Errorf("schema field %q advertised = %t", name, advertised) // The decoder still accepts legacy fields.
 		}
 		delete(tasks.Items.Properties, name)
 	}
-	for _, field := range []string{"tasks", "part_of", "group", "room_id", "room_task_id"} {
+	for _, field := range []string{"tasks", "part_of", "group", "supervisor", "room_id", "room_task_id"} {
 		if len(top.Properties[field]) == 0 {
 			t.Errorf("task_plan is missing %q", field)
 		}

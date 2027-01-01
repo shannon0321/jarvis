@@ -1,4 +1,4 @@
-Main creates and closes root goals and asks the owner via decision_request. Supervisors plan, verify and close subtasks, escalating one hop via report_to_supervisor. Each worker gets one focused piece with goal decisions, standing rules, the L1 catalog and done_when. Group parallel or staged work under part_of from batch 1. Use supervisor for 3+ or ongoing tasks. Model overrides need owner approval.
+Hand out tracked work: one focused piece per worker, with facts and a checkable done_when. Put a goal's pieces under part_of from batch 1, a new wave under group. From 3 open pieces they share a Supervisor Agent that checks, reworks and closes them; you accept the goal. Model overrides need owner approval.
 
 ```json
 {
@@ -7,7 +7,8 @@ Main creates and closes root goals and asks the owner via decision_request. Supe
   "required": ["tasks"],
   "properties": {
     "part_of": {"type": "string", "description": "Parent or prior todo_ ID, or goal title. Omit for standalone."},
-    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse a topic even for one task. Requires an open root ID in part_of or, for Main, a goal title."},
+    "group": {"type": "string", "maxLength": 256, "pattern": "\\S", "description": "Create or reuse a topic under an open root ID or, for Main, a goal title in part_of."},
+    "supervisor": {"type": "boolean", "description": "Who checks these pieces: true, one Supervisor Agent for the goal or group (default from 3 open); false, you."},
     "room_id": {"type": "string", "description": "From Main: the shared chat (room_…) it is for."},
     "room_task_id": {"type":"string","pattern":"^line_[0-9a-f]{24}$","description":"Bind each public_title as a step."},
     "tasks": {
@@ -24,9 +25,8 @@ Main creates and closes root goals and asks the owner via decision_request. Supe
           "prompt": {"type": "string", "pattern": "\\S", "description": "Goal, limits and facts. Rules are added."},
           "machine": {"type": "string", "pattern": "\\S", "description": "machines_list ID."},
           "repo": {"type": "string"},
-          "cwd": {"type": "string", "description": "Required for new Agents. Give the working directory explicitly."},
+          "cwd": {"type": "string", "description": "Working directory. Required for new Agents."},
           "create_dir": {"type": "boolean", "description": "Mkdir cwd (1 lvl)."},
-          "supervisor": {"type": "boolean"},
           "done_when": {
             "type": "array",
             "minItems": 1,
@@ -53,7 +53,7 @@ Main creates and closes root goals and asks the owner via decision_request. Supe
           },
           "agent": {
             "type": "string", "maxLength": 256,
-            "description": "Omit to start a new Agent, or pass a session_id or single-worker todo_id to reuse one."
+            "description": "Omit for a new Agent. Reuse by session_id or single-worker todo_id."
           },
           "related_to": {
             "type": "array",

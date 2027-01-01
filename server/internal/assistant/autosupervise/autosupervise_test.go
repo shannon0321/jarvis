@@ -138,18 +138,19 @@ func TestAskingAgainEndsTheCooldown(t *testing.T) {
 	}
 }
 
-// A run of failed starts is said once; a start that works, or somebody asking again, has the next failure said again.
-func TestAFailedStartIsSaidOncePerRun(t *testing.T) {
-	g := New(&fakeClock{at: time.Unix(1000, 0)})
-	if !g.FirstFail("r") || g.FirstFail("r") {
-		t.Fatal("a run of failures is not said exactly once")
+func TestSupervisorStartupBudgetResetsOnlyOnSuccessOrExplicitRetry(t *testing.T) {
+	t.Parallel()
+	g := New(&fakeClock{})
+	for _, reset := range []func(){func() { g.Wait("r", 0) }, func() { g.Retry("r") }} {
+		for i := 1; i <= 3; i++ {
+			if stop := g.StopAfterFailure("r", false); stop != (i == 3) {
+				t.Fatalf("attempt %d: stop=%v", i, stop)
+			}
+			g.Wait("r", Cooldown)
+		}
+		reset()
 	}
-	g.Wait("r", 0)
-	if !g.FirstFail("r") {
-		t.Fatal("not said again after a start that worked")
-	}
-	g.Retry("r")
-	if !g.FirstFail("r") {
-		t.Fatal("not said again after somebody asked")
+	if !g.StopAfterFailure("other", true) {
+		t.Fatal("retried invalid arguments")
 	}
 }

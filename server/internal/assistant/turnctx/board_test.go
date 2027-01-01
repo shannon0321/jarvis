@@ -40,6 +40,23 @@ func newBoardBook() (*Book, *time.Time) {
 	return New(func() time.Time { return now }), &now
 }
 
+// BenchmarkBoardTurn includes unchanged turns and the periodic whole board,
+// with a receipt for every block that Main takes.
+func BenchmarkBoardTurn(b *testing.B) {
+	for _, n := range []int{1, 8, 40, 250, 1000} {
+		b.Run(fmt.Sprintf("open=%d", n), func(b *testing.B) {
+			rows := boardRows(n)
+			book, _ := newBoardBook()
+			b.ReportAllocs()
+			for b.Loop() {
+				if block, rev := book.BoardTurn("main", rows); block != "" {
+					book.BoardDelivered("main", []assistantwire.ViewErrorReceipt{{ItemID: BoardReceipt, Digest: rev}})
+				}
+			}
+		})
+	}
+}
+
 // told is what key is told of rows with its next message, its receipt confirmed when ack.
 func told(t *testing.T, b *Book, key string, rows []BoardRow, recovery string, ack bool) (string, string) {
 	t.Helper()
@@ -147,6 +164,33 @@ func TestTheBoardStaysWithinItsBudgetAndCountsTheRest(t *testing.T) {
 			if !strings.Contains(block, more) || shown-1 < 10 {
 				t.Errorf("%d to-dos: want %q and at least ten lines:\n%s", n, more, block)
 			}
+		}
+	}
+}
+
+// Adding the second line removes the footer or shortens its count by one digit.
+// A single byte decides whether the line fits after that change.
+func TestBoardAccountsForTheShrinkingFooterAtTheByteLimit(t *testing.T) {
+	t.Parallel()
+	at := boardNow.Format(boardAt)
+	for _, n := range []int{2, 11, 101} {
+		rows := make([]BoardRow, n)
+		for i := range rows {
+			rows[i] = BoardRow{ID: fmt.Sprintf("todo_%03d", i), Phase: "waiting", Title: "Verify résumé"}
+		}
+		rows[1].WaitingOn = []assistantwire.TodoDependency{{ID: "todo_dependency"}}
+		lines, view, _ := boardOf(rows, at)
+		view.more = n - 2
+		padding := BoardBytes - len(renderWhole(lines[:2], view, at))
+		rows[1].WaitingOn[0].ID += strings.Repeat("x", padding)
+		lines, view, _ = boardOf(rows, at)
+		if len(lines) != 2 || view.more != n-2 || len(renderWhole(lines, view, at)) != BoardBytes {
+			t.Fatalf("%d rows at the limit: shown=%d more=%d", n, len(lines), view.more)
+		}
+		rows[1].WaitingOn[0].ID += "x"
+		lines, view, _ = boardOf(rows, at)
+		if len(lines) != 1 || view.more != n-1 {
+			t.Fatalf("%d rows one byte over: shown=%d more=%d", n, len(lines), view.more)
 		}
 	}
 }
