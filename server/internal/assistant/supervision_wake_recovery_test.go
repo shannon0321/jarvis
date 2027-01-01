@@ -1092,10 +1092,11 @@ func TestRunningCheckCannotHoldAnotherWorkersQuestion(t *testing.T) {
 				setSuperviseTimingsForTest(s, deadlines)
 			}
 			setSettings(t, s, func(cfg *Settings) { cfg.SupervisionBatchMinutes = ptr(30) })
-			peer := proto.Session{MachineID: "box", SessionID: "peer", Agent: "codex", Cwd: "/work", Status: proto.StatusIdle, State: proto.StateIdle, LastText: "Checked the logs.", Facets: &proto.SessionFacets{Turn: &proto.TurnState{ID: "peer-turn", StartedAt: time.Now()}}}
+			peer := proto.Session{MachineID: "box", SessionID: "peer", Agent: "codex", Cwd: "/work", Status: proto.StatusIdle, State: proto.StateIdle, LastText: "Checked the logs."}
 			if err := s.linkTodoAgentWithSource(ctx, fx.todo.ID, "box", peer.SessionID, "Peer", peer.Cwd, peer.Agent, "", "manual", ""); err != nil {
 				t.Fatal(err)
 			}
+			peer.Facets = &proto.SessionFacets{Turn: &proto.TurnState{ID: "peer-turn", StartedAt: time.Now()}}
 			fx.worker.Agent = "codex"
 			fx.worker.Status, fx.worker.State = proto.StatusWorking, proto.StateWorking
 			fx.worker.Facets = &proto.SessionFacets{Turn: &proto.TurnState{ID: "primary-turn", StartedAt: time.Now(), Open: true}}
