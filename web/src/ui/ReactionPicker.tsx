@@ -9,12 +9,24 @@ import { placeMenu, useEscapeClose, useModalFocus } from "./overlay";
 
 const choices = ["👍", "✅", "❤️", "😂", "👀", "🔥"];
 
-export function ReactionPicker({ anchor, value, onClose }: { anchor: HTMLElement; value: MessageReactions; onClose: () => void }) {
+type ChoicesProps = { value: MessageReactions; onClose: () => void };
+
+export function ReactionChoices({ value, onClose }: ChoicesProps) {
+  return choices.map((emoji) => {
+    const mine = value.mine(emoji);
+    return (
+      <button type="button" key={emoji} aria-pressed={mine} onClick={() => { onClose(); value.toggle(emoji); }}
+        className={cx("flex size-11 items-center justify-center rounded-control font-emoji text-title leading-none transition-[scale,background-color] duration-(--dur-touch) ease-out-strong motion-safe:hover:scale-110 motion-safe:active:scale-90",
+          mine ? "border border-accent/50 bg-accent-tint" : "hover:bg-hover")}>{emoji}</button>
+    );
+  });
+}
+
+export function ReactionPicker({ anchor, value, onClose }: ChoicesProps & { anchor: HTMLElement }) {
   const panel = useRef<HTMLDivElement>(null);
   useLightLayer(true, onClose, useMedia(NARROW));
   useEscapeClose(true, onClose);
   useModalFocus(panel);
-  const side = value.room ? "top" : "bottom";
   useLayoutEffect(() => {
     const el = panel.current!;
     const viewport = window.visualViewport;
@@ -23,7 +35,7 @@ export function ReactionPicker({ anchor, value, onClose }: { anchor: HTMLElement
       if (!anchor.isConnected) return;
       const rect = anchor.getBoundingClientRect();
       const at = placeMenu(rect, el.offsetHeight, {
-        width: el.offsetWidth, side, align: rect.left > innerWidth / 2 ? "right" : "left",
+        width: el.offsetWidth, side: "bottom", align: rect.left > innerWidth / 2 ? "right" : "left",
         screenW: innerWidth, screenH: innerHeight, view: keyboardFrame(innerHeight, viewport),
       });
       el.style.left = `${at.left}px`;
@@ -53,18 +65,11 @@ export function ReactionPicker({ anchor, value, onClose }: { anchor: HTMLElement
       viewport?.removeEventListener("scroll", reposition);
       viewport?.removeEventListener("resize", reposition);
     };
-  }, [anchor, onClose, side]);
+  }, [anchor, onClose]);
   return createPortal(
     <div ref={panel} role="dialog" tabIndex={-1} data-reaction-picker aria-label={t("chat-messageactions.react")}
       className="focus-ring fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap rounded-card bg-surface p-1.5 shadow-overlay motion-arrive">
-      {choices.map((emoji) => {
-        const mine = value.mine(emoji);
-        return (
-          <button type="button" key={emoji} aria-pressed={mine} onClick={() => { onClose(); value.toggle(emoji); }}
-            className={cx("flex size-11 items-center justify-center rounded-control font-emoji text-title leading-none transition-[scale,background-color] duration-(--dur-touch) ease-out-strong motion-safe:hover:scale-110 motion-safe:active:scale-90",
-              mine ? "border border-accent/50 bg-accent-tint" : "hover:bg-hover")}>{emoji}</button>
-        );
-      })}
+      <ReactionChoices value={value} onClose={onClose} />
     </div>, document.body,
   );
 }

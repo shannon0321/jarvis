@@ -448,17 +448,13 @@ func (s *Service) publishListAtArchiveMark(machine string, fixed ...uint64) []pr
 	// json.Marshal's bytes, encoded into the one buffer and compared with the list told last by length and SHA-256: a
 	// list that is the same (most of them) is not told again, and none of them is kept (#3197: 3.6 MB at 20 computers
 	// of 200 sessions, when each computer's last bytes were).
-	f.enc.Reset()
-	var b []byte // nil when the list does not encode, as json.Marshal gives
-	var told sentList
-	if jsonv2.MarshalWrite(&f.enc, msg, json.DefaultOptionsV1()) == nil {
-		told = sentList{n: f.enc.Len(), sum: sha256.Sum256(f.enc.Bytes())}
-		if told == f.sent[machine] {
-			return list
-		}
-		b = bytes.Clone(f.enc.Bytes()) // enc is the next list's: what is told is never written again
-	} else if f.sent[machine].n == 0 {
+	told := f.encodeList(msg)
+	if told == f.sent[machine] {
 		return list
+	}
+	var b []byte // nil when the list does not encode, as json.Marshal gives
+	if told.n != 0 {
+		b = bytes.Clone(f.enc.Bytes()) // enc is the next list's: what is told is never written again
 	}
 	if f.sent == nil {
 		f.sent = map[string]sentList{}
@@ -500,8 +496,7 @@ type archivedSent struct {
 	of     *map[string]agentArchive
 	listed string
 	hidden string
-	n      int
-	sum    [sha256.Size]byte
+	sentList
 }
 
 // tellArchived tells the hub machine's archived rows (fleet.archived) when they are not what it was told last, the
@@ -515,14 +510,13 @@ func (s *Service) tellArchived(machine string, part archivedPart, hide map[[2]st
 		}
 	}
 	sort.Strings(hidden)
-	rows := make([]proto.Session, 0, len(part.rows))
-	for _, r := range part.rows {
-		if !hide[[2]string{machine, r.SessionID}] {
-			rows = append(rows, r)
-		}
+	rows := part.rows
+	if len(hidden) != 0 {
+		rows = slices.DeleteFunc(rows, func(r proto.Session) bool {
+			return hide[[2]string{machine, r.SessionID}]
+		})
 	}
-	b, _ := json.Marshal(rows)
-	sent := archivedSent{of: part.of, listed: part.listed, hidden: strings.Join(hidden, "\n"), n: len(b), sum: sha256.Sum256(b)}
+	sent := archivedSent{of: part.of, listed: part.listed, hidden: strings.Join(hidden, "\n"), sentList: f.encodeList(rows)}
 	if last, ok := f.archived[machine]; ok && last == sent {
 		return
 	}
@@ -557,6 +551,16 @@ func awaitingReply(list []proto.Session) []proto.Session {
 type sentList struct {
 	n   int
 	sum [sha256.Size]byte
+}
+
+// encodeList leaves the encoded bytes in the fleet's one scratch buffer.
+// The caller holds sentMu and copies only bytes that must outlive this publication.
+func (f *fleetBook) encodeList(v any) sentList {
+	f.enc.Reset()
+	if jsonv2.MarshalWrite(&f.enc, v, json.DefaultOptionsV1()) != nil {
+		return sentList{}
+	}
+	return sentList{n: f.enc.Len(), sum: sha256.Sum256(f.enc.Bytes())}
 }
 
 // decorated returns a machine's sessions as the apps get them: the unified states, the pending interaction counts,

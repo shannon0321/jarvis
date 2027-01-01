@@ -407,6 +407,9 @@ a new screen reuses the one beside it.
   **Reject** saying in either conversation what the assistant does (tool calls, steps, thinking), a bubble for one that
   waits for its owner, or expanding task progress in the message stream. See `web/src/views/people/chat.test.tsx`
   and `around.test.tsx`.
+- **Rule.** A shared chat's message is answered under its bubble, or from the card a finger's hold opens.
+  **Reject** actions in sight at rest, beside the bubble or on the name's line, a gap that opens on hover,
+  and a backdrop that changes the ground. See `web/src/views/people/ChatRows.tsx` and `LineCard.tsx`.
 - Reply bar (`ReplyBar.tsx`): only under a finished turn's last words, never under its earlier words or a reply still
   streaming; after the time it says how long the turn worked. The pointer over the reply or keyboard focus shows it, and it lingers
   250 ms. A reply cut short by an error carries a line saying so.

@@ -38,11 +38,11 @@ it("opens at the pointer on a right click, and on the row itself for the menu ke
   expect(opened).toEqual([{ point: { x: 40, y: 20 } }, { anchor: row }]);
 });
 
-it("opens under a finger that rests on the row, once, and lifting it presses nothing", () => {
+it("opens once at the shared 450ms threshold and consumes the release", () => {
   send("pointerdown");
-  act(() => { vi.advanceTimersByTime(440); });
+  act(() => { vi.advanceTimersByTime(449); });
   expect(opened).toEqual([]);
-  act(() => { vi.advanceTimersByTime(20); });
+  act(() => { vi.advanceTimersByTime(1); });
   expect(opened).toEqual([{ anchor: row }]);
   // the browser's own long press comes a little later
   expect(send("contextmenu").defaultPrevented).toBe(true);
@@ -55,6 +55,19 @@ it("opens under a finger that rests on the row, once, and lifting it presses not
   send("pointerup");
   expect(send("touchend").defaultPrevented).toBe(false);
   act(() => { vi.advanceTimersByTime(2000); });
+  expect(opened).toHaveLength(1);
+});
+
+it("ignores a sibling's scroll but cancels a hold when an ancestor scrolls", () => {
+  const sibling = host.appendChild(document.createElement("div"));
+  send("pointerdown");
+  sibling.dispatchEvent(new Event("scroll"));
+  act(() => { vi.advanceTimersByTime(450); });
+  expect(opened).toEqual([{ anchor: row }]);
+
+  send("pointerdown");
+  host.dispatchEvent(new Event("scroll"));
+  act(() => { vi.advanceTimersByTime(450); });
   expect(opened).toHaveLength(1);
 });
 

@@ -247,12 +247,14 @@ describe("room attachments", () => {
     expect(sent("POST", "/rooms/" + ID + "/lines")).toHaveLength(0);
     await act(async () => upload.upload.onprogress({ lengthComputable: true, loaded: 8, total: 16 }));
     expect(host.querySelector("[data-sending]")?.textContent).toContain("50%");
+    expect(host.querySelector(".room-acts")).toBeNull();
     await act(async () => {
       upload.status = 413;
       upload.responseText = JSON.stringify({ error: "File too large" });
       upload.onload();
     });
     expect(host.querySelector("[data-failed]")?.textContent).toContain("File too large");
+    expect(host.querySelector(".room-acts")).toBeNull();
     await press(button(t("rooms.try_again")));
     expect(sent("POST", "/attachments")[1].body).toEqual(body);
     await act(async () => {
@@ -436,6 +438,7 @@ describe("a goal shared in the room", () => {
       : Response.json({ task, as_of_seq: 6, more: true, complete: false, next: 2, history: [move(2, "First")] });
     await show(capable());
     const card = host.querySelector("[data-room-task]")!;
+    expect(card.querySelector(".room-acts")).toBeNull();
     expect(host.querySelector("[data-room-goals]")?.textContent).toBe(t("rooms-tasks.count", { count: 2 }));
     expect(card.textContent).toBe(task.title + stateName("working"));
     expect(card.querySelector("[data-step-title], [data-face], [data-goal-detail]")).toBeNull();
@@ -522,6 +525,7 @@ describe("public posts from Main", () => {
   function checkAuthors() {
     const message = host.querySelector(`[data-line="${post.id}"][data-said="assistant"][data-side="ours"]`);
     expect(message?.querySelector("[data-face=persona-headphones]")).toBeTruthy();
+    expect(message?.querySelector("[data-room-reply-trigger]")).toBeTruthy();
     expect(message?.textContent).toContain("Friday");
     expect(message?.textContent).toContain(t("rooms.your_assistant"));
     expect(message?.querySelector("[data-reply]")?.textContent).toContain(post.body.text);
@@ -1064,6 +1068,7 @@ describe("the message box", () => {
     // First jump expands the fold and highlights line_1.
     await press(host.querySelector('[data-reply-quote="line_1"] button'));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector("[data-fold] .room-acts")).toBeNull();
     expect(host.querySelector('[data-line="line_1"]')?.hasAttribute("data-search-hit")).toBe(true);
 
     // Collapsing the fold and clicking the same quote again re-expands and highlights line_1.
@@ -1543,5 +1548,163 @@ describe("message reactions", () => {
     await push("r1", "r2", false);
     expect(host.querySelector("[data-reaction]")).toBeNull();
     expect(sent("POST", `/rooms/${ID}/lines`)).toHaveLength(0);
+  });
+});
+
+describe("room message actions", () => {
+  const card = () => host.querySelector<HTMLElement>(".room-card");
+  const bubble = (id = "line_1") => host.querySelector<HTMLElement>(`[data-line="${id}"] .room-prose`)!;
+  const pointer = (type: string, el = bubble(), x = 30, primary = true) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 50 });
+    Object.assign(event, { pointerType: "touch", isPrimary: primary });
+    act(() => { el.dispatchEvent(event); });
+  };
+  const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+  const hold = (el = bubble()) => {
+    pointer("pointerdown", el);
+    advance(400);
+    pointer("pointerup", el);
+  };
+  const offer = (rows: unknown[] = []) => {
+    reactionSet = { kind: "reaction", scope: "assistant", digest: "r0", rows };
+  };
+
+  it("offers one ordered pair under public words only, including joined messages and conclusions", async () => {
+    offer();
+    lines = [
+      said(1, BOB, "Ready?"), said(2, BOB, "Still there?"),
+      said(3, ME, "", { assistant: true, body: { text: "Yes.", answers: "line_2" } }),
+      said(4, BOB, "", { assistant: true, body: { text: "Tomorrow.", decided: true } }),
+      said(5, BOB, "", { kind: "task", body: { card: "card", title: "Check", state: "working" } }),
+      said(6, BOB, "", { kind: "ask", body: { question: "Shall we?", people: [ME] } }),
+      said(7, BOB, "", { kind: "event", body: { what: "stopped" } }),
+      said(undefined, ME, "Private", { id: "kept", held: "private" }),
+      said(undefined, ME, "Leaving", { id: "held", held: "five_seconds", leaves_at: "2030-01-01T12:00:05Z" }),
+      said(undefined, ME, "Waiting", { id: "waiting" }),
+    ];
+    await show(open({ away_since: room.at, now: [{ side: ME, doing: "checking", answers: "line_2" }] }));
+    for (const part of ["data-task-card", "data-ask", "data-note", "data-private", "data-leaves", "data-waits", "data-now"])
+      expect(host.querySelector(`[${part}]`)).toBeTruthy();
+    expect([...host.querySelectorAll<HTMLElement>("[data-room-reply-trigger]")].map((el) => el.dataset.roomReplyTrigger))
+      .toEqual(["line_1", "line_2", "line_3", "line_4"]);
+    expect(host.querySelectorAll("[data-react]")).toHaveLength(4);
+    expect(host.querySelectorAll(".room-col > .room-foot .room-acts > [data-room-reply-trigger] + [data-react]")).toHaveLength(4);
+    expect(bubble("line_4").nextElementSibling?.hasAttribute("data-rests")).toBe(true);
+    hold(bubble("held"));
+    hold(bubble("waiting"));
+    expect(card()).toBeNull();
+  });
+
+  it("keeps Reply without a reaction set and gives file-only messages just Reply", async () => {
+    lines = [said(1, BOB, "", { body: { attachments: [{ name: "notes.txt", size: 2, mime: "text/plain" }] } })];
+    await show();
+    expect(host.querySelectorAll(".room-acts button")).toHaveLength(1);
+    expect(host.querySelector("[data-react]")).toBeNull();
+    hold();
+    expect(card()?.textContent).toBe(t("rooms.reply_action"));
+    await act(async () => button(t("rooms.reply_action"), card()!)!.click());
+    expect(document.activeElement).toBe(box());
+    expect(host.querySelector("[data-room-reply-bar]")?.textContent).toContain("notes.txt");
+    expect(card()).toBeNull();
+  });
+
+  it("disables pills and offers neither gesture nor buttons after the room ends", async () => {
+    offer([{ id: ID + "\nline_1", row: { reactions: [{ emoji: "👍", actors: [ME] }] } }]);
+    lines = [said(1, BOB, "Done")];
+    await show(open({ state: "closed" }));
+    expect(host.querySelector<HTMLButtonElement>("[data-reaction]")?.disabled).toBe(true);
+    expect(host.querySelector(".room-acts")).toBeNull();
+    hold();
+    expect(card()).toBeNull();
+  });
+
+  it("cancels on a 9px move, pointer cancellation, release, scroll or a second finger anywhere", async () => {
+    lines = [said(1, BOB, "Hold")];
+    await show();
+    for (const cancel of [
+      () => pointer("pointermove", bubble(), 39),
+      () => pointer("pointercancel"), () => pointer("pointerup"),
+      () => host.querySelector("[data-room-scroll]")!.dispatchEvent(new Event("scroll")),
+      () => pointer("pointerdown", host, 30, false),
+    ]) {
+      pointer("pointerdown");
+      advance(140);
+      cancel();
+      expect(bubble().hasAttribute("data-pressed")).toBe(false);
+      advance(300);
+      expect(card()).toBeNull();
+    }
+  });
+
+  it("opens at 400ms, preserves draft focus, and sends the chosen reaction once", async () => {
+    offer();
+    lines = [said(1, BOB, "Hold")];
+    await show();
+    act(() => box().focus());
+    pointer("pointerdown");
+    pointer("pointermove", bubble(), 38);
+    advance(399);
+    expect(card()).toBeNull();
+    advance(1);
+    expect(document.activeElement).toBe(box());
+    expect(bubble().hasAttribute("data-pressed")).toBe(false);
+    expect(bubble().parentElement?.hasAttribute("data-lifted")).toBe(true);
+    expect(card()?.querySelectorAll("[aria-pressed]")).toHaveLength(6);
+    await press(button("🔥", card()!));
+    expect(sent("PUT", `/rooms/${ID}/reactions`).map((call) => call.body)).toEqual([{ target_id: "line_1", emoji: "🔥", action: "add" }]);
+    expect(host.querySelector(".room-veil, .room-card, [data-lifted]")).toBeNull();
+  });
+
+  it("copies with page addresses and opens the original text for selection", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { onLine: true, clipboard: { writeText } });
+    const text = "See [plan](/todos/plan)";
+    lines = [said(1, BOB, text)];
+    await show();
+    hold();
+    await press(button(t("chat-messageactions.copy"), card()!));
+    expect(writeText).toHaveBeenCalledWith(`See [plan](${location.origin}/todos/plan)`);
+    expect(card()).toBeNull();
+    hold();
+    await press(button(t("chat-messageactions.select_text"), card()!));
+    expect(card()).toBeNull();
+    expect(document.querySelector('[aria-modal="true"] .select-text')?.textContent).toBe(text);
+  });
+
+  it("keeps the held column lifted until the veil finishes its exit", async ({ onTestFinished }) => {
+    lines = [said(1, BOB, "Hold")];
+    await show();
+    hold();
+    const column = bubble().parentElement!;
+    const veil = host.querySelector<HTMLElement>(".room-veil")!;
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const animate = vi.fn(() => ({ finished, cancel: vi.fn() }));
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    onTestFinished(() => { delete (Element.prototype as Partial<Element>).animate; });
+
+    act(() => veil.click());
+    expect(card()).toBeNull();
+    expect(animate.mock.contexts).toContain(veil);
+    expect(veil.isConnected).toBe(true);
+    expect(host.querySelector("[data-lifted]")).toBe(column);
+
+    await act(async () => { finish(); await finished; });
+    expect(veil.isConnected).toBe(false);
+    expect(host.querySelector("[data-lifted]")).toBeNull();
+  });
+
+  it("dismisses on Escape or a completed backdrop tap without invoking an action", async () => {
+    lines = [said(1, BOB, "Hold")];
+    await show();
+    hold();
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+    expect(card()).toBeNull();
+    hold();
+    const veil = host.querySelector<HTMLElement>(".room-veil")!;
+    pointer("pointerdown", veil);
+    expect(card()).toBeTruthy();
+    await press(veil);
+    expect(host.querySelector(".room-card, .room-veil, [data-room-reply-bar]")).toBeNull();
   });
 });

@@ -7,7 +7,7 @@ Each shard is a vitest process of its own, so modules are transformed side by si
 which is why more workers alone stop helping. FILE arguments are web/ relative test files; without any, the whole
 suite runs. The first shard's output streams and the others print whole when they end; then one line with the totals
 of all shards, and the names of the failed and skipped tests. The counts and the sizes come from
-scripts/test/machine_limits.py. The exit status is non-zero when any shard failed or left no report.
+scripts/test/machine_limits.py. Every shard must exit successfully and report files without failures.
 """
 import argparse
 import json
@@ -56,6 +56,8 @@ def totals(reports, web=WEB):
             with open(path, encoding="utf-8") as report:
                 results = json.load(report)["testResults"]
         except (OSError, ValueError, KeyError):
+            results = []
+        if not results:
             found["missing"].append(index)
             continue
         for result in results:
@@ -82,7 +84,7 @@ def summary(found, shards, workers):
         lines += ["web: %s: %s" % (label, name) for name in names[:NAMED]]
         if len(names) > NAMED:
             lines.append("web: %s: and %d more" % (label, len(names) - NAMED))
-    lines += ["web: shard %d left no report: it did not run its tests" % index for index in found["missing"]]
+    lines += ["web: shard %d left no report with test files" % index for index in found["missing"]]
     return lines
 
 
@@ -110,7 +112,11 @@ def run(planned, cwd, directory):
             out = None if index == 0 else tempfile.TemporaryFile(mode="w+", errors="replace")
             home = directory / str(index)
             home.mkdir()
-            process = subprocess.Popen(command, cwd=str(cwd), env=isolated.environment(home),
+            env = isolated.environment(home)
+            # Cache dependency bytecode across isolated workers for this run only. V8 coverage needs fresh code.
+            if "NODE_V8_COVERAGE" not in env and not any(arg.startswith("--coverage") for arg in command):
+                env["NODE_COMPILE_CACHE"] = str(directory / "node-compile")
+            process = subprocess.Popen(command, cwd=str(cwd), env=env,
                                        stdout=out or subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                        errors="replace", start_new_session=True)
             started.append((process, out))
@@ -171,9 +177,9 @@ def main(argv=None, web=WEB):
         statuses = run(commands(shards, workers, args.files, args.extra, reports), web, Path(directory).resolve())
         found = totals(reports, web)
     print("\n".join(summary(found, shards, workers)), flush=True)
-    if found["missing"]:
+    if found["missing"] or found["failed_files"] or found["failed"]:
         return 1
-    return next((1 for status in statuses if status != 0), 0)
+    return int(any(status != 0 for status in statuses))
 
 
 if __name__ == "__main__":

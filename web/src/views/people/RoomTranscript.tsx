@@ -1,7 +1,7 @@
 // The lines of a shared chat without its box, for the chat's page and for the quick look beside another page. It reads them
 // itself, with the owner's private conversation about the chat merged in by time, fills the height it is given, scrolls, and
 // marks what is on screen as read.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { useAway } from "../../lib/decision-echo";
 import { clock } from "../../lib/format";
@@ -18,12 +18,14 @@ import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
 import { Button, Collapse, cx, Spinner, toast } from "../../ui/atoms";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
+import { useAnimatedPresence } from "../../ui/motion";
 import { ScrollFade } from "../../ui/ScrollFade";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { ChatContext, type ChatContextValue } from "../chat/chat-context";
 import { useUnreadBoundary, useUnreadPages, useUnreadRange } from "../chat/UnreadBoundary";
-import { eventWords, Fold, Note, PrivateBox, Said, Working } from "./ChatRows";
+import { eventWords, Fold, Note, PrivateBox, Said, Working, type HeldLine } from "./ChatRows";
 import { setRoomReply } from "./drafts";
+import { LineCard } from "./LineCard";
 import { PrivateFeed, type PrivateChat } from "./PrivateFeed";
 import { RoomAnswer } from "./RoomAnswer";
 import { asksMe } from "./GoalParts";
@@ -230,6 +232,13 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
   }, [room]);
   const replyHandler = room.state === "open" ? onReply : undefined;
 
+  // Keep the column above the veil until the last frame of its exit.
+  const [held, setHeld] = useState<HeldLine & { closing?: boolean }>();
+  const target = held && !held.closing && replyHandler ? lineById.get(held.id) : undefined;
+  const veil = useAnimatedPresence(Boolean(target));
+  useLayoutEffect(() => { if (!veil.mounted) setHeld(undefined); }, [veil.mounted]);
+  const dismiss = useCallback(() => setHeld((line) => line && { ...line, closing: true }), []);
+
   const draw = (row: Row) => {
     switch (row.kind) {
       case "unread": return <Fragment key={row.key}>{unread.divider}</Fragment>;
@@ -256,7 +265,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
             : { id: targetId, name: "", text: "" }
           : undefined;
         const mentions = line.human_mentions !== undefined ? roomMentionTargets(room, line.human_mentions) : baseMentions;
-        return person && <Said key={row.key} room={room} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} mentions={mentions} onReply={replyHandler} onJump={jumpToLine} narrow={narrow} waitsFor={away && keeper?.name} />;
+        return person && <Said key={row.key} room={room} line={line} person={person} mine={row.mine} joins={row.joins} card={row.card} quote={quote} mentions={mentions} onReply={replyHandler} onHold={setHeld} lifted={held?.id === line.id} onJump={jumpToLine} narrow={narrow} waitsFor={away && keeper?.name} />;
       }
       case "newer": {
         const person = personOf(room, row.line.side);
@@ -278,15 +287,15 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
       <ChatContext.Provider value={context}>
         <div className="relative min-h-0 flex-1">
           <div ref={scroller} onScroll={onScroll} data-room-scroll className="h-full overflow-y-auto overscroll-contain scroll-pt-ring scroll-pb-fade-end [overflow-anchor:none]">
-            <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "relative flex min-h-full flex-col justify-end gap-3 pt-3.5 pb-fade-end sm:gap-4 sm:pt-5")}>
+            <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "room-log relative flex min-h-full flex-col justify-end pt-3.5 pb-fade-end sm:pt-5")}>
               {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
               {rows.map(draw)}
               {/* the room over each folds with it. A message of its own takes its place at once, as another key */}
               {rows.length > 0 && (
-                <div className="-mt-3 sm:-mt-4">
+                <div className="-mt-(--between)">
                   {room.people.map((person, i) => (
                     <Collapse key={`${person.side}:${saidLast.get(person.side) ?? ""}`} open={atWork.has(person.side)} lazy>
-                      <div className="pt-3 sm:pt-4">
+                      <div className="pt-(--between)">
                         <Working room={room.id} person={person} mine={person.side === room.me} narrow={narrow}
                           joins={underItsOwn(rows.at(-1), person.side) && !room.people.slice(0, i).some((before) => atWork.has(before.side))} />
                       </div>
@@ -300,6 +309,9 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
           </div>
           {unread.pill}
           <ScrollFade surface={narrow ? "canvas" : "page"} />
+          {veil.mounted && <div ref={veil.ref} className={cx("room-veil", narrow && "[--ground:var(--canvas)]")}
+            onMouseDown={(event) => event.preventDefault()} onClick={dismiss} />}
+          <LineCard room={room} target={held && target && { ...held, line: target }} stage={scroller} onClose={dismiss} onReply={onReply} />
         </div>
       </ChatContext.Provider>
       {talk.error && <ErrorNotice compact role="alert" className="mx-3 mb-2 shrink-0" message={talk.error}

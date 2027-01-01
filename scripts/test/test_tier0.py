@@ -13,7 +13,9 @@ import unittest
 PYTHON = """#!/bin/sh
 case "$*" in
 *server_test_env.py*) shift 3; exec "$@" ;;
+*machine_limits.py*overlap-workers*) echo "${WORKERS:-0}" ;;
 *machine_limits.py*) echo 4 ;;
+*gofmt.py*) exit "${FORMAT_STATUS:-0}" ;;
 *test_wire_schema.py*) echo "Ran ${SCHEMA_TESTS:-2} tests in 0.1s" ;;
 esac
 """
@@ -56,7 +58,7 @@ class ContractStep(unittest.TestCase):
                                       capture_output=True, text=True, timeout=30)
                 return done.returncode, done.stdout + done.stderr
 
-            status, output = tier0(CGO_ENABLED="1")
+            status, output = tier0(CGO_ENABLED="1", WORKERS="2")
             self.assertEqual(status, 0, output)
             calls = (root / "calls").read_text()
             self.assertIn("build cgo=0 build -tags demo ./...", calls)
@@ -66,6 +68,12 @@ class ContractStep(unittest.TestCase):
             # a golden in a package of its own counts, a test that names no record does not
             self.assertIn("-run ^(TestDecode|TestTheText)$ ./internal/assistant ./internal/assistant/board "
                           "./internal/data ./internal/hub", calls)
+            # A failed policy check must survive successful builds and contracts, and all lanes must finish.
+            (root / "calls").write_text("")
+            status, output = tier0(WORKERS="2", FORMAT_STATUS="7")
+            self.assertEqual(status, 7, output)
+            self.assertIn("vet ", (root / "calls").read_text())
+            self.assertIn("test_wire_schema.py", output)
             for extra, empty in (({"EMPTY": "./internal/hub"}, "internal/hub"), ({"EMPTY": "./internal/prompts"}, "internal/prompts"),
                                  ({"SCHEMA_TESTS": "0"}, "test_wire_schema.py")):
                 with self.subTest(empty=empty):

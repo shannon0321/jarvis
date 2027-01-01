@@ -1,5 +1,5 @@
 // The shared draft changes audience only when the owner changes tabs.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { conversationKey, pickedLauncher, pickedModel } from "../../lib/assistant-chat";
@@ -110,16 +110,17 @@ function Box({ room, narrow, pane }: { room: RoomRow } & Omit<SharedComposerProp
     };
   }, [attach, offline, pane]);
   const focusInput = useCallback(() => {
-    requestAnimationFrame(() => host.current?.querySelector<HTMLTextAreaElement>("[data-composer-input]")?.focus({ preventScroll: true }));
+    host.current?.querySelector<HTMLTextAreaElement>("[data-composer-input]")?.focus({ preventScroll: true });
   }, []);
   const turn = useCallback((to: Side) => {
     setSide(to);
     keepChoice(tabKey(room.id), to === "own" ? "own" : null);
   }, [room.id]);
-  useEffect(() => {
+  // Focus during the Reply gesture so the phone can open its keyboard.
+  useLayoutEffect(() => {
     if (!reply || reply.seq === lastReplySeq.current) return;
+    if (side !== "all") return turn("all");
     lastReplySeq.current = reply.seq;
-    if (side !== "all") turn("all");
     focusInput();
   }, [reply, side, turn, focusInput]);
   const cancelReply = useCallback(() => {

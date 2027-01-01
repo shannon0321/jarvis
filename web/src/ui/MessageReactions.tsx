@@ -8,7 +8,7 @@ import { lazyOverlay } from "./LazyOverlay";
 const Picker = lazyOverlay(() => import("./ReactionPicker").then((m) => m.ReactionPicker));
 
 /** One picker per message, opened by the button or by its context menu. */
-export function useReactionPicker(value: MessageReactions | undefined) {
+export function useReactionPicker(value: MessageReactions | undefined, button?: { className: string; size: number }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
   const label = t("chat-messageactions.react");
@@ -16,9 +16,9 @@ export function useReactionPicker(value: MessageReactions | undefined) {
     open: setAnchor,
     trigger: value && <button type="button" aria-label={label} title={label} aria-expanded={!!anchor} aria-haspopup="dialog" data-react
       onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
-      className={cx("touch-hit flex size-6 shrink-0 items-center justify-center rounded-chip text-ink-3 transition-[background-color,color,opacity] duration-(--dur-touch) hover:bg-hover-2 hover:text-ink",
-        anchor ? "bg-hover-2 text-ink" : "[@media(hover:hover)]:opacity-0 group-hover/said:opacity-100 group-hover/msg:opacity-100 focus-visible:opacity-100")}>
-      <Icon name="react" size={15} />
+      className={button?.className ?? cx("touch-hit flex size-6 shrink-0 items-center justify-center rounded-chip text-ink-3 transition-[background-color,color,opacity] duration-(--dur-touch) hover:bg-hover-2 hover:text-ink",
+        anchor ? "bg-hover-2 text-ink" : "[@media(hover:hover)]:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100")}>
+      <Icon name="react" size={button?.size ?? 15} />
     </button>,
     picker: value && anchor && <Picker anchor={anchor} value={value} onClose={close} />,
   };

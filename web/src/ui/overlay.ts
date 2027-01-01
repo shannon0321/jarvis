@@ -162,6 +162,28 @@ export function placeMenu(
   return maxHeight === undefined ? { left, top, width } : { left, top, width, maxHeight };
 }
 
+/** Leave the whole speaker column visible when possible. On a tall message keep the card clear of the finger. */
+export function placeHeld(
+  of: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+  card: Pick<DOMRect, "width" | "height">,
+  stage: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+  fingerY: number,
+  ours: boolean,
+) {
+  const gap = 8;
+  const above = of.top - gap - card.height;
+  const below = of.bottom + gap;
+  const fitsAbove = above >= stage.top + gap;
+  const fitsBelow = below + card.height <= stage.bottom - gap;
+  const top = fitsAbove ? above : fitsBelow ? below : fingerY - 24 - card.height;
+  const left = ours ? of.right - card.width : of.left;
+  return {
+    top: Math.max(stage.top + gap, Math.min(top, stage.bottom - gap - card.height)),
+    left: Math.max(stage.left + gap, Math.min(left, stage.right - gap - card.width)),
+    transformOrigin: `${fitsAbove || !fitsBelow ? "bottom" : "top"} ${ours ? "right" : "left"}`,
+  };
+}
+
 /** Where a submenu of height `h` and width `width` opens next to the row (`row`) that opened it: beside it on the right,
  *  flush with the row's top and overlapping the parent by a few px so the pointer crosses no gap; on the left when the
  *  right has no room; kept 8px inside the area it may use (see placeMenu). */

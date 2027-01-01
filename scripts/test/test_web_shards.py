@@ -15,6 +15,7 @@ import web_shards as ws
 FAKE_VITEST = """#!%s
 import json, os, sys
 print("profile", json.dumps([os.path.expanduser("~"), os.environ["TZ"], os.environ["LC_ALL"], os.getenv("HTTP_PROXY")]))
+print("cache", os.environ.get("NODE_COMPILE_CACHE"))
 args = sys.argv[1:]
 report = next(a.split("=", 1)[1] for a in args if a.startswith("--outputFile="))
 shard = next((a.split("=", 1)[1].split("/")[0] for a in args if a.startswith("--shard=")), "1")
@@ -91,16 +92,37 @@ class RunTests(unittest.TestCase):
             self.assertNotEqual(Path(home), self.web)
             self.assertFalse(Path(home).exists())
             self.assertEqual(settings, ["UTC", "C", None])
+        caches = [Path(line.removeprefix("cache ")) for line in out.splitlines() if line.startswith("cache ")]
+        self.assertEqual(len(caches), 2)
+        self.assertEqual(caches[0], caches[1])
+        self.assertEqual(caches[0].parent, Path(profiles[0][0]).parent)
+        self.assertFalse(caches[0].exists())
 
     def test_one_failing_shard_fails_the_run_and_a_shard_without_a_report_does_too(self):
         self.install()
-        status, out, _ = self.run_main(["--shards", "2", "--workers", "2"], FAIL_SHARD="2")
+        with mock.patch.dict(ws.os.environ):
+            ws.os.environ.pop("NODE_COMPILE_CACHE", None)
+            status, out, _ = self.run_main(["--shards", "2", "--workers", "2", "--", "--coverage"], FAIL_SHARD="2")
+        self.assertEqual(out.count("cache None"), 2)
         self.assertEqual(status, 1, out)
         self.assertIn("web: failed: src/x2.test.ts > s > b", out)
         self.assertIn("== web shard 2/2, exit 1", out)
         status, out, _ = self.run_main(["--shards", "2", "--workers", "2"], SILENT_SHARD="2")
         self.assertEqual(status, 1, out)
         self.assertIn("web: shard 2 left no report", out)
+
+        # A zero exit does not overrule the report, including a failure outside an assertion.
+        for file_status, test_status in (("failed", "passed"), ("passed", "failed"), (None, None)):
+            with self.subTest(file=file_status, test=test_status):
+                def reported(commands, web, directory):
+                    test = {"status": test_status, "title": "a", "ancestorTitles": []}
+                    files = [{"name": "x.test.ts", "status": file_status, "assertionResults": [test]}] if file_status else []
+                    (directory / "shard-1.json").write_text(json.dumps({"testResults": files}))
+                    return [0]
+
+                with mock.patch.object(ws, "run", reported):
+                    status, out, _ = self.run_main(["--shards", "1"])
+                    self.assertEqual(status, 1, out)
 
     def test_a_long_list_of_names_is_cut(self):
         found = {"files": 1, "failed_files": 0, "tests": 25, "passed": 0, "failed": [], "missing": [],

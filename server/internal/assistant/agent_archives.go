@@ -519,25 +519,32 @@ func (b *agentArchiveBook) tailFor(machine string, of *map[string]agentArchive, 
 }
 
 // apart is the whole list told apart (Hello.ArchivedApart, #6836): the rows the apps see, in the order the whole list
-// has them (the list's own rows, then the archive's restored rows), and the archived ones (archivedPart). The hub's
-// Hub.shown leaves exactly those out of the whole list.
+// has them (the list's own rows, then the archive's restored rows), and the archived ones (archivedPart).
+// It consumes the decorated list, keeping the archived rows in its array and sizing the visible list once.
 func (a archiveApplied) apart() ([]proto.Session, archivedPart) {
-	part := archivedPart{records: a.records, keys: a.archived, of: a.of, listed: a.listed}
-	shown := a.list
+	part := archivedPart{rows: []proto.Session{}, records: a.records, keys: a.archived, of: a.of, listed: a.listed}
+	archived := func(i int) bool { return a.list[i].Archived && !a.list[i].Assistant }
+	visible := 0
 	for i := range a.list {
-		if a.list[i].Archived && !a.list[i].Assistant {
-			shown = make([]proto.Session, 0, len(a.list)-1+len(a.restored))
-			for j := range a.list {
-				if a.list[j].Archived && !a.list[j].Assistant {
-					part.rows = append(part.rows, a.list[j])
-				} else {
-					shown = append(shown, a.list[j])
-				}
-			}
-			break
+		if !archived(i) {
+			visible++
 		}
 	}
-	shown = slices.Grow(shown, len(a.restored))
+	shown := a.list
+	if visible != len(a.list) {
+		shown = make([]proto.Session, 0, visible+len(a.restored))
+		part.rows = a.list[:0]
+		for i := range a.list {
+			if archived(i) {
+				part.rows = append(part.rows, a.list[i])
+			} else {
+				shown = append(shown, a.list[i])
+			}
+		}
+		clear(a.list[len(part.rows):])
+	} else {
+		shown = slices.Grow(shown, len(a.restored))
+	}
 	for _, key := range a.restored {
 		shown = append(shown, archiveRow(a.records[key]))
 	}

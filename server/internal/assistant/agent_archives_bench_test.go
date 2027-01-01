@@ -3,10 +3,12 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -63,5 +65,58 @@ func BenchmarkPublishListWithArchive(b *testing.B) {
 				f.mu.Unlock()
 			})
 		}
+	}
+}
+
+// BenchmarkPublishListedArchives changes one row while the node continues to
+// list its archived sessions. The bus writes each published event to a line.
+func BenchmarkPublishListedArchives(b *testing.B) {
+	const total = 300
+	for _, tc := range []struct {
+		name              string
+		archived, changed int
+	}{
+		{"visible", 270, 0},
+		{"archived", 270, total - 1},
+		{"none", 0, 0},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			h := newLineHub(io.Discard, false)
+			h.hello.ArchivedApart = true
+			d := newFleetDevs()
+			d.add("box", "Computer")
+			st := newFleetMem()
+			s := New(Options{Hub: h, Devices: d, Store: func() Store { return st }})
+			at := time.Unix(1600000000, 0).UTC()
+			list := make([]proto.Session, total)
+			records := map[string]agentArchive{}
+			for i := range list {
+				list[i] = proto.Session{MachineID: "box", SessionID: fmt.Sprintf("s%03d", i), Cwd: "/code/app", Agent: "claude",
+					Status: proto.StatusOffline, Title: "Example task", UpdatedAt: at, LastText: strings.Repeat("Example result. ", 12),
+					Capabilities: &proto.SessionCapabilities{Read: true}}
+				if i >= total-tc.archived {
+					records[runtimeListID("box", list[i].SessionID)] = agentArchive{Session: archiveSummary(list[i]), Archived: true, ChangedAt: at}
+				}
+			}
+			if err := st.PutSetting(b.Context(), agentArchivesKey, records); err != nil {
+				b.Fatal(err)
+			}
+			d.setSessions("box", list)
+			if got := len(s.publishList("box")); got != total-tc.archived {
+				b.Fatalf("shown %d rows", got)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				list[tc.changed].Rev++
+				s.publishList("box")
+			}
+			visible, archived := b.N+1, 1
+			if tc.changed >= total-tc.archived {
+				visible, archived = archived, visible
+			}
+			if h.toldOf(assistantwire.EventFleetSessions) != visible || h.toldOf(assistantwire.EventFleetArchived) != archived {
+				b.Fatalf("want %d visible and %d archived lists", visible, archived)
+			}
+		})
 	}
 }

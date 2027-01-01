@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { placeMenu, placePickerCard, placeSubmenu, trapTab } from "./overlay";
+import { placeHeld, placeMenu, placePickerCard, placeSubmenu, trapTab } from "./overlay";
 
 describe("Tab inside a dialog", () => {
   it("wraps from the last control to the first and back", () => {
@@ -32,6 +32,26 @@ describe("Tab inside a dialog", () => {
 });
 
 const wide = { width: 208, align: "left" as const, side: "bottom" as const, screenW: 1280, screenH: 800 };
+
+describe("held message placement", () => {
+  const stage = { left: 100, right: 490, top: 50, bottom: 650 };
+  const card = { width: 276, height: 113 };
+  const column = { left: 112, right: 478, top: 200, bottom: 340 };
+
+  it("prefers the space above the name, aligned to the speaker", () => {
+    expect(placeHeld(column, card, stage, 280, false)).toEqual({ top: 79, left: 112, transformOrigin: "bottom left" });
+  });
+
+  it("uses the space below when the name is near the top", () => {
+    expect(placeHeld({ ...column, top: 80 }, card, stage, 120, true)).toEqual({ top: 348, left: 202, transformOrigin: "top right" });
+  });
+
+  it("clears the finger by 24px on tall messages and stays inside the stage", () => {
+    const tall = { left: 98, right: 500, top: 40, bottom: 710 };
+    expect(placeHeld(tall, card, stage, 400, true)).toEqual({ top: 263, left: 206, transformOrigin: "bottom right" });
+    expect(placeHeld(tall, card, stage, 90, false)).toMatchObject({ top: 58, left: 108 });
+  });
+});
 
 describe("menu placement", () => {
   it("opens under the anchor on a wide screen, as before", () => {

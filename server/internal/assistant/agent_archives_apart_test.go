@@ -259,3 +259,40 @@ func TestArchivedToldWhenTheyChange(t *testing.T) {
 		ft.s.publishList("mac")
 	}, both)
 }
+
+func TestArchivedPublicationFiltersBeforeComparingAndClearsTheLastRows(t *testing.T) {
+	ft := newFleetTest(t)
+	ft.f.hello.ArchivedApart = true
+	seedTestTodoItems(ft.s, map[string]*Todo{"task": {ID: "task", Agents: []TodoAgent{
+		{MachineID: "mac", SessionID: "reviewer", Source: sourceReview},
+	}}})
+	rows := []proto.Session{
+		{SessionID: "visible", Status: proto.StatusIdle},
+		{SessionID: "reviewer", Status: proto.StatusOffline, Archived: true},
+		{SessionID: "first", Status: proto.StatusOffline, Archived: true, LastText: "one"},
+		{SessionID: "second", Status: proto.StatusOffline, Archived: true},
+	}
+	ft.d.setSessions("mac", rows)
+	ft.s.publishList("mac")
+	rows[1].Rev++
+	ft.s.publishList("mac")
+	rows[2].LastText = "two" // Same length and revision, different bytes.
+	ft.s.publishList("mac")
+	ft.d.setSessions("mac", rows[:1])
+	ft.s.publishList("mac")
+
+	_, visible, archived := fleetLists(t, ft.f, 0)
+	if len(visible) != 1 || len(visible[0].Sessions) != 1 || visible[0].Sessions[0].SessionID != "visible" {
+		t.Fatalf("visible lists: %+v", visible)
+	}
+	if len(archived) != 3 {
+		t.Fatalf("got %d archived lists, want initial, changed and cleared", len(archived))
+	}
+	for i, text := range []string{"one", "two"} {
+		got := archived[i].Sessions
+		if len(got) != 2 || got[0].SessionID != "first" || got[0].LastText != text || got[1].SessionID != "second" {
+			t.Fatalf("archived list %d: %+v", i, got)
+		}
+	}
+	sameRowsJSON(t, "cleared archive", archived[2].Sessions, []proto.Session{})
+}
