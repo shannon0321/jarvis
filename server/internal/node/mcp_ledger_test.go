@@ -503,3 +503,82 @@ func TestUnpinnedResidentNeverRetainsLateWork(t *testing.T) {
 		t.Log("late resident enrollment=0 holds=0 pre-dispatch refusal=true restored=true")
 	})
 }
+
+func TestResidentReloadHoldsWhileManagerDrainUnsettled(t *testing.T) {
+	t.Run("local", func(t *testing.T) {
+		n, dir := testNode(t)
+		n.dir, n.machineID, n.uid, n.Version = dir, "box", "unit", "old"
+		n.logger = log.New(io.Discard, "", 0)
+		rt := NewRuntimeHost("old", filepath.Join(dir, "runtime.sock"))
+		rt.node = n
+		n.SetResidentReload(NewResidentReload(rt))
+		pin := map[string]any{
+			"resident_generation": n.reload.tools.Generation,
+			"manager_connection":  n.managerConnection,
+			"version":             "old",
+		}
+		receipt := filepath.Join(dir, "releases", "hub", "source-state.json")
+		if err := os.MkdirAll(filepath.Dir(receipt), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeState := func(pending any) {
+			t.Helper()
+			body := map[string]any{"epoch": 7, "active": map[string]any{"roles": map[string]any{"manager": map[string]string{"version": "old"}}}}
+			if pending != nil {
+				body["pending"] = pending
+			}
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(receipt, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeState(map[string]any{
+			"epoch": 7, "phase": "verifying", "changed": []string{"manager", "node"}, "local_node": "box",
+			"resident":      map[string]string{"uid": "unit", "version": "old"},
+			"candidate":     map[string]any{"roles": map[string]any{"node": map[string]string{"version": "new"}}},
+			"manager_drain": pin,
+		})
+		if got := n.residentProbe(nil); got["manager_drain_epoch"] != uint64(7) {
+			t.Fatalf("expected active enrollment, got %#v", got)
+		}
+		if held := n.reload.holder(); held != "a Manager handover drain" {
+			t.Fatalf("holder while unsettled = %q, want handover drain", held)
+		}
+		// Clearing pending (e.g., an older publisher finishing without resident_settled) retires via Observe.
+		writeState(nil)
+		if held := n.reload.holder(); held != "" {
+			t.Fatalf("holder after pending cleared = %q, want empty", held)
+		}
+	})
+
+	t.Run("remote", func(t *testing.T) {
+		n, dir := testNode(t)
+		n.dir, n.machineID, n.uid, n.Version = dir, "remote", "unit-r", "new"
+		n.logger = log.New(io.Discard, "", 0)
+		rt := NewRuntimeHost("old", filepath.Join(dir, "runtime.sock"))
+		rt.node = n
+		n.SetResidentReload(NewResidentReload(rt))
+		pin := &update.ManagerBinding{Resident: n.reload.tools.Generation, Connection: n.managerConnection, Version: "new"}
+		w := update.ManagerWindow{
+			Epoch: 9, Phase: "reverting", Machine: "remote",
+			ManagerPeer: update.ManagerPeer{UID: "unit-r", Pin: pin},
+		}
+		if got := n.residentProbe(&w); got["manager_drain_epoch"] != uint64(9) {
+			t.Fatalf("expected remote enrollment, got %#v", got)
+		}
+		if held := n.reload.holder(); held != "a Manager handover drain" {
+			t.Fatalf("remote holder while unsettled = %q, want handover drain", held)
+		}
+		w.Release = &update.ManagerBinding{Resident: pin.Resident, Connection: pin.Connection}
+		w.Settled = true
+		if got := n.residentProbe(&w); got["settled"] != true {
+			t.Fatalf("expected remote settlement, got %#v", got)
+		}
+		if held := n.reload.holder(); held != "" {
+			t.Fatalf("remote holder after settled = %q, want empty", held)
+		}
+	})
+}

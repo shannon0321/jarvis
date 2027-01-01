@@ -205,12 +205,22 @@ from the authenticated `node-update/sessions` relay) before touching the Hub, re
 node binary, and re-verify after remote peer staging. Stage the local node role separately and observe
 only the passive Hub peer inventory within a bounded promotion window until the promoted local resident
 authenticates with `manager_drain_v1` and a live control-socket generation before arming the 18-second
-Manager cut.
+Manager cut. When the serving local resident already advertises `manager_drain_v1`, validate the stored
+candidate node executable up front and defer replacing the installed local node executable until after
+Manager handover settlement is durable, while the resident itself defers binary reload while an unsettled
+Manager handover drain is active. During recovery of a pre-watch withdrawal where the Manager executable
+and live service remained untouched, zero local receipts were recorded, and the local resident already
+promoted to the verified candidate executable, recovery may re-pin the local drain to that promoted
+resident so `OpenHandover` proves zero unresolved sealed ledger entries and all remote peers settle
+cleanly before restoring the predecessor executable.
 **Reject** authorizing a cut from a quiet interval, a PID, a local drain alone, or a successful rejoin
 command. Missing coverage keeps publication on hold. Reject replay of an uncertain write, probing
 inventory before the target joins, accepting a stale join, rolling back healthy core components for a
 delayed remote, raising the Manager-cut deadline, polling the draining local Node directly, staging a
-legacy promotion while `update_busy` is true or unknown, forcing idle, or cutting an active headless turn.
+legacy promotion while `update_busy` is true or unknown, replacing a `manager_drain_v1`-capable local
+resident's executable before Manager settlement, re-binding a recovery drain after `watch_armed`,
+`manager_watch`, any Manager replacement, or non-empty receipts, forcing idle, or cutting an active
+headless turn.
 See [source switch tests](../scripts/test/test_source.py).
 
 The edge starts the new hub next to the one serving and lets it check itself (its configuration, its database) before

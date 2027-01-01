@@ -1456,7 +1456,14 @@ class SourceBridge(unittest.TestCase):
         stack.enter_context(patch.object(source.release_report, "request", side_effect=self.relay))
         self.base.control.side_effect = self.control
         stack.enter_context(patch.object(source.update.handover_work, "capture", side_effect=self.capture))
+        stack.enter_context(patch.object(subprocess, "check_output", side_effect=self.preflight_node))
         stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def preflight_node(self, args, **kwargs):
+        self.assertEqual(len(args), 2)
+        self.assertEqual(args[1], "node-update-check")
+        return json.dumps(dict(version=Path(args[0]).read_text(), program="personad", os="linux",
+                               arch="amd64", resident_handover=True)).encode()
 
     def capture(self, live, deadline):
         pending = self.executor.state["pending"]
@@ -1848,6 +1855,248 @@ class SourceBridge(unittest.TestCase):
         self.assertEqual(self.events, ["hub next", "node next", "settled old", "node old", "hub old"])
         self.assertEqual(self.base.rejoins, 1)
         self.base.assert_restored()
+
+    def test_capable_local_resident_defers_binary_replacement_until_after_settlement(self):
+        # Model a live resident watcher that reloads into a new resident_generation as soon as
+        # bin/personad is replaced on disk. Before defer_node, replacing bin/personad before
+        # arm_drain invalidated the pinned generation mid-handover and hit rollback_blocked.
+        local_gen, local_ver = ["host-a"], ["old"]
+        replaced_before_settle = []
+        orig_read, orig_relay = self.read, self.relay
+
+        def control(path, request, deadline):
+            if request == {"kind": "ping"}:
+                pending = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
+                if not pending.get("resident_settled") and self.installed("personad") != "old":
+                    replaced_before_settle.append(pending.get("phase"))
+                    local_ver[0], local_gen[0] = self.installed("personad"), "host-b"
+                manager = self.installed("persona-manager")
+                reply = dict(ok=True, program="personad", version=local_ver[0], machine_id="local",
+                             machine_uid="uid", resident_generation=local_gen[0],
+                             manager_connection=manager + str(self.base.rejoins))
+                pin = pending.get("manager_drain")
+                if pin and pin["resident_generation"] == local_gen[0] and pin["version"] == local_ver[0]:
+                    released = pending.get("manager_release") == dict(
+                        resident_generation=local_gen[0], manager_connection=reply["manager_connection"])
+                    reply.update(manager_drain_epoch=pending["epoch"],
+                                 settled=pending.get("resident_settled", False) and released,
+                                 manager_drain=dict(epoch=pending["epoch"], phase=pending["phase"],
+                                                    released=released, inventory_complete=True, receipts=[]))
+                return reply
+            return self.base.node_drain(path, request, deadline)
+
+        def read(path, deadline):
+            data, headers = orig_read(path, deadline)
+            if path.endswith("/machines"):
+                data["machines"][0]["node_version"] = local_ver[0]
+            if path.endswith("source_probe=1"):
+                data["source_inventory"]["local"] = local_ver[0]
+                if "source_peers" in data:
+                    data["source_peers"]["local"] = dict(self.identity(True), version=local_ver[0])
+            return data, headers
+
+        def relay(config, path, token, timeout, payload):
+            if "/local/" in path:
+                return json.dumps(dict(self.identity(True), version=local_ver[0])).encode(), {}
+            return orig_relay(config, path, token, timeout, payload)
+
+        with patch.object(self.executor.live, "read", side_effect=read), \
+                patch.object(source.release_report, "request", side_effect=relay):
+            self.base.control.side_effect = control
+            self.executor.publish(self.target)
+        self.assertEqual(replaced_before_settle, [])
+        self.assertEqual(self.installed("personad"), "next")
+        self.assertEqual(self.executor.state["active"], self.target)
+        self.assertNotIn("pending", self.executor.state)
+        self.assertNotIn("migration", self.executor.state)
+        self.assertEqual(self.events, ["hub next", "node next", "settled next"])
+
+    def test_single_host_capable_resident_defers_binary_replacement_until_settled(self):
+        # Single-host activate() without remote peers also defers bin/personad until settled.
+        self.base.info = dict(program="personad", version="old",
+                              capabilities=["node_update", "node_update_stage", "manager_drain_v1"])
+        seen_installed = []
+
+        def ping(path, request, deadline):
+            reply = self.base.node_drain(path, request, deadline)
+            if request == {"kind": "ping"}:
+                pending = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
+                if not pending.get("resident_settled"):
+                    seen_installed.append(self.installed("personad"))
+            return reply
+
+        self.base.control.side_effect = ping
+        with patch.object(self.executor.live, "read", side_effect=self.base.read), \
+                patch.object(source.release_report, "request", side_effect=self.base.relay):
+            self.executor.activate(self.base.after)
+        self.assertTrue(seen_installed)
+        self.assertEqual(set(seen_installed), {"old"})
+        self.assertEqual(self.installed("personad"), "new")
+        self.assertEqual(self.executor.state["active"], self.base.after)
+
+    def test_interrupted_deferred_resident_staging_finishes_without_rearming(self):
+        replace = source.update.os.replace
+        interrupted = []
+
+        def fail_once(old, new):
+            if new == self.root / "bin/personad" and Path(old).read_text() == "next" and not interrupted:
+                saved = json.loads(self.executor.receipt.read_bytes())["pending"]
+                self.assertTrue(saved["resident_settled"])
+                self.assertTrue(saved["observer_retiring"])
+                interrupted.append("retiring")
+                raise OSError("interrupted deferred node install")
+            replace(old, new)
+
+        with patch.object(source.update.os, "replace", fail_once), self.assertRaisesRegex(OSError, "interrupted"):
+            self.executor.publish(self.target)
+        self.assertEqual(interrupted, ["retiring"])
+        self.assertEqual(self.installed("personad"), "old")
+        self.executor.recover()
+        self.executor.finish_migration()
+        self.assertEqual(self.installed("personad"), "next")
+        self.assertEqual(self.executor.state["active"], self.target)
+        self.assertEqual(self.events.count("hub next"), 1)
+        self.assertNotIn("hub old", self.events)
+
+    def install_role(self, generation, role):
+        record = generation["roles"][role]
+        path = self.root / record["path"]
+        path.unlink(missing_ok=True)
+        path.hardlink_to(self.executor.stored(record))
+
+    def pre_watch_rollback_blocked_state(self):
+        """Construct the exact pre-watch rollback_blocked snapshot observed when the local resident promoted early."""
+        bridge = dict(self.base.before, commit="next", tree="next-tree", partial=True, admission=True,
+                      roles=dict(self.base.before["roles"], hub=self.target["roles"]["hub"]))
+        self.hub = "next"
+        self.remote = "next"
+        self.revision = 2
+        self.install_role(self.target, "hub")
+        self.install_role(self.target, "node")
+        self.install_role(self.base.before, "manager")
+        self.executor.state = dict(
+            epoch=57,
+            active=bridge,
+            previous=self.base.before,
+            migration=dict(
+                origin=self.base.before, target=self.target, original_previous=None, local="local",
+                hub=self.target["roles"]["hub"], rollback=False, withdrawing=True,
+                peers={"remote": dict(
+                    version="next",
+                    identity=dict(manager_id="assistant", machine_uid="remote-uid", os="linux",
+                                  arch="amd64", program="persona-node", executable="/opt/example/persona-node"),
+                    before=self.base.before["packages"]["linux-amd64"]["persona-node"],
+                    after=self.target["packages"]["linux-amd64"]["persona-node"],
+                )},
+            ),
+            pending=dict(
+                epoch=57, phase="rollback_blocked", candidate=self.target,
+                changed=["manager", "node"], machines=["local", "remote"],
+                local_machines=["local"], local_node="local", child=False,
+                rollback=False, edge_requested=False,
+                admit_managers=["next", "old"],
+                resident=dict(manager="assistant", uid="uid", version="old"),
+                manager_drain=dict(resident_generation="exited-old", manager_connection="old0",
+                                   version="old", receipts=[]),
+                manager_peers={"remote": dict(
+                    machine_uid="remote-uid",
+                    manager_drain=dict(resident_generation="remote-host", manager_connection="old0",
+                                       version="next", receipts=[]),
+                )},
+                peers_revision=2,
+            ),
+        )
+        self.executor.persist()
+
+    def test_recover_rebinds_pre_watch_promoted_local_resident_and_settles_peers(self):
+        self.pre_watch_rollback_blocked_state()
+        local_gen = "promoted-next"
+
+        def control(path, request, deadline):
+            if request == {"kind": "ping"}:
+                pending = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
+                reply = dict(ok=True, program="personad", version="next", machine_id="local",
+                             machine_uid="uid", resident_generation=local_gen, manager_connection="old0")
+                pin = pending.get("manager_drain")
+                if pin and pin["resident_generation"] == local_gen and pin["version"] == "next":
+                    released = pending.get("manager_release") == dict(
+                        resident_generation=local_gen, manager_connection="old0")
+                    reply.update(manager_drain_epoch=pending["epoch"],
+                                 settled=pending.get("resident_settled", False) and released,
+                                 manager_drain=dict(epoch=pending["epoch"], phase=pending["phase"],
+                                                    released=released, inventory_complete=True, receipts=[]))
+                return reply
+            return self.base.node_drain(path, request, deadline)
+
+        orig_read, orig_relay = self.read, self.relay
+
+        def read(path, deadline):
+            data, headers = orig_read(path, deadline)
+            if path.endswith("/machines"):
+                data["machines"][0]["node_version"] = "next"
+            if path.endswith("source_probe=1"):
+                data["source_inventory"]["local"] = "next"
+                if "source_peers" in data:
+                    data["source_peers"]["local"] = dict(self.identity(True), version="next")
+            return data, headers
+
+        def relay(config, path, token, timeout, payload):
+            if "/local/" in path:
+                return json.dumps(dict(self.identity(True), version="next")).encode(), {}
+            return orig_relay(config, path, token, timeout, payload)
+
+        with patch.object(self.executor.live, "read", side_effect=read), \
+                patch.object(source.release_report, "request", side_effect=relay):
+            self.base.control.side_effect = control
+            self.executor.recover()
+            self.executor.finish_migration()
+        self.assertEqual(self.events, ["settled old", "node old", "hub old"])
+        self.assertEqual(self.installed("personad"), "old")
+        self.assertEqual(self.installed("persona-manager"), "old")
+        self.assertEqual(self.executor.state["active"], self.base.before)
+        self.assertNotIn("pending", self.executor.state)
+        self.assertNotIn("migration", self.executor.state)
+
+    def test_recover_refuses_rebind_after_watch_or_with_receipts_or_unresolved_ledger(self):
+        cases = ("watch_armed", "manager_watch", "non_empty_receipts", "manager_replaced", "unresolved_sealed_ledger")
+        for kind in cases:
+            with self.subTest(kind=kind):
+                self.pre_watch_rollback_blocked_state()
+                pending = self.executor.state["pending"]
+                if kind == "watch_armed":
+                    pending["watch_armed"] = True
+                elif kind == "manager_watch":
+                    pending["manager_watch"] = "old0"
+                elif kind == "non_empty_receipts":
+                    pending["manager_drain"]["receipts"] = [dict(self.original, state="held")]
+                elif kind == "manager_replaced":
+                    self.install_role(self.target, "manager")
+                self.executor.persist()
+                local_gen = "promoted-next"
+
+                def control(path, request, deadline):
+                    if request == {"kind": "ping"}:
+                        reply = dict(ok=True, program="personad", version="next", machine_id="local",
+                                     machine_uid="uid", resident_generation=local_gen, manager_connection="old0")
+                        if kind != "unresolved_sealed_ledger":
+                            p = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
+                            pin = p.get("manager_drain")
+                            if pin and pin["resident_generation"] == local_gen and pin["version"] == "next":
+                                reply.update(manager_drain_epoch=p["epoch"], settled=False,
+                                             manager_drain=dict(epoch=p["epoch"], phase=p["phase"],
+                                                                released=False, inventory_complete=True, receipts=[]))
+                        return reply
+                    return self.base.node_drain(path, request, deadline)
+
+                self.base.control.side_effect = control
+                with self.assertRaisesRegex(RuntimeError, "rollback_blocked"):
+                    self.executor.recover()
+                saved = json.loads(self.executor.receipt.read_bytes())["pending"]
+                self.assertEqual(saved["phase"], "rollback_blocked")
+                if kind != "unresolved_sealed_ledger":
+                    self.assertEqual(saved["manager_drain"]["resident_generation"], "exited-old")
+                # Restore manager file for next subtest.
+                self.install_role(self.base.before, "manager")
 
 
 class SourceProbes(unittest.TestCase):

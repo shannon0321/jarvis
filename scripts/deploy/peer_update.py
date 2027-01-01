@@ -208,7 +208,7 @@ class Fleet:
         entry = self.state["peers"][mid]
         image = entry[direction]
         path = self.live.root / image["path"]
-        _, rows = self.snapshot(deadline)
+        _, rows = self.observe(lambda: self.snapshot(deadline), deadline)
         peer = rows[mid]
         info = self.info(mid, peer, deadline)
         needs_drain = direction == "after"

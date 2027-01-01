@@ -310,6 +310,13 @@ func (d *Drain) Armed() bool {
 	return d.current != nil
 }
 
+// ActiveHandover reports whether this resident still holds an unsettled Manager handover drain.
+func (d *Drain) ActiveHandover() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.current != nil && !d.current.settled
+}
+
 // BeginStart protects the native side of a session.start. The predecessor
 // can still request one after checking its own idle counters.
 func (d *Drain) BeginStart(conn string) (func(), bool) {

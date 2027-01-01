@@ -377,14 +377,14 @@ class Live:
         if reply["update_busy"]:
             raise RuntimeError("local resident has active host work; deferring promotion")
 
-    def verify_staged_node(self, generation, deadline):
+    def verify_staged_node(self, generation, deadline, program=None):
         record = generation["roles"]["node"]
-        program = self.root / record["path"]
+        program = program or (self.root / record["path"])
         if digest(program) != record["file_sha256"]:
             raise ValueError("installed node digest mismatch")
         check = json.loads(subprocess.check_output([program, "node-update-check"], timeout=remaining(deadline)))
         if (check.get("resident_handover") is not True or check.get("version") != record["version"]
-                or check.get("program") != program.name
+                or check.get("program") != Path(record["path"]).name
                 or [check.get("os"), check.get("arch")] != generation["platform"].split("-")):
             raise ValueError("resident replacement identity or handover mismatch")
 
@@ -563,7 +563,7 @@ class Live:
             checks.append(pool.submit(observe, lambda: self.assistant(deadline), deadline))
             for check in checks:
                 check.result(timeout=remaining(deadline))
-            if previous:
+            if previous and not (pending.get("phase") == "verifying" and pending.get("defer_node")):
                 self.verify_staged_node(generation, deadline)
                 print(f"pending_reload: {target} staged, serving version {previous}")
         finally:
@@ -1133,14 +1133,18 @@ class Executor:
             self.observe_clients(generation, pending, joined, deadline, revision, released=True)
         for mid, member in self.members(pending):
             self.drain_snapshot(pending, deadline, mid)
-        if remote:
-            self.observe_clients(generation, pending, joined, deadline, revision, released=True)
-            self.observe_work(pending, "settled", deadline)
+        if remote or pending.get("defer_node"):
+            if remote:
+                self.observe_clients(generation, pending, joined, deadline, revision, released=True)
+                self.observe_work(pending, "settled", deadline)
             # No participant can be rearmed once one of them has accepted
             # settlement. Persist the common decision before the first ack.
-            pending["settlement"] = dict(since=joined["since"], version=joined["version"], revision=revision)
+            settlement = dict(since=joined["since"], version=joined["version"])
+            if remote:
+                settlement["revision"] = revision
+            pending["settlement"] = settlement
             pending["resident_settled"] = True
-            for member in pending["manager_peers"].values():
+            for member in pending.get("manager_peers", {}).values():
                 member["settled"] = True
             self.persist()
             self.settle(generation, pending, deadline)
@@ -1156,13 +1160,14 @@ class Executor:
 
     def settle(self, generation, pending, deadline):
         joined = pending["settlement"]
-        revision = joined["revision"]
+        revision = joined.get("revision")
         for mid, _ in self.members(pending):
             self.drain_snapshot(pending, deadline, mid, settled=True)
-        self.observe_clients(generation, pending, joined, deadline, revision, released=True)
+        if revision is not None:
+            self.observe_clients(generation, pending, joined, deadline, revision, released=True)
         health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
         self.live.check_inventory(health, pending)
-        if self.fleet().participants(health)[0] != revision:
+        if revision is not None and self.fleet().participants(health)[0] != revision:
             raise ValueError("peer membership changed at settlement")
         if self.live.manager(deadline)["since"] != joined["since"]:
             raise ValueError("Manager changed during reconciliation")
@@ -1197,6 +1202,77 @@ class Executor:
                 control(self.root / "run/manager-handover.sock", {"op": "rejoin"}, deadline)
             except (RuntimeError, OSError):
                 remaining(deadline)
+
+    def stage_settled_resident(self, target, pending, deadline):
+        """Stage a deferred local resident only after Manager handover settlement is durable."""
+        if not pending.get("defer_node") or "node" not in pending.get("changed", ()):
+            return
+        record = target["roles"]["node"]
+        prior = self.state["active"]["roles"]["node"]
+        live = self.root / record["path"]
+        actual = digest(live)
+        if actual != record["file_sha256"]:
+            if actual != prior["file_sha256"]:
+                raise ValueError("unexpected node replacement")
+            check_target(target)
+            pending["observer_retiring"] = True
+            self.persist()
+            with tempfile.TemporaryDirectory(dir=self.releases) as work:
+                staged = Path(work) / "node"
+                os.link(self.stored(record), staged)
+                os.replace(staged, live)
+        self.live.verify_staged_node(target, deadline)
+        serving = pending.get("manager_drain", {}).get("version")
+        if serving and serving != record["version"]:
+            print(f"pending_reload: {record['version']} staged, serving version {serving}")
+
+    def rebind_promoted_resident(self, active, pending, deadline, *, had_release):
+        """Re-pin a pre-watch withdrawal whose local resident already promoted to the candidate."""
+        # Only valid when Manager cut never started and the exited resident recorded zero tool calls.
+        if (had_release or pending.get("child") or "manager_drain" not in pending
+                or "node" not in pending.get("changed", ())
+                or pending.get("watch_armed") or "manager_watch" in pending or "rejoin_after" in pending
+                or pending.get("withdrawal_started") or "settlement" in pending
+                or pending.get("resident_settled")):
+            return
+        pin = pending["manager_drain"]
+        if pin.get("receipts"):
+            return
+        candidate_node = pending["candidate"]["roles"].get("node")
+        active_manager = active["roles"].get("manager")
+        if not candidate_node or not active_manager or candidate_node["version"] == pin["version"]:
+            return
+        if (digest(self.root / active_manager["path"]) != active_manager["file_sha256"]
+                or digest(self.root / candidate_node["path"]) != candidate_node["file_sha256"]):
+            return
+        joined = self.live.manager(deadline)
+        if joined["version"] != active_manager["version"] or child_manager(joined):
+            return
+        reply = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+        node_program = Path(candidate_node["path"]).name
+        if (reply.get("standby") or reply.get("machine_id") != pending["local_node"]
+                or reply.get("machine_uid") != pending["resident"]["uid"]
+                or reply.get("program") != node_program
+                or reply.get("version") != candidate_node["version"]
+                or not all(isinstance(reply.get(k), str) and reply[k]
+                           for k in ("resident_generation", "manager_connection"))
+                or reply["resident_generation"] == pin["resident_generation"]):
+            return
+        online, _ = self.live.roster(deadline)
+        local = next((m for m in online if m["id"] == pending["local_node"]), None)
+        if not local or local.get("node_incompatible") or local.get("node_version") != candidate_node["version"]:
+            return
+        info = self.live.resident_info(local, pending["candidate"], deadline)
+        if (info is None or info.get("machine_uid") != pending["resident"]["uid"]
+                or peer_update.DRAIN not in (info.get("capabilities") or ())):
+            return
+        # Re-pin to the promoted resident; OpenHandover on the Node still rejects if
+        # manager-tools.sealed retains any unresolved (held/uncertain) call from the exited generation.
+        pending["resident"] = dict(pending["resident"], version=candidate_node["version"])
+        pending["manager_drain"] = dict(resident_generation=reply["resident_generation"],
+                                        manager_connection=reply["manager_connection"],
+                                        version=candidate_node["version"], receipts=[])
+        save(self.receipt, self.state)
 
     def restore_resident(self, active, pending, deadline):
         # Persist settlement before retiring the only host that can account
@@ -1250,8 +1326,8 @@ class Executor:
             for role in ("node", *order, "web"):
                 if role == "hub" and not recovery and not child and "manager" in changes and pending.get("resident"):
                     self.arm_drain(pending, deadline)
-                if role == "node" and recovery and "manager_drain" in pending:
-                    continue  # keep the observer through withdrawal and receipt reconciliation
+                if role == "node" and (pending.get("defer_node") or recovery and "manager_drain" in pending):
+                    continue  # keep the observer through handover and receipt reconciliation
                 if role not in changes:
                     continue
                 record = after["roles"][role]
@@ -1338,12 +1414,15 @@ class Executor:
         if "settlement" in pending and pending["phase"] == "verifying":
             with budget(deadline):
                 target = pending["candidate"]
+                if not pending.get("observer_retiring"):
+                    self.settle(target, pending, deadline)
+                self.stage_settled_resident(target, pending, deadline)
                 self.verify(target, installed=True)
-                self.settle(target, pending, deadline)
                 self.accept(target)
             return
         if "migration" in self.state:
             self.state["migration"]["withdrawing"] = True
+        had_release = any("manager_release" in member for _, member in self.members(pending))
         pending["phase"] = "reverting"
         if not pending.get("resident_settled"):
             for _, member in self.members(pending):
@@ -1357,6 +1436,7 @@ class Executor:
                 save(self.receipt, self.state)
                 self.verify(active)
                 if not pending.get("resident_settled"):
+                    self.rebind_promoted_resident(active, pending, deadline, had_release=had_release)
                     self.switch(pending["candidate"], active, pending, deadline)
                     joined = self.live.smoke(active, pending, deadline)
                     self.reconcile(active, pending, joined, deadline)
@@ -1437,8 +1517,13 @@ class Executor:
             if local:
                 pending["local_node"] = local[0]["id"]
                 # A prior release can still be staged. Pin the serving host, not the file it is watching.
-                if resident := self.live.resident_identity(local[0], target, deadline):
-                    pending["resident"] = resident
+                if info := self.live.resident_info(local[0], target, deadline):
+                    pending["resident"] = dict(manager=local[0]["manager"], uid=local[0]["machine_uid"], version=info["version"])
+                    if (not rollback and service_cut and "node" in changes
+                            and peer_update.DRAIN in (info.get("capabilities") or ())):
+                        # Keep the live observer's executable unchanged until Manager handover settles.
+                        self.live.verify_staged_node(target, deadline, self.stored(target["roles"]["node"]))
+                        pending["defer_node"] = True
             if service_cut and "resident" not in pending:
                 raise ValueError("missing local resident for Manager handover")
         temporary = pending.get("local_node") and "resident" not in pending
@@ -1464,3 +1549,4 @@ class Executor:
         if not rollback:
             check_target(target)
         self.reconcile(target, pending, joined, deadline)
+        self.stage_settled_resident(target, pending, deadline)

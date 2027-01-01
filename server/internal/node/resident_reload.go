@@ -172,6 +172,16 @@ func (r *ResidentReload) Prepare(ctx context.Context, useHandoffGrace, deferred 
 // Agent at work in a runner or a terminal is none of it. A session on its way between two runners is, for the host makes
 // that move; it starts no other once it is Leaving.
 func (r *ResidentReload) holder() string {
+	if r.tools.ActiveHandover() {
+		if r.runtime != nil {
+			if n := r.runtime.current(); n != nil {
+				r.tools.Observe(n.managerHost())
+			}
+		}
+		if r.tools.ActiveHandover() {
+			return "a Manager handover drain"
+		}
+	}
 	if AssistantsBusy() {
 		return "a headless conversation"
 	}
