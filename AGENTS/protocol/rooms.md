@@ -450,6 +450,10 @@ See TestRoomNewIdleRevisionWinsDuringFinalRetry.
 - **Push**: a line a colleague wrote themselves, unless the chat is muted or read meanwhile; never an assistant's.
   In a group it is titled with the group and names the writer under it.
 - **The look** at the owner's line is one short call of the model that judges Inbox messages, at most 4 s.
+  **Rule.** Skip it for an @ address or a reply to a current assistant's public message, even outside
+  the recent history window. Keep the five-second hold and secret checks.
+  **Reject** exempting every quote. Replies to people without an @ still get the look.
+  See TestOnlyRepliesToAssistantsSkipTheLook.
 
 ## Ending
 
