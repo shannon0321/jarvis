@@ -303,8 +303,6 @@ type turnPrev struct {
 	Rev                    int64
 	LastText               string
 	UpdatedAt              time.Time
-	// Launcher is what the session runs on: the admission gate's launcher groups count by it (admission.go).
-	Launcher string
 }
 
 // fleetPrevious is the machine's list setSessions saw last, by session id (the turns' starts and ends are against
@@ -329,7 +327,7 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	for i := range list { // by index: a range value copies every (large) session it passes
 		sess := &list[i]
 		next[sess.SessionID] = turnPrev{Status: sess.Status, NativeTurns: sess.TurnReceipts() != nil, WokeByTask: sess.WokeByTask, Rev: sess.Rev,
-			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Launcher: sess.Launcher, Background: sess.BackgroundWorking,
+			LastText: sess.LastText, UpdatedAt: sess.UpdatedAt, Background: sess.BackgroundWorking,
 			NativeContext: contextpolicy.Native(*sess), ContextBinding: contextpolicy.Binding(*sess)}
 	}
 	for i := range unsure {

@@ -331,3 +331,179 @@ func TestLogicalCancelledInputDoesNotReplayOrConsumeHandoff(t *testing.T) {
 		t.Fatalf("state=%s sends=%v err=%v", state, sends, err)
 	}
 }
+
+func TestDirectInputFollowsNativeApplicationDuringWork(t *testing.T) {
+	s, f, d, _ := historyFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		// Let the history writer finish its batched receipt lookups in bubble time.
+		defer func() { time.Sleep(time.Second); synctest.Wait() }()
+		ctx := t.Context()
+		const machine, session = "server", "main-chat"
+		if err := d.AdoptConversation(ctx, machine, session, "root", "agy", "h1"); err != nil {
+			t.Fatal(err)
+		}
+		f.setSessions(machine, proto.Session{SessionID: session, Agent: "agy", Assistant: true, Status: proto.StatusWorking})
+		f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+			return map[string]bool{"ok": true, "queued": true}, nil
+		})
+		f.answerNode("assistant.segment.input", func(string, json.RawMessage) (any, error) {
+			return map[string]bool{"accepted": true}, nil
+		})
+		type message struct {
+			proto.SessionEchoParams
+			Text   string
+			Images []proto.Image
+		}
+		var sent []message
+		f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+			var p message
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, err
+			}
+			sent = append(sent, p)
+			return map[string]bool{"ok": true, "queued": true}, nil
+		})
+		if _, _, err := s.logicalCall(ctx, machine, DeviceAssistantSend, json.RawMessage(`{"session_id":"main-chat","client_msg_id":"review","text":"Review","message_source":{"kind":"supervision"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		s.running.Store(&ctx)
+		for _, id := range []string{"first", "first", "second"} {
+			body, _ := json.Marshal(map[string]any{"session_id": session, "client_msg_id": id, "text": id,
+				"images": []proto.Image{{Mime: "image/png", Data: "AQID"}}, proto.FeatureDirectUserSend: true})
+			out, handled, err := s.logicalCall(ctx, machine, DeviceSessionSend, body)
+			var r struct{ OK, Queued bool }
+			if err != nil || !handled || json.Unmarshal(out, &r) != nil || !r.OK || !r.Queued {
+				t.Fatalf("owner %s: reply=%s err=%v", id, out, err)
+			}
+			synctest.Wait()
+		}
+		if len(sent) != 0 {
+			t.Fatal("owner input overtook a native receipt")
+		}
+		for i, id := range []string{"review", "first", "second"} {
+			turn, _ := json.Marshal(proto.TurnBoundary{SessionID: session, ClientMessageID: id, Turn: uint32(i + 1)})
+			s.NodeEvent(machine, proto.EventTurnStarted, turn)
+			synctest.Wait()
+			if state, err := d.ConversationInputState(ctx, machine, session, id); state != "accepted" || err != nil || len(sent) != min(i+1, 2) {
+				t.Fatalf("after %s: state=%s sent=%v err=%v", id, state, sent, err)
+			}
+		}
+		for i, id := range []string{"first", "second"} {
+			p := sent[i]
+			if p.SessionID != session || p.ClientMsgID != id || p.Text != id || len(p.Images) != 1 || p.Images[0].Data != "AQID" || p.Images[0].Mime != "image/png" {
+				t.Fatalf("input %d changed: %+v", i, p)
+			}
+		}
+	})
+}
+
+func TestDirectInputSurvivesBusySegmentUntilTurnEnd(t *testing.T) {
+	for _, refusal := range []string{"assistant.segment.restore", DeviceSessionSend} {
+		t.Run(refusal, func(t *testing.T) {
+			s, _, d, _ := logicalPair(t, "codex")
+			c := activatePair(t, d)
+			synctest.Test(t, func(t *testing.T) {
+				defer func() { time.Sleep(time.Second); synctest.Wait() }()
+				ctx := t.Context()
+				if err := d.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, "operation", "accepted", ""); err != nil {
+					t.Fatal(err)
+				}
+				working := true
+				var sent int
+				devices := newFleetDevs()
+				s.devs = &logicalDevices{Devices: devices, s: s}
+				devices.add(c.MachineID, "Computer").call = func(method string, raw json.RawMessage) (any, error) {
+					if method == refusal && working {
+						return nil, logicalRefusal(ctx, "busy")
+					}
+					if method == DeviceSessionSend {
+						var p proto.SessionEchoParams
+						if json.Unmarshal(raw, &p) != nil || p.SessionID != "target-chat" || p.ClientMsgID != "follow" {
+							t.Errorf("wrong target: %s", raw)
+						}
+						sent++
+					}
+					return map[string]bool{"ok": true}, nil
+				}
+				s.running.Store(&ctx)
+				body := json.RawMessage(`{"session_id":"side-chat","client_msg_id":"follow","text":"Follow up","direct_user_send":true}`)
+				out, _, err := s.logicalCall(ctx, c.MachineID, DeviceSessionSend, body)
+				var reply struct{ Queued bool }
+				if err != nil || json.Unmarshal(out, &reply) != nil || !reply.Queued {
+					t.Fatalf("busy at %s: reply=%s err=%v", refusal, out, err)
+				}
+				synctest.Wait()
+				if state, err := d.ConversationInputState(ctx, c.MachineID, c.SessionID, "follow"); err != nil || state != "queued" || sent != 0 {
+					t.Fatalf("before turn end: state=%s sent=%d err=%v", state, sent, err)
+				}
+				working = false
+				if refusal == DeviceSessionSend {
+					s.NodeEvent(c.MachineID, proto.EventTurnEnded, json.RawMessage(`{"session_id":"target-chat","turn":1}`))
+				} else {
+					row := proto.Session{SessionID: "target-chat", Assistant: true, Status: proto.StatusIdle}
+					row.SetTurnReceipts(&proto.TurnReceipts{Foreground: 1, Cursor: 1, Pending: []proto.TerminalTurn{{
+						SessionID: row.SessionID, NativeID: "turn", Cursor: 1, Turn: 1, At: time.Now(),
+					}}})
+					devices.setSessions(c.MachineID, []proto.Session{row})
+					s.NodeEvent(c.MachineID, "sessions.changed", nil)
+				}
+				synctest.Wait()
+				if state, err := d.ConversationInputState(ctx, c.MachineID, c.SessionID, "follow"); err != nil || state != "accepted" || sent != 1 {
+					t.Fatalf("after turn end: state=%s sent=%d err=%v", state, sent, err)
+				}
+			})
+		})
+	}
+}
+
+// Match conversationTransaction's multi-error for SQLite contention while
+// the real epoch fence deterministically blocks the first settlement.
+type wrappedSettlementStore struct{ *managerstore.Store }
+
+func (s wrappedSettlementStore) ResolveConversationDelivery(ctx context.Context, machine, session string, input managerstore.ConversationInput, operation, outcome string) error {
+	if err := s.Store.ResolveConversationDelivery(ctx, machine, session, input, operation, outcome); err != nil {
+		return fmt.Errorf("%w: %w", err, errors.New("SQLITE_BUSY"))
+	}
+	return nil
+}
+
+func TestDirectAppliedInputKeepsItsReceiptWhileAnotherCallHoldsTheEpoch(t *testing.T) {
+	t.Run("epoch", func(t *testing.T) { testAppliedInputSettlement(t, false) })
+	t.Run("wrapped", func(t *testing.T) { testAppliedInputSettlement(t, true) })
+}
+
+func testAppliedInputSettlement(t *testing.T, wrapped bool) {
+	s, f, d, _ := historyFixture(t)
+	if wrapped {
+		s.store = func() Store { return wrappedSettlementStore{d} }
+	}
+	ctx := t.Context()
+	const machine, session = "server", "main-chat"
+	if err := d.AdoptConversation(ctx, machine, session, "root", "claude", "h1"); err != nil {
+		t.Fatal(err)
+	}
+	var sent int
+	f.answerNode(DeviceSessionSend, func(string, json.RawMessage) (any, error) {
+		sent++
+		return map[string]bool{"ok": true}, nil
+	})
+	err := d.WithConversationEpoch(ctx, machine, session, 1, func(c *managerstore.LogicalConversation) error {
+		body := json.RawMessage(`{"session_id":"main-chat","client_msg_id":"follow","text":"Follow up","direct_user_send":true}`)
+		reply, _, err := s.logicalCall(ctx, machine, DeviceSessionSend, body)
+		var result struct{ OK bool }
+		if err != nil || json.Unmarshal(reply, &result) != nil || !result.OK {
+			t.Fatalf("applied input reported as refused: %s %v", reply, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		s.logicalSweep(t.Context())
+		synctest.Wait()
+		if state, err := d.ConversationInputState(ctx, machine, session, "follow"); err != nil || state != "accepted" || sent != 1 {
+			t.Fatalf("settled state=%s sent=%d err=%v", state, sent, err)
+		}
+	})
+}

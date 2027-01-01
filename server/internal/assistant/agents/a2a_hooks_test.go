@@ -22,11 +22,9 @@ type hooked struct {
 	Payload hookwire.A2APayload
 }
 
-// hookLog records what the domain puts to the hooks. Each call writes to the store and takes the admission lock, which
-// no caller of a hook may hold.
+// hookLog stores a probe on each call to verify hooks run outside the store transaction.
 type hookLog struct {
 	t       *testing.T
-	hub     *a2aTestHub
 	st      *testStore
 	rows    atomic.Int64
 	landing chan struct{}                // told of each arrival
@@ -36,8 +34,8 @@ type hookLog struct {
 	landed  []hooked
 }
 
-func newHookLog(t *testing.T, s *Domain, h *a2aTestHub, st *testStore) *hookLog {
-	log := &hookLog{t: t, hub: h, st: st, landing: make(chan struct{}, 64)}
+func newHookLog(t *testing.T, s *Domain, st *testStore) *hookLog {
+	log := &hookLog{t: t, st: st, landing: make(chan struct{}, 64)}
 	s.hooks = log
 	return log
 }
@@ -49,11 +47,6 @@ func (l *hookLog) free(ctx context.Context) {
 	if _, err := l.st.A2ACreate(ctx, managerstore.A2ARow{ID: id, Owner: "probe", Request: id, State: a2aObserved, Body: []byte(`{}`)}); err != nil {
 		l.t.Errorf("a hook could not write to the store: %v", err)
 	}
-	if !l.hub.admit.TryLock() {
-		l.t.Error("a hook runs under the admission lock")
-		return
-	}
-	l.hub.admit.Unlock()
 }
 
 func (l *hookLog) Send(ctx context.Context, from Ref, cause hookwire.CausalContext, p hookwire.A2APayload,
@@ -110,7 +103,7 @@ var ownerWork = managerstore.CausalLineage{RootID: "own:1", Trust: string(hookwi
 func TestA2ASendMeetsItsRulesOnceAndArrivesOnce(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
-	log := newHookLog(t, s, h, st)
+	log := newHookLog(t, s, st)
 	h.offline[to.Machine] = true
 	if got, failed := sendAs(t, s, ownerWork, from.Ref, to, "Please review."); failed || !strings.Contains(got, `"waiting"`) {
 		t.Fatalf("a send to an offline computer: %s", got)
@@ -161,14 +154,14 @@ func TestA2ASendMeetsItsRulesOnceAndArrivesOnce(t *testing.T) {
 func TestARefusedOrRewrittenSend(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
-	log := newHookLog(t, s, h, st)
+	log := newHookLog(t, s, st)
 	log.rule = func(hooked) (string, error) { return "", errors.New("hook dlp (the owner's rule) refused this call") }
 	for range 2 {
 		if got, failed := sendAs(t, s, ownerWork, from.Ref, to, "token 123"); !failed || !strings.Contains(got, "hook dlp") {
 			t.Fatalf("a refused send: %s", got)
 		}
 	}
-	if m, err := st.A2ARequest(t.Context(), from.Owner, a2aRetryKeys(to, "token 123", nil, s.clock.Now())[0]); m != nil || err != nil {
+	if m, err := st.A2ARequest(t.Context(), from.Owner, a2aRetryKeys(a2aFingerprint(to, "token 123", nil), s.clock.Now())[0]); m != nil || err != nil {
 		t.Fatalf("a refused send was stored: %+v, %v", m, err)
 	}
 	log.rule = func(hooked) (string, error) { return "token [redacted]", nil }
@@ -215,7 +208,7 @@ func TestARefusedOrRewrittenSend(t *testing.T) {
 func TestASendThatWaitedOnACardIsSentOnce(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
-	log := newHookLog(t, s, h, st)
+	log := newHookLog(t, s, st)
 	h.clock.now = h.clock.now.Add(-time.Hour) // behind the store's own clock, which dates the messages
 	log.rule = func(c hooked) (string, error) {
 		h.clock.now = h.clock.now.Add(3 * a2aRetryWindow) // the card
@@ -249,8 +242,8 @@ func TestASendThatWaitedOnACardIsSentOnce(t *testing.T) {
 // generation. A message with no lineage of its own is observed as such too.
 func TestAnExchangesTrustFollowsIt(t *testing.T) {
 	t.Parallel()
-	s, h, st, _, from, to := a2aFixture(t)
-	log := newHookLog(t, s, h, st)
+	s, _, st, _, from, to := a2aFixture(t)
+	log := newHookLog(t, s, st)
 	for i, cause := range []managerstore.CausalLineage{
 		{RootID: "xa2a-report", Trust: string(hookwire.TrustExternalUntrusted)},
 		{RootID: "rule", DispatchGen: 1, Trust: string(hookwire.TrustInternal)},
@@ -284,7 +277,7 @@ func TestAnExchangesTrustFollowsIt(t *testing.T) {
 func TestANoticeIsNoArrival(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, to := a2aFixture(t)
-	log := newHookLog(t, s, h, st)
+	log := newHookLog(t, s, st)
 	h.offline[to.Machine] = true
 	a2aSendOK(t, s, from.Ref, map[string]any{"session_id": to.Session, "text": "Ship it."})
 	m := a2aStored(t, s, st, from, to, "Ship it.")
@@ -305,7 +298,7 @@ func TestANoticeIsNoArrival(t *testing.T) {
 func TestAStartsFirstMessageArrives(t *testing.T) {
 	t.Parallel()
 	s, h, st, _, from, _ := a2aFixture(t)
-	log := newHookLog(t, s, h, st)
+	log := newHookLog(t, s, st)
 	out := a2aCreateOK(t, s, h, st, from, map[string]any{"prompt": "Review the parser.", "launcher": "codex"})
 	select { // the start's answer is recorded aside: the arrival is told after it is stored
 	case <-log.landing:

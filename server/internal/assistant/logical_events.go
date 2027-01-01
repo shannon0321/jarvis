@@ -85,7 +85,7 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 			return s.nodeEvent(machine, event, raw)
 		}
 		s.logicalChanged()
-		rows, _, err := s.logicalIndex()
+		rows, index, err := s.logicalIndex()
 		if err != nil {
 			return false
 		}
@@ -99,6 +99,14 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		}
 		for root := range roots {
 			if list, known := s.devs.Sessions(root); known {
+				// Tracked runtimes deliver turn ends in their inventory instead
+				// of a live event. Wake the dispatcher without settling any input.
+				for i := range list {
+					row := &list[i]
+					if turns := row.TurnReceipts(); turns != nil && turns.Foreground != 0 && len(turns.Pending) > 0 && index[[2]string{root, row.SessionID}] != nil {
+						s.logical.wake(root, row.SessionID)
+					}
+				}
 				s.setSessions(root, list)
 			}
 		}
@@ -200,6 +208,9 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		s.receipts(c.MachineID, c.SessionID).Attach(ctx, page.Items)
 		s.logicalEmit(c.MachineID, event, page)
 		return false
+	}
+	if event == proto.EventTurnEnded {
+		s.logical.wake(c.MachineID, c.SessionID)
 	}
 	// Only an exact native boundary or a linked echo on the active segment
 	// may complete an input that the adapter had queued.

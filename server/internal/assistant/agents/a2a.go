@@ -63,8 +63,6 @@ type Store interface {
 	A2ANextCheck(context.Context) (time.Time, error)
 	A2AClaim(context.Context, int) ([]managerstore.A2ARow, error)
 	CausalState(context.Context, string, string) (managerstore.CausalState, error)
-	A2AStarts(context.Context, string, time.Time) ([]managerstore.A2ARow, error)
-	A2ATaskStarts(context.Context, string, string, time.Time) ([]managerstore.A2ARow, error)
 	A2ASpawn(context.Context, string, string) (managerstore.A2ASpawn, error)
 	A2ALaunchOrigins(context.Context, string, []string) ([]managerstore.A2ALaunchOrigin, error)
 	A2AEarlier(context.Context, string, string, string, time.Time) (bool, error)
@@ -175,18 +173,17 @@ func (s *Domain) save(ctx context.Context, st Store, m *message, next time.Durat
 // rewritten as text. The same words sent again within a2aRetryWindow are the message stored first, which a2aPost
 // returns with old true.
 func (s *Domain) a2aPost(ctx context.Context, st Store, c Caller, to Ref, asked, text string) (m *message, old bool, err error) {
-	m, keys, err := s.a2aFind(ctx, st, c, to, asked, nil)
+	m, keys, err := s.a2aFind(ctx, st, c, a2aFingerprint(to, asked, nil))
 	if m != nil || err != nil {
 		return m, m != nil, err
 	}
 	return s.a2aStore(ctx, st, c, to, text, nil, keys[0])
 }
 
-// a2aFind is the message c stored within a2aRetryWindow for text to to (or, with start, for the Agent start starts
-// on to's computer), if any, and the request keys a new one is stored under.
-func (s *Domain) a2aFind(ctx context.Context, st Store, c Caller, to Ref, text string, start *Start) (*message, []string, error) {
+// a2aFind returns the caller's recent receipt and the keys for this retry window.
+func (s *Domain) a2aFind(ctx context.Context, st Store, c Caller, fingerprint string) (*message, []string, error) {
 	now := s.clock.Now()
-	keys := a2aRetryKeys(to, text, start, now)
+	keys := a2aRetryKeys(fingerprint, now)
 	for _, key := range keys {
 		m, err := decodeMessage(st.A2ARequest(ctx, c.Owner, key))
 		if err != nil {
@@ -254,9 +251,8 @@ func causalContext(c managerstore.CausalLineage) hookwire.CausalContext {
 	return hookwire.CausalContext{RootID: c.RootID, DispatchGen: c.DispatchGen, Trust: hookwire.Trust(cmp.Or(c.Trust, string(hookwire.TrustInternal)))}
 }
 
-// a2aRetryKeys are the request keys a message is stored and found under: its fingerprint in this ten-minute window,
-// then in the one before.
-func a2aRetryKeys(to Ref, text string, start *Start, now time.Time) []string {
+// a2aFingerprint identifies a request independently of its retry window.
+func a2aFingerprint(to Ref, text string, start *Start) string {
 	h := sha256.New()
 	fields := []string{to.Machine, to.Session, text}
 	if start != nil {
@@ -285,7 +281,11 @@ func a2aRetryKeys(to Ref, text string, start *Start, now time.Time) []string {
 		data, _ := json.Marshal(start.ContextPolicy)
 		fmt.Fprintf(h, "context_policy:%s\n", data)
 	}
-	sum := hex.EncodeToString(h.Sum(nil)[:16])
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// Check the current window and the one before it for a recent request.
+func a2aRetryKeys(sum string, now time.Time) []string {
 	window := now.Unix() / int64(a2aRetryWindow/time.Second)
 	return []string{fmt.Sprintf("fp-%s-%d", sum, window), fmt.Sprintf("fp-%s-%d", sum, window-1)}
 }
@@ -426,7 +426,7 @@ func a2aAcceptedFields(out any) []string {
 				continue
 			}
 			tag := f.Tag.Get("json")
-			if tag == "-" {
+			if tag == "-" || f.Tag.Get("legacy") == "true" {
 				continue
 			}
 			name, _, _ := strings.Cut(tag, ",")

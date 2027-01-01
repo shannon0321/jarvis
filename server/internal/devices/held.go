@@ -1,7 +1,7 @@
 package devices
 
 // The manager keeps messages in held_operations when their computer is away
-// (NodeCall.Hold), a native interaction refused a direct send before delivery
+// (NodeCall.Hold), a busy turn or interaction refused a direct send before delivery
 // (InteractionHold), or earlier messages are waiting in the same queue. It answers
 // CodeHeld: the hub tells the app it goes later, and every client draws it on the session's row
 // (proto.Session.Undelivered with Computer set, read through HeldMessages). Once the node is back (configured and

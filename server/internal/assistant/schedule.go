@@ -85,7 +85,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.memoryMergeLoop(ctx)          // telling the user what the node merged into the one memory (memory_merge.go)
 	go s.viewActionLoop(ctx)           // durable card reply outbox
 	go s.acceptLoop(ctx)               // "Please verify" cards that did not go out, and reminders each morning (acceptance.go)
-	go s.admissionQueueLoop(ctx)       // plan tasks the admission gate parked: timed retries until they start or time out (task_queue.go)
+	go s.admissionQueueLoop(ctx)       // resume deferred task starts (task_queue.go)
 	go s.instructionsLoop(ctx)         // the CLAUDE.md on the assistant's machine (start.go)
 	go s.historyLoop(ctx)              // durable assistant history, on by default
 	go s.undeliveredLoop(ctx)          // the owner's messages that could not go in (undelivered.go)

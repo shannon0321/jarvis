@@ -25,8 +25,7 @@ Start a peer and get its address. Main wakes after a standalone peer's first tur
       }
     },
     "scope": {"type": "string", "maxLength": 1000},
-    "deliverable": {"type": "string", "maxLength": 1000},
-    "fanout_limit": {"type": "integer", "minimum": 5, "maximum": 16, "description": "Raise the cap of 4 active children."}
+    "deliverable": {"type": "string", "maxLength": 1000}
   }
 }
 ```

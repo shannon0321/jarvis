@@ -19,6 +19,14 @@ import (
 )
 
 func TestDirectOwnerInteractionWaitsForIdleAndKeepsOrder(t *testing.T) {
+	for _, code := range []string{proto.CodeInteractionPending, assistantwire.CodeConversationBusy} {
+		t.Run(code, func(t *testing.T) {
+			testDirectOwnerWaitsForIdle(t, code)
+		})
+	}
+}
+
+func testDirectOwnerWaitsForIdle(t *testing.T, code string) {
 	store := newHeldMem()
 	d, _ := heldDevices(t, store, time.Hour)
 	var attempts atomic.Int32
@@ -27,7 +35,7 @@ func TestDirectOwnerInteractionWaitsForIdleAndKeepsOrder(t *testing.T) {
 			t.Error("lost owner provenance")
 		}
 		if attempts.Add(1) == 1 {
-			return nil, &rpc.Error{Code: proto.CodeInteractionPending, Data: json.RawMessage(`{"delivered":"none"}`)}
+			return nil, &rpc.Error{Code: code, Data: json.RawMessage(`{"delivered":"none"}`)}
 		}
 		return map[string]any{"ok": true}, nil
 	}}

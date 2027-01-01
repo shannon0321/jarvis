@@ -11,41 +11,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
-type startedAgent struct {
-	Ref
-	At      time.Time
-	Pending bool
-}
-
-// started lists launches attributed to task, or launches by ref when there is no parent task.
-func (s *Domain) started(ctx context.Context, ref Ref, task string, since time.Time) ([]startedAgent, error) {
-	st, err := s.store()
-	if err != nil {
-		return nil, nil
-	}
-	owner := SessionCaller(ref).Owner
-	var rows []managerstore.A2ARow
-	if task != "" {
-		rows, err = st.A2ATaskStarts(ctx, owner, task, since)
-	} else {
-		rows, err = st.A2AStarts(ctx, owner, since)
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []startedAgent
-	for _, row := range rows {
-		m, err := decodeMessage(&row, nil)
-		if err != nil {
-			return nil, err
-		}
-		if m.State != a2aFailed && m.TargetSession != "" && (task != "" || m.Start.ParentTask == "") {
-			out = append(out, startedAgent{Ref: m.target(), At: m.Created, Pending: m.Start.Pending})
-		}
-	}
-	return out, nil
-}
-
 // TaskSpawnOrigins loads authenticated A2A correspondence for available, unassigned sessions before task writes.
 func (s *Domain) TaskSpawnOrigins(ctx context.Context, machine string, list []proto.Session,
 	worker func(Ref, time.Time) (todo string, assigned bool)) []managerstore.A2ALaunchOrigin {

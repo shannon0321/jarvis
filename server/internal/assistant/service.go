@@ -328,8 +328,7 @@ type Service struct {
 	upReports      reportRate // agent_control.go: report_to_supervisor
 	execution      *execution.Domain
 	follows        *follow.Domain
-	dispatch       dispatchBook  // admission limit for a2a_create
-	admission      admissionBook // admission.go: execution-agent resource and direction gate
+	admission      admissionBook // admission.go: cached gateway quota bindings
 	taskParentMu   sync.Mutex    // parent creation for competing task tool calls
 	adoptMu        sync.Mutex    // tasks_agent.go: one named Agent takes a seat at a time
 	queueWake      chan struct{} // task_queue.go: a pass over the queued starts is wanted

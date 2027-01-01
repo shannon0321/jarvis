@@ -579,10 +579,11 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 	defer cancel()
 	var first string
 	titles := map[string]bool{}
-	for i := range agents.DefaultSpawnFanout {
+	const siblings = 5
+	for i := range siblings {
 		label := "Review the build"
 		want := label
-		if i == agents.DefaultSpawnFanout-1 {
+		if i == siblings-1 {
 			label = ""
 			want = fmt.Sprintf("Review build %d", i)
 		}
@@ -623,13 +624,7 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 			t.Fatalf("launch %d was not persisted: %+v, %v", i, rows, err)
 		}
 	}
-	if res := s.mcpCall(ctx, "box", agent, "a2a_create", launch, false); !res.IsError || !strings.Contains(resultText(res), "the limit is 4") {
-		t.Fatalf("the fifth active launch: %+v", res)
-	}
-	if res := s.mcpCall(ctx, "box", first, "a2a_create", json.RawMessage(`{"cwd":"/code/app","prompt":"Independently inspect the build."}`), false); !res.IsError || !strings.Contains(resultText(res), "the limit is 4") {
-		t.Fatalf("nested launch bypassed the task's shared limit: %+v", res)
-	}
-	res := s.mcpCall(ctx, "box", first, "a2a_create", json.RawMessage(`{"cwd":"/code/app","prompt":"Independently inspect the build.","fanout_limit":5}`), false)
+	res := s.mcpCall(ctx, "box", first, "a2a_create", json.RawMessage(`{"cwd":"/code/app","prompt":"Independently inspect the build."}`), false)
 	if res.IsError {
 		t.Fatalf("a collaborator could not launch a peer: %s", resultText(res))
 	}
@@ -639,9 +634,6 @@ func TestWorkerCreatesA2APeersWithLegacyDispatchDisabled(t *testing.T) {
 			return a.Source == "spawned" && a.Via == "box/"+first
 		})
 	})
-	if res := s.mcpCall(ctx, "box", first, "a2a_create", json.RawMessage(`{"cwd":"/code/app","prompt":"Check a different build."}`), false); !res.IsError || !strings.Contains(resultText(res), "the limit is 4") {
-		t.Fatalf("fanout override became a permanent setting: %+v", res)
-	}
 	// The same reviewer takes round after round, from its caller and from the main conversation.
 	for round := range 10 {
 		if err := s.call(ctx, "box", DeviceSessionSendOnce, map[string]any{"session_id": first, "text": "Review the next fixes.", "client_msg_id": fmt.Sprintf("round-%d", round)}, nil); err != nil {

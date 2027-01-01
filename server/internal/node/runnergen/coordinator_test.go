@@ -662,6 +662,9 @@ func TestExhaustedTransferHoldsOnlyItsOwnSession(t *testing.T) {
 // refusing ownership_epoch RPCs (runtime.prepare_release, runtime.seal, runtime.prepare_adopt) as unsupported.
 type legacyEpochRunner struct {
 	*fakeRunner
+	// A native blocker (for example an unfinished setup phase) can be
+	// invisible to the host's quiet inventory.
+	busyRelease map[string]bool
 }
 
 func (r *legacyEpochRunner) SupportsOwnershipEpoch() bool { return false }
@@ -684,7 +687,7 @@ func (r *legacyEpochRunner) Call(ctx context.Context, method string, params, out
 		if !ok {
 			return &rpc.Error{Code: "not_found", Message: "not found"}
 		}
-		if busy {
+		if busy || r.busyRelease[p.ID] {
 			return &rpc.Error{Code: codeBusy, Message: "the session is at work"}
 		}
 		delete(r.sessions, p.ID)
@@ -695,6 +698,136 @@ func (r *legacyEpochRunner) Call(ctx context.Context, method string, params, out
 		return json.Unmarshal(answer, out)
 	}
 	return r.fakeRunner.Call(ctx, method, params, out)
+}
+
+type legacyInventory struct {
+	*legacyEpochRunner
+	probes int
+}
+
+func (r *legacyInventory) OfflineSessions(context.Context) []string {
+	r.probes++
+	return nil
+}
+
+func TestLegacyReleaseWaitFollowsTheSourceAcrossUpgrades(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		old := &legacyInventory{legacyEpochRunner: &legacyEpochRunner{
+			fakeRunner: fixtureRunner("agy", 1, true), busyRelease: map[string]bool{"prepared": true},
+		}}
+		old.sessions["prepared"], old.sessions["working"], old.sessions["ready"] = false, true, false
+		var pauses int
+		var cur *fakeRunner
+		var c *Coordinator
+		for round := range 44 {
+			old.conn.Serial = 100 + round
+			cur = fixtureRunner("agy", round+2, false)
+			c = &Coordinator{Moves: OpenRegistry(dir), Logf: func(f string, args ...any) {
+				if strings.Contains(f, "automatic handoff paused") {
+					pauses++
+				}
+			}}
+			for range moveAttempts + 1 {
+				c.Pass(t.Context(), []Runner{old, cur})
+				time.Sleep(time.Minute)
+			}
+			if (round == 0 && !cur.Owns("ready")) || cur.Conn().Drain != Serving || !old.Owns("working") || !old.Owns("prepared") ||
+				c.Moves.Moving("prepared") || c.Moves.Owner("prepared") != 0 || c.Moves.Busy() {
+				t.Fatalf("round %d: source=%v target=%v transfers=%v", round, old.sessions, cur.sessions, c.Moves.Unfinished())
+			}
+			c.Active(cur.Conn().Born, "prepared") // another runner's inventory cannot reopen the source
+		}
+		var releases int
+		for _, call := range old.calls {
+			switch call {
+			case "runtime.release prepared":
+				releases++
+			case "runtime.release working":
+				t.Fatal("attempted to release an active turn")
+			}
+		}
+		t.Logf("44 hosts: %d source refusals, %d pauses, %d offline probes", releases, pauses, old.probes)
+		if releases != moveAttempts || pauses != 1 || old.probes != moveAttempts {
+			t.Errorf("unchanged source got %d release attempts, %d pauses and %d probes, want one budget", releases, pauses, old.probes)
+		}
+
+		// The legacy runner still accepts input. A real turn, then a quiet
+		// inventory, lets the next host finish the move.
+		_, done, err := c.Admit(t.Context(), "prepared", old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done()
+		old.sessions["prepared"] = true
+		c.Active(old.Conn().Born, "prepared")
+		c.Pass(t.Context(), []Runner{old, cur})
+		old.sessions["prepared"], old.busyRelease["prepared"] = false, false
+		next := &Coordinator{Moves: OpenRegistry(dir)}
+		next.Pass(t.Context(), []Runner{old, cur})
+		if !cur.Owns("prepared") || old.Owns("prepared") || next.Moves.Epoch("prepared") != 1 || !old.Owns("working") {
+			t.Fatalf("quiet boundary lost: source=%v target=%v epoch=%d", old.sessions, cur.sessions, next.Moves.Epoch("prepared"))
+		}
+	})
+}
+
+type busySnapshot struct{ *batchFixture }
+
+func (b busySnapshot) SnapshotOffline(_ context.Context, entries []OfflineMove) ([]OfflineMove, error) {
+	entries[0].Err = &rpc.Error{Code: codeBusy}
+	return entries, nil
+}
+
+func TestLegacyReleaseWaitOnlyDefersUnchangedSourceWork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		old := &legacyEpochRunner{fakeRunner: fixtureRunner("agy", 1, true), busyRelease: map[string]bool{"input": true, "offline": true, "replace": true}}
+		cur := fixtureRunner("agy", 2, false)
+		c := &Coordinator{Moves: OpenRegistry(dir)}
+		for id := range old.busyRelease {
+			old.sessions[id] = false
+		}
+		old.sessions["call"] = false
+		_, done, err := c.Admit(t.Context(), "call", old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range moveAttempts {
+			c.Pass(t.Context(), []Runner{old, cur})
+			time.Sleep(time.Minute)
+		}
+		done()
+		clear(old.busyRelease)
+		old.offline["offline"] = true
+		next := &Coordinator{Moves: OpenRegistry(dir)}
+		next.Pass(t.Context(), []Runner{old, cur})
+		if !cur.Owns("call") || !cur.Owns("offline") || !old.Owns("input") || !old.Owns("replace") {
+			t.Fatalf("host call, offline transition or source wait misclassified: source=%v target=%v", old.sessions, cur.sessions)
+		}
+		if err := next.Move(t.Context(), old, cur, "input"); err != nil || !cur.Owns("input") {
+			t.Fatalf("explicit input could not move: %v", err)
+		}
+		old.conn.Born = old.conn.Born.Add(time.Second / 2)
+		next.Pass(t.Context(), []Runner{old, cur})
+		if !cur.Owns("replace") {
+			t.Fatal("replacement source inherited a busy refusal")
+		}
+
+		// A target's busy snapshot says nothing about the source.
+		old.sessions["snapshot"] = false
+		target := busySnapshot{&batchFixture{fakeRunner: cur}}
+		for range moveAttempts {
+			next.Pass(t.Context(), []Runner{old, target})
+			time.Sleep(time.Minute)
+		}
+		fresh := fixtureRunner("agy", 3, false)
+		next.Pass(t.Context(), []Runner{old, fresh})
+		if !fresh.Owns("snapshot") {
+			t.Fatal("target refusal parked the source")
+		}
+	})
 }
 
 func TestPreEpochDrainingRunnerMovesQuietSessionsAndKeepsActiveTurns(t *testing.T) {

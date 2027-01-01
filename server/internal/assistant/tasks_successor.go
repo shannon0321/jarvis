@@ -197,9 +197,6 @@ func (s *Service) seat(ctx context.Context, t Todo, req taskSeatRequest) (result
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskStartTimeout)
 	defer cancel()
 	result, err = s.launchTaskSeat(sctx, t, c, previous, &task, false)
-	if task.admissionRelease != nil {
-		defer task.admissionRelease()
-	}
 	linkCtx, linkCancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer linkCancel()
 	if err == nil {
@@ -965,7 +962,7 @@ func (s *Service) seatUnconfirmed(ctx context.Context, conversation string, t Pl
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer cancel()
 	s.logf("task %s: seat launch unconfirmed: %v", t.TodoID, cause)
-	if t.Queue != nil && !t.Queue.Claimed { // it got past the admission gate: that wait is over
+	if t.Queue != nil && !t.Queue.Claimed {
 		s.clearAdmissionQueue(ctx, t.planID, t.planIndex, t.TodoID)
 	}
 	text := i18n.T(s.lang(ctx), "assistant-tasks.request_unconfirmed")

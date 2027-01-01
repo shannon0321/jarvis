@@ -1129,9 +1129,6 @@ func (s *Service) startSupervisorAgent(ctx context.Context, seat Todo) (TodoAgen
 	sctx, cancel := context.WithTimeout(ctx, taskStartTimeout)
 	defer cancel()
 	mid, sid, err := s.startTaskAgent(sctx, &t, false)
-	if t.admissionRelease != nil {
-		defer func() { t.admissionRelease() }()
-	}
 	if err != nil {
 		return TodoAgent{}, nil, err
 	}

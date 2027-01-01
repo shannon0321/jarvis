@@ -76,7 +76,7 @@ func TestAFailedStartIsBackWhenTheSendThatTookItUpDidNotGo(t *testing.T) {
 	}
 }
 
-// Somebody took the to-do while its start still waited for room on the computer: the start is dropped, whether it would go
+// Somebody took the to-do while its start still waited for a runner drain: the start is dropped, whether it would go
 // now or has waited too long. It brings no second Agent, and no question to the owner.
 func TestAQueuedStartEndsWhenAnAgentTakesTheTodo(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -84,8 +84,8 @@ func TestAQueuedStartEndsWhenAnAgentTakesTheTodo(t *testing.T) {
 		waited   time.Duration
 	}{"would go now": {attempts: 1, waited: time.Minute}, "waited too long": {attempts: admissionQueueMaxAttempts, waited: admissionQueueMaxWait + time.Minute}} {
 		t.Run(name, func(t *testing.T) {
-			s, f, d := admissionHub(t)
-			busyOverloaded(d)
+			s, f, _ := admissionHub(t)
+			refuseDuringDrain(f)
 			p, todo := queuedStart(t, s, "busy")
 			if err := s.patchPlanTask(t.Context(), p.ID, 0, func(pt *PlanTask) {
 				pt.Queue.Attempt, pt.Queue.QueuedAt, pt.Queue.NextAt = tc.attempts, time.Now().Add(-tc.waited), time.Now().Add(-time.Second)
@@ -95,14 +95,14 @@ func TestAQueuedStartEndsWhenAnAgentTakesTheTodo(t *testing.T) {
 			if err := s.linkTodoAgent(t.Context(), todo.ID, "idle", "helper-1", "", "/code/web", "claude"); err != nil {
 				t.Fatal(err)
 			}
-			busyHealthy(d)
+			f.failStart = nil
 			s.sweepAdmissionQueue(t.Context())
 			waitFor(t, "no start on its way", func() bool { return s.taskStarting.Load() == 0 })
 			loaded, err := s.loadPlan(t.Context(), p.ID)
 			if err != nil || loaded.Tasks[0].Queue != nil || loaded.Tasks[0].Error != "" {
 				t.Fatalf("the start still waits, or failed: %+v, %v", loaded.Tasks[0], err)
 			}
-			if got := todoNow(s, todo.ID); got.FailedStart() || len(taskStartMachines(f)) != 0 || strings.Contains(feedKinds(s, "conv1"), "receipt") {
+			if got := todoNow(s, todo.ID); got.FailedStart() || len(taskStartMachines(f)) != 1 || strings.Contains(feedKinds(s, "conv1"), "receipt") {
 				t.Fatalf("starts %v, to-do %+v", taskStartMachines(f), got)
 			}
 		})

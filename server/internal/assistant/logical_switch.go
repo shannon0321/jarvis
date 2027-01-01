@@ -764,6 +764,12 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
+		// Restore can contend with a native write before dispatch. Keep the
+		// reservation in order and acknowledge the durable queue to the caller.
+		if refusedWith(retErr, assistantwire.CodeConversationBusy) {
+			retErr = st.RequeueConversationInput(cleanup, c.MachineID, c.SessionID, *input, "")
+			return
+		}
 		operation := ""
 		if c.Switch != nil && !errors.Is(retErr, apierr.ErrOffline) && !errors.Is(retErr, context.Canceled) && !errors.Is(retErr, context.DeadlineExceeded) {
 			operation = c.Switch.OperationID
@@ -929,6 +935,12 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 		s.logicalAnswerApplied(ctx, c, queued)
 	}
 	if err := s.settleLogicalInput(ctx, st, c, *input, outcome, handoff); err != nil {
+		// Another admission can hold the epoch while this receipt settles.
+		// The applied observation is durable. Never report it as unsent.
+		if errors.Is(err, managerstore.ErrConversationLockBusy) && inline != nil && outcome == "accepted" {
+			s.logical.wake(c.MachineID, c.SessionID)
+			return nil
+		}
 		return err
 	}
 	return sendErr

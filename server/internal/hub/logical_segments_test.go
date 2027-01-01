@@ -222,3 +222,49 @@ func TestLogicalTransportAliasesReleaseOwnershipWithTheSnapshot(t *testing.T) {
 		t.Fatal("deleted logical root retained transport ownership")
 	}
 }
+
+func TestMainDirectSendBehindSupervisionReturnsDurableQueueReceipt(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	db := managerDB(t, h)
+	ctx := t.Context()
+	const machine, main = "box", "main-chat"
+	row := proto.Session{SessionID: main, Assistant: true, Agent: "agy", Launcher: "agy", SourceKind: proto.SourceRuntime,
+		SourceInstanceID: "agy", Status: proto.StatusWorking, Cwd: convDir}
+	m := newManagedMachineForSegmentTest(h, MachineConfig{ID: machine, Name: "Computer"})
+	registerMachine(h, m)
+	raw := &segmentTestDevices{mirrorDevices: newMirrorDevices(h), rows: map[string][]proto.Session{machine: {row}}}
+	if err := db.PutSetting(ctx, "assistant", assistant.Settings{MachineID: machine, Main: main, Launcher: row.Launcher}); err != nil {
+		t.Fatal(err)
+	}
+	engine := proto.AssistantExecutionIdentity(row.Agent, row.SourceKind, row.SourceInstanceID, row.Launcher)
+	if err := db.AdoptConversation(ctx, machine, main, "first", engine, "history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetConversationPick(ctx, machine, main, 1, row.Launcher, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Pause dispatch with a supervision input already ahead of the phone's message.
+	review := json.RawMessage(`{"method":"assistant.send","params":{"client_msg_id":"review","text":"Review","message_source":{"kind":"supervision"}}}`)
+	if err := db.EnqueueConversationInput(ctx, machine, main, "review", 1, review); err != nil {
+		t.Fatal(err)
+	}
+	dialAssistantWithStore(t, h, srv.URL, false, db, func(o *assistant.BusOptions) { o.Devices = raw })
+	h.applyDeviceStatesFrom(devicesOwner, devicewire.States{Machines: []devicewire.State{
+		{Machine: proto.Machine{ID: machine, Online: true}, Info: proto.NodeInfo{Home: "/home/example"}, Connected: true},
+	}})
+	editSessions(m, func([]proto.Session) []proto.Session { return []proto.Session{row} })
+	for range 2 {
+		w := sendFrom(h, m, ownerPhone, "", proto.FeatureDirectUserSend, main, "zh-Hans",
+			`{"text":"Check this","images":[{"mime":"image/png","data":"AQID"}],"client_msg_id":"owner"}`)
+		var reply struct {
+			OK, Queued bool
+			proto.SessionEchoParams
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || !reply.OK || !reply.Queued || reply.ClientMsgID != "owner" || reply.SessionID != main {
+			t.Fatalf("direct owner send: HTTP %d %s", w.Code, w.Body)
+		}
+	}
+	if state, err := db.ConversationInputState(ctx, machine, main, "owner"); err != nil || state != "queued" {
+		t.Fatalf("owner receipt = %q, %v", state, err)
+	}
+}

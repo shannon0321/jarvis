@@ -5,12 +5,11 @@ import (
 	"time"
 )
 
-// TaskQueue records a plan task waiting for an admission-gate retry. It is serialized inside the plan's task blob, so
-// a hub restart resumes the wait: the loop reads NextAt back and retries when it is due.
+// TaskQueue persists a deferred start in the plan across manager upgrades.
 type TaskQueue struct {
 	// Reason is the last gate refusal rendered in the owner's language, shown on the task's card while it waits.
 	Reason string `json:"reason"`
-	// Key is the refusal's stable i18n key (admission_load, admission_stale…), empty when it cannot be resolved.
+	// Key distinguishes prerequisite, gateway and runner waits.
 	Key string `json:"key,omitempty"`
 	// Attempt is how many refusals this queueing stretch has seen.
 	Attempt int `json:"attempt"`
@@ -40,16 +39,18 @@ const (
 	RequestGateKey         = "request_prerequisites"
 	WorkspaceQueueKey      = "workspace_occupied"
 	GatewayWaitKey         = "assistant-tasks.gateway_quota_wait"
-	AdmissionGroupFullKey  = "assistant-tasks.admission_launcher_group_full"
+	DrainingKey            = "rpc-errors.draining"
 	AdmissionQueueInterval = 90 * time.Second
 )
 
-func AdmissionQueueEntry(now time.Time, reason, key string, retry bool, before *TaskQueue) TaskQueue {
-	q := TaskQueue{Reason: reason, Key: key, Attempt: 1, QueuedAt: now, NextAt: now.Add(AdmissionQueueInterval), Retry: retry}
-	if before != nil && before.Key != RequestGateKey && before.Key != WorkspaceQueueKey {
-		q.QueuedAt, q.Attempt, q.Retry, q.Gateway = before.QueuedAt, before.Attempt+1, before.Retry, before.Gateway
-		if before.Key == GatewayWaitKey || before.Key == AdmissionGroupFullKey && key != AdmissionGroupFullKey {
-			q.QueuedAt, q.Attempt = now, 1
+// DrainRetry starts a fresh retry budget after a different wait, including
+// queues persisted by managers that still enforced concurrency limits.
+func DrainRetry(now time.Time, reason string, retry bool, before *TaskQueue) TaskQueue {
+	q := TaskQueue{Reason: reason, Key: DrainingKey, Attempt: 1, QueuedAt: now, NextAt: now.Add(AdmissionQueueInterval), Retry: retry}
+	if before != nil {
+		q.Gateway = before.Gateway
+		if before.Key == DrainingKey {
+			q.QueuedAt, q.Attempt = before.QueuedAt, before.Attempt+1
 		}
 	}
 	return q

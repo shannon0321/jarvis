@@ -11,12 +11,21 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
+var testPool = LauncherGroup{Name: "pool", Launchers: []string{"work", "work-2"},
+	QuotaPool: &GatewayQuotaPool{Source: "fixture-pool", Provider: "claude"}}
+
+// withLauncherGroups pins an admission setting carrying groups (the cache stands in for the stored setting).
+func withLauncherGroups(s *Service, groups ...LauncherGroup) {
+	on := true
+	s.admission.mu.Lock()
+	s.admission.cached = &AdmissionSettings{Enabled: &on, QuotaGroups: groups}
+	s.admission.at = time.Now()
+	s.admission.mu.Unlock()
+}
+
 func configureQuotaFixture(s *Service, f *fakeHub, d *resourceDevs) *atomic.Bool {
-	busyHealthy(d)
 	f.launcherList = []proto.Launcher{{Name: "work", Agent: "claude"}}
-	group := testPool
-	group.QuotaPool = &GatewayQuotaPool{Source: "fixture-pool", Provider: "claude"}
-	withLauncherGroups(s, group)
+	withLauncherGroups(s, testPool)
 	full := new(atomic.Bool)
 	full.Store(true)
 	d.gatewayRetry = func(source, provider string, now time.Time) time.Time {
@@ -65,9 +74,8 @@ func TestGatewayQuotaWaitParksBeforeAdmissionAndResumes(t *testing.T) {
 		q.NextAt.Sub(q.QueuedAt) != admissionQueueInterval {
 		t.Fatalf("bad persisted quota wait: %+v", q)
 	}
-	if todo.DoneAt != nil || todo.StartError != "" || len(taskStartMachines(f)) != 0 ||
-		s.admission.machineClaims["busy"] != 0 || s.admission.groupClaims["pool"] != 0 {
-		t.Fatalf("deferral reached admission, reported failure, or reached a node: %+v", todo)
+	if todo.DoneAt != nil || todo.StartError != "" || len(taskStartMachines(f)) != 0 {
+		t.Fatalf("deferral reported failure or reached a node: %+v", todo)
 	}
 	card := queuedCard(t, s, p.ID)
 	if card.State != "waiting" || !strings.Contains(card.Reason, q.Reason) {
@@ -101,7 +109,7 @@ func TestGatewayQuotaWaitParksBeforeAdmissionAndResumes(t *testing.T) {
 	}
 }
 
-func TestGatewayQuotaWaitExpiresIntoOrdinaryAdmission(t *testing.T) {
+func TestGatewayQuotaExpiryAllowsStartUnderLoad(t *testing.T) {
 	s, f, d := admissionHub(t)
 	configureQuotaFixture(s, f, d)
 	p, _ := queuedStart(t, s, "busy")
@@ -109,20 +117,10 @@ func TestGatewayQuotaWaitExpiresIntoOrdinaryAdmission(t *testing.T) {
 		t.Fatal("expected an initial quota wait")
 	}
 	dueQuota(t, s, p.ID, true)
-	busyOverloaded(d)
+	d.machines["busy"] = admissionMachine(4)
+	d.samples["busy"] = admissionSample(99, 8<<30, 7<<30, 25)
 	s.sweepAdmissionQueue(context.Background())
-	waitFor(t, "expiry to leave quota and enter the existing resource gate", func() bool {
-		q := quotaPlan(t, s, p.ID).Tasks[0].Queue
-		return q != nil && q.Key == "assistant-tasks.admission_load"
-	})
-	q := quotaPlan(t, s, p.ID).Tasks[0].Queue
-	if q.Attempt != 1 || q.Gateway == nil || q.Claimed || len(taskStartMachines(f)) != 0 {
-		t.Fatalf("ordinary admission must have a new retry budget: %+v", q)
-	}
-	busyHealthy(d)
-	dueQuota(t, s, p.ID, false)
-	s.sweepAdmissionQueue(context.Background())
-	waitFor(t, "the ordinary gate to start after the bounded quota wait", func() bool {
+	waitFor(t, "one start after quota expiry", func() bool {
 		return len(taskStartMachines(f)) == 1 && quotaPlan(t, s, p.ID).Tasks[0].Queue == nil
 	})
 }
@@ -168,7 +166,7 @@ func TestGatewayQuotaWaitRequiresOptInAndActualLauncherFit(t *testing.T) {
 		change func(*Service, *fakeHub, *resourceDevs)
 	}{
 		{"unconfigured quota", func(s *Service, _ *fakeHub, _ *resourceDevs) {
-			withLauncherGroups(s, testPool)
+			withLauncherGroups(s)
 		}},
 		{"unknown launcher kind", func(_ *Service, f *fakeHub, _ *resourceDevs) {
 			f.launcherList = nil // no list came, and none was seen before
@@ -200,7 +198,7 @@ func TestGatewayQuotaWaitReleasesAfterBindingRemoval(t *testing.T) {
 		t.Fatal("expected an initial quota wait")
 	}
 	// The old pool still reports it is full. A removed binding no longer consents to waiting.
-	withLauncherGroups(s, testPool)
+	withLauncherGroups(s)
 	dueQuota(t, s, p.ID, false)
 	s.sweepAdmissionQueue(context.Background())
 	waitFor(t, "a task to start after removing its binding", func() bool {
@@ -211,11 +209,10 @@ func TestGatewayQuotaWaitReleasesAfterBindingRemoval(t *testing.T) {
 func TestGatewayQuotaWaitDoesNotChangeDirectAdmission(t *testing.T) {
 	s, f, d := admissionHub(t)
 	configureQuotaFixture(s, f, d)
-	release, err := s.admitAgentStart(context.Background(), "busy", "work")
-	if err != nil {
-		t.Fatalf("direct admission cannot take the quota wait: %v", err)
+	task := admissionPlanTask("busy", machineFixed)
+	if _, _, err := s.startTaskAgent(t.Context(), task, false); err != nil || len(taskStartMachines(f)) != 1 {
+		t.Fatalf("direct start: %v, calls %v", err, taskStartMachines(f))
 	}
-	release()
 }
 
 func TestGatewayQuotaPoolSettingValidation(t *testing.T) {
@@ -230,7 +227,7 @@ func TestGatewayQuotaPoolSettingValidation(t *testing.T) {
 	} {
 		group := testPool
 		group.QuotaPool = &item.binding
-		cfg := AdmissionSettings{LauncherGroups: []LauncherGroup{group}}
+		cfg := AdmissionSettings{QuotaGroups: []LauncherGroup{group}}
 		if err := cfg.validate(); (err == nil) != item.ok {
 			t.Fatalf("binding %+v validity = %v", item.binding, err)
 		}

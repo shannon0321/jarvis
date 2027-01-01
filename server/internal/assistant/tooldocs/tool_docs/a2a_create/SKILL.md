@@ -24,5 +24,4 @@ Use `a2a_create` to start a peer Agent session for ad-hoc collaboration or speci
 
 - **Defaults**: inherits your computer, directory, launcher, model, and effort; targeting another `machine_id` requires an explicit absolute `cwd`.
 - **Prefer a `tier`**: inspect available tiers with `a2a_sessions(presets: true)`. Unless you are Main, `launcher` must match the Agents' launcher or an active tier's launcher.
-- **Fanout cap**: defaults to 4 active children; pass `fanout_limit` (5–16) only when deliberately orchestrating a wider fanout.
 - **Standalone wake vs task-ledger supervision**: when Main starts a standalone peer via `a2a_create`, Persona arms a completion watch that wakes Main when that peer's first turn ends; however, bare peer sessions have no to-do ledger, `done_when` review, or approval authority (peers cannot approve for the owner or supervisor).

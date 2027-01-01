@@ -579,10 +579,6 @@ func (s *Service) failPlanSupervision(ctx context.Context, todo Todo, t *PlanTas
 	t.Error = reason
 	// No async start body will run, so release every claim that body would have released.
 	s.releaseTakenTodo(t.ReuseTodo, t.seatClaim)
-	if t.admissionRelease != nil {
-		t.admissionRelease()
-		t.admissionRelease = nil
-	}
 }
 
 // supervisePlanTask records the supervision of a task the plan started: its supervisor, done_when and estimate.
@@ -970,14 +966,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		push = s.todosPushSoon
 		push()
 	}
-	// The admission claim (if the gate took one) is released when this start body ends either way: on success the
-	// agent is linked into the todo by then so the ledger's direction count carries it, and on failure nothing runs.
-	defer func() {
-		if t.admissionRelease != nil {
-			t.admissionRelease()
-			t.admissionRelease = nil
-		}
-	}()
 	placed, placedRepo, placedWhy, placedPermission, named := t.Machine, t.Repo, t.Why, t.Permission, t.Agent
 	t.Permission = strings.TrimSpace(t.Permission)
 	ctx, recovered, start := s.taskWorkflow.StartWithRetry(ctx, planLaunchAttempt{s: s, task: &t, retry: retry, forOwner: s.isMain(ctx, conversation)}, t.TodoID, taskStartTimeout, s.taskStartRetry())
@@ -1101,8 +1089,6 @@ func (s *Service) finishPlanStart(ctx context.Context, conversation string, t Pl
 			return agent, nil
 		}
 	}
-	// An admission-gate refusal means the machine or direction is briefly full, not that the start failed: park the
-	// task in the admission queue (no failTodo, no failure receipt) and let the queue loop retry it (task_queue.go).
 	if isAdmissionDenied(err) {
 		s.queueAdmissionRefusal(planID, i, t, err, retry)
 		return agent, nil
@@ -1236,9 +1222,6 @@ func (s *Service) startPlanWorker(planID, conversation string, index int, t Plan
 	err := fmt.Errorf("unknown machine %q", d.Machine)
 	if s.placeTask(ctx, &d) {
 		mid, sid, err = s.startTaskAgent(ctx, &d, false)
-	}
-	if d.admissionRelease != nil {
-		defer d.admissionRelease()
 	}
 	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
 	defer lcancel()

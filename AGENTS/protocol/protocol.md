@@ -4574,9 +4574,15 @@ node → runtime requests (sent only on the connection that owns the session; al
 | `sessions.history {since, until, cursor?, limit}` → `{rows, next_cursor, complete}` | requires `caps.history` (the driver's `listHistory`): one page of its sessions active in `[since, until)`, inactive ones too. A runtime without it is never asked: the node marks it `honored: false, reason: "unsupported"`. See "Session history" |
 | `session.archive {session_id}`, `session.unarchive {session_id}` | archive / restore an idle session in the runtime's own archive, without stopping or closing it (for runtimes that declared `caps.archive`; a runtime without it is never asked, and the node answers the manager `native: "unsupported"`). Both must be idempotent: already archived (restored) answers success |
 
-Owner apps declaring `direct_user_send` in `X-Persona-Features` receive the dispatch outcome immediately. The Hub bypasses offline holding and the Assistant refuses messages during an atomic session transition. Older apps retain their delivery contract.
+Owner apps declaring `direct_user_send` in `X-Persona-Features` receive the dispatch outcome immediately. The Hub bypasses offline holding. Older apps retain their delivery contract.
 
-For a verified device submission with a `client_msg_id`, the Hub offers `interaction_hold` on the Manager call. A native `interaction_pending` refusal with `delivered: "none"` lets the Manager keep that input and subsequent direct messages in order. The Hub returns HTTP 202 with `delivered: "later"` only on a durable receipt. The session's `undelivered` entry has `held_for_interaction: true` and uses the computer's held-message routes for cancellation. Delivery resumes when the interaction clears and the turn is available. Unknown delivery never triggers a resend. Explicit steering remains tied to its active turn.
+**Rule.** An identified owner message to a logical conversation joins its durable input queue behind
+any outstanding input. Return `queued: true` while it waits. A matching application receipt releases
+the next input to the running session. A turn end wakes the queue after a proven busy refusal.
+**Reject** treating an outstanding input as a switch, replaying an uncertain send, or transferring
+an explicit steer to another turn. [Delivery tests](../../server/internal/assistant/logical_delivery_test.go)
+
+For a verified device submission with a `client_msg_id`, the Hub offers `interaction_hold` on the Manager call. A native `interaction_pending` or `busy` refusal with `delivered: "none"` lets the Manager keep that input and subsequent direct messages in order. The Hub returns HTTP 202 with `delivered: "later"` only on a durable receipt. The session's `undelivered` entry has `held_for_interaction: true` and uses the computer's held-message routes for cancellation. Delivery resumes when the interaction clears and the turn is available. Unknown delivery never triggers a resend. Explicit steering remains tied to its active turn.
 
 The built-in Antigravity runtime sends a message that arrives during a turn as another ACP `session/prompt`.
 When agy releases the prior prompt with `end_turn`, it acknowledges its immediate written steer on the same

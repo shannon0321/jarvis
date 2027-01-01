@@ -28,6 +28,15 @@
   running tests, or Merge-Test-Deploy repeating `check-fast.sh`, focused Vitest, Chromium or Go `-race`
   checks before the gate. A handoff never justifies a second run.
 
+## Independent Agent starts
+
+- **Rule.** Dispatch ready work directly. Preserve prerequisites, exclusive resource leases, named Agent
+  ownership, verified gateway quota waits and bounded retries after a confirmed runner drain.
+  Concurrent retries of the [same peer request](../../server/internal/assistant/agents/launch_window_test.go)
+  share one receipt across retry windows.
+- **Reject.** Parking or rerouting [independent starts](../../server/internal/assistant/admission_gate_test.go)
+  based on machine metrics, active sessions, supervisor or project counts, launcher groups or peer counts.
+
 ## The harness owns liveness
 
 - **Rule.** The Manager owns `next_actor` as the single answer to whose move comes next. The board, routing,

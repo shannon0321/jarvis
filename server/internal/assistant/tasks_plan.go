@@ -444,7 +444,7 @@ func planWorkerTask(t PlanTask, w planwire.Worker) PlanTask {
 	d.CloseTabOnAccept, d.TerminalTarget, d.TerminalCleanup, d.TerminalAuthorized = false, taskTerminalTarget{}, "", false
 	d.Workers, d.member, d.planID, d.planIndex = nil, &w, "", 0
 	d.seatClaim, d.seatClosedAt, d.seatPrevious, d.seatRecord = nil, nil, nil, nil
-	d.callerPick, d.startFilled, d.startNamed, d.startedAgent, d.preparedSession, d.admissionRelease = nil, startFill{}, startNamed{}, "", nil, nil
+	d.callerPick, d.startFilled, d.startNamed, d.startedAgent, d.preparedSession = nil, startFill{}, startNamed{}, "", nil
 	return d
 }
 

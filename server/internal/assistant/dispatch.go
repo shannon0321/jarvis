@@ -1,27 +1,16 @@
 package assistant
 
-import (
-	"context"
-	"time"
+import "time"
 
-	"github.com/shannon0321/jarvis/server/internal/assistant/agents"
-)
-
+// The weekly report still reads timestamps from legacy dispatch records.
 const (
-	dispatchSettingKey = agents.DispatchSettingKey
-	dispatchKeep       = agents.LegacyDispatchWindow
+	dispatchSettingKey = "agents.dispatch.tasks"
+	dispatchKeep       = 7 * 24 * time.Hour
 	dispatchKeepMost   = 200
 )
 
-type dispatchTask = agents.DispatchTask
-type dispatchBook = agents.DispatchBook
-
-func (s *Service) dispatched(ctx context.Context) ([]dispatchTask, error) {
-	st := s.store()
-	if st == nil {
-		return nil, nil
-	}
-	return s.dispatch.Legacy(ctx, st.Setting)
+type dispatchTask struct {
+	At time.Time `json:"at"`
 }
 
 // canonical is machine's id as the manager keeps it.
@@ -30,14 +19,4 @@ func (s *Service) canonical(machine string) string {
 		return s.devs.Canonical(machine)
 	}
 	return machine
-}
-
-// dispatchWorking treats a recent, still unlisted legacy launch as active during startup.
-func (s *Service) dispatchWorking(ctx context.Context, ref agents.Ref, age time.Duration) bool {
-	switch s.computerState(ref.Machine).state {
-	case standingComputerRemoved, standingComputerOffline:
-		return false
-	}
-	session, found, err := s.sessionNow(ctx, ref.Machine, ref.Session)
-	return err == nil && agents.SpawnActive(session, found, age)
 }

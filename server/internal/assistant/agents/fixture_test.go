@@ -77,7 +77,6 @@ func (s *testStore) waitForUpdate(t *testing.T, what string, ready func() bool) 
 
 type a2aTestHub struct {
 	mu               sync.Mutex
-	admit            sync.Mutex
 	ids              atomic.Uint64
 	cfg              assistantwire.A2AConfig
 	clock            *testClock
@@ -134,7 +133,7 @@ func a2aFixture(t *testing.T) (*Domain, *a2aTestHub, *testStore, assistantwire.A
 
 func (h *a2aTestHub) domain(t *testing.T, st *testStore) *Domain {
 	return New(Dependencies{
-		Store: func() Store { return st }, Nodes: h, Machines: h, Visibility: h, Outbound: h, Launches: h, Admission: h,
+		Store: func() Store { return st }, Nodes: h, Machines: h, Visibility: h, Outbound: h, Launches: h,
 		Clock: h.clock, RunContext: t.Context, NewSessionID: func() string { return fmt.Sprintf("session-%d", h.ids.Add(1)) }, NewID: func() string { return fmt.Sprintf("msg-%d", h.ids.Add(1)) },
 		StartTimeout: func() time.Duration { return 2 * time.Minute }, Logf: t.Logf,
 	})
@@ -352,18 +351,8 @@ func (h *a2aTestHub) PersonaMCP(_ context.Context, _, launcher string) bool {
 }
 func (h *a2aTestHub) StartUnknown(error) bool { return false }
 
-func (h *a2aTestHub) Lock() func() {
-	h.admit.Lock()
-	return h.admit.Unlock
-}
 func (h *a2aTestHub) ParentTask(context.Context, Ref) (string, error) { return "", nil }
-func (h *a2aTestHub) Legacy(context.Context) ([]DispatchTask, error)  { return nil, nil }
-func (h *a2aTestHub) Active(ctx context.Context, ref Ref, age time.Duration) bool {
-	row, found, _ := h.Session(ctx, ref.Machine, ref.Session)
-	return SpawnActive(row, found, age)
-}
-
-func resultText(res proto.ToolResult) string { return res.Content[0].Text }
+func resultText(res proto.ToolResult) string                          { return res.Content[0].Text }
 
 func golden(t *testing.T, name, got string) {
 	t.Helper()

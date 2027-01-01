@@ -573,12 +573,6 @@
         "deliverable": {
           "type": "string",
           "maxLength": 1000
-        },
-        "fanout_limit": {
-          "type": "integer",
-          "minimum": 5,
-          "maximum": 16,
-          "description": "Raise the cap of 4 active children."
         }
       }
     },

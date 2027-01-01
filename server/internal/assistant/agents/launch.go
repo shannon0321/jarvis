@@ -64,7 +64,6 @@ type Start struct {
 	SpawnContract
 	ContextPolicy *proto.ContextPolicy `json:"context_policy,omitempty"`
 	ParentTask    string               `json:"parent_task,omitempty"`
-	FanoutLimit   int                  `json:"fanout_limit,omitempty"`
 	CWD           string               `json:"cwd"`
 	CreateDir     bool                 `json:"create_dir,omitempty"`
 	Repo          string               `json:"repo,omitempty"` // the repository it works on, for the owner's rules
@@ -147,9 +146,10 @@ type a2aCreateArgs struct {
 	Effort        string          `json:"effort"`
 	Scope         string          `json:"scope"`
 	Deliverable   string          `json:"deliverable"`
-	FanoutLimit   *int            `json:"fanout_limit"`
 	Role          string          `json:"role"`
-	MaxTurns      json.RawMessage `json:"max_turns"` // read by nobody: sessions that listed the tool with a turn limit still send one
+	// Sessions that listed an older tool schema can still send these fields.
+	FanoutLimit json.RawMessage `json:"fanout_limit" legacy:"true"`
+	MaxTurns    json.RawMessage `json:"max_turns" legacy:"true"`
 }
 
 // a2aCreated is what a2a_create answers: the new peer session, which a2a_send reaches.
@@ -176,7 +176,7 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	if !a2aValidText(a.Prompt) {
 		return nil, fmt.Errorf("%w: give prompt, at most %d characters", errA2AInvalid, a2aMaxText)
 	}
-	contract, limit, err := spawnContract(a.Scope, a.Deliverable, a.FanoutLimit)
+	contract, err := spawnContract(a.Scope, a.Deliverable)
 	if err != nil {
 		return nil, err
 	}
@@ -219,9 +219,6 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 	}
 	start := &Start{SpawnContract: contract, ContextPolicy: policy, CWD: cwd, CreateDir: a.CreateDir, Repo: strings.TrimSpace(a.Repo), Launcher: strings.TrimSpace(a.Launcher), Tier: strings.TrimSpace(a.Tier),
 		Model: strings.TrimSpace(a.Model), Effort: a.Effort, Label: label, Pending: true, ByMain: s.visibility.Main(ctx, c.Ref)}
-	if a.FanoutLimit != nil {
-		start.FanoutLimit = limit
-	}
 	run, err := s.resolveRun(ctx, start, caller)
 	if err != nil {
 		return nil, err
@@ -231,18 +228,20 @@ func (s *Domain) a2aCreate(ctx context.Context, st Store, cfg assistantwire.A2AC
 		return nil, err
 	}
 	to := Ref{Machine: machine}
-	// Admission serializes the capacity check and the store.
-	unlock := s.admission.Lock()
-	defer unlock()
-	old, keys, err := s.a2aFind(ctx, st, c, to, a.Prompt, start)
-	if old != nil || err != nil {
-		return old, err
-	}
-	start.ParentTask, err = s.admission.ParentTask(ctx, c.Ref)
+	// A duplicate can cross a retry window while the first receipt is being stored.
+	// Only matching requests share a lock. Distinct launches proceed independently.
+	fingerprint := a2aFingerprint(to, a.Prompt, start)
+	unlock, err := s.launchRequests.LockContext(ctx, [2]string{c.Owner, fingerprint})
 	if err != nil {
 		return nil, err
 	}
-	if err := s.CheckSpawnCapacity(ctx, c.Ref, start.ParentTask, limit, s.clock.Now()); err != nil {
+	defer unlock()
+	old, keys, err := s.a2aFind(ctx, st, c, fingerprint)
+	if old != nil || err != nil {
+		return old, err
+	}
+	start.ParentTask, err = s.launches.ParentTask(ctx, c.Ref)
+	if err != nil {
 		return nil, err
 	}
 	to.Session = s.newSessionID()

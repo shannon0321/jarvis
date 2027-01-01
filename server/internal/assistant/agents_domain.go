@@ -24,7 +24,7 @@ func (s *Service) newAgentsDomain() *agents.Domain {
 	return agents.New(agents.Dependencies{
 		Store: storeOf[agents.Store](s),
 		Nodes: agentNodes{s}, Machines: agentMachines{s}, Visibility: agentVisibility{s},
-		Outbound: agentOutbound{s}, Launches: agentLaunches{s}, Admission: agentAdmission{s}, Hooks: agentHooks{s},
+		Outbound: agentOutbound{s}, Launches: agentLaunches{s}, Hooks: agentHooks{s},
 		RunContext: s.runCtx, NewSessionID: newStartSessionID, NewID: func() string { return randomHex(16) },
 		LaunchConfirmed: func(ctx context.Context, machine string, row proto.Session) {
 			s.nameStartedPeer(ctx, machine, row.SessionID)
@@ -347,10 +347,7 @@ func (a agentLaunches) PersonaMCP(ctx context.Context, machine, launcher string)
 }
 func (agentLaunches) StartUnknown(err error) bool { return startResultUnknown(err) || sendUnknown(err) }
 
-type agentAdmission struct{ s *Service }
-
-func (a agentAdmission) Lock() func() { return a.s.dispatch.Lock() }
-func (a agentAdmission) ParentTask(ctx context.Context, from agents.Ref) (string, error) {
+func (a agentLaunches) ParentTask(ctx context.Context, from agents.Ref) (string, error) {
 	if err := a.s.ensureTodosLoaded(ctx); err != nil {
 		return "", err
 	}
@@ -365,12 +362,6 @@ func (a agentAdmission) ParentTask(ctx context.Context, from agents.Ref) (string
 		return parent, nil
 	}
 	return "", nil
-}
-func (a agentAdmission) Active(ctx context.Context, ref agents.Ref, age time.Duration) bool {
-	return a.s.dispatchWorking(ctx, ref, age)
-}
-func (a agentAdmission) Legacy(ctx context.Context) ([]agents.DispatchTask, error) {
-	return a.s.dispatched(ctx)
 }
 
 type refSource struct{ s *Service }

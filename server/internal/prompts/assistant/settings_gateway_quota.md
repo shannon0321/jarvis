@@ -1,0 +1,1 @@
+Delay a new task only when its gateway account pool reports a usage limit with a known recovery within 30 minutes. Get the full object before setting it. Each quota_groups entry has a unique name, exact launchers and a quota_pool with source (usage source ID) and provider (claude or codex). A launcher belongs to at most one group. Set enabled to false to disable quota waits.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // queuedStart builds a supervised todo and a started one-task plan on machine, then runs its start synchronously.
@@ -36,21 +37,16 @@ func queuedStart(t *testing.T, s *Service, machine string) (*TaskPlan, Todo) {
 	return loaded, todoNow(s, todo.ID)
 }
 
-func busyOverloaded(d *resourceDevs) {
-	d.machines["busy"] = admissionMachine(8)
-	// load 99 on 8 cores: far over the 4x line, memory and procs fine.
-	d.samples["busy"] = admissionSample(99.0, 16*1024*1024*1024, 2*1024*1024*1024, 1)
+// The runner refused the call before starting a session.
+func refuseDuringDrain(f *fakeHub) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failStart = &rpc.Error{Code: "draining", Message: "draining"}
 }
 
-func busyHealthy(d *resourceDevs) {
-	d.machines["busy"] = admissionMachine(8)
-	d.samples["busy"] = admissionSample(0.5, 16*1024*1024*1024, 2*1024*1024*1024, 1)
-}
-
-// An admission-gate refusal parks the task: it is not failed, gets no failure receipt, and the plan carries the queue.
 func TestAdmissionQueueParksInsteadOfFailing(t *testing.T) {
-	s, f, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, todo := queuedStart(t, s, "busy")
 
 	pt := p.Tasks[0]
@@ -60,8 +56,8 @@ func TestAdmissionQueueParksInsteadOfFailing(t *testing.T) {
 	if pt.Queue.Attempt != 1 || pt.Queue.NextAt.IsZero() || pt.Queue.QueuedAt.IsZero() {
 		t.Fatalf("bad queue record: %+v", pt.Queue)
 	}
-	if !strings.Contains(pt.Queue.Reason, admissionText(s, "admission_load", i18nArgsLoad())) {
-		t.Fatalf("queue reason must name the load line, got %q", pt.Queue.Reason)
+	if pt.Queue.Key != "rpc-errors.draining" || pt.Queue.Reason != i18n.T(s.lang(t.Context()), pt.Queue.Key) {
+		t.Fatalf("queue reason must explain the runner drain, got %q", pt.Queue.Reason)
 	}
 	if todo.DoneAt != nil || todo.StartError != "" {
 		t.Fatalf("a queued task must stay open, got done=%v error=%q", todo.DoneAt, todo.StartError)
@@ -69,15 +65,15 @@ func TestAdmissionQueueParksInsteadOfFailing(t *testing.T) {
 	if strings.Contains(feedKinds(s, "conv1"), "receipt") {
 		t.Fatalf("a queued task must get no receipt: %s", feedKinds(s, "conv1"))
 	}
-	if starts := taskStartMachines(f); len(starts) != 0 {
-		t.Fatalf("a refused start reached a node: %v", starts)
+	if starts := taskStartMachines(f); len(starts) != 1 || len(todo.Agents) != 0 {
+		t.Fatalf("refused start: calls %v, agents %v", starts, todo.Agents)
 	}
 }
 
 // The queued task's card reads as waiting and carries the rendered queue reason (#6909).
 func TestAdmissionQueueCardShowsWaiting(t *testing.T) {
-	s, _, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, _ := queuedStart(t, s, "busy")
 
 	items := []FeedItem{{ID: "plan", Kind: feedPlan, Ref: p.ID, At: time.Now()}}
@@ -88,7 +84,7 @@ func TestAdmissionQueueCardShowsWaiting(t *testing.T) {
 	if len(cards) != 1 || cards[0].State != "waiting" {
 		t.Fatalf("queued card = %+v, want waiting", cards)
 	}
-	want := admissionText(s, "admission_queued", i18n.Args{"reason": p.Tasks[0].Queue.Reason})
+	want := i18n.T(s.lang(t.Context()), "assistant-tasks.admission_queued", i18n.Args{"reason": p.Tasks[0].Queue.Reason})
 	if cards[0].Reason != want {
 		t.Fatalf("card reason = %q, want %q", cards[0].Reason, want)
 	}
@@ -96,24 +92,23 @@ func TestAdmissionQueueCardShowsWaiting(t *testing.T) {
 
 // A due retry after the machine recovers starts the agent and clears the queue, still with no failure receipt.
 func TestAdmissionQueueRetryStartsWhenGateOpens(t *testing.T) {
-	s, f, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, _ := queuedStart(t, s, "busy")
 	if p.Tasks[0].Queue == nil {
 		t.Fatal("precondition: the task is queued")
 	}
 
-	// The machine is healthy now; the sweep's retry goes through the ordinary async start and passes the gate.
-	busyHealthy(d)
+	f.failStart = nil
 	s.sweepAdmissionQueue(context.Background()) // NextAt is in the future, so this must not retry yet
-	if got := taskStartMachines(f); len(got) != 0 {
+	if got := taskStartMachines(f); len(got) != 1 {
 		t.Fatalf("a retry before NextAt must not start anything: %v", got)
 	}
 	if err := s.patchPlanTask(context.Background(), p.ID, 0, func(pt *PlanTask) { pt.Queue.NextAt = time.Now().Add(-time.Second) }); err != nil {
 		t.Fatal(err)
 	}
 	s.sweepAdmissionQueue(context.Background())
-	waitFor(t, "the queued task's retry to start an agent", func() bool { return len(taskStartMachines(f)) == 1 })
+	waitFor(t, "the queued task's retry to start an agent", func() bool { return len(taskStartMachines(f)) == 2 })
 	waitFor(t, "the queue marker to clear", func() bool {
 		loaded, err := s.loadPlan(context.Background(), p.ID)
 		return err == nil && loaded.Tasks[0].Queue == nil
@@ -128,8 +123,8 @@ func TestAdmissionQueueRetryStartsWhenGateOpens(t *testing.T) {
 
 // A task still refused after the queue bounds fails for good, with the ordinary failure receipt.
 func TestAdmissionQueueTimeoutFailsWithReceipt(t *testing.T) {
-	s, _, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, _ := queuedStart(t, s, "busy")
 
 	if err := s.patchPlanTask(context.Background(), p.ID, 0, func(pt *PlanTask) {
@@ -170,7 +165,7 @@ func timeOutQueue(t *testing.T, s *Service, planID string) {
 
 // supervisedQueueHub is admissionHub with conv1 as the main conversation on the hub machine, whose sessions the
 // manager's own device layer answers for, so supervision messages reach conv1 (f.notices).
-func supervisedQueueHub(t *testing.T) (*Service, *fakeHub, *resourceDevs) {
+func supervisedQueueHub(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	s, f, d := admissionHub(t)
 	shortSupervise(t, s)
@@ -178,13 +173,13 @@ func supervisedQueueHub(t *testing.T) (*Service, *fakeHub, *resourceDevs) {
 	f.known["conv1"] = true
 	d.add("server", "Server")
 	d.setSessions("server", []proto.Session{{SessionID: "conv1", Assistant: true, Status: proto.StatusIdle}})
-	return s, f, d
+	return s, f
 }
 
 // queuedRetryTimedOut runs a supervised task and an owner retry that both time out in the admission queue.
-func queuedRetryTimedOut(t *testing.T, s *Service, f *fakeHub, d *resourceDevs, savedRemedy bool) (*TaskPlan, Todo) {
+func queuedRetryTimedOut(t *testing.T, s *Service, f *fakeHub, savedRemedy bool) (*TaskPlan, Todo) {
 	t.Helper()
-	busyOverloaded(d)
+	refuseDuringDrain(f)
 	p, todo := queuedStart(t, s, "busy")
 	if p.Tasks[0].Queue == nil {
 		t.Fatal("precondition: the task is queued")
@@ -218,15 +213,15 @@ func queuedRetryTimedOut(t *testing.T, s *Service, f *fakeHub, d *resourceDevs, 
 
 // A second timeout is still news to the supervisor, even if the gate gives the same reason (#6027).
 func TestAdmissionQueueRetryThatTimesOutTheSameWayIsTold(t *testing.T) {
-	s, f, d := supervisedQueueHub(t)
-	queuedRetryTimedOut(t, s, f, d, false)
+	s, f := supervisedQueueHub(t)
+	queuedRetryTimedOut(t, s, f, false)
 	waitFor(t, "the retry's timeout told", func() bool { return len(f.notices()) == 2 })
 }
 
 // A saved repair that times out in the queue still records its failure and can be retried by the owner (#8092).
 func TestAdmissionQueueTimedOutRetryIsGivenUp(t *testing.T) {
-	s, f, d := supervisedQueueHub(t)
-	p, todo := queuedRetryTimedOut(t, s, f, d, true)
+	s, f := supervisedQueueHub(t)
+	p, todo := queuedRetryTimedOut(t, s, f, true)
 	if r := remedyState(t, s, p.ID); r == nil || r.State != remedyFailed || r.Attempt != 1 || r.Pane != "" {
 		t.Fatalf("the timed-out retry's start must read failed: %+v", r)
 	}
@@ -254,9 +249,8 @@ func failedSignalled(s *Service, id string) bool {
 }
 
 // passGateThenFail opens the gate on busy, makes its launcher fail, and runs the queue's due retry to its end.
-func passGateThenFail(t *testing.T, s *Service, f *fakeHub, d *resourceDevs, p *TaskPlan, todoID string) {
+func passGateThenFail(t *testing.T, s *Service, f *fakeHub, p *TaskPlan, todoID string) {
 	t.Helper()
-	busyHealthy(d)
 	f.mu.Lock()
 	f.failStart = errors.New("Failed to authenticate")
 	f.mu.Unlock()
@@ -288,15 +282,15 @@ func queuedCard(t *testing.T, s *Service, planID string) TaskCard {
 // A first start the gate parked whose retry gets past the gate and then fails for another reason is told as a first
 // start's failure is: a receipt, the supervisor's signal, no queue record left, and a card that reads failed (#8092).
 func TestAdmissionQueueRetryThatFailsPastTheGateIsTold(t *testing.T) {
-	s, f, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, todo := queuedStart(t, s, "busy")
 	if p.Tasks[0].Queue == nil || todo.DoneAt != nil {
 		t.Fatalf("precondition: the open task is queued: %+v", p.Tasks[0].Queue)
 	}
-	passGateThenFail(t, s, f, d, p, todo.ID)
-	if starts := taskStartMachines(f); len(starts) != 1 {
-		t.Fatalf("precondition: the retry passed the gate and reached the node once: %v", starts)
+	passGateThenFail(t, s, f, p, todo.ID)
+	if starts := taskStartMachines(f); len(starts) != 2 {
+		t.Fatalf("want a drain refusal and one failed retry: %v", starts)
 	}
 	if got := todoNow(s, todo.ID); !got.FailedStart() {
 		t.Fatalf("the task must have failed: %+v", got)
@@ -322,8 +316,7 @@ func TestAdmissionQueueRetryThatFailsPastTheGateIsTold(t *testing.T) {
 // The owner's Retry of a failed start that the gate parks, and that then fails past the gate, stays a retry: the first
 // failure's receipt is the one receipt, as for a retry that was never queued; its queue record still ends.
 func TestAdmissionQueueRetriedStartThatFailsPastTheGateKeepsOneReceipt(t *testing.T) {
-	s, f, d := admissionHub(t)
-	busyHealthy(d)
+	s, f, _ := admissionHub(t)
 	f.mu.Lock()
 	f.failStart = errors.New("Failed to authenticate")
 	f.mu.Unlock()
@@ -331,10 +324,7 @@ func TestAdmissionQueueRetriedStartThatFailsPastTheGateKeepsOneReceipt(t *testin
 	if !todo.FailedStart() || strings.Count(feedKinds(s, "conv1"), feedReceipt) != 1 {
 		t.Fatalf("precondition: a failed first start with its receipt: %+v, feed = %q", todo, feedKinds(s, "conv1"))
 	}
-	busyOverloaded(d)
-	f.mu.Lock()
-	f.failStart = nil
-	f.mu.Unlock()
+	refuseDuringDrain(f)
 	if _, err := s.retryTask(context.Background(), todo.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +333,7 @@ func TestAdmissionQueueRetriedStartThatFailsPastTheGateKeepsOneReceipt(t *testin
 		return err == nil && loaded.Tasks[0].Queue != nil
 	})
 	waitFor(t, "the starts to finish their bookkeeping", func() bool { return s.taskStarting.Load() == 0 })
-	passGateThenFail(t, s, f, d, p, todo.ID)
+	passGateThenFail(t, s, f, p, todo.ID)
 	if got := todoNow(s, todo.ID); !got.FailedStart() {
 		t.Fatalf("the retry must have failed: %+v", got)
 	}
@@ -357,8 +347,8 @@ func TestAdmissionQueueRetriedStartThatFailsPastTheGateKeepsOneReceipt(t *testin
 
 // A task whose todo ended while queued simply drops the queue on the next sweep.
 func TestAdmissionQueueDropsEndedTodo(t *testing.T) {
-	s, _, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, _ := queuedStart(t, s, "busy")
 	if err := s.failTodo(context.Background(), p.Tasks[0].TodoID, "owner gave up"); err != nil {
 		t.Fatal(err)
@@ -378,8 +368,8 @@ func TestAdmissionQueueDropsEndedTodo(t *testing.T) {
 
 // A due retry refused again keeps the first QueuedAt, counts the attempt on and schedules another wait.
 func TestAdmissionQueueRepeatedRefusalCountsAttempts(t *testing.T) {
-	s, _, d := admissionHub(t)
-	busyOverloaded(d)
+	s, f, _ := admissionHub(t)
+	refuseDuringDrain(f)
 	p, _ := queuedStart(t, s, "busy")
 	first := p.Tasks[0].Queue
 	if first == nil || first.Attempt != 1 {
@@ -407,46 +397,4 @@ func TestAdmissionQueueRepeatedRefusalCountsAttempts(t *testing.T) {
 	if todoNow(s, p.Tasks[0].TodoID).DoneAt != nil {
 		t.Fatal("the re-parked task must stay open")
 	}
-}
-
-func TestIsAdmissionDenied(t *testing.T) {
-	s, _, d := admissionHub(t)
-	busyOverloaded(d)
-	_, err := s.admitTaskStart(context.Background(), admissionPlanTask("busy", machineFixed))
-	if err == nil {
-		t.Fatal("the overloaded machine must refuse")
-	}
-	if !isAdmissionDenied(err) {
-		t.Fatalf("the gate's refusal must be typed as an admission denial: %v", err)
-	}
-	if isAdmissionDenied(machineOffline("box")) {
-		t.Fatal("an unrelated error must not be classified as an admission denial")
-	}
-}
-
-func i18nArgsLoad() i18n.Args {
-	return i18n.Args{"load": "99.0", "cores": 8, "multiplier": 4.0}
-}
-
-func TestSmallMachineQueuePutsOlderResourceWaitFirst(t *testing.T) {
-	s, _, d := admissionHub(t)
-	d.machines["busy"] = admissionMachine(4)
-	sample := admissionSample(1, 8<<30, 6<<30, 1)
-	sample.SwapUsed = 3 << 30
-	d.samples["busy"] = sample
-	p, todo := queuedStart(t, s, "busy")
-	q := p.Tasks[0].Queue
-	if q == nil || q.Key != "assistant-tasks.admission_swap" || todo.StartError != "" {
-		t.Fatalf("wait: %+v", q)
-	}
-	sample.MemUsed = 4 << 30
-	arrival := admissionPlanTask("busy", machineFixed)
-	if _, err := s.admitTaskStart(t.Context(), arrival); !isAdmissionDenied(err) {
-		t.Fatalf("jumped queue: %v", err)
-	}
-	release, err := s.admitTaskStart(t.Context(), &p.Tasks[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	release()
 }

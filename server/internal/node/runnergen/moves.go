@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,9 @@ type epoch struct {
 	Legacy  *Pending      `json:"pending,omitempty"`
 	Handoff *handoff      `json:"handoff,omitempty"`
 	Wait    *adoptionWait `json:"adoption_wait,omitempty"`
+	// A pre-epoch source can refuse release even with an idle inventory.
+	// No record changed hands. Only background release waits, never input.
+	BusySources []int64 `json:"busy_sources,omitempty"`
 }
 
 // Pending keeps the source record until the handover is confirmed.
@@ -202,6 +206,7 @@ func (m *Moves) storeLive(id string, pending *Pending, commit bool) error {
 
 func (e *epoch) assign(n int64, pair handoff) {
 	e.N, e.Live, e.At, e.Handoff, e.Wait = n, true, time.Now().UTC(), &pair, nil
+	e.BusySources = nil
 }
 
 func (m *Moves) persist(id string, change func(*epoch)) error {
@@ -440,16 +445,41 @@ func (m *Moves) confirmed(id string, pair handoff) bool {
 	return h != nil && *h == pair
 }
 
-// An observed turn on the predecessor makes its next quiet row new work.
-func (m *Moves) active(id string, born time.Time) {
-	m.journal.Lock()
-	defer m.journal.Unlock()
+func (m *Moves) pauseRelease(id string, from, n int64) error {
+	return m.update(func(rows map[string]epoch) bool {
+		e := rows[id]
+		if e.N != n || e.Pending != nil || slices.Contains(e.BusySources, from) {
+			return false
+		}
+		e.BusySources = append(slices.Clip(e.BusySources), from)
+		rows[id] = e
+		return true
+	})
+}
+
+func (m *Moves) releasePaused(id string, from int64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e := m.epochs[id]; !e.Live && e.Handoff != nil && e.Handoff.From == born.UnixNano() {
-		e.Handoff = nil
-		m.epochs[id] = e
+	return slices.Contains(m.epochs[id].BusySources, from)
+}
+
+// An observed turn on the predecessor makes its next quiet row new work.
+func (m *Moves) active(id string, born time.Time) error {
+	from := born.UnixNano()
+	m.mu.Lock()
+	e := m.epochs[id]
+	m.mu.Unlock()
+	if !slices.Contains(e.BusySources, from) && (e.Live || e.Handoff == nil || e.Handoff.From != from) {
+		return nil
 	}
+	return m.persist(id, func(next *epoch) {
+		if !next.Live && next.Handoff != nil && next.Handoff.From == from {
+			next.Handoff = nil
+		}
+		if i := slices.Index(next.BusySources, from); i >= 0 {
+			next.BusySources = slices.Delete(slices.Clone(next.BusySources), i, i+1)
+		}
+	})
 }
 
 // Owner is the registration with the committed receipt, independent of

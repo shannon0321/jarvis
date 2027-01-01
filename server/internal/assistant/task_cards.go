@@ -151,8 +151,7 @@ func (s *Service) taskCards(ctx context.Context, items []FeedItem, feedPlans map
 			if t, ok := todos[task.TodoID]; ok {
 				taskCardState(&card, t, agentsFor(t))
 			}
-			// A task parked by the admission gate has no agent yet, so the todo alone reads "not started": show it as
-			// waiting (the hub will retry it) with the gate's reason (#6909).
+			// Before an Agent is linked, the plan owns the reason for waiting.
 			if task.Queue != nil && card.State != "cancelled" && card.State != "done" && card.State != "accepted" {
 				card.State = "waiting"
 				card.Reason = i18n.T(s.lang(ctx), "assistant-tasks.admission_queued", i18n.Args{

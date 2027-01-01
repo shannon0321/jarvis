@@ -44,6 +44,11 @@ func SettingsLaunchers() string {
 	return strings.TrimSpace(render("assistant/settings_launchers", nil))
 }
 
+// SettingsGatewayQuota describes the launchers bound to gateway quota pools.
+func SettingsGatewayQuota() string {
+	return strings.TrimSpace(render("assistant/settings_gateway_quota", nil))
+}
+
 // SettingsToolPolicy is the describe of persona_settings' tool_policy key.
 func SettingsToolPolicy() string {
 	return strings.TrimSpace(render("assistant/settings_tool_policy", nil))

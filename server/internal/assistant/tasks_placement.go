@@ -212,31 +212,6 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.deferGatewayStart(ctx, t, m, own, params, retry); err != nil {
 		return "", "", err
 	}
-	release, err := s.admitTaskStart(ctx, t)
-	if err != nil {
-		return "", "", err
-	}
-	t.admissionRelease = release
-	defer func() {
-		// A failure before the caller takes ownership of the claim releases it here; the success path keeps it on the
-		// task for runPlanTaskStart to release after linking.
-		if err != nil && t.admissionRelease != nil {
-			t.admissionRelease()
-			t.admissionRelease = nil
-		}
-	}()
-	if m.ID != t.Machine { // a flexible reroute inside the gate: every later step must use the machine it landed on
-		m, ok = s.machineByName(ctx, t.Machine)
-		if !ok {
-			return "", "", fmt.Errorf("unknown machine %q", t.Machine)
-		}
-		if err := s.leaderOnWorkMachine(t, m); err != nil {
-			return "", "", err
-		}
-		if !m.Reachable {
-			return "", "", machineOffline(m.Name)
-		}
-	}
 	s.homeSeat(ctx, t) // t has landed: no later step moves it
 	fit, err := s.fitTaskLauncher(ctx, t, m, own, params)
 	if err != nil {
@@ -513,8 +488,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		// Only a refusal of session.start proves that this launch can return
 		// to the bounded admission queue, even under a prerequisite claim.
 		if errCode(err) == "draining" && !sendUnknown(err) {
-			reason := admissionMessage("rpc-errors.draining")
-			return "", "", &admissionDeniedError{msg: reason, reason: reason}
+			return "", "", errStartDraining
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
 		if t.fillsSeat() && seatUncertain(err) {

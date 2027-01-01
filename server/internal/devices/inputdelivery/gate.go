@@ -58,12 +58,14 @@ func pendingError(ctx context.Context) error {
 }
 
 func PendingRefusal(err error) bool {
-	return pendingRefusal(err, true)
+	return holdRefusal(err, screen.DialogOpen)
 }
 
-func pendingRefusal(err error, includeDialog bool) bool {
+// A native interaction can hold either kind of input. Owner input also
+// waits for a busy turn, while automation must respect an open dialog.
+func holdRefusal(err error, additionalCode string) bool {
 	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != proto.CodeInteractionPending && !(includeDialog && re.Code == screen.DialogOpen) {
+	if !errors.As(err, &re) || re.Code != proto.CodeInteractionPending && re.Code != additionalCode {
 		return false
 	}
 	var data struct {
@@ -179,7 +181,7 @@ func (g *Gate) direct(ctx context.Context, p devicewire.NodeCall, queue Queue,
 		return nil, err
 	}
 	out, err := send()
-	if pendingRefusal(err, false) {
+	if holdRefusal(err, assistantwire.CodeConversationBusy) {
 		if held := queue.Hold(ctx, p, target.SessionID, target.ClientMsgID); held != nil {
 			return nil, held
 		}

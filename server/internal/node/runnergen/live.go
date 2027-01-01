@@ -203,6 +203,15 @@ func (c *Coordinator) transfer(ctx context.Context, id string, p *Pending, from,
 	return nil
 }
 
+// Only a refusal from the source's release RPC describes a native blocker.
+// Host admission and target freshness can return the same code.
+type legacyReleaseBusy struct {
+	error
+	epoch int64
+}
+
+func (e *legacyReleaseBusy) Unwrap() error { return e.error }
+
 // moveLegacy drains a quiet session off a pre-ownership_epoch predecessor onto an ownership_epoch successor.
 // Pre-epoch runners lack runtime.prepare_release/seal and disable idle reaping while draining, so the host fences
 // host mutations via Moves.activeCalls/moving, captures target freshness before touching the predecessor, invokes
@@ -260,7 +269,13 @@ func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string
 	}
 	if err := c.call(ctx, from, "runtime.release", map[string]any{"session_id": id, "epoch": curEpoch}, &released); err != nil {
 		var refused *rpc.Error
-		if errors.As(err, &refused) && refused.Code == proto.CodeNotFound && c.OnAbsent != nil {
+		if !errors.As(err, &refused) {
+			return err
+		}
+		if refused.Code == codeBusy {
+			return &legacyReleaseBusy{err, curEpoch}
+		}
+		if refused.Code == proto.CodeNotFound && c.OnAbsent != nil {
 			c.OnAbsent(id, from)
 			return nil
 		}

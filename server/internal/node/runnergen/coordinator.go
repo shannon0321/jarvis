@@ -137,7 +137,7 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 			continue
 		}
 		target := bySerial[cur.Serial]
-		live, offline := quietSessions(ctx, r)
+		live, offline := c.quietSessions(ctx, r)
 		var moved bool
 		if supportsOwnershipEpoch(target) {
 			moved = c.moveQuiet(ctx, r, target, live, previous, batch)
@@ -272,8 +272,14 @@ func (c *Coordinator) assignRoles(ctx context.Context, runners []Runner, unfinis
 	return conns, bySerial
 }
 
-func quietSessions(ctx context.Context, r Runner) (live, offline []string) {
+func (c *Coordinator) quietSessions(ctx context.Context, r Runner) (live, offline []string) {
 	live, offline = r.Quiet()
+	// A source that now lists the session offline can release it again.
+	// Leave unchanged live rows out of both discovery and release RPCs.
+	if !supportsOwnershipEpoch(r) {
+		reg := registration(r.Conn())
+		live = slices.DeleteFunc(live, func(id string) bool { return c.Moves.releasePaused(id, reg) })
+	}
 	if inventory, ok := r.(interface {
 		OfflineSessions(context.Context) []string
 	}); ok && len(live) != 0 {
@@ -309,12 +315,29 @@ func (c *Coordinator) moveQuiet(ctx context.Context, source, target Runner, ids 
 		}
 		if err := c.moveWithBatch(ctx, source, target, id, batch); err != nil {
 			c.logf("move %s from runner %d to %d: %v", id, from.Serial, to.Serial, err)
-			c.failed(id, pair, previous)
+			paused := c.failed(id, pair, previous)
+			if busy, ok := errors.AsType[*legacyReleaseBusy](err); paused && ok {
+				c.pauseLegacyRelease(id, source, pair.From, busy.epoch)
+			}
 		} else {
 			moved = true
 		}
 	}
 	return moved
+}
+
+// A busy live source retains its session. Replacing the host or the
+// destination does not make that same native session releasable.
+func (c *Coordinator) pauseLegacyRelease(id string, source Runner, from, epoch int64) {
+	live, _ := source.Quiet()
+	if from == 0 || !slices.Contains(live, id) {
+		return
+	}
+	if err := c.Moves.pauseRelease(id, from, epoch); err != nil {
+		c.logf("session %s: save legacy release wait: %v", id, err)
+		return
+	}
+	delete(c.retries, retryKey{id: id, from: from})
 }
 
 // Move bypasses background waits for explicit input. A pending transfer
@@ -614,8 +637,12 @@ func adoptionWaiting(id string, pair handoff, source, target Runner, err error) 
 	return nil
 }
 
-// Active invalidates a legacy inventory hint. Only a committed transfer can replace a live owner.
-func (c *Coordinator) Active(born time.Time, id string) { c.Moves.active(id, born) }
+// Active reopens release on the reporting source without displacing a committed owner.
+func (c *Coordinator) Active(born time.Time, id string) {
+	if err := c.Moves.active(id, born); err != nil {
+		c.logf("session %s: record predecessor activity: %v", id, err)
+	}
+}
 
 // CallWait bounds each call to a runner: one that does not answer holds no other kind's generations back.
 const CallWait = 15 * time.Second
@@ -687,7 +714,8 @@ func (c *Coordinator) deferred(id string, pair handoff, previous map[retryKey]re
 
 const moveAttempts = 8
 
-func (c *Coordinator) failed(id string, pair handoff, previous map[retryKey]retry) {
+// failed reports whether this attempt exhausted the background budget.
+func (c *Coordinator) failed(id string, pair handoff, previous map[retryKey]retry) bool {
 	e := c.Moves.Epoch(id)
 	key := retryKey{id: id, from: pair.From}
 	tries := 1
@@ -695,8 +723,9 @@ func (c *Coordinator) failed(id string, pair handoff, previous map[retryKey]retr
 		tries = r.tries + 1
 	}
 	if tries == moveAttempts {
-		c.logf("session %s: automatic handoff paused after %d attempts; waiting for a new quiet boundary or runner generation", id, tries)
+		c.logf("session %s: automatic handoff paused after %d attempts; waiting for a quiet boundary, explicit input or a change of the blocking runner", id, tries)
 	}
 	delay := min(30*time.Second, time.Second<<tries)
 	c.keepRetry(key, retry{pair, e, tries, time.Now().Add(delay)})
+	return tries == moveAttempts
 }

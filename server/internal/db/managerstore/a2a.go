@@ -131,20 +131,6 @@ func (d *Store) A2AStarts(ctx context.Context, owner string, since time.Time) ([
 	return collectA2A(rows)
 }
 
-// A2ATaskStarts includes attributed launches from any session and recent unattributed launches by the caller.
-func (d *Store) A2ATaskStarts(ctx context.Context, owner, task string, since time.Time) ([]A2ARow, error) {
-	rows, err := d.Query(ctx, `SELECT `+a2aColumns+` FROM a2a_messages
-		WHERE state <> 'failed' AND json_type(body, '$.start') IS NOT NULL AND json_extract(body, '$.start.parent_task')=$2
-		UNION ALL
-		SELECT `+a2aColumns+` FROM a2a_messages WHERE state <> 'failed' AND json_type(body, '$.start') IS NOT NULL
-		AND owner_key=$1 AND json_type(body, '$.start.parent_task') IS NULL AND created_at >= $3
-		ORDER BY created_at DESC,id DESC`, owner, task, since)
-	if err != nil {
-		return nil, err
-	}
-	return collectA2A(rows)
-}
-
 type A2ASpawn struct {
 	ID, ParentTask string
 	Label, Words   string // the title its creator gave it; its scope, else its first message

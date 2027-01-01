@@ -354,7 +354,7 @@ type NodeCall struct {
 	// instead of machine_offline. Nil from an older hub and on every other call; an older manager ignores it.
 	Hold *Hold `json:"hold,omitempty"`
 	// InteractionHold opts a direct owner send into a held receipt only after a
-	// proven interaction refusal or behind an earlier such send. It never enables offline holding.
+	// proven busy or interaction refusal, or behind an earlier such send. It never enables offline holding.
 	InteractionHold *Hold `json:"interaction_hold,omitempty"`
 	// Ordered (session.send only, #10661): the owner's message to an Agent from a person's device, which must not go
 	// ahead of messages held for that Agent. Set whether or not Hold is: a message from an app that does not draw held

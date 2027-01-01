@@ -2,16 +2,16 @@ package agents
 
 import (
 	"context"
-	"github.com/shannon0321/jarvis/server/internal/readview"
-
 	"encoding/json"
-	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"sync"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/a2aengine"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/hookwire"
+	"github.com/shannon0321/jarvis/server/internal/keylock"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/readview"
 )
 
 // Nodes is the manager's view of running Agent sessions and their RPCs.
@@ -69,14 +69,7 @@ type Launches interface {
 	// PersonaMCP: the sessions launcher starts on machine have Persona's MCP tools, as that computer lists the launcher.
 	PersonaMCP(ctx context.Context, machine, launcher string) bool
 	StartUnknown(error) bool
-}
-
-// Admission is the limit and lock for Agent starts through a2a_create.
-type Admission interface {
-	Lock() (unlock func())
 	ParentTask(context.Context, Ref) (string, error)
-	Active(context.Context, Ref, time.Duration) bool
-	Legacy(context.Context) ([]DispatchTask, error)
 }
 
 // Peers are the external collaborating Agents (assistant/peera2a), which the A2A tools address as peer:<id> beside
@@ -131,7 +124,6 @@ type Dependencies struct {
 	Visibility      Visibility
 	Outbound        Outbound
 	Launches        Launches
-	Admission       Admission
 	Clock           Clock
 	RunContext      func() context.Context
 	NewSessionID    func() string
@@ -177,7 +169,6 @@ type Domain struct {
 	visibility      Visibility
 	outbound        Outbound
 	launches        Launches
-	admission       Admission
 	clock           Clock
 	runContext      func() context.Context
 	newSessionID    func() string
@@ -192,6 +183,7 @@ type Domain struct {
 	standing        Standing
 	roles           Roles
 	wake            chan struct{}
+	launchRequests  keylock.Map[[2]string] // caller and request fingerprint
 	replyMu         sync.Mutex
 	repliedTo       map[[2]Ref]time.Time
 }
@@ -224,7 +216,7 @@ func New(deps Dependencies) *Domain {
 	}
 	return &Domain{
 		getStore: deps.Store, nodes: deps.Nodes, machines: deps.Machines, visibility: deps.Visibility,
-		outbound: deps.Outbound, launches: deps.Launches, admission: deps.Admission, hooks: deps.Hooks,
+		outbound: deps.Outbound, launches: deps.Launches, hooks: deps.Hooks,
 		clock: deps.Clock, runContext: deps.RunContext, newSessionID: deps.NewSessionID, newID: deps.NewID, startTimeout: deps.StartTimeout,
 		launchConfirmed: deps.LaunchConfirmed, watchOpening: deps.WatchOpening, peerReplied: deps.PeerReplied, logf: deps.Logf, peers: deps.Peers, standing: deps.Standing, roles: deps.Roles,
 		wake: make(chan struct{}, 1),

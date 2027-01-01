@@ -127,6 +127,13 @@ until one does the older generation serves. The host (`node/runnergen`) then:
   automatic move pause it for the same generation pair and session epoch. A later quiet boundary or explicit input
   can try again.
 
+**Rule.** When a live pre-epoch source refuses `runtime.release` as busy at the retry limit, keep the
+pause with that source registration in the session epoch. Resume on observed work followed by quiet,
+an offline listing, a new source or explicit input. The source still owns the session.
+**Reject** repeating release after replacing only the host or destination, treating a busy target as a
+source refusal, or inferring permission to retire from the pause. See the
+[mixed generation replay](../../server/internal/node/runnergen/coordinator_test.go).
+
 **Rule.** Stamp native commands at dispatch and check their epoch again in the driver. A command
 admitted before a seal must finish first. Keep calls fenced while a transfer remains unresolved.
 **Reject** routing on a wait timeout, choosing a writer by reconnect order, releasing before durable

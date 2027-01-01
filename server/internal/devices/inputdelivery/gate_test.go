@@ -68,7 +68,10 @@ func TestDirectOwnerRequiresExplicitRefusalAndStorageReceipt(t *testing.T) {
 		{"unknown", proto.CodeInteractionPending, `{"delivered":"unknown"}`, false},
 		{"no evidence", proto.CodeInteractionPending, `{}`, false},
 		{"other refusal", "failed_precondition", `{"delivered":"none"}`, false},
-		{"busy", assistantwire.CodeConversationBusy, `{"delivered":"none"}`, false},
+		{"busy", assistantwire.CodeConversationBusy, `{"delivered":"none"}`, true},
+		{"busy unknown", assistantwire.CodeConversationBusy, `{"delivered":"unknown"}`, false},
+		{"busy without receipt", assistantwire.CodeConversationBusy, `{}`, false},
+		{"offline", devicewire.CodeMachineOffline, `{"delivered":"none"}`, false},
 		{"dialog", screen.DialogOpen, `{"delivered":"none"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

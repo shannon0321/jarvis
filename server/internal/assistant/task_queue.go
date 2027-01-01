@@ -12,11 +12,11 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 )
 
-// The admission queue. A start the admission gate refuses because the machine is briefly full (a stale 30-second
-// sample, a load spike, the direction cap) is not a failed start: the task stays open, its card reads as waiting with
-// the gate's reason, and this loop retries it on a timer until it starts or the bounds below are reached. Only the
-// hub retries these; no supervisor turn is involved. A full launcher group (admissionGroupFullKey) has no bounds: the
-// task waits for the shared pool as long as it takes, and the bounds apply again from the moment another line holds it.
+// Only a confirmed runner drain can postpone an otherwise ready launch.
+// Prerequisite and gateway waits carry their own release conditions.
+var errStartDraining = i18n.Err(supervision.DrainingKey)
+
+func isAdmissionDenied(err error) bool { return errors.Is(err, errStartDraining) }
 
 const (
 	// admissionQueueSweep is how often the loop looks for due retries.
@@ -33,53 +33,32 @@ const (
 
 type TaskQueue = supervision.TaskQueue
 
-// queueAdmissionRefusal parks a task the admission gate refused instead of failing it. The claim held by the start
-// is released in runPlanTaskStart's defer, so a queued task holds no machine or direction slot while it waits.
+// queueAdmissionRefusal persists a confirmed drain without failing the task.
 func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err error, retry bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), taskFailTimeout)
 	defer cancel()
-	var denied *admissionDeniedError
-	if !errors.As(err, &denied) {
-		return // only gate refusals queue; other failures keep the ordinary failed-start path
-	}
 	now := time.Now().UTC()
-	reason := denied.msg.Text(s.lang(ctx))
-	key := ""
-	if denied.reason != nil {
-		key = denied.reason.Key
-	}
+	reason := i18n.Localize(err, s.lang(ctx))
 	if t.claimedGatewayStart() {
 		// A peer can finish the task and clear this claim during the start's
-		// preflight. Only the exact claim may become an ordinary resource wait.
-		q := admissionQueueEntry(now, reason, key, retry, t.Queue)
+		// preflight. Only the exact claim may become a runner wait.
+		q := supervision.DrainRetry(now, reason, retry, t.Queue)
 		if s.replaceTaskQueue(ctx, t, &q, queueQuotaStart) {
 			s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
 		}
 		return
 	}
+	var q TaskQueue
 	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
-		q := admissionQueueEntry(now, reason, key, retry, pt.Queue)
+		q = supervision.DrainRetry(now, reason, retry, pt.Queue)
 		pt.Queue = &q
 		pt.Error = ""
 		pt.ErrorCode, pt.ErrorArgs = "", nil
 	}); perr != nil {
 		s.logf("task %s: admission queue: persist: %v", t.TodoID, perr)
+		return
 	}
-	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, queueAttempt(t), reason)
-}
-
-func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *TaskQueue) TaskQueue {
-	if before != nil && before.Key == requestSeatClaim {
-		before = nil // the prerequisite wait does not spend the capacity budget
-	}
-	return supervision.AdmissionQueueEntry(now, reason, key, retry, before)
-}
-
-func queueAttempt(t PlanTask) int {
-	if t.Queue != nil {
-		return t.Queue.Attempt
-	}
-	return 1
+	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
 }
 
 // admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds, on a timer and when a
@@ -211,36 +190,10 @@ func startedSince(t Todo, at time.Time) bool {
 	return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() && a.Starts() && a.LinkedAt.After(at) })
 }
 
-func (s *Service) olderResourceWait(ctx context.Context, t *PlanTask) bool {
-	for _, plan := range s.queueCandidatePlans(ctx) {
-		if plan.State != planStarted {
-			continue
-		}
-		for _, peer := range plan.Tasks {
-			q := peer.Queue
-			if peer.Machine != t.Machine || peer.TodoID == t.TodoID || q == nil {
-				continue
-			}
-			switch q.Key {
-			case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_parallel", "assistant-tasks.admission_fifo":
-				if t.Queue == nil || q.QueuedAt.Before(t.Queue.QueuedAt) || q.QueuedAt.Equal(t.Queue.QueuedAt) && peer.TodoID < t.TodoID {
-					if todo, ok := s.todoNow(peer.TodoID); ok && todo.InPlay() {
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
-}
-
-// queueBounded says the generic attempt and time bounds apply. Group, prerequisite, quota and workspace waits manage their own.
-func queueBounded(q *TaskQueue) bool {
-	return q.Key != admissionGroupFullKey && q.Key != requestGateKey && q.Key != gatewayQuotaWaitKey && q.Key != supervision.WorkspaceQueueKey
-}
-
+// A legacy capacity wait gets a real launch attempt even if its former
+// deadline elapsed during the upgrade. Keep NextAt to fence in-flight retries.
 func queueExpired(q *TaskQueue, now time.Time) bool {
-	return queueBounded(q) && (q.Attempt >= admissionQueueMaxAttempts || now.Sub(q.QueuedAt) >= admissionQueueMaxWait)
+	return q.Key == supervision.DrainingKey && (q.Attempt >= admissionQueueMaxAttempts || now.Sub(q.QueuedAt) >= admissionQueueMaxWait)
 }
 
 // retryQueuedStart starts the task again through the ordinary async start path, which re-runs the gate and either

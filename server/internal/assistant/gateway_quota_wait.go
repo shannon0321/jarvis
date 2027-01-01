@@ -57,7 +57,7 @@ func (s *Service) gatewayPool(ctx context.Context, launcher string) (GatewayQuot
 
 // deferGatewayStart runs for the first background launch only. When quota
 // evidence suffices, confirm the launcher's actual fit without changing the
-// selected machine, launcher or model, and before taking any admission claim.
+// selected machine, launcher or model.
 func (s *Service) deferGatewayStart(ctx context.Context, task *PlanTask, m Device, own startPick, params map[string]any, retry bool) error {
 	if s.devs == nil || retry || task.planID == "" || task.fillsSeat() || task.Queue != nil {
 		return nil

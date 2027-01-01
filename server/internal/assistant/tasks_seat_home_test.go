@@ -299,18 +299,6 @@ func movedRow(t *testing.T, s *Service) PlanTask {
 	return plan.Tasks[0]
 }
 
-// loadComputers puts the computers of loads behind the admission gate, each under its load. 40 is over its line.
-func loadComputers(s *Service, loads map[string]float64) {
-	d := &resourceDevs{fleetDevs: newFleetDevs(), machines: map[string]*proto.Machine{}, samples: map[string]*proto.MetricSample{}, versions: map[string]*bool{}}
-	for id, load := range loads {
-		d.add(id, id)
-		d.machines[id], d.samples[id] = admissionMachine(8), admissionSample(load, 16<<30, 2<<30, 1)
-	}
-	on := true
-	s.devs, s.admission.cached, s.admission.at = d, &AdmissionSettings{Enabled: &on}, time.Now()
-	s.admission.machineClaims, s.admission.directionClaims = map[string]int{}, map[string]int{}
-}
-
 // The main checkout known for a task's folder is the one of the computer it was on. A task that moves leaves it behind,
 // whatever moves it: when the worktree its new computer listed is gone, or gets no answer, the Agent never opens in the
 // other computer's main checkout, and the plan does not keep that one.
@@ -319,7 +307,6 @@ func TestAMovedTaskLeavesItsRepositoryBehind(t *testing.T) {
 	for move, prepare := range map[string]func(*Service){
 		"before its start":     func(s *Service) { blockWorkLauncher(s, "l4") },
 		"after a failed start": func(*Service) {},
-		"off a full computer":  func(s *Service) { loadComputers(s, map[string]float64{"l4": 40, "box": 0.5}) },
 	} {
 		for _, dispatched := range []bool{true, false} { // else read back from its plan
 			for _, refusal := range []error{folderGone, folderSilent} {
@@ -351,8 +338,8 @@ func TestAMovedTaskLeavesItsRepositoryBehind(t *testing.T) {
 	}
 }
 
-// A moved task that then waits for room is kept without the repository it left. The start that goes in the end asks the
-// new computer, and the plan keeps what that one says.
+// A plan saved by an older manager may have moved before it queued the task.
+// Its first due retry must use the new machine even after the former timeout.
 func TestAQueuedMoveKeepsWhatItsNewComputerSays(t *testing.T) {
 	const main, blue = "/Users/me/code/app", "/Users/me/code/.worktrees/blue"
 	for name, tc := range map[string]struct {
@@ -368,13 +355,10 @@ func TestAQueuedMoveKeepsWhatItsNewComputerSays(t *testing.T) {
 			if tc.refusal != nil {
 				answerAbout(f, blue, tc.refusal)
 			}
-			blockWorkLauncher(s, "l4")
-			loadComputers(s, map[string]float64{"box": 40})
-			if stored := startMovable(t, s, task); stored.Queue == nil || stored.Machine != "box" || stored.Cwd != blue || stored.Repo != "" {
-				t.Fatalf("the waiting task is kept in %s on %s, of repository %q, queue %+v", stored.Cwd, stored.Machine, stored.Repo, stored.Queue)
-			}
-			loadComputers(s, map[string]float64{"box": 0.5})
-			if err := s.patchPlanTask(t.Context(), "plan_moved", 0, func(pt *PlanTask) { pt.Queue.NextAt = time.Now().Add(-time.Second) }); err != nil {
+			task.moveTo("box", blue)
+			task.Queue = &TaskQueue{Key: "assistant-tasks.admission_load", Attempt: admissionQueueMaxAttempts,
+				QueuedAt: time.Now().Add(-time.Hour), NextAt: time.Now().Add(-time.Minute)}
+			if err := s.savePlan(t.Context(), &TaskPlan{ID: "plan_moved", Conversation: "conv9", State: planStarted, Tasks: []PlanTask{task}}); err != nil {
 				t.Fatal(err)
 			}
 			s.sweepAdmissionQueue(t.Context())

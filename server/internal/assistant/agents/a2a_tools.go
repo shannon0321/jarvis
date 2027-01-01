@@ -201,7 +201,7 @@ func (s *Domain) a2aToolCall(ctx context.Context, st Store, cfg assistantwire.A2
 			Session string `json:"session_id"`
 		}
 		if json.Unmarshal(args, &to) == nil && assistantwire.IsPeerAddress(to.Session) && s.peers != nil {
-			todo, err := s.admission.ParentTask(ctx, c.Ref)
+			todo, err := s.launches.ParentTask(ctx, c.Ref)
 			if err != nil {
 				return nil, err
 			}
@@ -429,7 +429,7 @@ func (s *Domain) judgeSend(ctx context.Context, st Store, c Caller, to Ref, text
 	if s.hooks == nil {
 		return text, nil
 	}
-	if m, _, err := s.a2aFind(ctx, st, c, to, text, nil); m != nil || err != nil {
+	if m, _, err := s.a2aFind(ctx, st, c, a2aFingerprint(to, text, nil)); m != nil || err != nil {
 		return text, err
 	}
 	cause, err := s.a2aLineage(ctx, st, c)

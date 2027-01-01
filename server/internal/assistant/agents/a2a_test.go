@@ -47,7 +47,7 @@ func a2aSendOK(t *testing.T, s *Domain, from Ref, args map[string]any) a2aSent {
 // a2aStored is the message c stored for text to to, now, whatever became of it.
 func a2aStored(t *testing.T, s *Domain, st Store, c Caller, to Ref, text string) *message {
 	t.Helper()
-	m, err := decodeMessage(st.A2ARequest(t.Context(), c.Owner, a2aRetryKeys(to, text, nil, s.clock.Now())[0]))
+	m, err := decodeMessage(st.A2ARequest(t.Context(), c.Owner, a2aRetryKeys(a2aFingerprint(to, text, nil), s.clock.Now())[0]))
 	if err != nil || m == nil {
 		t.Fatalf("no stored message to %+v: %v", to, err)
 	}
@@ -1790,5 +1790,9 @@ func TestA2AUnknownFieldRefusalNamesAcceptedFields(t *testing.T) {
 	text, failed := a2aTool(t, s, from.Ref, "a2a_send", map[string]any{"session_id": to.Session, "message": "hello"})
 	if !failed || !strings.Contains(text, `unknown field "message"`) || !strings.Contains(text, "accepted fields:") || !strings.Contains(text, "text") {
 		t.Fatalf("unknown field refusal = %q (failed=%v)", text, failed)
+	}
+	text, failed = a2aTool(t, s, from.Ref, "a2a_create", map[string]any{"prompt": "Review the change.", "unknown": true})
+	if !failed || !strings.Contains(text, "deliverable") || strings.Contains(text, "fanout_limit") || strings.Contains(text, "max_turns") {
+		t.Fatalf("launch field list = %q (failed=%v)", text, failed)
 	}
 }

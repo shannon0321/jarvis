@@ -286,7 +286,11 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				}
 			}
 			needsQueue := current.Switch != nil || pending
-			if direct, _ := p[proto.FeatureDirectUserSend].(bool); needsQueue && direct && (p["delivery_mode"] == proto.DeliveryModeSteer || !automaticSwitch(current.Switch)) {
+			// A pending receipt orders ordinary sends. Only an explicit steer
+			// or a client-coordinated switch requires the original target.
+			direct, _ := p[proto.FeatureDirectUserSend].(bool)
+			if direct && (needsQueue && p["delivery_mode"] == proto.DeliveryModeSteer ||
+				current.Switch != nil && !automaticSwitch(current.Switch)) {
 				return logicalRefusal(ctx, "busy")
 			}
 			if client == "" && needsQueue {
@@ -326,7 +330,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 					if pending && len(supervision.RunTargets(ctx)) != 0 {
 						return logicalRefusal(ctx, "busy")
 					}
-					if !needsQueue {
+					if current.Switch == nil {
 						if err := s.checkSegmentLauncher(ctx, active, p); err != nil {
 							return err
 						}

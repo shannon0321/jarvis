@@ -816,7 +816,7 @@ type UndeliveredMessage struct {
 	// Computer names the device whose manager holds the message. Error is the whole line below the bubble, and
 	// Retry / Delete go to the session's held routes (POST /api/v1/sessions/{mid}/{sid}/held/{msg}/retry, DELETE …).
 	Computer string `json:"computer,omitempty"`
-	// HeldForInteraction identifies a direct owner message deferred by a native interaction.
+	// HeldForInteraction identifies a direct owner message waiting for a native turn or interaction.
 	HeldForInteraction bool `json:"held_for_interaction,omitempty"`
 }
 

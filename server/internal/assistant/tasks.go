@@ -186,9 +186,7 @@ type PlanTask struct {
 	RetryWith []string `json:"retry_with,omitempty"`
 	// Start: the start being remedied after its agent did not start, or how that ended (start_remedy.go, #2570).
 	Start *StartRemedy `json:"start,omitempty"`
-	// Queue is set while the admission gate has refused this start for now: the task stays open (not failed, no
-	// failure receipt) and the admission queue loop retries it on a timer (task_queue.go, #6909). Cleared the moment
-	// a retry starts; the task's card reads as waiting with the queue's reason while it is set.
+	// Queue persists the reason and claim for a start that must wait.
 	Queue *TaskQueue `json:"queue,omitempty"`
 
 	// RepoHint is task_plan's repo. StandingRepos, Rules and Catalog are the repositories recognized for the task, the
@@ -230,10 +228,6 @@ type PlanTask struct {
 	// Kept only until the Agent is linked; never serialized.
 	startedAgent    string
 	preparedSession *assistantwire.SessionBinding
-	// admissionRelease, once the admission gate passed, releases this start's held machine/direction slot. It is kept
-	// across the whole start (not the session.start RPC alone) and run when the agent is linked or the start failed for
-	// good, so the slot stays counted through the metrics/ledger gap. Never serialized (admission.go).
-	admissionRelease func()
 }
 
 // UnmarshalJSON drops the launch mode inferred by older read-only plans.
