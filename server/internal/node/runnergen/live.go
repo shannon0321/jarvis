@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
+
+const codeUnsupported = "unsupported"
 
 // The journal is the single commit point. Before it advances, the source
 // retains its process and the target has only validated the record. Afterwards
@@ -17,10 +20,16 @@ func (c *Coordinator) move(ctx context.Context, from, to Runner, id string) erro
 	if source.Drain != Draining || target.Drain != Serving || source.Kind != target.Kind {
 		return ErrMoving
 	}
+	if !supportsOwnershipEpoch(to) {
+		return &rpc.Error{Code: codeUnsupported, Message: "target runner does not support ownership_epoch"}
+	}
 	if c.ListedOwner != nil {
 		if owner := c.ListedOwner(id); owner != 0 && owner != registration(source) && owner != registration(target) {
 			return ErrMoving
 		}
+	}
+	if !supportsOwnershipEpoch(from) {
+		return c.moveLegacy(ctx, from, to, id)
 	}
 	epoch, ok := c.reserve(id, source, target)
 	if !ok {
@@ -187,5 +196,74 @@ func (c *Coordinator) transfer(ctx context.Context, id string, p *Pending, from,
 		return err
 	}
 	c.logf("session %s moved to runner %d (epoch %d)", id, to.Conn().Serial, p.Epoch)
+	return nil
+}
+
+// moveLegacy drains a quiet session off a pre-ownership_epoch predecessor onto an ownership_epoch successor.
+// Pre-epoch runners lack runtime.prepare_release/seal and disable idle reaping while draining, so releasing at a
+// quiet boundary (which the runner refuses with agent_busy if any turn, command, or open card is active) and
+// immediately journaling Pending before adoption lets superseded pre-epoch runners drain cleanly without cutting turns.
+func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string) error {
+	source, target := from.Conn(), to.Conn()
+	curEpoch, ok := c.reserve(id, source, target)
+	if !ok {
+		return ErrMoving
+	}
+	defer c.Moves.End(id, false)
+	var released struct {
+		ID     string          `json:"session_id"`
+		Epoch  int64           `json:"epoch"`
+		Record json.RawMessage `json:"record"`
+	}
+	if err := c.call(ctx, from, "runtime.release", map[string]any{"session_id": id, "epoch": curEpoch}, &released); err != nil {
+		var refused *rpc.Error
+		if errors.As(err, &refused) && refused.Code == proto.CodeNotFound {
+			return nil
+		}
+		return err
+	}
+	if (released.ID != "" && released.ID != id) || released.Epoch != curEpoch || len(released.Record) == 0 || string(released.Record) == "null" {
+		return fmt.Errorf("invalid legacy release for %s at epoch %d", id, curEpoch)
+	}
+	pair := handoff{Kind: source.Kind, From: registration(source), To: registration(target)}
+	// A stale copy on a pre-epoch runner after the target already owns id: releasing it cleaned up the
+	// predecessor without overwriting the target's live state.
+	if pair.To != 0 && c.Moves.Owner(id) == pair.To && !from.Owns(id) {
+		return nil
+	}
+	p := &Pending{Kind: pair.Kind, From: pair.From, To: pair.To, Record: released.Record}
+	if err := c.Moves.storeLive(id, p, false); err != nil {
+		return err
+	}
+	if to.Conn().Drain != Serving {
+		return ErrMoving
+	}
+	if err := c.adopt(ctx, to, id, curEpoch+1, released.Record); err != nil {
+		if c.confirm(context.WithoutCancel(ctx), to, "runtime.ownership", id, curEpoch+1, nil) != nil {
+			var refused *rpc.Error
+			if errors.As(err, &refused) && refused.Code == codeBusy && to.Owns(id) &&
+				c.confirm(context.WithoutCancel(ctx), to, "runtime.writer", id, curEpoch, nil) == nil {
+				if saveErr := c.Moves.persist(id, func(next *epoch) {
+					next.Pending = nil
+					next.assign(curEpoch, pair)
+				}); saveErr != nil {
+					return saveErr
+				}
+				if c.OnMoved != nil {
+					c.OnMoved(id, from, to)
+				}
+				return nil
+			}
+			c.adoptionFailed(id, pair, from, to, err)
+			return err
+		}
+	}
+	if c.OnMoved != nil {
+		c.OnMoved(id, from, to)
+	}
+	if err := c.Moves.end(id, true, pair.To); err != nil {
+		return err
+	}
+	c.logf("session %s moved from legacy runner %d to %d (epoch %d)", id, source.Serial, target.Serial, curEpoch+1)
 	return nil
 }

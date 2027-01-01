@@ -656,3 +656,244 @@ func TestExhaustedTransferHoldsOnlyItsOwnSession(t *testing.T) {
 		t.Fatal("explicit recovery unavailable", err)
 	}
 }
+
+// legacyEpochRunner models a pre-ownership_epoch runner: it supports runtime.drain, runtime.release (returning
+// the session record and deleting the session when quiet, or agent_busy when working), and runtime.adopt, while
+// refusing ownership_epoch RPCs (runtime.prepare_release, runtime.seal, runtime.prepare_adopt) as unsupported.
+type legacyEpochRunner struct {
+	*fakeRunner
+}
+
+func (r *legacyEpochRunner) SupportsOwnershipEpoch() bool { return false }
+
+func (r *legacyEpochRunner) Call(ctx context.Context, method string, params, out any) error {
+	switch method {
+	case "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.writer":
+		return &rpc.Error{Code: "unsupported", Message: method + ": runner does not support ownership_epoch"}
+	case "runtime.release":
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		raw, _ := json.Marshal(params)
+		var p struct {
+			ID    string `json:"session_id"`
+			Epoch int64  `json:"epoch"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		r.calls = append(r.calls, method+" "+p.ID)
+		busy, ok := r.sessions[p.ID]
+		if !ok {
+			return &rpc.Error{Code: "not_found", Message: "not found"}
+		}
+		if busy {
+			return &rpc.Error{Code: codeBusy, Message: "the session is at work"}
+		}
+		delete(r.sessions, p.ID)
+		if out == nil {
+			return nil
+		}
+		answer, _ := json.Marshal(map[string]any{"session_id": p.ID, "epoch": p.Epoch, "record": map[string]string{"session": p.ID}})
+		return json.Unmarshal(answer, out)
+	}
+	return r.fakeRunner.Call(ctx, method, params, out)
+}
+
+func TestPreEpochDrainingRunnerMovesQuietSessionsAndKeepsActiveTurns(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "epochs.json")
+	legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+		conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true},
+		sessions: map[string]bool{"idle": false, "busy": true, "history": false},
+		offline:  map[string]bool{"history": true},
+	}}
+	modern := fixtureRunner("codex", 2, false)
+	var logs []string
+	var movedIDs []string
+	c := &Coordinator{
+		Moves:   Open(path),
+		Logf:    func(f string, args ...any) { logs = append(logs, fmt.Sprintf(f, args...)) },
+		OnMoved: func(id string, _, _ Runner) { movedIDs = append(movedIDs, id) },
+	}
+	c.Pass(t.Context(), []Runner{legacy, modern})
+	if legacy.Conn().Drain != Draining || modern.Conn().Drain != Serving {
+		t.Fatalf("roles: legacy=%v modern=%v", legacy.Conn().Drain, modern.Conn().Drain)
+	}
+	if !modern.Owns("idle") || !modern.Owns("history") || legacy.Owns("idle") || legacy.Owns("history") {
+		t.Fatalf("quiet sessions did not move: legacy=%v modern=%v", legacy.sessions, modern.sessions)
+	}
+	if !legacy.Owns("busy") || modern.Owns("busy") {
+		t.Fatalf("active turn was disturbed: legacy=%v modern=%v", legacy.sessions, modern.sessions)
+	}
+	if c.Moves.Epoch("idle") != 1 || c.Moves.Epoch("history") != 1 || len(c.Moves.Unfinished()) != 0 {
+		t.Fatalf("epochs idle=%d history=%d unfinished=%d", c.Moves.Epoch("idle"), c.Moves.Epoch("history"), len(c.Moves.Unfinished()))
+	}
+	for _, call := range legacy.calls {
+		if strings.HasPrefix(call, "runtime.prepare_release") {
+			t.Fatalf("unexpected ownership_epoch call on pre-epoch runner: %v", legacy.calls)
+		}
+	}
+	for _, line := range logs {
+		if strings.Contains(line, "move ") || strings.Contains(line, "paused after") {
+			t.Fatalf("unexpected handoff error log: %q", line)
+		}
+	}
+	if !slices.Contains(movedIDs, "idle") || !slices.Contains(movedIDs, "history") {
+		t.Fatalf("OnMoved missing moved sessions: %v", movedIDs)
+	}
+
+	// Once the active turn finishes, the next pass moves it cleanly and legacy drains to zero.
+	legacy.sessions["busy"] = false
+	c.Pass(t.Context(), []Runner{legacy, modern})
+	if len(legacy.sessions) != 0 || len(modern.sessions) != 3 || c.Moves.Epoch("busy") != 1 {
+		t.Fatalf("after busy finishes: legacy=%v modern=%v epoch=%d", legacy.sessions, modern.sessions, c.Moves.Epoch("busy"))
+	}
+
+	// Subsequent upgrade from modern -> next uses the full 5-step ownership_epoch transfer.
+	modern.conn.Outdated = true
+	next := fixtureRunner("codex", 3, false)
+	c.Pass(t.Context(), []Runner{modern, next})
+	if len(modern.sessions) != 0 || len(next.sessions) != 3 || c.Moves.Epoch("idle") != 2 {
+		t.Fatalf("next modern generation: modern=%v next=%v epoch=%d", modern.sessions, next.sessions, c.Moves.Epoch("idle"))
+	}
+	if !slices.Contains(modern.calls, "runtime.prepare_release idle") || !slices.Contains(modern.calls, "runtime.seal idle") {
+		t.Fatalf("modern -> next did not use ownership_epoch transfer: %v", modern.calls)
+	}
+}
+
+type legacyAdoptTarget struct {
+	*fakeRunner
+	loseAdoptReply bool
+	writerBusy     bool
+}
+
+func (r *legacyAdoptTarget) Call(ctx context.Context, method string, params, out any) error {
+	if method == "runtime.adopt" && r.loseAdoptReply {
+		// Apply adoption then simulate a lost RPC reply.
+		_ = r.fakeRunner.Call(ctx, method, params, out)
+		r.loseAdoptReply = false
+		return context.DeadlineExceeded
+	}
+	if method == "runtime.adopt" && r.writerBusy {
+		return &rpc.Error{Code: codeBusy, Message: "the session is at work"}
+	}
+	if method == "runtime.writer" && r.writerBusy {
+		raw, _ := json.Marshal(params)
+		var p struct {
+			ID    string `json:"session_id"`
+			Epoch int64  `json:"epoch"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if out != nil {
+			b, _ := json.Marshal(map[string]any{"session_id": p.ID, "epoch": p.Epoch})
+			return json.Unmarshal(b, out)
+		}
+		return nil
+	}
+	if method == "runtime.ownership" {
+		r.mu.Lock()
+		raw, _ := json.Marshal(params)
+		var p struct {
+			ID    string `json:"session_id"`
+			Epoch int64  `json:"epoch"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		_, ok := r.sessions[p.ID]
+		r.mu.Unlock()
+		if !ok {
+			return &rpc.Error{Code: "stale_epoch"}
+		}
+		if out != nil {
+			b, _ := json.Marshal(map[string]any{"session_id": p.ID, "epoch": p.Epoch})
+			return json.Unmarshal(b, out)
+		}
+		return nil
+	}
+	return r.fakeRunner.Call(ctx, method, params, out)
+}
+
+func TestPreEpochLegacyMoveEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("lost adopt reply reconciles via runtime.ownership", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "agy", Outdated: true},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := &legacyAdoptTarget{fakeRunner: fixtureRunner("agy", 2, false), loseAdoptReply: true}
+		c := &Coordinator{Moves: Open(filepath.Join(t.TempDir(), "epochs.json"))}
+		c.Pass(t.Context(), []Runner{legacy, target})
+		if legacy.Owns("s") || !target.Owns("s") || c.Moves.Epoch("s") != 1 || len(c.Moves.Unfinished()) != 0 {
+			t.Fatalf("lost adopt reply: legacy=%v target=%v epoch=%d unfinished=%d", legacy.sessions, target.sessions, c.Moves.Epoch("s"), len(c.Moves.Unfinished()))
+		}
+	})
+
+	t.Run("stale copy on pre-epoch runner retires without overwriting committed target", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "epochs.json")
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := fixtureRunner("codex", 2, false)
+		target.sessions["s"] = true
+		m := Open(path)
+		if err := m.storeLive("s", &Pending{Kind: "codex", From: registration(legacy.Conn()), To: registration(target.Conn()), Epoch: 3, Record: json.RawMessage(`{}`)}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.storeLive("s", nil, false); err != nil {
+			t.Fatal(err)
+		}
+		legacy.SetDrain(Draining)
+		target.SetDrain(Serving)
+		c := &Coordinator{Moves: m}
+		if err := c.Move(t.Context(), staleCopyRunner{legacyEpochRunner: legacy, owned: false}, target, "s"); err != nil {
+			t.Fatalf("stale copy move: %v", err)
+		}
+		if len(legacy.sessions) != 0 || target.adoptions() != 0 || m.Epoch("s") != 3 {
+			t.Fatalf("stale copy: legacy=%v target_adopts=%d epoch=%d", legacy.sessions, target.adoptions(), m.Epoch("s"))
+		}
+	})
+
+	t.Run("target already serving session reconciles via runtime.writer", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := &legacyAdoptTarget{fakeRunner: fixtureRunner("codex", 2, false), writerBusy: true}
+		target.sessions["s"] = true
+		c := &Coordinator{Moves: Open(filepath.Join(t.TempDir(), "epochs.json"))}
+		c.Pass(t.Context(), []Runner{legacy, target})
+		if len(legacy.sessions) != 0 || !target.Owns("s") || len(c.Moves.Unfinished()) != 0 || c.Moves.Owner("s") != registration(target.Conn()) {
+			t.Fatalf("retained writer: legacy=%v target=%v unfinished=%d owner=%d", legacy.sessions, target.sessions, len(c.Moves.Unfinished()), c.Moves.Owner("s"))
+		}
+	})
+
+	t.Run("pre-epoch target skips live moves cleanly without retry storm and reports non-blank error on explicit Move", func(t *testing.T) {
+		source := fixtureRunner("codex", 1, true)
+		source.sessions["s"] = false
+		oldTarget := &legacyEpochRunner{fakeRunner: fixtureRunner("codex", 2, false)}
+		var logs []string
+		c := &Coordinator{Moves: Open(""), Logf: func(f string, args ...any) { logs = append(logs, fmt.Sprintf(f, args...)) }}
+		for range moveAttempts + 2 {
+			c.Pass(t.Context(), []Runner{source, oldTarget})
+		}
+		if !source.Owns("s") || oldTarget.Owns("s") {
+			t.Fatalf("pre-epoch target unexpectedly moved session: source=%v target=%v", source.sessions, oldTarget.sessions)
+		}
+		for _, line := range logs {
+			if strings.Contains(line, "move ") || strings.Contains(line, "paused after") {
+				t.Fatalf("retry storm against pre-epoch target: %q", line)
+			}
+		}
+		err := c.Move(t.Context(), source, oldTarget, "s")
+		var coded *rpc.Error
+		if !errors.As(err, &coded) || coded.Code != "unsupported" || strings.TrimSpace(err.Error()) == "" {
+			t.Fatalf("explicit Move to pre-epoch target = %v (coded=%+v), want non-blank unsupported error", err, coded)
+		}
+	})
+}
+
+type staleCopyRunner struct {
+	*legacyEpochRunner
+	owned bool
+}
+
+func (r staleCopyRunner) Owns(string) bool { return r.owned }

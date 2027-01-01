@@ -35,6 +35,19 @@ type offlineRunner interface {
 	AllOffline() bool
 }
 
+// ownershipEpochRunner is an optional Runner capability reporting whether the runner supports the ownership_epoch
+// handover RPCs (prepare_release, seal, prepare_adopt, ownership, writer). Unimplemented runners default to true.
+type ownershipEpochRunner interface {
+	SupportsOwnershipEpoch() bool
+}
+
+func supportsOwnershipEpoch(r Runner) bool {
+	if cap, ok := r.(ownershipEpochRunner); ok {
+		return cap.SupportsOwnershipEpoch()
+	}
+	return true
+}
+
 // Coordinator moves a node's sessions from the runners that drain to the current runner of their kind.
 type Coordinator struct {
 	Moves *Moves
@@ -122,7 +135,10 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 		}
 		target := bySerial[cur.Serial]
 		live, offline := quietSessions(ctx, r)
-		moved := c.moveQuiet(ctx, r, target, live, previous)
+		var moved bool
+		if supportsOwnershipEpoch(target) {
+			moved = c.moveQuiet(ctx, r, target, live, previous)
+		}
 		work = append(work, drainPass{r, target, offline, moved})
 	}
 	c.finish(ctx, conns, bySerial, previous, unfinished, batch, true)
@@ -140,7 +156,7 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 		}
 	}
 	for i, w := range work {
-		if len(w.offline) != 0 {
+		if len(w.offline) != 0 && supportsOwnershipEpoch(w.target) {
 			work[i].keepRunning = c.moveQuiet(ctx, w.source, w.target, w.offline, previous) || w.keepRunning
 		}
 	}

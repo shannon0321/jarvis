@@ -523,3 +523,107 @@ func TestExplicitSendFinishesParkedMoveAndStampsToolReadiness(t *testing.T) {
 		t.Fatalf("ownership %d catalog %d", driver.ownership, driver.toolEpoch)
 	}
 }
+
+func TestPreEpochRunnerDrainsThroughRuntimeHostWithoutBlankErrors(t *testing.T) {
+	shortHome(t)
+	t.Setenv(noderunner.Env, "codex")
+	socket := RuntimeSocketPath()
+	for _, d := range []string{filepath.Dir(socket), filepath.Dir(nodeclient.LaunchKeyPath())} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := launchkey.Ensure(nodeclient.LaunchKeyPath()); err != nil {
+		t.Fatal(err)
+	}
+	rh := NewRuntimeHost("fixture", socket)
+	rh.EnableAutoCompanions()
+
+	// Connect a pre-ownership_epoch legacy runner (OwnershipEpoch: false) supporting only drain/release/adopt.
+	legacyLease, err := noderunner.Register(noderunner.Dir(filepath.Dir(rh.path)), noderunner.Record{Kind: "codex", Gen: "legacy", Instance: "runner-legacy", Exe: "pre-epoch-build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(legacyLease.Close)
+	hostEnd, runnerEnd := net.Pipe()
+	t.Cleanup(func() { _ = hostEnd.Close(); _ = runnerEnd.Close() })
+	var legacyMu sync.Mutex
+	legacyBusy := map[string]bool{"working": true}
+	var legacyCalls []string
+	legacyPeer := rpc.New("legacy-runner", runnerEnd)
+	legacyPeer.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+		var p struct {
+			ID       string `json:"session_id"`
+			Epoch    int64  `json:"epoch"`
+			Draining bool   `json:"draining"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		legacyMu.Lock()
+		defer legacyMu.Unlock()
+		legacyCalls = append(legacyCalls, method+" "+p.ID)
+		switch method {
+		case "runtime.drain":
+			return map[string]any{"held": 2}, nil
+		case "runtime.release":
+			if legacyBusy[p.ID] {
+				return nil, &rpc.Error{Code: "agent_busy", Message: "the session is at work"}
+			}
+			return map[string]any{"session_id": p.ID, "epoch": p.Epoch, "record": map[string]string{"session": p.ID}}, nil
+		default:
+			return nil, &rpc.Error{Code: "unsupported", Message: "unknown method " + method}
+		}
+	}
+	go func() { _ = legacyPeer.Serve(t.Context(), runnerEnd) }()
+	hostPeer := rpc.New("host", hostEnd)
+	go func() { _ = hostPeer.Serve(t.Context(), hostEnd) }()
+	legacy := rh.reg.add(hostPeer)
+	legacy.pid = os.Getpid()
+	if err := rh.registerRuntime(t.Context(), legacy, runtimeHello{Runtime: "codex", Instance: "runner-legacy", OwnershipEpoch: false}); err != nil {
+		t.Fatalf("register legacy runner: %v", err)
+	}
+
+	// Direct ownership_epoch RPC on pre-epoch genRunner returns a non-blank coded unsupported error.
+	if err := (genRunner{legacy, rh.reg}).Call(t.Context(), "runtime.prepare_release", map[string]any{"session_id": "idle", "epoch": 0}, nil); err == nil {
+		t.Fatal("expected unsupported error on pre-epoch genRunner.Call")
+	} else {
+		var coded *rpc.Error
+		if !errors.As(err, &coded) || coded.Code != "unsupported" || !strings.Contains(err.Error(), "runtime.prepare_release") || !strings.Contains(err.Error(), "ownership_epoch") {
+			t.Fatalf("pre-epoch Call error = %q (coded=%+v), want non-blank unsupported diagnostic", err.Error(), coded)
+		}
+	}
+
+	newDriver := &fakeDriver{}
+	current := connectRunner(t, rh, "codex", "v2", noderunner.Installed(), newDriver)
+	rh.reg.setSessions(legacy, []proto.Session{
+		{SessionID: "idle", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true}},
+		{SessionID: "working", Status: proto.StatusWorking},
+	})
+
+	rh.generationPass(t.Context())
+	if !legacy.isDraining() || current.isDraining() {
+		t.Fatalf("draining: legacy=%v current=%v", legacy.isDraining(), current.isDraining())
+	}
+	if h, _, _ := rh.reg.belongs("idle"); h != current || rh.coordinator().Moves.Epoch("idle") != 1 {
+		t.Fatalf("idle session did not move from legacy runner: owner_is_current=%v epoch=%d", h == current, rh.coordinator().Moves.Epoch("idle"))
+	}
+	if h, _, _ := rh.reg.belongs("working"); h != legacy {
+		t.Fatal("working session left legacy runner mid-turn")
+	}
+	legacyMu.Lock()
+	for _, call := range legacyCalls {
+		if strings.HasPrefix(call, "runtime.prepare_release") {
+			t.Fatalf("legacy runner received prepare_release: %v", legacyCalls)
+		}
+	}
+	legacyBusy["working"] = false
+	legacyMu.Unlock()
+
+	// Once working goes quiet, explicit moveNow drains it cleanly onto current too.
+	rh.reg.setSessions(legacy, []proto.Session{{SessionID: "working", Status: proto.StatusIdle}})
+	if !rh.moveNow(t.Context(), legacy, "working") {
+		t.Fatal("moveNow failed to drain quiet session off legacy runner")
+	}
+	if h, _, _ := rh.reg.belongs("working"); h != current || rh.coordinator().Moves.Epoch("working") != 1 {
+		t.Fatalf("working session after moveNow: owner_is_current=%v epoch=%d", h == current, rh.coordinator().Moves.Epoch("working"))
+	}
+}

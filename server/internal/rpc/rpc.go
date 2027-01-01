@@ -48,10 +48,16 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	if e.method != "" && strings.TrimSpace(e.Message) == "" {
+	if strings.TrimSpace(e.Message) != "" {
+		return e.Message
+	}
+	if e.method != "" {
 		return failureMessage(e.method, e.Code)
 	}
-	return e.Message
+	if e.Code != "" {
+		return "RPC failed (" + e.Code + ")"
+	}
+	return "RPC failed"
 }
 
 // withMessage gives every new RPC reply a diagnostic without mutating the handler's error.

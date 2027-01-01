@@ -823,10 +823,15 @@ func (g genRunner) SetDrain(role runnergen.DrainState) {
 	g.b.recomputeOwners() // who answers for its sessions depends on it, and their lists may not change for a while
 }
 
+func (g genRunner) SupportsOwnershipEpoch() bool {
+	return g.h.declaration().OwnershipEpoch
+}
+
 func (g genRunner) Call(ctx context.Context, method string, params, out any) error {
-	if method == "runtime.prepare_release" || method == "runtime.prepare_adopt" {
+	switch method {
+	case "runtime.prepare_release", "runtime.seal", "runtime.prepare_adopt", "runtime.ownership", "runtime.writer":
 		if !g.h.declaration().OwnershipEpoch {
-			return &rpc.Error{Code: "unsupported"}
+			return &rpc.Error{Code: "unsupported", Message: method + ": runner does not support ownership_epoch"}
 		}
 	}
 	return g.h.peer.Call(ctx, method, params, out)

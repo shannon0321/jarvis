@@ -102,8 +102,11 @@ until one does the older generation serves. The host (`node/runnergen`) then:
 - moves a live session only at a quiet boundary. A driver advertising `ownership_epoch` snapshots the
   session without stopping it. The successor validates that snapshot. The host journals it, seals the
   unchanged source against native writes, commits the successor registration and epoch, and verifies
-  adoption before releasing the predecessor. A driver without the capability retains its live turns.
-  Processless sessions can move through the offline batch protocol.
+  adoption before releasing the predecessor. A pre-`ownership_epoch` predecessor draining into an
+  `ownership_epoch` successor releases quiet sessions via legacy `runtime.release`, journals the record
+  immediately, and completes adoption on the successor (reconciling via `runtime.ownership`), while
+  active turns stay refused as busy until quiet. If the serving target itself lacks `ownership_epoch`,
+  live moves wait without retry storms; processless sessions can still move through the offline batch protocol.
 - keeps each session's epoch and unfinished record in `run/runners/session-ownership.json`. The host
   imports `session-epochs.json` on first use. A legacy host can rewrite its own journal during rollback
   without erasing a transfer. An interrupted move resumes at its recorded phase on the same registration. A lost adoption
