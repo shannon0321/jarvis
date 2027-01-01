@@ -65,6 +65,7 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 	var hints liveframes.ListHints
 	for {
 		var b []byte
+		var written chan struct{}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -76,7 +77,9 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 			keepAlive(hb)
 			c.helloAck(hb)
 		case b = <-c.out:
-			if hints.Hold(b) {
+			if b == nil {
+				b, written = restartFrame(), c.restartWritten
+			} else if hints.Hold(b) {
 				continue
 			}
 		case <-hints.Due:
@@ -118,6 +121,9 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 		wcancel()
 		if err != nil {
 			return err
+		}
+		if written != nil {
+			close(written)
 		}
 		c.recordSocketTraffic("websocket_frame", "written", int64(len(b)), 0)
 	}

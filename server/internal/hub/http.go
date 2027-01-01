@@ -1286,12 +1286,13 @@ type client struct {
 	canonicalContracts atomic.Bool
 	cancel             context.CancelFunc
 	done               <-chan struct{} // the connection ended
+	restartWritten     chan struct{}   // published by the single restart request on out
 	stopping           atomic.Bool
 	dropped            atomic.Bool // closed for falling behind (dropSlow): the close runs once, not once per send that finds it full
 
 	hub         *Hub
 	conn        *websocket.Conn
-	out         chan []byte
+	out         chan []byte // nil requests the restart notice after all preceding frames
 	mu          sync.Mutex
 	traffic     trafficAttribution // inferred once from the upgrade; hello may refine platform
 	subs        map[[2]string]bool
@@ -1480,7 +1481,7 @@ func (h *Hub) itemsToSubscribers(machineID, sessionID string, items []proto.Item
 
 func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
-	if h.wsStopping {
+	if h.wsStopping || h.stopping.Load() {
 		h.mu.Unlock()
 		http.Error(w, "hub stopping", http.StatusServiceUnavailable)
 		return
@@ -1551,8 +1552,9 @@ func (h *Hub) serveWS(w http.ResponseWriter, r *http.Request) {
 	hello := h.hello()
 	stream, after, resuming := resumeOf(r)
 	h.mu.Lock()
-	// Check under the registration lock so revocation either rejects this client or sees it to close it.
-	if h.wsStopping || h.isDeviceRevoked(c.device) {
+	// Registration must precede both the restart snapshot and any revocation
+	// sweep, or the client must leave without a hello.
+	if h.wsStopping || h.stopping.Load() || h.isDeviceRevoked(c.device) {
 		h.mu.Unlock()
 		return
 	}

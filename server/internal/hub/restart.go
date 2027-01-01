@@ -3,9 +3,10 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"time"
+
 	"github.com/shannon0321/jarvis/server/internal/hub/liveframes"
 	"github.com/shannon0321/jarvis/server/internal/proto"
-	"time"
 )
 
 const restartBackIn = 3 * time.Second
@@ -23,27 +24,7 @@ func (h *Hub) beginStop() {
 	for _, srv := range servers {
 		srv.SetKeepAlivesEnabled(false)
 	}
-	b, _ := json.Marshal(map[string]any{"type": "hub_restarting", "back_in_ms": restartBackIn.Milliseconds()})
-	h.mu.Lock()
-	clients := make([]*client, 0, len(h.clients))
-	for c := range h.clients {
-		c.queue(b)
-		clients = append(clients, c)
-	}
-	h.mu.Unlock()
-	// Let it reach them before the close frame does (stopWebSockets), briefly: a suspended phone never reads it.
-	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		pending := false
-		for _, c := range clients {
-			if len(c.out) > 0 {
-				pending = true
-				break
-			}
-		}
-		if !pending {
-			break
-		}
-	}
+	h.announceRestart()
 	if h.slot != nil {
 		// Bus replies belong to these handlers. Keep the bus until they
 		// finish, including a resident handover longer than a shutdown step.
@@ -58,6 +39,37 @@ func (h *Hub) beginStop() {
 		h.saveMachineEntries(ctx)
 		return nil
 	})
+}
+
+// announceRestart gives all writers one shared window before stopWebSockets
+// sends 1001. A writer can have the last frame in hand with an empty queue.
+func (h *Hub) announceRestart() {
+	ctx, cancel := context.WithTimeout(h.shutdown.start(), 300*time.Millisecond)
+	defer cancel()
+	clients := h.clientSnapshot(nil)
+	pending := clients[:0]
+	for _, c := range clients {
+		if c.role == roleScoped || c.dropped.Load() {
+			continue
+		}
+		c.restartWritten = make(chan struct{})
+		if c.enqueue(nil) {
+			pending = append(pending, c)
+		}
+	}
+	for _, c := range pending {
+		select {
+		case <-c.restartWritten:
+		case <-c.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func restartFrame() []byte {
+	b, _ := json.Marshal(map[string]any{"type": "hub_restarting", "back_in_ms": restartBackIn.Milliseconds()})
+	return b
 }
 
 func (h *Hub) publishLiveDelta(machineID string, delta proto.SessionTextDelta) {

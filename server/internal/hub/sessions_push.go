@@ -502,6 +502,11 @@ func mapIdentity(have map[string][]byte) uintptr { return reflect.ValueOf(have).
 // queue puts b on the client's way out; a client 512 messages behind is dropped (it would miss this one for good
 // now that nothing is sent twice) and resyncs when it reconnects. The result reports queue admission, not delivery.
 func (c *client) queue(b []byte) bool {
+	// Only the shutdown path can put a nil control entry on the writer's FIFO.
+	return b != nil && c.enqueue(b)
+}
+
+func (c *client) enqueue(b []byte) bool {
 	select {
 	case c.out <- b:
 		return true

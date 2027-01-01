@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -23,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
 	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
 	"github.com/shannon0321/jarvis/server/internal/dbpath"
+	"github.com/shannon0321/jarvis/server/internal/hub/wsrelay"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/update"
 )
@@ -306,6 +308,152 @@ func closeReason(err error) string {
 		return ce.Reason
 	}
 	return ""
+}
+
+func newRestartSocketHub(t *testing.T) *Hub {
+	t.Helper()
+	h := newTestHub(t)
+	h.shutdown = newShutdownBudget(h.cfg)
+	t.Cleanup(h.shutdown.close)
+	return h
+}
+
+func startRestartWriter(t *testing.T, h *Hub, s wsWriter) *client {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	c := &client{out: make(chan []byte, 512), done: ctx.Done()}
+	addTestClient(h, c)
+	socket := &wsrelay.Connection{Context: ctx, Cancel: cancel}
+	socket.StartWriter(func() { _ = c.writeWS(ctx, s, func(heartbeatConfig) {}) })
+	return c
+}
+
+func TestRestartWaitsForNoticeWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRestartSocketHub(t)
+		// Park the writer on the queue. The send hands it the frame directly,
+		// but Write cannot finish until the test accepts the bytes.
+		s := &heartbeatSocket{writes: make(chan []byte)}
+		c := startRestartWriter(t, h, s)
+		synctest.Wait()
+		start := time.Now()
+		stopped := make(chan struct{})
+		go func() { h.beginStop(); close(stopped) }()
+		synctest.Wait()
+		if !h.mu.TryLock() {
+			t.Fatal("restart held the registry lock while writing")
+		}
+		h.mu.Unlock()
+		select {
+		case <-stopped:
+			t.Errorf("beginStop allowed close before Write completed (queued=%d)", len(c.out))
+		default:
+		}
+		var notice struct {
+			Type     string
+			BackInMS int `json:"back_in_ms"`
+		}
+		if err := json.Unmarshal(<-s.writes, &notice); err != nil || notice.Type != "hub_restarting" || notice.BackInMS != 3000 {
+			t.Fatalf("restart notice = %+v, error = %v", notice, err)
+		}
+		<-stopped
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Errorf("completed write held shutdown for %v", elapsed)
+		}
+	})
+}
+
+func TestRestartSharesNoticeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRestartSocketHub(t)
+		slow := []*gatedSocket{{gate: make(chan struct{})}, {gate: make(chan struct{})}}
+		for _, s := range slow {
+			startRestartWriter(t, h, s)
+		}
+		ready := &heartbeatSocket{writes: make(chan []byte, 1)}
+		startRestartWriter(t, h, ready)
+		synctest.Wait()
+		start := time.Now()
+		h.beginStop()
+		if elapsed := time.Since(start); elapsed != 300*time.Millisecond {
+			t.Errorf("restart wait = %v, want one 300ms deadline", elapsed)
+		}
+		if len(ready.writes) != 1 || len(slow[0].seqs()) != 1 || len(slow[1].seqs()) != 1 {
+			t.Fatal("a stalled peer blocked another writer's notice")
+		}
+	})
+}
+
+type failedRestartSocket struct{ heartbeatSocket }
+
+func (*failedRestartSocket) Write(context.Context, websocket.MessageType, []byte) error {
+	return net.ErrClosed
+}
+
+func TestRestartDoesNotWaitOnFailedWriters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRestartSocketHub(t)
+		c := startRestartWriter(t, h, &failedRestartSocket{})
+		full := &client{out: make(chan []byte, 1)}
+		full.queue([]byte(`{"type":"hello"}`))
+		addTestClient(h, full)
+		start := time.Now()
+		h.beginStop()
+		if elapsed := time.Since(start); elapsed != 0 || !full.dropped.Load() {
+			t.Fatalf("wait = %v, full client dropped = %v", elapsed, full.dropped.Load())
+		}
+		select {
+		case <-c.done:
+		default:
+			t.Fatal("failed write still active")
+		}
+	})
+}
+
+func TestRestartNoticeRespectsRemainingShutdownBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newRestartSocketHub(t)
+		h.shutdown.timeout = 40 * time.Millisecond
+		startRestartWriter(t, h, &gatedSocket{gate: make(chan struct{})})
+		synctest.Wait()
+		start := time.Now()
+		h.beginStop()
+		if elapsed := time.Since(start); elapsed != h.shutdown.timeout {
+			t.Fatalf("notice wait = %v, shutdown budget = %v", elapsed, h.shutdown.timeout)
+		}
+	})
+}
+
+func TestRestartFencesWebSocketRegistration(t *testing.T) {
+	h := newRestartSocketHub(t)
+	store := &blockedDeviceSessionStore{meshStore: newMeshStore(), entered: make(chan struct{}), release: make(chan struct{})}
+	const token = "jd_restart_registration"
+	store.tokens[hashToken(token)] = hubstore.DeviceToken{ID: "dev_restart", Role: roleFull}
+	h.store = store
+	server := httptest.NewServer(h.routes())
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, server.URL+"/api/v1/ws", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	// The upgrade succeeded but the socket is not yet in the restart snapshot.
+	select {
+	case <-store.entered:
+	case <-ctx.Done():
+		t.Fatal("upgrade did not reach device registration")
+	}
+	h.beginStop()
+	close(store.release)
+	if _, _, err := conn.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("expected rejection before hello, read error = %v", err)
+	}
+	h.wsHandlers.Wait()
 }
 
 // TestListenInherited: a socket passed the way systemd does (fd 3, LISTEN_FDS, LISTEN_PID) is used for its port.
