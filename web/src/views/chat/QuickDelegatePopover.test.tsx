@@ -34,6 +34,7 @@ const reply = { chatKey: "m1/s1", chatTitle: "Fix login", itemId: "r1#0", text: 
 beforeAll(async () => { await import("./QuickDelegatePopover"); });
 
 beforeEach(() => {
+  vi.useFakeTimers();
   screen.phone = false;
   reset();
   Object.assign(getState(), {
@@ -48,7 +49,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  vi.useFakeTimers();
   // whatever a test left open is closed by its ✕, and its root unmounts after the sheet's exit
   for (const x of document.querySelectorAll<HTMLElement>(`[role="dialog"] button[aria-label="${t("ui-atoms.close")}"]`)) act(() => x.click());
   act(() => void vi.advanceTimersByTime(1000));

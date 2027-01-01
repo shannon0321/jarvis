@@ -54,7 +54,9 @@ type fakeHub struct {
 	// beforeAssistantSend blocks a relay before its reply, without holding the fake's lock.
 	beforeAssistantSend func()
 	// beforeSessionGet runs once before checking an answer's destination, with no fake lock held.
-	beforeSessionGet    func()
+	beforeSessionGet func()
+	// beforeNodeCall runs by method before deviceCall acquires f.mu, so blocking test hooks cannot deadlock Hello/Broadcast.
+	beforeNodeCall      map[string]func()
 	afterList           map[string]func()
 	sendHangs           bool
 	hello               Hello
@@ -393,6 +395,12 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 				return nil, err
 			}
 		}
+	}
+	f.mu.Lock()
+	before := f.beforeNodeCall[p.Method]
+	f.mu.Unlock()
+	if before != nil {
+		before()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -214,16 +214,27 @@ func acceptedWithPulls(t *testing.T, args, probeCaps, deliveryLink bool, state s
 	}
 	repoLinks = append(repoLinks, repository.LinkInput{URL: "https://code.example.com/team/repo/pull/10", Role: "reference"})
 
+	f.mu.Lock()
+	if f.beforeNodeCall == nil {
+		f.beforeNodeCall = map[string]func(){}
+	}
+	f.beforeNodeCall[proto.MethodConditionProbe] = func() {
+		fx.mu.Lock()
+		hook := fx.onProbe
+		fx.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
+	f.mu.Unlock()
+
 	f.answerNode(proto.MethodConditionProbe, func(device string, raw json.RawMessage) (any, error) {
 		var p proto.ConditionProbe
 		_ = json.Unmarshal(raw, &p)
 		fx.mu.Lock()
 		fx.probes++
-		curState, curErr, hook := fx.state, fx.probeEr, fx.onProbe
+		curState, curErr := fx.state, fx.probeEr
 		fx.mu.Unlock()
-		if hook != nil {
-			hook()
-		}
 		if device != "server" || p.Command != "delivery_link" || len(p.Args) != 3 || !allowed[p.Args[2]] {
 			t.Errorf("probe on %s: %+v", device, p)
 		}

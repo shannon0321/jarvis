@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,10 @@ func (m *memRepoStore) TodoRepositories(_ context.Context, id string) (repositor
 		return repository.TaskSet{}, m.todoReposErr
 	}
 	if set, ok := m.sets[id]; ok {
+		set.Repositories = slices.Clone(set.Repositories)
+		for i := range set.Repositories {
+			set.Repositories[i].Links = slices.Clone(set.Repositories[i].Links)
+		}
 		return set, nil
 	}
 	return repository.TaskSet{SchemaVersion: 1, TodoID: id, Repositories: []repository.TaskRepository{}}, nil
