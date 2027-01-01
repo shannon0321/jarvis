@@ -33,6 +33,7 @@ func TestNotifyRawIsTheSameLine(t *testing.T) {
 		json.RawMessage(`null`), json.RawMessage(`"é\u00e9"`), json.RawMessage(`12e3`),
 		json.RawMessage(`{"a":`), json.RawMessage(`[1,2,]`), json.RawMessage("{\"bad\":\"\xff\"}"), json.RawMessage("  "),
 		json.RawMessage(``), json.RawMessage(nil), map[string]any{"html": "<&>"},
+		nil, false, "", 0, map[string]any{"sessions": []json.RawMessage{json.RawMessage(`{"id":}`)}},
 	} {
 		var got bytes.Buffer
 		err := New("t", &got).Notify("e", params)
@@ -49,6 +50,58 @@ func sessionList(size int) json.RawMessage {
 		b = fmt.Appendf(b, `{"id":"s%06d","title":"a <b>session</b> & more","cwd":"/home/u/work"},`, i)
 	}
 	return append(b[:len(b)-1], "]}"...)
+}
+
+// A runner publishes a typed envelope around the cached JSON of each session.
+func runtimeSessionParams(tb testing.TB, size int) map[string]any {
+	tb.Helper()
+	var list struct{ Sessions []json.RawMessage }
+	if err := json.Unmarshal(sessionList(size), &list); err != nil {
+		tb.Fatal(err)
+	}
+	return map[string]any{"sessions": list.Sessions}
+}
+
+func TestNotifyRuntimeSessionsPreservesWireAndFrameBudget(t *testing.T) {
+	params := runtimeSessionParams(t, 1024)
+	for _, event := range []string{"runtime.sessions", "", "a<\n\"é"} {
+		want, err := oldNotify(event, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		p := New("t", &got)
+		p.Limits.FrameBytes = len(want) - 1
+		if err := p.Notify(event, params); err != errFrameBudget || got.Len() != 0 {
+			t.Fatalf("oversized %q wrote %d bytes, err = %v", event, got.Len(), err)
+		}
+		p.Limits.FrameBytes = len(want)
+		if err := p.Notify(event, params); err != nil || !bytes.Equal(got.Bytes(), want) {
+			t.Fatalf("notification %q differs at the frame limit, err = %v", event, err)
+		}
+	}
+}
+
+func TestNotifyRuntimeSessionsAllocatesOneLine(t *testing.T) {
+	p, params := New("t", io.Discard), runtimeSessionParams(t, 260<<10)
+	per := notifyAllocatedBytes(t, func() error { return p.Notify("runtime.sessions", params) })
+	if per > notifyRawAllocationLimit && !raceEnabled {
+		t.Errorf("typed session notification allocated %d bytes, want at most %d", per, notifyRawAllocationLimit)
+	}
+}
+
+func BenchmarkNotifyRuntimeSessions(b *testing.B) {
+	for _, size := range []int{39 << 10, 260 << 10} {
+		b.Run(fmt.Sprintf("%dK", size>>10), func(b *testing.B) {
+			p, params := New("t", io.Discard), runtimeSessionParams(b, size)
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := p.Notify("runtime.sessions", params); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 // BenchmarkNotifyRaw sends a computer's session list (50 and 200 sessions' worth) as encoded params.

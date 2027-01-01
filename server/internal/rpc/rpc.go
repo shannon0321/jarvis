@@ -33,7 +33,7 @@ type message struct {
 	Params json.RawMessage `json:"params,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  *Error          `json:"error,omitempty"`
-	// line is the whole line, written already (Marshaled params); nothing else is set.
+	// line holds the entire encoded line when set.
 	line []byte
 }
 
@@ -521,14 +521,17 @@ func (p *Peer) write(m message, r route) error {
 	return p.writeContext(context.Background(), m, r)
 }
 
-// encodeLine is marshal(m) and its newline, encoded into one buffer: the same bytes and errors without copying the
-// line once more to append the newline.
 func encodeLine(m message) ([]byte, error) {
 	if m.line != nil {
 		return m.line, nil
 	}
+	return marshalLine(m)
+}
+
+// marshalLine encodes a value and its terminating newline into one buffer.
+func marshalLine(v any) ([]byte, error) {
 	var b bytes.Buffer
-	if err := plainEncoder(&b).Encode(m); err != nil {
+	if err := plainEncoder(&b).Encode(v); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
@@ -539,11 +542,8 @@ func encodeLine(m message) ([]byte, error) {
 // given, so only the first hop can leave them out. Escapes already in a json.RawMessage stay as they are, and U+2028
 // and U+2029 are still escaped, as encoding/json does without HTML escaping.
 func marshal(v any) ([]byte, error) {
-	var b bytes.Buffer
-	if err := plainEncoder(&b).Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+	line, err := marshalLine(v)
+	return bytes.TrimSuffix(line, []byte("\n")), err
 }
 
 // plainEncoder is an encoder to w that leaves < > & as they are (marshal).
@@ -762,17 +762,20 @@ func (p *Peer) NotifyContext(ctx context.Context, event string, params any) erro
 		}
 		params = json.RawMessage(raw)
 	}
-	// Bytes already encoded go into the envelope as they are: its encoder checks and compacts them as this one would,
-	// with the same errors, so the line is the same without encoding them twice (a computer's session list each time
-	// it changes). An empty one is what json.Marshal says it is (an error).
+	// Raw JSON already fits the wire message. Its encoder checks and compacts it.
 	if raw, ok := params.(json.RawMessage); ok && len(raw) > 0 {
 		return p.writeContext(ctx, message{Event: event, Params: raw}, r)
 	}
-	raw, err := marshal(params)
+	// Encode typed params directly in the envelope so a session list is
+	// never copied and scanned a second time. Nil params are explicit null.
+	line, err := marshalLine(struct {
+		Event  string `json:"event,omitempty"`
+		Params any    `json:"params"`
+	}{event, params})
 	if err != nil {
 		return err
 	}
-	return p.writeContext(ctx, message{Event: event, Params: raw}, r)
+	return p.writeContext(ctx, message{line: line}, r)
 }
 
 func (p *Peer) Close(err error) {
