@@ -170,6 +170,40 @@ func TestTheLook(t *testing.T) {
 	}
 }
 
+func TestOnlyRepliesToAssistantsSkipTheLook(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	var judged []string
+	alice.Configure = func(d *rooms.Dependencies) {
+		d.Judge = func(_ context.Context, draft rooms.Draft) rooms.Slip {
+			judged = append(judged, draft.Text)
+			return rooms.ForAssistant
+		}
+	}
+	alice.Start()
+	human := say(t, n, bob, bob, room, "The report is ready.")
+	assistant, err := bob.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "The export is ready."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	alice.Told, bob.Told = nil, nil
+
+	reply := postReply(t, alice, room, assistant.Line, "Check the export")
+	held := postReply(t, alice, room, human, "Check the report")
+	n.Advance(5 * time.Second)
+	n.Sync()
+	if !slices.Equal(judged, []string{"Check the report"}) {
+		t.Errorf("judged %q, want only the reply to the person", judged)
+	}
+	if line, ok, err := alice.Store.Line(t.Context(), held); err != nil || !ok || line.Held != assistantwire.RoomHeldForAssistant || line.Seq != 0 {
+		t.Errorf("reply to the person: held=%q seq=%d err=%v", line.Held, line.Seq, err)
+	}
+	if turns := bob.Turns(room); len(turns) != 1 || turns[0].Call.ID != reply || turns[0].Call.Seq == 0 ||
+		turns[0].Quote == nil || turns[0].Quote.ID != assistant.Line || len(alice.Turns(room)) != 0 {
+		t.Errorf("want one numbered follow-up for the quoted assistant, got %+v", turns)
+	}
+}
+
 // A line the member released may have reached the host when the owner takes it back: then the host's number brings it
 // back, so that both sides read the same.
 func TestTakeBackAfterItMayHaveArrived(t *testing.T) {

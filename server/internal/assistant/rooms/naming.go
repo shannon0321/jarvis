@@ -105,15 +105,22 @@ type address struct {
 	human                 bool
 }
 
+// The local address book for a line, pinned by roomstore.recordNames.
+type callName struct {
+	Side      string `json:"side"`
+	Name      string `json:"name"`
+	Assistant string `json:"assistant"`
+	Quoted    bool   `json:"quoted"` // The quoted line was written by this assistant.
+}
+
+type addressBook []callName
+
 // The longest full name wins. At equal length the existing assistant address
 // wins unless a space after the mark explicitly selects a person.
-func addressAt(tail, writer string, people []assistantwire.RoomPerson) (address, int) {
+func (names addressBook) at(tail, writer string) (address, int) {
 	tail, personOnly := strings.CutPrefix(tail, " ")
 	var matches []address
-	for _, p := range people {
-		if p.Left {
-			continue
-		}
+	for _, p := range names {
 		for _, a := range [...]address{{p.Side, p.Name, p.Assistant, true}, {p.Side, p.Assistant, p.Name, false}} {
 			if personOnly && !a.human || !matchesName(tail, a.name) {
 				continue
@@ -165,6 +172,16 @@ type addresses struct {
 }
 
 func addressesIn(text, writer string, assistant bool, people []assistantwire.RoomPerson) addresses {
+	names := make(addressBook, 0, len(people))
+	for _, p := range people {
+		if !p.Left {
+			names = append(names, callName{Side: p.Side, Name: p.Name, Assistant: p.Assistant})
+		}
+	}
+	return names.resolve(text, writer, assistant)
+}
+
+func (names addressBook) resolve(text, writer string, assistant bool) addresses {
 	var out addresses
 	var plain strings.Builder
 	end := 0
@@ -177,7 +194,7 @@ func addressesIn(text, writer string, assistant bool, people []assistantwire.Roo
 			continue
 		}
 		start := i + utf8.RuneLen(mark)
-		a, n := addressAt(text[start:], writer, people)
+		a, n := names.at(text[start:], writer)
 		if n == 0 {
 			continue
 		}
@@ -193,6 +210,15 @@ func addressesIn(text, writer string, assistant bool, people []assistantwire.Roo
 			}
 		} else if !(assistant && a.side == writer) && !slices.ContainsFunc(out.calls, func(m Mention) bool { return m.Side == a.side }) {
 			out.calls = append(out.calls, Mention{Side: a.side, Name: a.name})
+		}
+	}
+	// Even a human or ambiguous address takes precedence over a quote.
+	if end == 0 && !assistant {
+		for _, p := range names {
+			if p.Quoted {
+				out.calls = []Mention{{Side: p.Side, Name: p.Assistant}}
+				break
+			}
 		}
 	}
 	plain.WriteString(text[end:])

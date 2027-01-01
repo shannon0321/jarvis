@@ -123,7 +123,19 @@ func (d *Domain) look(l roomstore.Line) {
 		}
 		ctx, cancel := context.WithTimeout(d.background(), left)
 		defer cancel()
-		draft, err := d.draft(ctx, l)
+		r, me, err := d.find(ctx, l.Room)
+		if err != nil {
+			d.deps.Logf("rooms: look at %s: %v", l.ID, err)
+			return
+		}
+		// A reply can address an assistant outside the draft's recent history.
+		if l.ReplyTo != "" {
+			target, found, err := d.store().Line(ctx, l.ReplyTo)
+			if err == nil && found && assistantQuote(r, target) {
+				return
+			}
+		}
+		draft, err := d.draft(ctx, r, me, l)
 		if err != nil {
 			d.deps.Logf("rooms: look at %s: %v", l.ID, err)
 			return
@@ -147,12 +159,18 @@ func (d *Domain) looked(room, line string) {
 	d.with(room, func(l *live) { delete(l.looked, line) })
 }
 
-// draft is what the look reads: the line and the lines before it.
-func (d *Domain) draft(ctx context.Context, l roomstore.Line) (Draft, error) {
-	r, me, err := d.find(ctx, l.Room)
-	if err != nil {
-		return Draft{}, err
+// Only a public message by a current participant's assistant can address a reply.
+func assistantQuote(r roomstore.Room, target roomstore.Line) bool {
+	if target.Room != r.ID || !target.Assistant || target.Seq <= 0 || target.Held != "" ||
+		target.Kind != assistantwire.RoomKindSaid && target.Kind != assistantwire.RoomKindAsk {
+		return false
 	}
+	author, ok := person(r, target.Side)
+	return ok && author.Left == nil
+}
+
+// draft is what the look reads: the line and the lines before it.
+func (d *Domain) draft(ctx context.Context, r roomstore.Room, me string, l roomstore.Line) (Draft, error) {
 	room, err := d.view(ctx, r, me)
 	if err != nil {
 		return Draft{}, err

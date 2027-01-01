@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms"
+	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomagent"
 	"github.com/shannon0321/jarvis/server/internal/assistant/rooms/roomstest"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/dbtest"
@@ -181,6 +182,99 @@ func TestHumanMentionsAndQuoteAcrossAPair(t *testing.T) {
 		if len(lines) != 3 || lines[2].ReplyTo != target || !slices.Equal(lines[1].HumanMentions, []string{alice.SideOf(bob)}) || !slices.Equal(lines[2].HumanMentions, []string{bob.SideOf(alice)}) {
 			t.Errorf("%s missing quote or mentions: %+v", side.Name, lines)
 		}
+	}
+}
+
+func postReply(t *testing.T, from *roomstest.Side, room, target, text string) string {
+	t.Helper()
+	in := assistantwire.RoomSay{ID: roomstest.ID("line_"), Text: text, ReplyTo: target}
+	status, _, raw := from.Route(http.MethodPost, "/api/v1/rooms/"+room+"/lines", in)
+	var got assistantwire.RoomLineView
+	if status != http.StatusOK || json.Unmarshal(raw, &got) != nil || got.ReplyTo != target || got.Held != assistantwire.RoomHeldFiveSeconds {
+		t.Fatalf("reply %d: %s", status, raw)
+	}
+	return in.ID
+}
+
+func TestHumanRepliesCallOnlyTheIntendedAssistant(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	n.Sync()
+	ctx := t.Context()
+	main := roomagent.New(roomagent.Dependencies{
+		Rooms:    func() roomagent.Rooms { return alice.Domain },
+		Outgoing: func(_ context.Context, _, _, text string) (string, error) { return text, nil },
+	})
+	if _, err := main.Tool(ctx, "main", "room_send", json.RawMessage(`{"room_id":"`+room+`","text":"Preview ready","outcome":"message"}`)); err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	preview := bob.Lines(room)[1]
+	if !preview.Assistant {
+		t.Fatal("Main post lost its author")
+	}
+	question := say(t, n, alice, bob, room, "@Kira what time?")
+	answer, err := bob.Domain.Send(ctx, rooms.Say{Room: room, Text: "Noon", Answers: question, Outcome: "conclusion"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	for _, tc := range []struct {
+		from, want *roomstest.Side
+		target     string
+		text       string
+	}{
+		{alice, alice, preview.ID, "Show me the preview"},
+		{bob, alice, preview.ID, "Where is it?"},
+		{bob, bob, answer.Line, "Is noon confirmed?"},
+		{alice, bob, answer.Line, "Which timezone?"},
+		{alice, bob, answer.Line, "@Kira please confirm @Kira"},
+		{alice, alice, answer.Line, "@Friday add it to my list"},
+		{bob, nil, preview.ID, "@Alice thanks"},
+		{bob, nil, preview.ID, "@Kira (Unknown) please check"},
+		{bob, nil, question, "Thanks for asking"},
+	} {
+		alice.Told, bob.Told = nil, nil
+		id := postReply(t, tc.from, room, tc.target, tc.text)
+		n.Advance(5 * time.Second)
+		n.Sync()
+		for _, s := range []*roomstest.Side{alice, bob} {
+			turns := s.Turns(room)
+			if s != tc.want {
+				if len(turns) != 0 {
+					t.Errorf("%q unexpectedly woke %s", tc.text, s.Name)
+				}
+				continue
+			}
+			if len(turns) != 1 {
+				t.Errorf("%q woke %s %d times, want once", tc.text, s.Name, len(turns))
+				continue
+			}
+			turn := turns[0]
+			if turn.Call.ID != id || turn.Call.Text != tc.text || turn.Quote == nil || turn.Quote.ID != tc.target ||
+				(turn.Owner != nil) != (tc.from == s) || turn.OnceID != rooms.DeliveryID(room, id, "") || turn.Returned {
+				t.Errorf("wrong request, quote or authority: %+v", turn)
+			}
+		}
+	}
+}
+
+func TestAssistantQuotesNeverCallByThemselves(t *testing.T) {
+	n, alice, bob, room := pair(t)
+	first, err := alice.Domain.Send(t.Context(), rooms.Say{Room: room, Text: "Ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Sync()
+	alice.Told, bob.Told = nil, nil
+	for _, s := range []*roomstest.Side{bob, alice} {
+		post, err := s.Domain.Send(t.Context(), rooms.Say{Room: room, ReplyTo: first.Line, Text: "Noted"})
+		if err != nil || len(post.Wakes) != 0 {
+			t.Fatalf("quote: %+v, %v", post, err)
+		}
+		n.Sync()
+	}
+	if len(alice.Told)+len(bob.Told) != 0 {
+		t.Fatal("assistant quote started another turn")
 	}
 }
 

@@ -320,6 +320,24 @@ func TestGroupMentionsSurviveRelayWithoutWakingPeopleAsAssistants(t *testing.T) 
 	}
 }
 
+func TestGroupReplyUsesTheQuotedSideAcrossTheHost(t *testing.T) {
+	p := five(t)
+	post := p.send(p.carol, "Available now")
+	before := p.turns()
+	id := postReply(t, p.bob, p.group, post.Line, "Please explain")
+	p.n.Advance(5 * time.Second)
+	p.n.Sync()
+	p.carol.Start()
+	p.n.Sync()
+	if got := p.woken(before); !slices.Equal(got, []string{"Carol"}) || len(p.carol.Turns(p.group)) != before[p.carol]+1 {
+		t.Fatalf("after relay and restart, woke %v", got)
+	}
+	turn := p.last(p.carol)
+	if turn.Call.ID != id || turn.Owner != nil || turn.Quote == nil || turn.Quote.ID != post.Line {
+		t.Fatalf("wrong peer input: %+v", turn)
+	}
+}
+
 func TestWhoALineWakes(t *testing.T) {
 	p := five(t)
 	before := p.turns()
