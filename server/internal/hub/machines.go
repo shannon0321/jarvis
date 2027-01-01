@@ -19,7 +19,10 @@ type pathInfo = devicewire.PathInfo
 
 // fleet guards Hub.machines and Hub.byID, which a report replaces.
 type fleet struct {
-	mu sync.Mutex
+	mu         sync.Mutex
+	revision   uint64 // attached peer changes, even when the same ID rejoins between probes
+	epoch      uint64
+	violations map[string]peerViolation
 }
 
 // machinesNow is every machine the apps see, in order.

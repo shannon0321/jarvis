@@ -209,10 +209,52 @@ type SourceGeneration struct {
 // SourceState is the installation owner's receipt for independently built roles.
 // A missing receipt leaves their build pairing unknown.
 type SourceState struct {
+	Epoch   uint64           `json:"epoch"`
 	Active  SourceGeneration `json:"active"`
 	Pending *struct {
+		Epoch           uint64                 `json:"epoch"`
+		Phase           string                 `json:"phase"`
+		Child           bool                   `json:"child"`
+		Changed         []string               `json:"changed"`
+		HandoverBy      int64                  `json:"handover_by"`
+		LocalNode       string                 `json:"local_node"`
+		ManagerDrain    *ManagerBinding        `json:"manager_drain"`
+		ManagerRelease  *ManagerBinding        `json:"manager_release"`
+		ResidentSettled bool                   `json:"resident_settled"`
+		ManagerWatch    string                 `json:"manager_watch"`
+		ManagerPeers    map[string]ManagerPeer `json:"manager_peers"`
+		Resident        struct {
+			UID     string `json:"uid"`
+			Version string `json:"version"`
+		} `json:"resident"`
 		Candidate SourceGeneration `json:"candidate"`
 	} `json:"pending"`
+}
+
+// ManagerBinding pins a source transaction to a resident and its connection
+// to the Manager. A resumed transport preserves the same pair.
+type ManagerBinding struct {
+	Resident   string `json:"resident_generation"`
+	Connection string `json:"manager_connection"`
+	Version    string `json:"version,omitempty"`
+}
+
+// ManagerPeer is the publisher's pin for one attached resident. Release is
+// scoped to a connection, including when the predecessor returns.
+type ManagerPeer struct {
+	UID     string          `json:"machine_uid"`
+	Pin     *ManagerBinding `json:"manager_drain,omitempty"`
+	Release *ManagerBinding `json:"manager_release,omitempty"`
+	Settled bool            `json:"settled,omitempty"`
+}
+
+// ManagerWindow is the slice of the source receipt a remote resident can see.
+// Only the Hub reads the installation receipt. Manager forwards it unchanged.
+type ManagerWindow struct {
+	Machine string `json:"machine_id"`
+	Epoch   uint64 `json:"epoch"`
+	Phase   string `json:"phase"`
+	ManagerPeer
 }
 
 func ReadSourceState(root string) (*SourceState, error) {

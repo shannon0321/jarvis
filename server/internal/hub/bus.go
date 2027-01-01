@@ -742,17 +742,12 @@ func managerNotAdmitted(method string, err error) bool {
 	if errors.Is(err, rpc.ErrNotSent) && errors.Is(err, rpc.ErrClosed) {
 		return true
 	}
-	var refusal *rpc.Error
-	var data struct {
-		Reloading bool `json:"manager_reloading"`
-	}
-	if !errors.As(err, &refusal) || refusal.Code != assistantwire.CodeAssistantOffline {
-		return false
-	}
 	// A routed HTTP error is an HTTPResponse. Only the admission fence
 	// itself returns this RPC code on a legacy http.request.
-	return method == assistantwire.MethodHTTP || method == assistantwire.MethodHTTPStreamed ||
-		json.Unmarshal(refusal.Data, &data) == nil && data.Reloading
+	if method == assistantwire.MethodHTTP || method == assistantwire.MethodHTTPStreamed {
+		return rpcCodeOf(err) == assistantwire.CodeAssistantOffline
+	}
+	return assistantwire.IsReloadRefusal(err)
 }
 
 // notifyBus sends service id a one-way event on its current connection.

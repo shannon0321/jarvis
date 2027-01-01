@@ -2129,6 +2129,7 @@ func TestManagerReloadDrainsRoomSync(t *testing.T) {
 			t.Fatalf("sync did not wait: %+v", answer(pending))
 		}
 		start := time.Now()
+		resume := b.PauseTools(r.s)
 		commit, why := b.Idle(ctx, r.s, nil, resident)
 		if commit == nil {
 			t.Fatalf("room sync held the binary reload: %s", why)
@@ -2151,6 +2152,21 @@ func TestManagerReloadDrainsRoomSync(t *testing.T) {
 		}
 		if ack := answer(poll(assistantwire.RoomWaitMax, next.Have)); len(ack.Lines) != 0 {
 			t.Fatalf("repeated a delivered line: %+v", ack)
+		}
+		resume()
+		// A late observation from a withdrawn candidate must not drain
+		// subsequent calls. No new Hub hello is needed to restore waits.
+		if claim, why := b.Idle(ctx, r.s, nil, resident); claim == nil {
+			t.Fatalf("late probe: %s", why)
+		}
+		resumed := poll(assistantwire.RoomWaitMax, next.Have)
+		synctest.Wait()
+		if b.answering != 1 {
+			t.Fatal("room poll did not resume after withdrawal")
+		}
+		r.mine("After withdrawal")
+		if got := answer(resumed); len(got.Lines) != 1 {
+			t.Fatalf("room after withdrawal: %+v", got)
 		}
 	})
 }

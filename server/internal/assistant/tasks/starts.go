@@ -1,10 +1,106 @@
 package tasks
 
 import (
+	"sync"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+// StartAdmission keeps automatic passes and their asynchronous effects on
+// the same side of a Manager handover. An admitted pass may finish dispatch
+// while the watcher is preparing, but nothing may start after Seal.
+type StartAdmission struct {
+	mu      sync.Mutex
+	active  int64
+	holds   int
+	sealed  bool
+	drained chan struct{}
+}
+
+func (a *StartAdmission) Load() int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.active
+}
+
+func (a *StartAdmission) BeginPass() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sealed || a.holds != 0 {
+		return false
+	}
+	a.active++
+	return true
+}
+
+func (a *StartAdmission) BeginEffect() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sealed {
+		return false
+	}
+	a.active++
+	return true
+}
+
+func (a *StartAdmission) Finish() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.active--
+	if a.active == 0 && a.drained != nil {
+		close(a.drained)
+		a.drained = nil
+	}
+}
+
+func (a *StartAdmission) Prepare() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.holds++
+}
+
+func (a *StartAdmission) Release() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.holds--
+}
+
+func (a *StartAdmission) Paused() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.holds != 0 || a.sealed
+}
+
+func (a *StartAdmission) Seal() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.active != 0 || a.sealed {
+		return false
+	}
+	a.sealed = true
+	return true
+}
+
+func (a *StartAdmission) Reopen() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sealed = false
+}
+
+// Join also covers shutdown without a successful idle probe.
+func (a *StartAdmission) Join() {
+	a.mu.Lock()
+	a.sealed = true
+	if a.active == 0 {
+		a.mu.Unlock()
+		return
+	}
+	a.drained = make(chan struct{})
+	done := a.drained
+	a.mu.Unlock()
+	<-done
+}
 
 // Start is the completion of one in-flight attempt, shared by every caller waiting on it.
 type Start struct {

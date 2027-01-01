@@ -866,7 +866,7 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 		response, err = r.startTurn(ctx, inputCtx, s, inputRPC, startParams())
 	}
 	if err != nil {
-		if native == "turn/steer" && method != proto.MethodSessionSteer && turnNotSteerable(err) {
+		if native == "turn/steer" && method != proto.MethodSessionSteer && TurnNotSteerable(err) {
 			// Busy like any running turn: the sender keeps the message for when it ends. An explicit steer keeps its refusal.
 			return nil, &rpc.Error{Code: assistantwire.CodeConversationBusy, Data: notDelivered}
 		}

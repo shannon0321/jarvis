@@ -681,6 +681,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	if id == "" { // a new Codex conversation: the thread's id is Codex's to pick
 		execution.ServiceTier = startTier
+		execution.FirstInputDeferred = !hasInput
 		if p, err = n.spawnCodexWithMode("", cwd, launcher, false, mode, execution); err != nil {
 			return "", err
 		}

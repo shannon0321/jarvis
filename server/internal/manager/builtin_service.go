@@ -592,7 +592,7 @@ func newBinaryWatch(out io.Writer) *binaryWatch {
 
 // next returns once another file is there that runs and the manager is idle (idle gives its Idle, nil while it has
 // none yet). False when ctx ends first.
-func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool {
+func (w *binaryWatch) next(ctx context.Context, idle func() *ServiceReload) bool {
 	// The transaction's atomic rename of this exact program is its wakeup.
 	// The periodic check also reconciles a missed filesystem event.
 	var events <-chan dirwatch.Event
@@ -606,7 +606,7 @@ func (w *binaryWatch) next(ctx context.Context, idle func() assistant.Idle) bool
 	return w.monitor(ctx, idle, events, faults)
 }
 
-func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, events <-chan dirwatch.Event, faults <-chan error) bool {
+func (w *binaryWatch) monitor(ctx context.Context, idle func() *ServiceReload, events <-chan dirwatch.Event, faults <-chan error) bool {
 	t := time.NewTicker(binaryCheck)
 	defer t.Stop()
 	for {
@@ -641,7 +641,9 @@ func (w *binaryWatch) monitor(ctx context.Context, idle func() assistant.Idle, e
 			continue
 		}
 		fmt.Fprintf(w.out, "assistant: %s was replaced (an update): starting again on the new one once nothing is going on\n", w.path)
-		return w.waitIdle(ctx, idle)
+		if w.waitIdle(ctx, fi, idle) {
+			return true
+		}
 	}
 }
 
@@ -651,15 +653,25 @@ type idleAnswer struct {
 	why    string
 }
 
-// waitIdle waits for a fresh idle result. A late check is discarded before it is tried again.
-func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) bool {
+// waitIdle holds the verified candidate's tool fence across short idle probes. A
+// withdrawn or superseded candidate gives up the fence without stopping the service.
+func (w *binaryWatch) waitIdle(ctx context.Context, candidate os.FileInfo, idle func() *ServiceReload) bool {
 	said := ""
+	var resume func()
 	var asked chan idleAnswer // an Idle asked and not answered yet
 	late := false             // asked has not answered in time
 	const noAnswer = "its check of what is going on does not answer"
-	for {
+	current := func() bool {
+		fi, err := os.Stat(w.path)
+		return err == nil && sameFile(fi, candidate)
+	}
+	for current() {
 		why := "it is not running yet"
 		if p := idle(); p != nil {
+			if resume == nil {
+				resume = p.PauseTools()
+				defer resume()
+			}
 			if late {
 				select {
 				case <-asked: // answered at last: too old to go by
@@ -672,7 +684,10 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 				go func(ch chan<- idleAnswer, most time.Duration) {
 					pctx, cancel := context.WithTimeout(ctx, most)
 					defer cancel()
-					commit, busy := p(pctx)
+					commit, busy := p.Check(pctx)
+					if pctx.Err() != nil {
+						commit, busy = nil, noAnswer
+					}
 					ch <- idleAnswer{commit, busy}
 				}(asked, idleCheck) // read here: the check may outlive this wait
 			}
@@ -682,6 +697,9 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 				case a := <-asked:
 					asked = nil
 					if a.commit != nil {
+						if ctx.Err() != nil || !current() {
+							return false
+						}
 						if a.commit() {
 							return true
 						}
@@ -708,6 +726,7 @@ func (w *binaryWatch) waitIdle(ctx context.Context, idle func() assistant.Idle) 
 		case <-time.After(binaryCheck):
 		}
 	}
+	return false
 }
 
 // restartOnNew starts this process again in place on the new file (the manager stopped). It checks the file once
@@ -774,7 +793,7 @@ var errRejoin = errors.New("rejoin from installed node")
 // managerHandover serves the installation owner's local control socket. A
 // reservation is held by the connection, so losing the requester reopens
 // admission. Only the Manager can commit the fresh idle result.
-func managerHandover(ctx context.Context, home, deploy string, idle assistant.Idle, resume, rejoin func()) (func(), error) {
+func managerHandover(ctx context.Context, home, deploy string, reload ServiceReload, resume, rejoin func()) (func(), error) {
 	dir := filepath.Join(home, "run")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
@@ -795,7 +814,7 @@ func managerHandover(ctx context.Context, home, deploy string, idle assistant.Id
 		return nil, err
 	}
 	serve := func(c net.Conn) {
-		handleHandover(ctx, c, deploy, idle, resume, rejoin)
+		handleHandover(ctx, c, deploy, reload, resume, rejoin)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -805,7 +824,7 @@ func managerHandover(ctx context.Context, home, deploy string, idle assistant.Id
 	return func() { ln.Close(); <-done }, nil
 }
 
-func handleHandover(ctx context.Context, c net.Conn, deploy string, idle assistant.Idle, resume, rejoin func()) {
+func handleHandover(ctx context.Context, c net.Conn, deploy string, reload ServiceReload, resume, rejoin func()) {
 	defer c.Close()
 	cancelRead := context.AfterFunc(ctx, func() { c.Close() })
 	defer cancelRead()
@@ -820,9 +839,11 @@ func handleHandover(ctx context.Context, c net.Conn, deploy string, idle assista
 	if req.Op != "rejoin" && (req.Op != "reserve" || deploy != "child" || req.Parent != os.Getppid()) {
 		return
 	}
+	release := reload.PauseTools()
+	defer release()
 	probe, cancel := context.WithTimeout(ctx, idleCheck)
 	defer cancel()
-	commit, why := idle(probe)
+	commit, why := reload.Check(probe)
 	if commit == nil || probe.Err() != nil || !commit() {
 		_ = json.NewEncoder(c).Encode(map[string]any{"ok": false, "reason": why})
 		return

@@ -25,7 +25,7 @@ func (h *Hub) sessionRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/continue-in-new-chat", h.withClientOp("start", h.withMachine(h.continueInNewChat)))
 	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/fork", h.withClientOp("fork", h.proxyBody(nodeproto.MethodSessionFork)))
 	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/close", h.withClientOp("close", h.proxyBody("session.close")))
-	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/queue", h.extensionControllable(h.withoutTerminalControls(h.proxyBody("session.queue.edit"))))
+	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/queue", h.extensionControllable(h.withoutTerminalControls(h.withClientOp("queue_edit", h.proxyBody("session.queue.edit")))))
 	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/queue/send-now", h.extensionControllable(h.withoutTerminalControls(h.withClientOp("send_now", h.proxyBody("session.queue.send_now"))))) // #6088, #12532
 	api.HandleFunc("POST /api/v1/sessions/{mid}/{sid}/rename", h.extensionControllable(h.withoutTerminalControls(h.withClientOp("rename", h.withMachine(h.renameSession)))))
 	api.HandleFunc("DELETE /api/v1/sessions/{mid}/{sid}", h.withMachine(h.deleteSession))

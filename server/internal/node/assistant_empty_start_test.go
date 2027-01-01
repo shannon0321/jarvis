@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/node/sessions"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 type emptyStartInput struct {
@@ -183,6 +185,378 @@ func TestAssistantEmptyStartSurvivesNodeRestart(t *testing.T) {
 	inputs := emptyStartUserInputs(t, f.file("stdin.jsonl"))
 	if len(inputs) != 1 || len(inputs[0].Message.Content) == 0 || inputs[0].Message.Content[len(inputs[0].Message.Content)-1].Text != message {
 		t.Fatalf("restart did not preserve exactly one first message: %+v", inputs)
+	}
+}
+
+func TestCodexPreparationRequiresTheSameDurableThread(t *testing.T) {
+	for _, tc := range []struct {
+		name, returned string
+		exists, resume bool
+	}{
+		{"empty start", testThread, true, false},
+		{"path assigned only", testThread, false, false},
+		{"unrelated read", "other-thread", true, false},
+		{"unrelated resume", "other-thread", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := codexTestNode(t)
+			withFakeHub(t, n)
+			p, c, app := newFakeCodex(t, n, t.TempDir())
+			p.model.FirstInputDeferred = !tc.resume
+			path := filepath.Join(p.cwd, "rollout-2026-11-01T01-27-25-"+testThread+".jsonl")
+			if tc.exists {
+				if err := os.WriteFile(path, []byte(`{"type":"session_meta","payload":{"id":"`+testThread+`"}}`+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app.results["thread/start"] = map[string]any{"thread": map[string]string{"id": testThread, "path": path}}
+			id, method := "", "thread/read"
+			if tc.resume {
+				id, method = testThread, "thread/resume"
+			}
+			app.results[method] = map[string]any{"thread": map[string]string{"id": tc.returned, "path": path}}
+			err := c.start(t.Context(), id, p.cwd, tc.resume)
+			if !tc.exists || tc.returned != testThread {
+				if err == nil || p.id != "" || c.threadID != "" || len(app.sent("turn/start")) != 0 {
+					t.Fatalf("unverified thread became ready: %q, %v", p.id, err)
+				}
+				return
+			}
+			var read struct {
+				ThreadID     string
+				IncludeTurns bool
+			}
+			requests := app.sent("thread/read")
+			if err != nil || p.id != testThread || n.transcriptPath(testThread) != path || len(requests) != 1 ||
+				json.Unmarshal(requests[0].Params, &read) != nil || read.ThreadID != testThread || !read.IncludeTurns || len(app.sent("turn/start")) != 0 {
+				t.Fatalf("empty thread not prepared: %q, %+v, %v", p.id, read, err)
+			}
+		})
+	}
+}
+
+func TestCodexMissingRolloutCannotStartAnotherThread(t *testing.T) {
+	n := codexTestNode(t)
+	probedLaunchers(t, map[string]string{"cx_test": "codex"})
+	_, err := n.spawnAssistant(testThread, t.TempDir(), "cx_test", false)
+	var refused *rpc.Error
+	if !errors.As(err, &refused) || refused.Code != proto.CodeResumeUnknown || deliveredOf(refused) != deliveredNone || len(n.procs) != 0 {
+		t.Fatalf("missing thread: %v", err)
+	}
+}
+
+func TestCodexSegmentWaitsForMatchingNativeInput(t *testing.T) {
+	n := codexTestNode(t)
+	n.dir = t.TempDir()
+	withFakeHub(t, n)
+	probedLaunchers(t, map[string]string{"cx_test": "codex"})
+	p, c, app := newFakeCodex(t, n, t.TempDir())
+	p.id, c.threadID = testThread, testThread
+	p.fingerprint = n.executionFingerprint(p.launcher, p.model)
+	n.procs[testThread] = p
+	n.state.Put(testThread, sessions.Record{Launcher: p.launcher, Cwd: p.cwd, OriginKnown: true})
+	app.results["turn/start"] = map[string]any{"turn": map[string]string{"id": "turn", "status": "inProgress"}}
+	app.results["turn/steer"] = map[string]string{"turnId": "turn"}
+	for _, method := range []string{"turn/start", "turn/steer"} {
+		client := "input-" + method
+		params := map[string]any{"session_id": testThread, "client_msg_id": client, "reserve_dispatch": true}
+		receipt := func() assistantwire.SegmentReceipt {
+			t.Helper()
+			raw, err := nodeCall(t, n, "assistant.segment.input", params)
+			var result assistantwire.SegmentReceipt
+			if err != nil || json.Unmarshal(raw, &result) != nil {
+				t.Fatalf("receipt: %s %v", raw, err)
+			}
+			return result
+		}
+		grant := receipt()
+		delete(params, "reserve_dispatch")
+		params["dispatch_id"], params["text"] = grant.DispatchID, "continue"
+		raw, err := nodeCall(t, n, "assistant.send", params)
+		accepted, applied := assistantwire.SegmentInputResult(raw)
+		if err != nil || !accepted || applied {
+			t.Fatalf("%s admission: %s %v", method, raw, err)
+		}
+		var sent struct{ ThreadID, ClientUserMessageID string }
+		calls := app.sent(method)
+		if len(calls) != 1 || json.Unmarshal(calls[0].Params, &sent) != nil || sent.ThreadID != testThread || sent.ClientUserMessageID != client {
+			t.Fatalf("%s wrong delivery identity: %+v", method, sent)
+		}
+		complete := func(thread, id string) {
+			codexEvent(t, c, "item/completed", map[string]any{"threadId": thread, "turnId": "turn",
+				"item": map[string]string{"id": "native", "type": "userMessage", "clientId": id}})
+		}
+		complete("other-thread", client)
+		complete(testThread, "other-client")
+		if r := receipt(); !r.Accepted || r.Applied {
+			t.Fatalf("foreign event applied the input: %+v", r)
+		}
+		complete(testThread, client)
+		if r := receipt(); !r.Applied || !r.Accepted {
+			t.Fatalf("missing native receipt: %+v", r)
+		}
+		if _, err := nodeCall(t, n, "assistant.send", params); err != nil || len(app.sent(method)) != 1 {
+			t.Fatalf("dispatch replay called %s again: %v", method, err)
+		}
+	}
+}
+
+func TestCodexSegmentApplicationCanPrecedeTheStartReply(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		applied, lost bool
+	}{
+		{"early completion", true, false},
+		{"lost reply after application", true, true},
+		{"lost reply without evidence", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const client = "original-client"
+			n := codexTestNode(t)
+			n.dir = t.TempDir()
+			withFakeHub(t, n)
+			probedLaunchers(t, map[string]string{"cx_test": "codex"})
+			p := &assistantProc{id: testThread, agent: "codex", launcher: "cx_test", cwd: t.TempDir(), exited: make(chan struct{})}
+			p.fingerprint = n.executionFingerprint(p.launcher, p.model)
+			c := &codexConn{n: n, p: p, threadID: testThread}
+			p.cx = c
+			n.procs[testThread] = p
+			n.state.Put(testThread, sessions.Record{Launcher: p.launcher, Cwd: p.cwd, OriginKnown: true})
+			ended := make(chan struct{})
+			starts := 0
+			c.transport = n.codexClient().Bind(func(raw []byte) error {
+				var msg codexMessage
+				var args struct{ ThreadID, ClientUserMessageID string }
+				if json.Unmarshal(raw, &msg) != nil || msg.Method != "turn/start" || json.Unmarshal(msg.Params, &args) != nil ||
+					args.ThreadID != testThread || args.ClientUserMessageID != client {
+					t.Fatalf("wrong native request: %s", raw)
+				}
+				starts++
+				if tc.applied {
+					codexEvent(t, c, "item/completed", map[string]any{"threadId": args.ThreadID, "turnId": "original-turn",
+						"item": map[string]string{"type": "userMessage", "id": "native-input", "clientId": args.ClientUserMessageID}})
+				}
+				if tc.lost {
+					close(ended)
+				} else {
+					c.receive(codexMessage{ID: msg.ID, Result: json.RawMessage(`{"turn":{"id":"original-turn","status":"inProgress"}}`)})
+				}
+				return nil
+			}, ended, nil)
+			params := map[string]any{"session_id": testThread, "client_msg_id": client, "reserve_dispatch": true}
+			raw, err := nodeCall(t, n, "assistant.segment.input", params)
+			var grant assistantwire.SegmentReceipt
+			if err != nil || json.Unmarshal(raw, &grant) != nil || grant.DispatchID == "" {
+				t.Fatalf("admission: %s %v", raw, err)
+			}
+			delete(params, "reserve_dispatch")
+			params["dispatch_id"], params["text"] = grant.DispatchID, "continue"
+			raw, err = nodeCall(t, n, "assistant.send", params)
+			if (err != nil) != tc.lost || starts != 1 {
+				t.Fatalf("start: %s, %v, attempts=%d", raw, err, starts)
+			}
+			// A replacement Node has only the original grant and its durable receipt.
+			next, _ := testNode(t)
+			next.dir = n.dir
+			raw, err = nodeCall(t, next, "assistant.segment.input", params)
+			var result assistantwire.SegmentReceipt
+			if err != nil || json.Unmarshal(raw, &result) != nil || result.Applied != tc.applied ||
+				result.Accepted != tc.applied || result.Refused || result.Undispatched {
+				t.Fatalf("recovered receipt: %s %v", raw, err)
+			}
+			t.Logf("native starts=%d reply lost=%t recovered accepted=%t applied=%t", starts, tc.lost, result.Accepted, result.Applied)
+		})
+	}
+}
+
+func codexGrantFixture(t *testing.T, main bool) (*Node, *codexConn, *fakeAppServer, map[string]any) {
+	t.Helper()
+	n := codexTestNode(t)
+	n.dir = t.TempDir()
+	withFakeHub(t, n)
+	probedLaunchers(t, map[string]string{"cx_test": "codex"})
+	p, c, app := newFakeCodex(t, n, t.TempDir())
+	p.id, c.threadID, p.model.IsMain = testThread, testThread, main
+	p.fingerprint = n.executionFingerprint(p.launcher, p.model)
+	n.procs[testThread] = p
+	n.state.Put(testThread, sessions.Record{Launcher: p.launcher, Cwd: p.cwd, OriginKnown: true, IsMain: main})
+	app.results["turn/start"] = map[string]any{"turn": map[string]string{"id": "turn", "status": "inProgress"}}
+	params := map[string]any{"session_id": testThread, "client_msg_id": "original", "reserve_dispatch": true}
+	params["require_native"] = true
+	grant := codexGrantReceipt(t, n, params)
+	if grant.SessionID != testThread || grant.DispatchID == "" {
+		t.Fatalf("unbound grant: %+v", grant)
+	}
+	delete(params, "require_native")
+	delete(params, "reserve_dispatch")
+	params["dispatch_id"], params["is_main"] = grant.DispatchID, main
+	params["text"] = "same opening words, original"
+	return n, c, app, params
+}
+
+func codexGrantReceipt(t *testing.T, n *Node, params map[string]any) assistantwire.SegmentReceipt {
+	t.Helper()
+	raw, err := nodeCall(t, n, "assistant.segment.input", params)
+	var receipt assistantwire.SegmentReceipt
+	if err != nil || json.Unmarshal(raw, &receipt) != nil {
+		t.Fatalf("receipt: %s %v", raw, err)
+	}
+	return receipt
+}
+
+func TestCodexGrantRejectsTextAndRequiresNativeApplication(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		main   bool
+		text   string
+	}{
+		{"session.send", false, "same opening words, original"},
+		{"session.send", false, "same opening words, different"},
+		{"assistant.send", true, "same opening words, original"},
+	} {
+		t.Run(tc.method+"/"+tc.text, func(t *testing.T) {
+			n, c, app, params := codexGrantFixture(t, tc.main)
+			raw, err := nodeCall(t, n, tc.method, params)
+			if accepted, applied := assistantwire.SegmentInputResult(raw); err != nil || !accepted || applied {
+				t.Fatalf("admission: %s %v", raw, err)
+			}
+			event := func(thread, client string) {
+				codexEvent(t, c, "item/completed", map[string]any{"threadId": thread, "turnId": "turn",
+					"item": map[string]string{"type": "userMessage", "id": "exact", "clientId": client}})
+			}
+			event(testThread, "")
+			event(testThread, "foreign")
+			event("foreign", "original")
+			items := []proto.Item{{ID: "unrelated#0", Seq: 1, Kind: proto.KindText, Role: "user", Text: tc.text}}
+			if matched := n.echoes.match(testThread, echoInTranscript, items); len(matched) != 0 {
+				t.Errorf("text attached to a native-only input: %d matches", len(matched))
+			}
+			if receipt := codexGrantReceipt(t, n, params); !receipt.Accepted || receipt.Applied {
+				t.Errorf("text settled input: %+v", receipt)
+			}
+			restored, _ := testNode(t)
+			restored.dir = n.dir
+			restored.restoreEchoes([]echoRecord{{SessionID: testThread, ClientMsgID: "original", Line: "unrelated", SentAt: time.Now()}})
+			if r := codexGrantReceipt(t, restored, params); r.Applied {
+				t.Error("restored presentation echo released a native grant")
+			}
+			event(testThread, "original")
+			event(testThread, "original")
+			if r := codexGrantReceipt(t, restored, params); !r.Applied || r.DispatchID != params["dispatch_id"] || r.SessionID != testThread || len(app.sent("turn/start")) != 1 {
+				t.Errorf("missing bound native application: %+v", r)
+			}
+			if !tc.main {
+				tagged := n.echoes.tag(testThread, echoInTranscript, []proto.Item{{ID: "unrelated#0"}, {ID: "exact#0"}})
+				if tagged[0].ClientMsgID != "" || tagged[1].ClientMsgID != "original" {
+					t.Errorf("wrong visible client binding: %+v", tagged)
+				}
+			}
+		})
+	}
+}
+
+func TestCodexGrantRetainsApplicationAfterJournalFailure(t *testing.T) {
+	n, c, app, params := codexGrantFixture(t, true)
+	if _, err := nodeCall(t, n, "assistant.send", params); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(n.dir, "segment-dispatch")
+	if err := os.Rename(dir, dir+".held"); err != nil {
+		t.Fatal(err)
+	}
+	codexEvent(t, c, "item/completed", map[string]any{"threadId": testThread, "turnId": "turn", "item": map[string]string{"type": "userMessage", "id": "item", "clientId": "original"}})
+	if err := os.Rename(dir+".held", dir); err != nil {
+		t.Fatal(err)
+	}
+	wrong := map[string]any{"session_id": testThread, "client_msg_id": "original", "dispatch_id": "unrelated"}
+	if r := codexGrantReceipt(t, n, wrong); r.Applied || r.Accepted {
+		t.Fatalf("unrelated grant: %+v", r)
+	}
+	if r := codexGrantReceipt(t, n, params); !r.Applied {
+		t.Fatalf("lost native proof: %+v", r)
+	}
+	restored, _ := testNode(t)
+	restored.dir = n.dir
+	if r := codexGrantReceipt(t, restored, params); !r.Applied || len(app.sent("turn/start")) != 1 {
+		t.Fatalf("receipt not durable: %+v", r)
+	}
+}
+
+func TestCodexGrantDistinguishesSteerRefusalFromUncertainty(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		refused bool
+	}{
+		{"cannot steer a compact turn", true},
+		{"active turn uses a different output schema", true},
+		{"transport ended before response", false},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			n, c, app, params := codexGrantFixture(t, true)
+			c.turnID = "busy-turn"
+			app.errors = map[string]string{"turn/steer": tc.message}
+			_, err := nodeCall(t, n, "assistant.send", params)
+			var re *rpc.Error
+			definite := errors.As(err, &re) && deliveredOf(re) == deliveredNone && re.Code == assistantwire.CodeConversationBusy
+			r := codexGrantReceipt(t, n, params)
+			if err == nil || definite != tc.refused || r.Refused != tc.refused || r.Applied || r.Accepted || len(app.sent("turn/start")) != 0 || len(app.sent("turn/steer")) != 1 {
+				t.Fatalf("steer outcome: %v definite=%v receipt=%+v", err, definite, r)
+			}
+		})
+	}
+}
+
+func TestCodexCompletionBeforeReplyCannotResurrectTurn(t *testing.T) {
+	for _, status := range []string{"completed", "interrupted"} {
+		t.Run(status, func(t *testing.T) {
+			n := codexTestNode(t)
+			p := &assistantProc{id: testThread, agent: "codex", exited: make(chan struct{}), busy: true}
+			c := &codexConn{n: n, p: p, threadID: testThread}
+			p.cx = c
+			var starts, steers, interrupts atomic.Int32
+			tasks := make(chan struct{})
+			c.transport = n.codexClient().Bind(func(raw []byte) error {
+				var msg codexMessage
+				if err := json.Unmarshal(raw, &msg); err != nil {
+					return err
+				}
+				result := json.RawMessage(`{}`)
+				switch msg.Method {
+				case "turn/start":
+					id := "next"
+					if starts.Add(1) == 1 {
+						id = "done"
+						codexEvent(t, c, "turn/started", map[string]any{"threadId": testThread, "turn": map[string]string{"id": id}})
+						codexEvent(t, c, "turn/completed", map[string]any{"threadId": testThread, "turn": map[string]string{"id": id, "status": status}})
+					}
+					result, _ = json.Marshal(map[string]any{"turn": map[string]string{"id": id}})
+				case "turn/interrupt":
+					interrupts.Add(1)
+				case "turn/steer":
+					steers.Add(1)
+				case "thread/backgroundTerminals/list":
+					close(tasks)
+				}
+				c.receive(codexMessage{ID: msg.ID, Result: result})
+				return nil
+			}, p.exited, nil)
+			if err := c.deliver(t.Context(), "", "one", nil); err != nil {
+				t.Fatal(err)
+			}
+			<-tasks
+			if turn := c.turn(); turn != "" {
+				t.Errorf("resurrected %q", turn)
+			}
+			if err := c.interrupt(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.deliver(t.Context(), "", "two", nil); err != nil {
+				t.Fatal(err)
+			}
+			if starts.Load() != 2 || steers.Load() != 0 || interrupts.Load() != 0 || c.turn() != "next" {
+				t.Fatalf("starts=%d steers=%d interrupts=%d active=%q", starts.Load(), steers.Load(), interrupts.Load(), c.turn())
+			}
+		})
 	}
 }
 

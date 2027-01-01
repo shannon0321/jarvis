@@ -327,6 +327,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 					return logicalRefusal(ctx, "unavailable")
 				}
 				if seen == "" {
+					if _, err := s.segmentGrantPeer(ctx, active.MachineID, active.Engine); err != nil {
+						return err
+					}
 					if pending && len(supervision.RunTargets(ctx)) != 0 {
 						return logicalRefusal(ctx, "busy")
 					}
@@ -338,6 +341,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 					if err := st.EnqueueConversationInput(ctx, machine, id, client, current.Epoch, body); err != nil {
 						return err
 					}
+				}
+				queuedRelay(ctx).bindInput(machine, id, client)
+				if seen == "" {
 					if !needsQueue {
 						inline, e = st.ReserveConversationInput(ctx, machine, id, current.Epoch, client)
 						if e != nil {
@@ -491,7 +497,9 @@ func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (
 	params := maps.Clone(p)
 	delete(params, "supervision_instructions")
 	queued := logicalInput{Method: method, Params: params, RoomFiles: roomFiles(ctx, method), Targets: supervision.RunTargets(ctx), Receipts: supervision.DeliveryReceipts(ctx)}
-	queued.Relay, _ = ctx.Value(queuedRelayKey{}).(string)
+	if q := queuedRelay(ctx); q != nil {
+		queued.Relay = relayMsgID(q.to, q.current)
+	}
 	if action, ok := ownerfence.ActionOf(ctx); ok {
 		queued.Action = &action
 		queued.Answer, _ = ctx.Value(agentSendTextKey{}).(string)

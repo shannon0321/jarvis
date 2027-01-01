@@ -55,13 +55,11 @@ func (p *Peer) UpgradeLanes(ctx context.Context) error {
 		return errors.New("rpc: lanes already negotiated")
 	}
 	p.lanesCall = id
-	p.pending[id] = ch
-	p.methods[id] = lanesMethod
+	p.pending[id] = &pendingCall{method: lanesMethod, reply: ch}
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
 		delete(p.pending, id)
-		delete(p.methods, id)
 		p.mu.Unlock()
 	}()
 	req := lanesRequest{Versions: []int{lanesVersion}}

@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import publish_web, release_report
+from . import handover_work, peer_update, publish_web, release_report
 from .release_gc import digest
 
 POLICY = Path("scripts/deploy/source-policy.json")
@@ -137,7 +137,10 @@ def control(path, message, deadline):
         with sock.makefile("rb") as stream:
             while True:
                 sock.settimeout(remaining(deadline))
-                answer = json.loads(stream.readline())
+                line = stream.readline()
+                if not line:
+                    raise ConnectionError("control socket closed before its reply")
+                answer = json.loads(line)
                 if answer.get("t") != "progress":
                     if message.get("t") != "status" and not answer.get("ok"):
                         raise RuntimeError(answer.get("reason") or "manager busy")
@@ -255,6 +258,32 @@ def observe(probe, deadline):
         time.sleep(min(0.1, remaining(deadline)))
 
 
+def tool_receipts(previous, rows, complete):
+    """Merge observations by original attempt, retaining earlier IDs across partial reads."""
+    if not isinstance(rows, list):
+        raise ValueError("missing tool inventory")
+    by_id = {}
+    for row in rows:
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k]
+                                               for k in ("attempt", "trace_id", "session_id")):
+            raise ValueError("incomplete tool identity")
+        if row["attempt"] in by_id or row.get("state") not in ("held", "completed", "failed", "uncertain"):
+            raise ValueError("invalid tool receipt")
+        by_id[row["attempt"]] = {key: row[key] for key in ("attempt", "trace_id", "session_id", "state")}
+    for original in previous:
+        current = by_id.get(original["attempt"])
+        if not current and not complete:
+            by_id[original["attempt"]] = original
+            continue
+        if not current or any(current[k] != original[k] for k in ("trace_id", "session_id")):
+            raise ValueError("original tool request missing or replaced")
+        if original["state"] in ("completed", "failed") and current["state"] != original["state"]:
+            raise ValueError("terminal tool result changed")
+        if original["state"] == "uncertain" and current["state"] == "held":
+            raise ValueError("uncertain tool returned to the queue")
+    return [by_id[key] for key in sorted(by_id)]
+
+
 class Live:
     """Observe one Hub through loopback with one deadline for all participating services."""
 
@@ -271,20 +300,26 @@ class Live:
         return {m["os"] + "-" + m["arch"] for m in machines["machines"]
                 if m.get("kind") != "local" and m.get("os") and m.get("arch")}
 
-    def roster(self, deadline):
-        machines, _ = self.read("/api/v1/machines", deadline)
+    def manager(self, deadline):
         managers, _ = self.read("/api/v1/managers", deadline)
         manager = next((m for m in managers["managers"] if m.get("builtin")), None)
         if not manager or not manager["online"] or not manager.get("since"):
             raise RuntimeError("manager is not joined")
+        return manager
+
+    def roster(self, deadline):
+        return self.online(deadline), self.manager(deadline)
+
+    def online(self, deadline):
+        machines, _ = self.read("/api/v1/machines", deadline)
         online = [m for m in machines["machines"] if m["online"]]
         health, _ = self.read("/api/v1/health?source_probe=1", deadline)
         inventory = health.get("source_inventory")
         if inventory is not None:
-            return [m for m in online if m["id"] in inventory], manager
+            return [m for m in online if m["id"] in inventory]
         # Old Hubs include warm rows in both rosters. An empty fs.stat
         # reaches the actual node without reading a file or starting an agent.
-        return [m for m in online if self.connected(m["id"], deadline)], manager
+        return [m for m in online if self.connected(m["id"], deadline)]
 
     def connected(self, machine, deadline):
         try:
@@ -305,14 +340,12 @@ class Live:
         system, arch = generation["platform"].split("-")
         identity = dict(manager_id=machine["manager"], machine_uid=machine["machine_uid"],
                         executable=str(program), os=system, arch=arch)
-        path = "/api/v1/machines/" + urllib.parse.quote(machine["id"], safe="") + "/node-update/info"
         try:
-            body, _ = release_report.request(self.config, path, True, remaining(deadline), identity)
+            info = peer_update.request(self.config, machine["id"], identity, "info", None, deadline)
         except urllib.error.HTTPError as error:
             if error.code in (404, 409):  # Older Hub, or no resident updater for this identity.
                 return None
             raise
-        info = json.loads(body)
         if (info.get("version") == machine["node_version"] and info.get("program") == program.name
                 and "node_update_stage" in info.get("capabilities", ())):
             return dict(manager=machine["manager"], uid=machine["machine_uid"], version=info["version"])
@@ -354,24 +387,68 @@ class Live:
         if not isinstance(body, dict) or "error" in body:
             raise ValueError("invalid assistant response")
 
+    def resident_probe(self, pending, deadline):
+        node = pending["candidate"]["roles"]["node"]
+        reply = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+        if (reply.get("standby") or reply.get("machine_id") != pending["local_node"]
+                or reply.get("machine_uid") != pending["resident"]["uid"]
+                or reply.get("program") != Path(node["path"]).name
+                or reply.get("version") not in (pending["resident"]["version"], node["version"])
+                or not all(isinstance(reply.get(k), str) and reply[k]
+                           for k in ("resident_generation", "manager_connection"))):
+            raise RuntimeError("waiting for serving resident identity")
+        if "manager_drain" in pending:
+            pin = pending["manager_drain"]
+            if any(reply[k] != pin[k] for k in ("resident_generation", "version")):
+                raise ValueError("resident changed during Manager handover")
+        return reply
+
+    def serving_resident(self, pending, deadline):
+        # The socket can already belong to a successor the Manager has not
+        # joined. Match it to the live inventory and the authenticated relay.
+        reply = self.resident_probe(pending, deadline)
+        online, joined = self.roster(deadline)
+        local = next((m for m in online if m["id"] == pending["local_node"]), None)
+        expected = dict(pending["resident"], version=reply["version"])
+        if (joined["version"] not in pending["admit_managers"] or child_manager(joined)
+                or not local or local.get("node_incompatible")
+                or self.resident_identity(local, pending["candidate"], deadline) != expected):
+            raise RuntimeError("waiting for connected resident before enrollment")
+        return reply
+
     def before_service_reload(self, generation, pending, deadline):
         # The service still owns admission. Prove its current connection before
         # replacing its watched executable, including on the reverse path.
         def rejoined():
-            _, joined = self.roster(deadline)
+            joined = self.manager(deadline)
             if joined["version"] not in pending["admit_managers"] or child_manager(joined):
                 raise RuntimeError("waiting for the serving Manager")
             if "hub" in pending["changed"] and joined["since"] == pending.get("rejoin_after"):
                 raise RuntimeError("waiting for a fresh Manager connection")
             health, _ = self.admitted(generation, pending, joined["version"], joined["since"], deadline)
+            if "manager_drain" in pending:
+                self.check_inventory(health, pending)
             if "source_admission" not in health:
                 # A rollback to an older Hub can only witness admission via
                 # the routed API, bracketed by the same authenticated join.
                 self.assistant(deadline)
-                if self.roster(deadline)[1]["since"] != joined["since"]:
+                if self.manager(deadline)["since"] != joined["since"]:
                     raise RuntimeError("Manager changed during admission")
+            return joined
 
-        observe(rejoined, deadline)
+        return observe(rejoined, deadline)
+
+    @staticmethod
+    def check_inventory(health, pending):
+        # The Hub reports a fresh connection inventory, not tool admission.
+        # Only the local resident speaks for its own retained calls.
+        inventory = health.get("source_inventory")
+        if not inventory or inventory.get(pending["local_node"]) != pending["manager_drain"]["version"]:
+            raise RuntimeError("waiting for the pinned resident in the serving inventory")
+        if not health.get("source_admission"):
+            raise ValueError("missing serving Manager admission")
+        if set(inventory).difference(pending["machines"]) and pending["phase"] != "reverting":
+            raise ValueError("new producer outside the handover inventory")
 
     def smoke(self, generation, pending, deadline):
         roles = generation["roles"]
@@ -381,6 +458,12 @@ class Live:
         local = pending.get("local_node")
         target = roles["node"]["version"] if local else None
         resident = pending.get("resident") if generation.get("managed") else None
+        drain = None if pending.get("resident_settled") else pending.get("manager_drain")
+        allowed = {target}
+        if drain:
+            allowed = {drain["version"]}
+        elif resident:
+            allowed.add(resident["version"])
 
         required = set(pending.get("local_machines", pending["machines"]))
         if local:
@@ -397,6 +480,14 @@ class Live:
                 return  # membership checked the legacy nodes directly
             if not required.issubset(inventory):
                 raise RuntimeError("waiting for fresh local machine reports")
+            if drain:
+                self.check_inventory(health, pending)
+                expected = dict(pending["resident"], version=drain["version"])
+                if self.resident_identity(joined_node, generation, deadline) != expected:
+                    raise RuntimeError("waiting for authenticated resident identity")
+                if pending["phase"] == "verifying" and expected["version"] != target:
+                    return expected["version"]
+                return
             if local and generation.get("managed") and inventory.get(local) != target:
                 if not resident or inventory.get(local) != resident["version"]:
                     raise RuntimeError("waiting for serving node generation")
@@ -416,20 +507,22 @@ class Live:
                 raise ValueError("empty embedded shell")
 
         def membership():
-            online, joined = self.roster(deadline)
-            connected = {m["id"]: m for m in online}
+            # Only the Hub roster is passive. A source inventory probe asks
+            # the Manager to serve a request, including on its first upgrade.
+            joined = self.manager(deadline)
             if joined["version"] != manager["version"]:
                 raise RuntimeError("waiting for Manager generation")
-            if not required.issubset(connected):
-                raise RuntimeError("waiting for local machine")
             if joined["since"] == pending.get("rejoin_after"):
                 raise RuntimeError("waiting for a fresh manager join")
+            connected = {m["id"]: m for m in self.online(deadline)}
+            if not required.issubset(connected):
+                raise RuntimeError("waiting for local machine")
             node = connected.get(local)
             if node:
                 version = node.get("node_version")
-                if node.get("node_incompatible") or version != target and (not resident or version != resident["version"]):
+                if node.get("node_incompatible") or version not in allowed:
                     raise RuntimeError("waiting for local node")
-            return serving(joined, node), connected.keys()
+            return serving(joined, node), connected.keys(), joined
 
         def schema():
             require_schema(database_versions(self.databases), generation["min_schema_version"])
@@ -439,7 +532,7 @@ class Live:
             checks = [pool.submit(schema), pool.submit(observe, client, deadline)]
             # A predecessor can still answer while the watcher drains.
             # Only the successor's join authorizes its inventory and API proof.
-            previous, connected = observe(membership, deadline)
+            previous, connected, joined = observe(membership, deadline)
             checks.append(pool.submit(observe, lambda: self.assistant(deadline), deadline))
             for check in checks:
                 check.result(timeout=remaining(deadline))
@@ -451,6 +544,7 @@ class Live:
         remaining(deadline)
         if missing := sorted(set(pending["machines"]) - connected):
             print("fleet pending: " + ", ".join(missing))
+        return joined
 
 
 def child_manager(joined):
@@ -673,6 +767,340 @@ class Executor:
             publish_web.prepare(live, stored, staged, former=True)
             publish_web.prepare(staged, live, reverse, former=True)
 
+    def persist(self):
+        save(self.receipt, self.state)
+
+    def fleet(self):
+        return peer_update.Fleet(self.live, self.state["migration"], self.persist, observe, self.state.get("pending"))
+
+    def publish(self, target, rollback=False):
+        """Keep the transport Hub in service until every participant has settled."""
+        active = self.state["active"]
+        if ("manager" not in active["roles"] or "node" not in target["roles"]
+                or active["roles"]["manager"] == target["roles"].get("manager")):
+            return self.activate(target, rollback)
+        online, joined = self.live.roster(time.monotonic() + 9)
+        if child_manager(joined):
+            return self.activate(target, rollback)
+        local = [m for m in online if m["kind"] == "local" and m.get("manager") == "assistant"]
+        if len(local) != 1 or not local[0].get("machine_uid"):
+            raise ValueError("missing unique local source identity")
+        if self.state.get("migration") or self.state.get("pending"):
+            raise ValueError("unresolved source migration")
+        peers = peer_update.identities(online)
+        cohort = {mid: dict(version=row["version"], identity={k: v for k, v in row.items() if k != "version"})
+                  for mid, row in peers.items()}
+        # Both directions use the capable Hub. Only that role moves in the
+        # transport step. In particular it must not advertise new Node packages.
+        hub = (active if rollback else target)["roles"]["hub"]
+        base = target if rollback else active
+        bridge = dict(base, roles=dict(base["roles"], hub=hub), partial=True, admission=True)
+        if not rollback:
+            bridge.update(commit=target["commit"], tree=target["tree"])
+        migration = dict(origin=active, target=target, original_previous=self.state.get("previous"),
+                         local=local[0]["id"], peers=cohort, hub=hub, rollback=rollback)
+        self.state["migration"] = migration
+        self.persist()
+        try:
+            if not rollback and hub != active["roles"]["hub"]:
+                self.activate(bridge)
+            fleet = self.fleet()
+            if rollback:
+                saved = target.get("return_peers", {})
+                if saved.keys() != cohort.keys():
+                    raise ValueError("rollback peer cohort changed")
+                for mid, member in cohort.items():
+                    previous = saved[mid]
+                    if any(member["identity"][k] != previous["identity"][k] for k in member["identity"]):
+                        raise ValueError("rollback peer identity changed")
+                    if previous["after"]["version"] != member["version"]:
+                        raise ValueError("rollback controller changed")
+                    member.update(previous)
+                self.persist()
+                # Keep the current resident and relay while the prior service rejoins.
+                restored = dict(bridge, roles=dict(active["roles"], manager=target["roles"]["manager"]),
+                                packages=active["packages"])
+                self.activate(restored, rollback=True)
+                migration["returning"] = True
+                self.persist()
+            else:
+                predecessors = [active]
+                if migration["original_previous"]:
+                    predecessors.append(migration["original_previous"])
+                fleet.plan(target, predecessors, time.monotonic() + peer_update.TRANSFER_SECONDS)
+                fleet.deploy()
+                self.activate(target)
+        except Exception:
+            self.state = json.loads(self.receipt.read_bytes())
+            if "migration" in self.state and not self.state.get("pending"):
+                self.finish_migration()
+            raise
+        self.finish_migration()
+
+    def finish_migration(self):
+        migration = self.state["migration"]
+        original, target = migration["origin"], migration["target"]
+        returning = migration.get("returning")
+        if self.state["active"] != target:
+            if not migration["rollback"] or returning:
+                self.fleet().deploy(reverse=True)
+            restore = target if returning else original
+            if self.state["active"] != restore:
+                self.activate(restore, rollback=True)
+        if self.state["active"] == target:
+            previous = dict(original)
+            if not returning:
+                previous["return_peers"] = migration["peers"]
+            self.state["previous"] = previous
+        elif migration["original_previous"]:
+            self.state["previous"] = migration["original_previous"]
+        else:
+            self.state.pop("previous", None)
+        if "work_drift" in migration:
+            self.state["work_drift"] = migration["work_drift"]
+        if "peer_violations" in migration:
+            self.state["peer_violations"] = migration["peer_violations"]
+        del self.state["migration"]
+        self.persist()
+        if "work_drift" in migration:
+            raise RuntimeError("Manager work changed; reconcile the recorded original identities")
+        if "peer_violations" in migration:
+            raise RuntimeError("unapproved peer observed; original cohort restored, late work unverified")
+
+    def arm_drain(self, pending, deadline):
+        # An old Node cannot hold calls. Enrol only the serving host that can
+        # report a stable incarnation and a Manager connection across probes.
+        reply = observe(lambda: self.live.serving_resident(pending, deadline), deadline)
+        pending["manager_drain"] = dict(resident_generation=reply["resident_generation"],
+                                        manager_connection=reply["manager_connection"],
+                                        version=reply["version"], receipts=[])
+        if "migration" in self.state:
+            fleet = self.fleet()
+            revision, rows = observe(lambda: fleet.snapshot(deadline), deadline)
+            peers = {}
+            for mid, row in rows.items():
+                if row["version"] != fleet.state["peers"][mid]["version"] or peer_update.DRAIN not in row["capabilities"]:
+                    raise ValueError("unverified remote controller before enrollment")
+                remote = fleet.probe(mid, deadline)
+                pin = dict(resident_generation=remote["resident_generation"],
+                           manager_connection=remote["manager_connection"], version=row["version"], receipts=[])
+                peers[mid] = dict(machine_uid=row["machine_uid"], manager_drain=pin)
+            pending.update(manager_peers=peers, peers_revision=revision)
+        self.persist()
+        for mid, member in self.members(pending):
+            if self.drain_snapshot(pending, deadline, mid) != member["manager_drain"]["manager_connection"]:
+                raise ValueError("Manager connection changed during enrollment")
+
+    @staticmethod
+    def members(pending):
+        yield None, pending
+        yield from pending.get("manager_peers", {}).items()
+
+    def probe(self, pending, deadline, mid):
+        if mid is None:
+            return self.live.resident_probe(pending, deadline)
+        reply = self.fleet().probe(mid, deadline)
+        if reply["resident_generation"] != pending["manager_peers"][mid]["manager_drain"]["resident_generation"]:
+            raise ValueError("remote resident changed during the drain")
+        return reply
+
+    def drain_snapshot(self, pending, deadline, mid=None, *, after=None, settled=False):
+        member = pending if mid is None else pending["manager_peers"][mid]
+        pin = member["manager_drain"]
+        release = member.get("manager_release")
+
+        def read():
+            reply = self.probe(pending, deadline, mid)
+            proof = reply.get("manager_drain")
+            if not proof or proof.get("epoch") != pending["epoch"] or proof.get("phase") != pending["phase"]:
+                raise RuntimeError("waiting for current resident proof")
+            complete = proof.get("inventory_complete") is True
+            if not complete and proof.get("receipts") is None:
+                # The resident is still persisting a call admitted at the
+                # release boundary. No inventory has been observed yet.
+                raise RuntimeError("waiting for the pending receipt write")
+            receipts = tool_receipts(pin["receipts"], proof.get("receipts"), complete)
+            if receipts != pin["receipts"]:
+                pin["receipts"] = receipts
+                try:
+                    save(self.receipt, self.state)
+                except OSError as error:
+                    raise ValueError("failed to record original tool identities") from error
+            if not complete or reply.get("manager_drain_epoch") != pending["epoch"] or proof.get("released") is not bool(release):
+                raise RuntimeError("waiting for resident drain acknowledgement")
+            connection = reply["manager_connection"]
+            if connection == after:
+                raise RuntimeError("waiting for a fresh resident connection")
+            if release and connection != release["manager_connection"]:
+                raise ValueError("Manager connection changed after release")
+            if any(r["state"] == "uncertain" or (release and r["state"] == "held") for r in receipts):
+                raise RuntimeError("waiting for original tool outcomes")
+            if settled and reply.get("settled") is not True:
+                raise RuntimeError("waiting for final resident settlement")
+            return connection
+
+        return observe(read, deadline)
+
+    def observe_clients(self, generation, pending, joined, deadline, revision, *, released=False):
+        def probe():
+            health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
+            self.live.check_inventory(health, pending)
+            current, _ = self.fleet().participants(health)
+            if current != revision:
+                raise ValueError("peer membership changed during handover")
+            if "manager_watch" not in pending:
+                return
+            proof = health.get("source_clients")
+            if (not proof or proof.get("epoch") != pending["epoch"] or proof.get("held") is not (not released)
+                    or proof.get("inventory_complete") is not True):
+                raise RuntimeError("waiting for the client operation inventory")
+            clients = pending.setdefault("client_receipts", {})
+            changes = peer_update.client_receipts(clients, proof)
+            if changes != clients:
+                pending["client_receipts"] = changes
+                self.persist()
+            if proof.get("in_flight") != 0 or released and (proof.get("anonymous_waiting") != 0 or "waiting" in changes.values()):
+                raise RuntimeError("waiting for original client outcomes")
+
+        observe(probe, deadline)
+
+    def observe_work(self, pending, point, deadline):
+        if point != "pre_watch" and "manager_work" not in pending:
+            return
+        migration = self.state["migration"]
+        current = handover_work.capture(self.live, deadline)
+        if point == "pre_watch":
+            handover_work.ready(current, pending["handover_by"] / 1000 + 4.95)
+            pending["manager_work"] = current
+            self.persist()
+            return
+        original = pending["manager_work"]
+        changed = handover_work.changes(original, current)
+        if changed:
+            drift = migration.setdefault("work_drift", dict(epoch=pending["epoch"], original=original, observations=[]))
+            delta = {name: current[name] for name in changed}
+            drift["observations"].append(dict(phase=pending["phase"], point=point, changed=delta))
+            self.persist()
+            if pending["phase"] == "verifying" and point == "rejoined":
+                raise ValueError("Manager work changed before release")
+
+    def reconcile(self, generation, pending, joined, deadline):
+        if "manager_drain" not in pending:
+            return
+        remote = "manager_peers" in pending
+        if remote:
+            revision, _ = observe(lambda: self.fleet().snapshot(deadline), deadline)
+        grants = {}
+        for mid, member in self.members(pending):
+            after = member.get("manager_watch") if not remote or pending.get("watch_armed") else None
+            connection = self.drain_snapshot(pending, deadline, mid, after=after)
+            grants[mid] = dict(resident_generation=member["manager_drain"]["resident_generation"],
+                               manager_connection=connection)
+        if remote:
+            self.observe_clients(generation, pending, joined, deadline, revision)
+            self.observe_work(pending, "rejoined", deadline)
+        else:
+            health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
+            self.live.check_inventory(health, pending)
+        for mid, member in self.members(pending):
+            member["manager_release"] = grants[mid]
+        self.persist()
+        if remote:
+            # Deliver all grants before waiting on any one of their replies.
+            # An original input can depend on a completion from another host.
+            for mid, _ in self.members(pending):
+                self.probe(pending, deadline, mid)
+            self.observe_clients(generation, pending, joined, deadline, revision, released=True)
+        for mid, member in self.members(pending):
+            self.drain_snapshot(pending, deadline, mid)
+        if remote:
+            self.observe_clients(generation, pending, joined, deadline, revision, released=True)
+            self.observe_work(pending, "settled", deadline)
+            # No participant can be rearmed once one of them has accepted
+            # settlement. Persist the common decision before the first ack.
+            pending["settlement"] = dict(since=joined["since"], version=joined["version"], revision=revision)
+            pending["resident_settled"] = True
+            for member in pending["manager_peers"].values():
+                member["settled"] = True
+            self.persist()
+            self.settle(generation, pending, deadline)
+        else:
+            health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
+            self.live.check_inventory(health, pending)
+            if self.live.manager(deadline)["since"] != joined["since"]:
+                raise ValueError("Manager changed during reconciliation")
+        counts = {s: sum(r["state"] == s for _, m in self.members(pending)
+                         for r in m["manager_drain"]["receipts"]) for s in ("completed", "failed")}
+        print(f"resident tools: {pending['phase']} epoch={pending['epoch']} "
+              f"completed={counts['completed']} failed={counts['failed']}")
+
+    def settle(self, generation, pending, deadline):
+        joined = pending["settlement"]
+        revision = joined["revision"]
+        for mid, _ in self.members(pending):
+            self.drain_snapshot(pending, deadline, mid, settled=True)
+        self.observe_clients(generation, pending, joined, deadline, revision, released=True)
+        health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
+        self.live.check_inventory(health, pending)
+        if self.fleet().participants(health)[0] != revision:
+            raise ValueError("peer membership changed at settlement")
+        if self.live.manager(deadline)["since"] != joined["since"]:
+            raise ValueError("Manager changed during reconciliation")
+
+    def withdraw_manager(self, generation, pending, deadline):
+        # The old watcher can still be draining after the old file is back.
+        # Pin both connections *after* restoration. Never replay rejoin on a
+        # lost reply: the watcher itself may have won the race.
+        if "manager_watch" not in pending or pending.get("withdrawal_started"):
+            return
+        if "manager_peers" in pending and not pending.get("watch_armed"):
+            return
+        def pair():
+            joined = self.live.manager(deadline)
+            connections = {mid: self.probe(pending, deadline, mid)["manager_connection"]
+                           for mid, _ in self.members(pending)}
+            health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
+            self.live.check_inventory(health, pending)
+            current = self.live.manager(deadline)
+            if (current["since"], current["version"]) != (joined["since"], joined["version"]):
+                raise RuntimeError("Manager changed while observing the restored resident")
+            return joined, connections
+
+        joined, connections = observe(pair, deadline)
+        for mid, member in self.members(pending):
+            member["manager_watch"] = connections[mid]
+        pending["rejoin_after"] = joined["since"]
+        pending["withdrawal_started"] = True
+        save(self.receipt, self.state)
+        if joined["version"] == generation["roles"]["manager"]["version"]:
+            try:
+                control(self.root / "run/manager-handover.sock", {"op": "rejoin"}, deadline)
+            except (RuntimeError, OSError):
+                remaining(deadline)
+
+    def restore_resident(self, active, pending, deadline):
+        # Persist settlement before retiring the only host that can account
+        # for these attempts. Recovery after this point checks the restored
+        # installation without asking a different host for the old ledger.
+        old = active["roles"]["node"]
+        live = self.root / old["path"]
+        if not pending.get("resident_settled"):
+            pending["resident_settled"] = True
+            save(self.receipt, self.state)
+        actual = digest(live)
+        if actual != old["file_sha256"]:
+            if actual != pending["candidate"]["roles"]["node"]["file_sha256"]:
+                raise ValueError("resident image changed during withdrawal")
+            self.drain_snapshot(pending, deadline, settled=True)
+            if "settlement" in pending:
+                pending["observer_retiring"] = True
+                self.persist()
+            with tempfile.TemporaryDirectory(dir=self.releases) as work:
+                restore = Path(work) / "node"
+                os.link(self.stored(old), restore)
+                os.replace(restore, live)
+        self.live.smoke(active, pending, deadline)
+
     def switch(self, before, after, pending, deadline):
         """Only the serialized edge queue can settle a switch with a lost reply."""
         recovery = pending["phase"] == "reverting"
@@ -700,6 +1128,10 @@ class Executor:
         with tempfile.TemporaryDirectory(dir=self.releases) as work:
             temp = Path(work)
             for role in ("node", *order, "web"):
+                if role == "hub" and not recovery and not child and "manager" in changes and pending.get("resident"):
+                    self.arm_drain(pending, deadline)
+                if role == "node" and recovery and "manager_drain" in pending:
+                    continue  # keep the observer through withdrawal and receipt reconciliation
                 if role not in changes:
                     continue
                 record = after["roles"][role]
@@ -722,7 +1154,26 @@ class Executor:
                             raise ValueError("web contents changed during exchange")
                     else:
                         if role == "manager" and not child:
-                            self.live.before_service_reload(after, pending, deadline)
+                            joined = self.live.before_service_reload(after, pending, deadline)
+                            if not recovery and "manager_drain" in pending:
+                                for mid, member in self.members(pending):
+                                    connection = self.drain_snapshot(pending, deadline, mid)
+                                    if connection != member["manager_drain"]["manager_connection"]:
+                                        raise ValueError("unexpected Manager reconnect before replacement")
+                                    member["manager_watch"] = connection
+                                pending["rejoin_after"] = joined["since"]
+                                if "manager_peers" in pending:
+                                    self.persist()
+                                    self.observe_clients(after, pending, joined, deadline, pending["peers_revision"])
+                                    self.observe_work(pending, "pre_watch", deadline)
+                                    self.observe_clients(after, pending, joined, deadline, pending["peers_revision"])
+                                    pending["watch_armed"] = True
+                            elif recovery and "manager_peers" in pending:
+                                revision, _ = observe(lambda: self.fleet().snapshot(deadline), deadline)
+                                for mid, _ in self.members(pending):
+                                    self.drain_snapshot(pending, deadline, mid)
+                                self.observe_clients(after, pending, joined, deadline, revision)
+                                self.observe_work(pending, "pre_withdrawal", deadline)
                             pending["admit_managers"] = [record["version"]]
                             save(self.receipt, self.state)
                         os.link(stored, temp / role)
@@ -730,6 +1181,8 @@ class Executor:
                 if role == "hub" and (not recovery or pending.get("edge_requested", True)):
                     self.switch_hub(record, prior, pending, recovery, deadline)
                 remaining(deadline)
+            if recovery:
+                self.withdraw_manager(after, pending, deadline)
         if pending.get("rejoin"):
             control(self.root / "run/manager-handover.sock", {"op": "rejoin"}, deadline)
 
@@ -762,14 +1215,35 @@ class Executor:
         active = self.state["active"]
         if deadline is None:
             deadline = time.monotonic() + 4.95
+        if "settlement" in pending and pending["phase"] == "verifying":
+            with budget(deadline):
+                target = pending["candidate"]
+                self.verify(target, installed=True)
+                self.settle(target, pending, deadline)
+                self.accept(target)
+            return
+        if "migration" in self.state:
+            self.state["migration"]["withdrawing"] = True
         pending["phase"] = "reverting"
-        pending.pop("rejoin_after", None)
+        if not pending.get("resident_settled"):
+            for _, member in self.members(pending):
+                member.pop("manager_release", None)
+                member.pop("settled", None)
+        if not pending.get("withdrawal_started"):
+            pending.pop("rejoin_after", None)
         try:
             with budget(deadline):
+                pending["handover_by"] = int((time.time() + remaining(deadline)) * 1000)
                 save(self.receipt, self.state)
                 self.verify(active)
-                self.switch(pending["candidate"], active, pending, deadline)
-                self.live.smoke(active, pending, deadline)
+                if not pending.get("resident_settled"):
+                    self.switch(pending["candidate"], active, pending, deadline)
+                    joined = self.live.smoke(active, pending, deadline)
+                    self.reconcile(active, pending, joined, deadline)
+                elif "settlement" in pending and not pending.get("observer_retiring"):
+                    self.settle(active, pending, deadline)
+                if "manager_drain" in pending and "node" in pending["changed"]:
+                    self.restore_resident(active, pending, deadline)
                 self.outcome("rolled_back")
                 self.finish()
         except Exception as error:
@@ -777,6 +1251,9 @@ class Executor:
             if not self.state.get("pending"):
                 raise
             self.state["pending"]["phase"] = "rollback_blocked"
+            if not self.state["pending"].get("resident_settled"):
+                for _, member in self.members(self.state["pending"]):
+                    member.pop("manager_release", None)
             self.outcome("failed")
             save(self.receipt, self.state)
             raise RuntimeError(f"rollback_blocked: {error}") from error
@@ -793,21 +1270,24 @@ class Executor:
                 raise ValueError("invalid transaction stage")
             shutil.rmtree(self.releases / name)
 
+    def accept(self, target):
+        if self.state["pending"]["changed"] or target.get("packages") != self.state["active"].get("packages"):
+            self.state["previous"] = self.state["active"]
+        self.state["active"] = target
+        self.outcome("updated")
+        self.finish()
+
     def activate(self, target, rollback=False):
         deadline = time.monotonic() + (4.95 if rollback else 18)
         try:
             with budget(deadline):
                 self.handover(target, rollback, deadline)
-                if self.state["pending"]["changed"] or target.get("packages") != self.state["active"].get("packages"):
-                    self.state["previous"] = self.state["active"]
-                self.state["active"] = target
-                self.outcome("updated")
-                self.finish()
+                self.accept(target)
         except Exception:
             # A deadline during fsync or cleanup may follow a committed
             # rename. Use the durable owner before deciding to reverse.
             self.state = json.loads(self.receipt.read_bytes())
-            if self.state.get("pending"):
+            if self.state.get("pending") and "settlement" not in self.state["pending"]:
                 self.recover(deadline if rollback else None)
             raise
 
@@ -830,7 +1310,8 @@ class Executor:
                        local_machines=sorted(m["id"] for m in local))
         if attempt := os.environ.get("PERSONA_SOURCE_ATTEMPT"):
             pending["attempt"] = json.loads(attempt)
-        if "node" in changes:
+        service_cut = not child and "manager" in changes and "node" in target["roles"]
+        if "node" in changes or service_cut:
             if len(local) > 1:
                 raise ValueError("cannot identify local node")
             if local:
@@ -838,6 +1319,8 @@ class Executor:
                 # A prior release can still be staged. Pin the serving host, not the file it is watching.
                 if resident := self.live.resident_identity(local[0], target, deadline):
                     pending["resident"] = resident
+            if service_cut and "resident" not in pending:
+                raise ValueError("missing local resident for Manager handover")
         temporary = pending.get("local_node") and "resident" not in pending
         # A child goes with the slot. A service watches its executable. A
         # temporary node alone needs its owning Manager to reopen the transport.
@@ -857,6 +1340,7 @@ class Executor:
         self.state["pending"] = pending
         save(self.receipt, self.state)
         self.switch(active, target, pending, deadline)
-        self.live.smoke(target, pending, min(deadline, time.monotonic() + 9))
+        joined = self.live.smoke(target, pending, min(deadline, time.monotonic() + 9))
         if not rollback:
             check_target(target)
+        self.reconcile(target, pending, joined, deadline)

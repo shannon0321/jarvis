@@ -24,7 +24,7 @@ func (b *BusHub) answered() {
 
 // drainReplies waits for the quiet interval between reconnects. Polling can miss every
 // such interval if the peer reconnects at the same cadence as the watcher.
-func (b *BusHub) drainReplies(ctx context.Context) (func() bool, string) {
+func (b *BusHub) drainReplies(ctx context.Context) (uint64, string) {
 	b.mu.Lock()
 	for b.answering != 0 {
 		if b.drained == nil {
@@ -34,36 +34,55 @@ func (b *BusHub) drainReplies(ctx context.Context) (func() bool, string) {
 		b.mu.Unlock()
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Sprintf("answering %d request(s) of the hub's (an app's call, an extension's)", n)
+			return 0, fmt.Sprintf("answering %d request(s) of the hub's (an app's call, an extension's)", n)
 		case <-drained:
 		}
 		b.mu.Lock()
 	}
 	admitted := b.admitted
 	b.mu.Unlock()
-	return func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.reloading || b.admitted != admitted {
-			return false
-		}
-		b.reloading = true
-		return true
-	}, ""
+	return admitted, ""
 }
 
 // ResumeAdmission releases a handover reservation when its owner disconnects.
-func (b *BusHub) ResumeAdmission() {
+func (b *BusHub) ResumeAdmission(s *Service) {
 	b.mu.Lock()
 	b.reloading = false
+	s.taskStarting.Reopen()
+	b.resumeWork(s)
 	b.mu.Unlock()
+}
+
+// resumeWork is called under b.mu. The watcher and a committed handover
+// can overlap, and neither can reopen the other's reservation.
+func (b *BusHub) resumeWork(s *Service) {
+	if s.taskStarting.Paused() {
+		return
+	}
+	s.kickAdmissionQueue()
+	s.rooms.ResumeSync()
+}
+
+// PauseTools fences new tool calls while the service watcher drains a verified
+// replacement. Interaction answers and requests needed by admitted calls continue.
+func (b *BusHub) PauseTools(s *Service) func() {
+	b.mu.Lock()
+	s.taskStarting.Prepare()
+	s.rooms.DrainSync()
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		s.taskStarting.Release()
+		b.resumeWork(s)
+		b.mu.Unlock()
+	}
 }
 
 // extServing is what idle needs of the extensions (extmgr.Manager): the requests relayed to them being served.
 type extServing interface{ Serving() int64 }
 
-// Idle prepares the manager for a verified binary replacement. Release passive waits first,
-// then check for outstanding replies, events, extension streams and manager-owned work.
+// Idle observes outstanding replies, events, extension streams and manager-owned work.
+// Only the preparation owner changes passive waits, so a late probe cannot rearm a drain.
 // A computer's pending card or question is taken up again after restart.
 func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident func(string) bool) (func() bool, string) {
 	// Wait before taking the admission snapshot. A reconnect may itself
@@ -73,12 +92,14 @@ func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident 
 			return nil, "waiting for temporary node inventory"
 		}
 	}
-	s.rooms.DrainSync()
-	commit, why := b.drainReplies(ctx)
-	if commit == nil {
+	admitted, why := b.drainReplies(ctx)
+	if why != "" {
 		return nil, why
 	}
-	if n := s.nodeAnswering.Load(); n > 0 {
+	b.mu.Lock()
+	n := b.nodeAnswering
+	b.mu.Unlock()
+	if n > 0 {
 		return nil, fmt.Sprintf("answering %d request(s) of the computers' (an agent's tool call)", n)
 	}
 	if n := b.pending.Load(); n > 0 {
@@ -92,7 +113,15 @@ func (b *BusHub) Idle(ctx context.Context, s *Service, ext extServing, resident 
 	if ok, why := s.idle(ctx, resident); !ok {
 		return nil, why
 	}
-	return commit, ""
+	return func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.reloading || b.nodeAnswering != 0 || b.admitted != admitted || !s.taskStarting.Seal() {
+			return false
+		}
+		b.reloading = true
+		return true
+	}, ""
 }
 
 // waitsOnPerson: a computer's request that waits on a person (a hook's card, an elicitation), however long: it is

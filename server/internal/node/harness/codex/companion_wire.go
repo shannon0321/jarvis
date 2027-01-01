@@ -57,9 +57,9 @@ func NoActiveTurn(err error) bool {
 	return errors.As(err, &rpcErr) && rpcErr.Code == -32600 && rpcErr.Message == "no active turn to steer"
 }
 
-// turnNotSteerable reports a steer the app-server refused because the running turn takes no input now (a compact or
+// TurnNotSteerable reports a steer the app-server refused because the running turn takes no input now (a compact or
 // review turn, or one answering under another output schema). It accepted nothing; the turn's end lets input in again.
-func turnNotSteerable(err error) bool {
+func TurnNotSteerable(err error) bool {
 	var rpcErr *RPCError
 	return errors.As(err, &rpcErr) && (strings.HasPrefix(rpcErr.Message, "cannot steer a ") ||
 		strings.HasPrefix(rpcErr.Message, "active turn uses a different output schema"))

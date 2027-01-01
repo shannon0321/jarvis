@@ -45,7 +45,7 @@ func TestLegacyNodeForkAdvertisementIsIgnored(t *testing.T) {
 		t.Fatal("original capability descriptor mutated")
 	}
 	var refusal *rpc.Error
-	if err := m.callOnce(t.Context(), nodeproto.MethodSessionFork, nil, nil, nil); !errors.As(err, &refusal) || refusal.Code != proto.CodeNodeOutdated {
+	if err := m.callOnce(t.Context(), nodeproto.MethodSessionFork, nil, nil); !errors.As(err, &refusal) || refusal.Code != proto.CodeNodeOutdated {
 		t.Fatalf("legacy fork refusal: %v", err)
 	}
 	m.info.Capabilities = append(m.info.Capabilities, nodeproto.SessionFork)

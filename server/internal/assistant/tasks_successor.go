@@ -869,9 +869,11 @@ func (s *Service) settleSeatsSoon(machine string, seats map[string]string) {
 		if s.taskStartOnWay(id) || s.activeTodoOf(machine, session) != "" {
 			continue
 		}
-		s.taskStarting.Add(1)
+		if !s.taskStarting.BeginPass() {
+			return
+		}
 		go func() {
-			defer s.taskStarting.Add(-1)
+			defer s.taskStarting.Finish()
 			s.settleTaskSeat(s.runCtx(), id)
 		}()
 	}

@@ -89,6 +89,10 @@ func (s *Service) kickAdmissionQueue() {
 // sweepAdmissionQueue runs one pass: due retries start again, over-bounds waits fail for good, and tasks whose todo
 // ended while queued simply drop their queue.
 func (s *Service) sweepAdmissionQueue(ctx context.Context) {
+	if !s.taskStarting.BeginPass() {
+		return
+	}
+	defer s.taskStarting.Finish()
 	cctx, cancel := context.WithTimeout(ctx, taskFailTimeout)
 	defer cancel()
 	if err := s.ensureTodosLoaded(cctx); err != nil {
@@ -311,6 +315,10 @@ const queuedSendsKey = "assistant.agent_queue"
 // planQueuedSends plans the follow-up tasks an older manager left in queuedSendsKey for the Agents they were queued for.
 // false: one is left, whose computer has not said yet what it runs.
 func (s *Service) planQueuedSends(ctx context.Context) bool {
+	if !s.taskStarting.BeginPass() {
+		return false
+	}
+	defer s.taskStarting.Finish()
 	st := s.store()
 	if st == nil || s.ensureTodosLoaded(ctx) != nil {
 		return st == nil

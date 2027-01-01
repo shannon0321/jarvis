@@ -17,6 +17,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -338,6 +339,71 @@ func idleRolloverHistory(t *testing.T) (*Service, *fakeHub, *managerstore.Store,
 	c, err := d.LogicalConversation(ctx, machine, session)
 	check(err)
 	return s, f, d, c, old
+}
+
+func TestAcceptedMissingSuccessorExposesOnlyTheFrozenPreview(t *testing.T) {
+	s, f, d, c, old := idleRolloverHistory(t)
+	ctx := t.Context()
+	target, _ := c.Active()
+	if err := d.ResolveConversationSwitch(ctx, c.MachineID, c.SessionID, target.ID, "accepted", ""); err != nil {
+		t.Fatal(err)
+	}
+	missing := &rpc.Error{Code: proto.CodeNotFound, Data: json.RawMessage(`{"reason":"no_transcript"}`)}
+	old.items = append(old.items, proto.Item{ID: "later", Seq: 7, Kind: proto.KindText, Role: "assistant", Text: "private tail"})
+	var recovered bool
+	f.answerNode(DeviceSessionItems, func(machine string, raw json.RawMessage) (any, error) {
+		var p historyParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		switch p.SessionID {
+		case c.SessionID:
+			return old.page(machine, raw)
+		case target.SessionID:
+			if !recovered {
+				return nil, missing
+			}
+			next := historyRuntime{history: "recovered", items: []proto.Item{{ID: "actual", Seq: 1, Kind: proto.KindText, Role: "user", Text: "visible"}}}
+			return next.page(machine, raw)
+		default:
+			return nil, errors.New("unrelated session read")
+		}
+	})
+	outside := context.WithValue(ctx, logicalTransportKey{}, devicewire.NodeCall{MachineID: c.MachineID, Method: DeviceSessionItems})
+	read := func(ctx context.Context, p historyParams) (historyPage, error) {
+		p.SessionID = c.SessionID
+		var page historyPage
+		err := s.call(ctx, c.MachineID, DeviceSessionItems, p, &page)
+		return page, err
+	}
+	latest := historyParams{Turns: 1, VisibleExchanges: true}
+	page, err := read(outside, latest)
+	if err != nil || !page.Partial || page.History != c.History || intValue(page.ToSeq) != 6 ||
+		len(page.Items) != 2 || page.Items[0].ID != "u3" || page.Items[1].ID != "a3" {
+		t.Fatalf("frozen preview: %+v %v", page, err)
+	}
+	t.Logf("visible prefix ends at %d, rows=%d partial=%t", *page.ToSeq, len(page.Items), page.Partial)
+	for _, query := range []struct {
+		ctx context.Context
+		p   historyParams
+	}{{ctx, latest}, {outside, historyParams{Strict: true}}, {outside, historyParams{After: new(6)}}} {
+		if _, err := read(query.ctx, query.p); !missingTranscript(err) {
+			t.Fatalf("missing target supplied authoritative history: %v", err)
+		}
+	}
+	missing.Data = json.RawMessage(`{"reason":"unknown_session"}`)
+	if _, err := read(outside, latest); !errors.Is(err, missing) {
+		t.Fatalf("unidentified session was treated as a known missing transcript: %v", err)
+	}
+	recovered = true
+	page, err = read(outside, latest)
+	if err != nil || page.Partial || len(page.Items) != 1 || page.Items[0].ID != target.ItemID("actual") || intValue(page.ToSeq) != 7 {
+		t.Fatalf("same target did not resume at the original boundary: %+v %v", page, err)
+	}
+	current, err := d.LogicalConversation(ctx, c.MachineID, c.SessionID)
+	if err != nil || current == nil || current.Epoch != c.Epoch || current.Switch != nil || len(current.Segments) != 2 {
+		t.Fatalf("preview changed routing: %+v %v", current, err)
+	}
 }
 
 func TestLogicalRolloverHistoryContinuesAcrossTheFirstNativeRecord(t *testing.T) {

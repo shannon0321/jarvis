@@ -52,10 +52,15 @@ func RunAssistant(ctx context.Context, build update.Build, stdin io.Reader) erro
 	return RunAssistantWith(ctx, build, stdin, MainHooks{})
 }
 
+// ServiceReload binds a verified replacement's admission fence to the service it checks.
+type ServiceReload struct {
+	Check      assistant.Idle
+	PauseTools func() func()
+}
+
 // MainHooks are what a caller of RunAssistantWith gets of the running manager besides.
 type MainHooks struct {
-	// Ready is given the manager's Idle once it is made (before it connects to the hub).
-	Ready func(assistant.Idle)
+	Ready func(ServiceReload)
 }
 
 // RunAssistantWith runs the built-in manager with lifecycle hooks.
@@ -243,8 +248,8 @@ type runOptions struct {
 	// of its own (a version from before this mode), or bound another service.
 	TokenFirst bool
 	Logf       func(format string, args ...any)
-	// Ready is given the manager's Idle once its service is made (MainHooks.Ready); nil: nobody asks.
-	Ready func(assistant.Idle)
+	// Ready supplies the service's reload controls before it connects to the hub.
+	Ready func(ServiceReload)
 	// Errors is the process's log writer that reports its error lines (newErrorTee); nil: run makes one.
 	Errors *errorTee
 }
@@ -314,7 +319,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		Logf:         log.New(stderr, "devices: ", log.LstdFlags).Printf,
 		ProjectState: func(st devicewire.States) devicewire.States { return svc.ProjectNodeStates(st) },
 		Answer: func(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
-			return svc.HandleNodeRequest(ctx, machine, method, params)
+			return bh.HandleNodeRequest(ctx, svc, machine, method, params)
 		},
 		Event:    func(machine, event string, params json.RawMessage) bool { return svc.NodeEvent(machine, event, params) },
 		Detached: func(machine string) { svc.NodeDetached(machine) },
@@ -417,12 +422,13 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		}
 		return commit, ""
 	}
+	reload := ServiceReload{Check: idle, PauseTools: func() func() { return bh.PauseTools(svc) }}
 	if o.Ready != nil {
-		o.Ready(idle)
+		o.Ready(reload)
 	}
 	var rejoin atomic.Bool
 	if o.ID == assistantwire.AssistantID && (deploy == "child" || deploy == managerconf.DeployService) {
-		closeControl, err := managerHandover(ctx, home, deploy, idle, bh.ResumeAdmission, func() {
+		closeControl, err := managerHandover(ctx, home, deploy, reload, func() { bh.ResumeAdmission(svc) }, func() {
 			rejoin.Store(true)
 			stop()
 		})

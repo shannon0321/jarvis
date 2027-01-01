@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/compat"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/link"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 // The assistant is the chief manager, and the user's computers are its: its process
@@ -202,10 +204,43 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 }
 
 // HandleNodeRequest dispatches a connected computer's requests after checking its trust.
-func (s *Service) HandleNodeRequest(ctx context.Context, machine, method string, params json.RawMessage) (any, bool, error) {
+func (b *BusHub) HandleNodeRequest(ctx context.Context, s *Service, machine, method string, params json.RawMessage) (any, bool, error) {
 	if !waitsOnPerson(method) && method != "mcp.tools" {
-		s.nodeAnswering.Add(1)
-		defer s.nodeAnswering.Add(-1)
+		b.mu.Lock()
+		closed := b.reloading
+		pausing := method == "mcp.call" && s.taskStarting.Paused()
+		if !closed && !pausing {
+			b.admitted++
+		}
+		b.nodeAnswering++
+		b.mu.Unlock()
+		done := func() {
+			b.mu.Lock()
+			b.nodeAnswering--
+			b.mu.Unlock()
+		}
+		if !rpc.AfterReply(ctx, done) {
+			defer done()
+		}
+		if closed {
+			return nil, true, reloadRefusal(ctx)
+		}
+		// A refused attempt is safe to retry only once the Node receives
+		// the refusal. Keep its write inside the same drain as a result.
+		if pausing {
+			var call struct {
+				Name        string `json:"name"`
+				Attempt     string `json:"attempt"`
+				ReloadRetry bool   `json:"reload_retry"`
+			}
+			if json.Unmarshal(params, &call) == nil && call.ReloadRetry && call.Attempt != "" &&
+				!assistantwire.CompletesWork(compat.MCPCallToolName(call.Name)) {
+				return nil, true, reloadRefusal(ctx)
+			}
+			b.mu.Lock()
+			b.admitted++
+			b.mu.Unlock()
+		}
 	}
 	if err := s.machineTrust(ctx, machine); err != nil {
 		return nil, true, err

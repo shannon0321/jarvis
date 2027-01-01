@@ -12,6 +12,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
@@ -73,15 +74,6 @@ func (m *Machine) expectedReload() bool {
 // tests change them.
 var reloadRetryBudget, reloadRetryEvery = 20 * time.Second, 100 * time.Millisecond
 
-// call retries only an explicit not-started refusal or a close before writing. An ambiguous dropped write is never
-// replayed. The retry budget bounds waiting, not the operation's original execution deadline after the node is ready.
-// When the budget or the caller's wait runs out between tries, the last try had not started: that is said
-// (rpc.NotSent), so a caller can tell it from a request that may have reached the node. Each call leaves a line in the
-// log when it fails (calllog.go).
-func (m *Machine) call(ctx context.Context, method string, params any, out any) error {
-	return m.callWithSnapshot(ctx, method, params, out, nil)
-}
-
 func taskExecutionCall(method string, params any) bool {
 	if method == "assistant.directory" {
 		return true
@@ -94,14 +86,18 @@ func taskExecutionCall(method string, params any) bool {
 	return json.Unmarshal(raw, &fields) == nil && string(fields["task_execution"]) == "true"
 }
 
-// callWithSnapshot leaves a successful call's actual RPC attempt in snapshot, including after a wait or retry.
-func (m *Machine) callWithSnapshot(ctx context.Context, method string, params any, out any, snapshot *sessionSnapshot) (err error) {
+// call retries only an explicit not-started refusal or a close before writing. An ambiguous dropped write is never
+// replayed. The retry budget bounds waiting, not the operation's original execution deadline after the node is ready.
+// When the budget or the caller's wait runs out between tries, the last try had not started: that is said
+// (rpc.NotSent), so a caller can tell it from a request that may have reached the node. Each call leaves a line in the
+// log when it fails (calllog.go).
+func (m *Machine) call(ctx context.Context, method string, params any, out any) (err error) {
 	start, tries := time.Now(), 0
 	defer func() { m.logCall(method, err, time.Since(start), tries) }()
 	var deadline time.Time
 	for {
 		tries++
-		err := m.callOnce(ctx, method, params, out, snapshot)
+		err := m.callOnce(ctx, method, params, out)
 		m.mu.Lock()
 		updateHandoff := m.updateHandoff
 		m.mu.Unlock()
@@ -131,9 +127,58 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 	}
 }
 
+// beginDispatch bridges the gap between receiving a frame and handing it
+// to the Manager. Passive waits and replaceable lists do not hold a reload.
+func (d *Devices) beginDispatch(method, event string) func() {
+	if method != "mcp.call" && event != "state.put" && event != proto.EventModeRestart && event != proto.EventModeSet {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopping.Load() {
+		return nil
+	}
+	d.dispatching++
+	return d.finishDispatch
+}
+
+func (d *Devices) finishDispatch() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dispatching--
+	if d.dispatching == 0 && d.dispatched != nil {
+		close(d.dispatched)
+		d.dispatched = nil
+	}
+}
+
+// stopDispatch joins frames received even after the last idle probe. A full
+// writer also needs cancellation from Run, so it shares the state drain deadline.
+func (d *Devices) stopDispatch(ctx context.Context) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for d.dispatching != 0 && ctx.Err() == nil {
+		done := make(chan struct{})
+		d.dispatched = done
+		d.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		d.mu.Lock()
+	}
+	d.stopping.Store(true)
+}
+
 // ReloadBlocker covers remote temporary nodes too. Their transport is owned
 // by this Manager, so closing it can end their in-process adapters.
 func (d *Devices) ReloadBlocker() string {
+	d.mu.Lock()
+	pending := d.dispatching
+	d.mu.Unlock()
+	if pending > 0 {
+		return "a node request or state change is being handled"
+	}
 	for _, m := range d.machinesNow() {
 		m.mu.Lock()
 		temporary := m.online && !slices.Contains(m.info.Capabilities, nodeproto.NodeResume)

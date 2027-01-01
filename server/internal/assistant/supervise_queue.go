@@ -181,7 +181,7 @@ func (s *Service) queuedDigest(to string, review *bool) []superviseSignal {
 	}
 	var out []superviseSignal
 	for _, msg := range b.st.Queue[to] {
-		if msg.Tool != superviseTool || review != nil && !b.sameDigest(to, *review, msg.MainReview) {
+		if msg.Tool != superviseTool || review != nil && (msg.stopped(to) || !b.sameDigest(to, *review, msg.MainReview)) {
 			continue
 		}
 		list := legacy

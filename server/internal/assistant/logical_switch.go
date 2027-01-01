@@ -21,11 +21,13 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/conversationlog"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/harnesswire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
 const conversationSegmentsKey = "assistant.segments"
@@ -236,7 +238,11 @@ func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p 
 			return nil, logicalRefusal(ctx, "busy")
 		}
 	}
-	if _, err := s.logicalTarget(ctx, p.MachineID, p.Launcher); err != nil {
+	target, err := s.logicalTarget(ctx, p.MachineID, p.Launcher)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.segmentGrantPeer(ctx, p.MachineID, target.Engine); err != nil {
 		return nil, err
 	}
 	if err := s.logicalContextParams(ctx, p, nil); err != nil {
@@ -524,7 +530,7 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 				}
 			}
 			if dispatch == "" {
-				dispatch, err = s.reserveSegmentDispatch(ctx, p.MachineID, "assistant.segment.receipt", map[string]any{"operation_id": params["operation_id"]})
+				dispatch, err = s.reserveSegmentDispatch(ctx, p.MachineID, "assistant.segment.receipt", "", map[string]any{"operation_id": params["operation_id"]})
 				if err != nil {
 					return err
 				}
@@ -609,6 +615,17 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		op = c.Switch
 	}
 	if op != nil && op.Phase == "prepared" {
+		var targetSeg conversationlog.Segment
+		for _, seg := range c.Segments {
+			if seg.ID == op.TargetSegment {
+				targetSeg = seg
+				break
+			}
+		}
+		// Preparation can outlive the Node that negotiated the switch.
+		if _, err := s.segmentGrantPeer(ctx, targetSeg.MachineID, targetSeg.Engine); err != nil {
+			return s.rejectPreparation(ctx, st, c, "target needs native input receipts", err)
+		}
 		// Card creation/approval is fenced by this durable unfinished operation.
 		for _, ix := range s.pendingInteractions() {
 			if ix.MachineID == c.MachineID && ix.SessionID == c.SessionID {
@@ -624,13 +641,6 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 		// The next segment knows nothing its predecessor was told. The memory forgets first: nothing can tell the retired
 		// one more, and a crash in between only has things told twice.
 		s.told.Lost(ctx, continuity.Reader{Machine: c.MachineID, Session: c.SessionID})
-		var targetSeg conversationlog.Segment
-		for _, seg := range c.Segments {
-			if seg.ID == op.TargetSegment {
-				targetSeg = seg
-				break
-			}
-		}
 		if err := st.ActivateConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, c.Epoch); err != nil {
 			return err
 		}
@@ -658,12 +668,34 @@ func (s *Service) advanceLogicalConversation(ctx context.Context, st logicalSwit
 	return s.drainLogicalInput(ctx, st, c)
 }
 
-// Only an advertised peer can issue a dispatch grant. Legacy claims retain
-// positive-only reconciliation, including claims written before this protocol.
-func (s *Service) reserveSegmentDispatch(ctx context.Context, machine, method string, params map[string]any) (string, error) {
+func segmentPeerOutdated(ctx context.Context) error {
+	return &rpc.Error{Code: proto.CodeNodeOutdated, Message: i18n.T(i18n.From(ctx), "rpc-errors.node_outdated"), Data: json.RawMessage(`{"delivered":"none"}`)}
+}
+
+// A grant-only Node must be upgraded before it can take a new native input.
+// No-grant peers retain their existing delivery contract.
+func (s *Service) segmentGrantPeer(ctx context.Context, machine, engine string) (bool, error) {
 	nodes, ok := s.physicalDevices().(nodeAnnouncer)
 	if !ok || !nodes.NodeAnnounced(machine, nodeproto.SegmentDispatch) {
+		return false, nil
+	}
+	if harnesspolicy.RequiresNativeInputReceipt(engine) && !nodes.NodeAnnounced(machine, nodeproto.SegmentNativeInput) {
+		return false, segmentPeerOutdated(ctx)
+	}
+	return true, nil
+}
+
+func (s *Service) reserveSegmentDispatch(ctx context.Context, machine, method, engine string, params map[string]any) (string, error) {
+	grants, err := s.segmentGrantPeer(ctx, machine, engine)
+	if err != nil {
+		return "", err
+	}
+	if !grants {
 		return "legacy", nil
+	}
+	native := harnesspolicy.RequiresNativeInputReceipt(engine)
+	if native {
+		params["require_native"] = true
 	}
 	params["reserve_dispatch"] = true
 	raw, err := s.logicalPhysical(ctx, machine, method, params)
@@ -674,7 +706,16 @@ func (s *Service) reserveSegmentDispatch(ctx context.Context, machine, method st
 	if json.Unmarshal(raw, &grant) != nil || grant.DispatchID == "" {
 		return "", errors.New("node did not grant segment dispatch")
 	}
+	if native && grant.SessionID != params["session_id"] {
+		return "", segmentPeerOutdated(ctx)
+	}
 	return grant.DispatchID, nil
+}
+
+// A granted native input stays bound even across a Node downgrade.
+// Bare send responses and presentation echoes only describe admission or display.
+func needsNativeApplication(a conversationlog.Segment, dispatch string) bool {
+	return harnesspolicy.RequiresNativeInputReceipt(a.Engine) && dispatch != "" && dispatch != "legacy"
 }
 
 func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation) error {
@@ -697,7 +738,11 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		return err
 	}
 	if input != nil && input.DispatchID != "" {
-		if input.Applied {
+		if input.Epoch != c.Epoch {
+			return managerstore.ErrConversationEpoch
+		}
+		native := needsNativeApplication(a, input.DispatchID)
+		if input.Applied && !native {
 			return s.applyLogicalInput(ctx, st, c, *input, handoff)
 		}
 		params := map[string]any{"session_id": a.SessionID, "client_msg_id": input.ClientMsgID}
@@ -717,6 +762,10 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		if err := json.Unmarshal(raw, &receipt); err != nil {
 			return err
 		}
+		if native && (receipt.Accepted || receipt.Applied || receipt.DispatchID != "" || receipt.SessionID != "") &&
+			(receipt.DispatchID != input.DispatchID || receipt.SessionID != a.SessionID) {
+			return nil
+		}
 		switch {
 		case receipt.Cancelled:
 			return s.settleLogicalInput(ctx, st, c, *input, "cancelled", handoff)
@@ -728,7 +777,8 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			return err
 		case receipt.Refused:
 			return s.settleLogicalInput(ctx, st, c, *input, "rejected", handoff)
-		case receipt.Applied || input.DispatchID == "legacy" && receipt.Accepted && s.legacyInputReceipt(ctx, a.MachineID, a.SessionID, input.ClientMsgID):
+		case receipt.Applied ||
+			input.DispatchID == "legacy" && receipt.Accepted && s.legacyInputReceipt(ctx, a.MachineID, a.SessionID, input.ClientMsgID):
 			return s.applyLogicalInput(ctx, st, c, *input, handoff)
 		case receipt.Accepted && !input.Accepted:
 			return st.ObserveConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, false)
@@ -764,6 +814,15 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
+		// A synchronous grant refusal is final only after this reservation
+		// is no longer dispatchable. Never reject an already queued caller.
+		if inline != nil && refusedWith(retErr, proto.CodeNodeOutdated) {
+			if err := st.ResolveConversationDelivery(cleanup, c.MachineID, c.SessionID, *input, "", "rejected"); err != nil {
+				s.logf("assistant: settle refused input: %v", err)
+				retErr = &rpc.Error{Code: assistantwire.CodeDeliveryUnknown, Data: json.RawMessage(`{"delivered":"unknown"}`)}
+			}
+			return
+		}
 		// Restore can contend with a native write before dispatch. Keep the
 		// reservation in order and acknowledge the durable queue to the caller.
 		if refusedWith(retErr, assistantwire.CodeConversationBusy) {
@@ -833,8 +892,11 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 	if err := s.attachRoomFiles(ctx, a.MachineID, physical, queued.RoomFiles); err != nil {
 		return err
 	}
-	dispatch, err := s.reserveSegmentDispatch(ctx, a.MachineID, "assistant.segment.input", map[string]any{"session_id": a.SessionID, "client_msg_id": input.ClientMsgID})
+	dispatch, err := s.reserveSegmentDispatch(ctx, a.MachineID, "assistant.segment.input", a.Engine, map[string]any{"session_id": a.SessionID, "client_msg_id": input.ClientMsgID})
 	if err != nil {
+		if refusedWith(err, proto.CodeNodeOutdated) {
+			return err
+		}
 		// A grant cannot start a turn. Keep the same reservation and
 		// active target when the admission service is unavailable.
 		return nil
@@ -850,6 +912,7 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 	}
 	var sendErr error
 	var response json.RawMessage
+	var accepted, applied bool
 	err = st.WithConversationEpoch(ctx, c.MachineID, c.SessionID, c.Epoch, func(current *managerstore.LogicalConversation) error {
 		active, ok := current.Active()
 		if !ok || active.ID != a.ID {
@@ -887,8 +950,11 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 		} else {
 			response, sendErr = send(physical)
 		}
+		accepted, applied = assistantwire.SegmentInputResult(response)
+		if needsNativeApplication(a, dispatch) {
+			applied = false
+		}
 		if finish != nil {
-			_, applied := assistantwire.SegmentInputResult(response)
 			if u := finish(sendErr == nil && applied); len(u.Targets) > 0 {
 				s.recordSupervisionRuns(context.WithoutCancel(ctx), u)
 			}
@@ -903,7 +969,6 @@ func (s *Service) sendReservedInput(ctx context.Context, st logicalSwitchStore, 
 	}
 	outcome := "accepted"
 	if sendErr == nil {
-		accepted, applied := assistantwire.SegmentInputResult(response)
 		if accepted {
 			if err := st.ObserveConversationInput(ctx, c.MachineID, c.SessionID, input.ClientMsgID, c.Epoch, applied); err != nil {
 				return err

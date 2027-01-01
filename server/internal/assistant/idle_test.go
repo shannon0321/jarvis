@@ -59,9 +59,9 @@ func TestManagerIdle(t *testing.T) {
 	resident = true
 	sessions(agent, proto.Session{SessionID: "a1", Assistant: true, Status: proto.StatusWorking})
 	busy("")
-	s.nodeAnswering.Add(1)
+	b.nodeAnswering++
 	busy("request(s) of the computers'")
-	s.nodeAnswering.Add(-1)
+	b.nodeAnswering--
 	resident = false
 	sessions(proto.Session{SessionID: "a1", Assistant: true})
 
@@ -78,9 +78,9 @@ func TestManagerIdle(t *testing.T) {
 		t.Fatalf("interrupted with a hub reply outstanding: %q", why)
 	}
 	b.answered()
-	s.nodeAnswering.Add(1)
+	b.nodeAnswering++
 	busy("request(s) of the computers'")
-	s.nodeAnswering.Add(-1)
+	b.nodeAnswering--
 	ext.n.Store(1)
 	busy("stream(s) of the extensions'")
 	ext.n.Store(0)

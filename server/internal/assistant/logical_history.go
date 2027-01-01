@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/history"
@@ -10,6 +11,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
+	"github.com/shannon0321/jarvis/server/internal/rpc"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
 )
 
@@ -172,9 +174,18 @@ func (s *Service) logicalFullItem(ctx context.Context, c *managerstore.LogicalCo
 // Physical line intervals, not normalized-item counts, compose the public cursor.
 // A second read of the root detects activation or source rewrites during a page.
 func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation, p historyParams) (historyPage, error) {
+	var missing error
 	page, err := p.LogicalPage(c.MachineID, c.SessionID, c.History, visibleSegments(c), func(seg conversationlog.Segment, params map[string]any) (historyPage, error) {
 		var source historyPage
 		if err := s.physicalHistoryCall(ctx, seg.MachineID, DeviceSessionItems, params, &source); err != nil {
+			// An older Node could accept a successor before its first rollout
+			// existed. Only a reader opening the chat may preview the frozen
+			// prefix. It cannot stand in for the target on a catch-up or a handoff.
+			if asksForRows(ctx) && !p.Strict && p.After == nil && p.Through == nil && p.Before == nil &&
+				c.Switch == nil && seg.State == "active" && seg.Offset > 0 && missingTranscript(err) {
+				missing = err
+				return historyPage{Partial: true}, nil
+			}
 			return source, err
 		}
 		if source.History == "" {
@@ -203,7 +214,17 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	if err != nil {
 		return page, err
 	}
+	if missing != nil && len(page.Items) == 0 {
+		return historyPage{}, missing
+	}
 	return page, s.checkLogicalRead(ctx, st, c)
+}
+
+func missingTranscript(err error) bool {
+	var re *rpc.Error
+	var data struct{ Reason string }
+	return errors.As(err, &re) && re.Code == proto.CodeNotFound &&
+		json.Unmarshal(re.Data, &data) == nil && data.Reason == proto.NotFoundNoTranscript
 }
 
 func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationStore, c *managerstore.LogicalConversation) error {

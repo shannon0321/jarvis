@@ -719,13 +719,12 @@ func (s *Service) assignSupervisor(ctx context.Context, t Todo, ref string) bool
 // questions their Agents ask, with the time they waited, the signals not told yet, and, but to the one told already, the
 // stops the supervisor before heard of and did not rule on. A digest may hold the locks this takes, so it runs by itself.
 func (s *Service) followSupervisors(ctx context.Context, moved []Todo, told string) {
-	if len(moved) == 0 {
+	if len(moved) == 0 || !s.taskStarting.BeginEffect() {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	s.taskStarting.Add(1)
 	go func() {
-		defer s.taskStarting.Add(-1)
+		defer s.taskStarting.Finish()
 		from := map[string]map[string]bool{}
 		for _, t := range moved {
 			was := supervisorOf(t)
@@ -788,16 +787,20 @@ func wantsLook(t Todo) bool {
 // seatAgent starts the supervisor Agent the seat on to-do seat waits for, one start at a time. False for a while after a
 // start that failed: the conversation supervises meanwhile.
 func (s *Service) seatAgent(ctx context.Context, seat Todo) bool {
+	if !s.taskStarting.BeginPass() {
+		return true // keep the pending signal for the next supervision pass
+	}
 	gate := s.autoGate()
 	switch gate.Begin(seat.ID) {
 	case autosupervise.Fallback:
+		s.taskStarting.Finish()
 		return false
 	case autosupervise.Wait:
+		s.taskStarting.Finish()
 		return true
 	}
-	s.taskStarting.Add(1)
 	go func() {
-		defer s.taskStarting.Add(-1)
+		defer s.taskStarting.Finish()
 		err := s.startSeat(seat.ID)
 		wait, why := autosupervise.Cooling(err, err != nil && strings.Contains(err.Error(), errStartingAgain))
 		if wait != 0 {

@@ -176,7 +176,33 @@ is stopped. That is the owner's decision.
 Replace an independent Manager's watched executable only after the serving slot admits that service
 on a fresh connection. Verify the source epoch, Hub identity, current Manager version and join, local
 inventory, schemas, API and web assets. Report remote machines still reconnecting separately.
-**Reject** retiring the service on listener readiness alone, accepting a stale join or rolling back healthy
+While a service replaces itself, observe the Hub's Manager roster until the target joins. The source
+inventory probe calls the Manager and can prolong the predecessor's drain, including on its first upgrade.
+For an independent Manager with a resident Node, pin the serving generation and Manager connection
+before enrolling the resident. Require a complete inventory for the current epoch and phase. Keep
+the resident through withdrawal. If a watched file was replaced, observe both a fresh authenticated
+Manager join and a changed resident connection after restoring it. A lost rejoin reply may be settled
+by these observations. Release only to that pair and reconcile every retained attempt, including
+late completions, by its original trace and session on either path. A clean EOF on a read-only
+probe can be observed again within the original deadline. Reject a truncated reply.
+
+**Rule.** Before a first upgrade, establish coverage separately for the installed Manager's automatic
+starts and timers, owner requests, each remote tool producer, and completion and control traffic.
+Require a demonstrated admission boundary or durable original-ID recovery through both outcomes.
+The local tool inventory covers only that resident. The Hub's connection wait and a client operation
+receipt cover only their respective requests.
+Stage a compatible Hub first and keep the serving Manager and its packages until the authenticated
+attached cohort is pinned. Verify the return image and exact target for each peer before uploads.
+Use the Node-update relay, its issued ID and a fresh connection to verify promotion. An unindexed
+return image needs the authenticated executable digest, build identity, accepted source tree and
+exact platform role key. During withdrawal retain the relay until all original IDs settle and the
+observed controllers return. A late machine never joins the approved cohort implicitly.
+The publisher compares the scheduler projection and a read-only Manager snapshot before the watched
+replacement, after rejoin and after settlement on either path. Preserve changed runs, assignments
+and queue claims for reconciliation. Never clear them as part of an upgrade.
+**Reject** authorizing a cut from a quiet interval, a PID, a local drain alone, or a successful rejoin
+command. Missing coverage keeps publication on hold. Reject replay of an uncertain write, probing
+inventory before the target joins, accepting a stale join or rolling back healthy
 core components for a delayed remote. See [source switch tests](../scripts/test/test_source.py).
 
 The edge starts the new hub next to the one serving and lets it check itself (its configuration, its database) before

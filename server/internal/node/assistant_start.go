@@ -146,6 +146,11 @@ func (n *Node) spawnAssistant(id, cwd, launcher string, resume bool, options ...
 		if recovery, _ := assistantRecoveryOf(startCtx); recovery != nil {
 			return nil, errAssistantRecoveryCancelled
 		}
+		// Codex chooses a new ID on thread/start. A missing rollout must
+		// never turn a send to an existing session into a different chat.
+		if id != "" && !resume {
+			return nil, resumeUnknown()
+		}
 		return n.spawnCodex(id, cwd, launcher, resume, options...)
 	}
 	if id == "" {

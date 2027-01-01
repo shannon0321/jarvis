@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"sort"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/devicewire"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/streams"
 )
@@ -308,6 +310,8 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 			kindChanged = true
 		}
 		m.mu.Lock()
+		identityChanged := m.owner != owner || m.info.MachineUID != s.Info.MachineUID || m.info.Version != s.Info.Version ||
+			m.info.Executable != s.Info.Executable || m.info.Program != s.Info.Program
 		m.owner = owner
 		was := m.online || m.warmLocked(now)
 		wasConn, wasAt := m.connected, m.connectedAt
@@ -325,6 +329,9 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 		c := change{m: m, connected: s.Connected && !s.ConnectedAt.IsZero()}
 		c.ended = wasConn && (!s.Connected || !s.ConnectedAt.Equal(wasAt) || kindChanged)
 		c.began = s.Connected && (!wasConn || !s.ConnectedAt.Equal(wasAt) || kindChanged)
+		if c.began || c.ended || s.Connected && identityChanged {
+			h.fleet.revision++
+		}
 		if c.ended || s.Connected && !wasConn {
 			c.oldMux, m.streams = m.streams, nil
 		}
@@ -378,6 +385,9 @@ func (h *Hub) applyDeviceStatesFrom(owner string, st devicewire.States) {
 		byID[m.cfg.ID] = m
 	}
 	h.machines, h.byID = all, byID
+	if len(gone) != 0 {
+		h.fleet.revision++
+	}
 	h.fleet.mu.Unlock()
 
 	d := &h.devices
@@ -729,6 +739,19 @@ func (m *Machine) showOfflineLocked(why string) {
 // configuration and the calls right after it, and what it starts for the computer.
 func (h *Hub) machineConnected(ctx context.Context, m *Machine, at time.Time) devicewire.ConnectedReply {
 	out := devicewire.ConnectedReply{Configure: map[string]json.RawMessage{}}
+	m.mu.Lock()
+	info := m.info
+	m.mu.Unlock()
+	if h.machineOwner(m.cfg.ID) == devicesOwner {
+		window, excluded, err := h.peerWindow(m.cfg.ID, info, at)
+		if err != nil {
+			h.logf("manager handover: %v", err)
+		} else if excluded && slices.Contains(info.Capabilities, nodeproto.ManagerDrain) {
+			out.Configure["manager_excluded"] = json.RawMessage("true")
+		} else if window.Pin != nil {
+			out.Configure["manager_window"], _ = json.Marshal(window)
+		}
+	}
 	// Nodes use the same explicit capability announcement as the app hello. The
 	// manager forwards this authenticated response in node.configure on reconnect.
 	if b, err := json.Marshal(h.features()); err == nil {
@@ -762,19 +785,42 @@ func (h *Hub) updateNodes(ctx context.Context) {
 // sourceInventory reports only connections confirmed by the current manager.
 // The display roster deliberately includes warm rows during a handover.
 func (h *Hub) sourceInventory() map[string]string {
+	versions, _, _, _ := h.attachedPeers()
+	return versions
+}
+
+// attachedPeers takes the identity and revision under the same lock that
+// installs complete reports. Do not expose paths through public health.
+func (h *Hub) attachedPeers() (map[string]string, map[string]any, uint64, bool) {
 	live := make(map[string]string)
-	for _, m := range h.machinesNow() {
+	peers := make(map[string]any)
+	h.fleet.mu.Lock()
+	defer h.fleet.mu.Unlock()
+	d := &h.devices
+	d.mu.Lock()
+	complete := d.upOpen[devicesOwner] && !d.fresh[devicesOwner]
+	d.mu.Unlock()
+	for _, m := range h.machines {
 		m.mu.Lock()
-		id, owner, version := m.cfg.ID, cmp.Or(m.owner, devicesOwner), m.info.Version
-		connected := m.connected && m.online && m.warmUntil.IsZero() && !m.connectedAt.IsZero()
+		id, owner, info, at := m.cfg.ID, cmp.Or(m.owner, devicesOwner), m.info, m.connectedAt
+		connected, warm, online := m.connected, !m.warmUntil.IsZero(), m.online
 		m.mu.Unlock()
-		d := &h.devices
+		if !connected && !warm {
+			continue
+		}
 		d.mu.Lock()
 		reported := d.upOpen[owner] && !d.fresh[owner]
 		d.mu.Unlock()
-		if connected && reported {
-			live[id] = version
+		if !connected || !online || warm || at.IsZero() || !reported {
+			complete = false
+			continue
 		}
+		live[id] = info.Version
+		complete = complete && info.MachineUID != "" && info.Version != "" && info.Program != "" &&
+			info.OS != "" && info.Arch != "" && filepath.IsAbs(info.Executable)
+		peers[id] = map[string]any{"manager_id": owner, "machine_uid": info.MachineUID, "program": info.Program,
+			"executable": info.Executable, "os": info.OS, "arch": info.Arch, "version": info.Version,
+			"connected_at": at, "node_update": info.NodeUpdate, "capabilities": info.Capabilities}
 	}
-	return live
+	return live, peers, h.fleet.revision, complete
 }

@@ -102,6 +102,8 @@ type Harness struct {
 	// MidTurnInput: an assistant conversation takes a message into its running turn, which reads it at its next step
 	// (Codex's turn/steer, Antigravity's concurrent session/prompt); otherwise the message waits for the turn to end.
 	MidTurnInput bool
+	// NativeInputReceipt requires a granted segment input to prove application on its native thread.
+	NativeInputReceipt bool
 }
 
 var engines = []Engine{
@@ -118,7 +120,7 @@ var engines = []Engine{
 		Lifecycle: Lifecycle{FinishSignal: "completed", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
 		Harness: Harness{Sources: []string{"codex_app_server", "codex_history"}, QueueSources: []string{"codex_app_server"},
 			AppLauncherSource: "codex_app", ResumableSources: []string{"", "codex_history"}, AssistantBackend: true,
-			PromptOptional: true, InlineFirstPrompt: true, NativeArchive: true,
+			PromptOptional: true, InlineFirstPrompt: true, NativeArchive: true, NativeInputReceipt: true,
 			LauncherSendWhileBusy: proto.SendWhileBusyNativeQueue, MidTurnInput: true}},
 	{ID: "agy", Family: FamilyACP, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
 		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Agy, // a model may list "minimal" besides the usual efforts
@@ -135,6 +137,12 @@ func EngineOf(id string) (e Engine, ok bool) {
 		}
 	}
 	return Engine{}, false
+}
+
+// RequiresNativeInputReceipt resolves the registered execution identity, including runtime aliases.
+func RequiresNativeInputReceipt(identity string) bool {
+	engine, _ := EngineOf(proto.AssistantEngineKind(identity))
+	return engine.Harness.NativeInputReceipt
 }
 
 // EngineOfSource is the engine whose rows have source kind source (Harness.Sources); ok is false for any other.

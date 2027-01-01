@@ -183,6 +183,11 @@ type relayMsg struct {
 	ScheduleRunID string `json:"schedule_run_id,omitempty"`
 	// OnceID preserves a supervision relay's delivery identity when its queued text is refreshed.
 	OnceID string `json:"once_id,omitempty"`
+	// A mandatory review stays visible after a terminal refusal. Only a
+	// different Main binding or withdrawal can release it from this queue.
+	StoppedFor string `json:"stopped_for,omitempty"`
+	// InputProof is saved with a pending supervision relay after logical admission.
+	InputProof string `json:"input_proof,omitempty"`
 	// Signals is the structured JSON content of a queued supervision message. It stays comparable with the relay and lets
 	// /stop remove one task and regather the others after restart; older messages without it use their embedded task ids.
 	Signals   string    `json:"signals,omitempty"`
@@ -692,7 +697,16 @@ func (s *Service) deliverRelay(ctx context.Context, machine, to string, msg rela
 		state, readErr := s.logicalRelayState(context.WithoutCancel(ctx), machine, to, msg)
 		switch {
 		case state == "accepted":
-			err = nil
+			// A receipt for the ID alone cannot override a failed payload check.
+			if q := queuedRelay(ctx); q != nil && q.current.InputProof == "" {
+				err = errReviewRejected
+			} else if msg.Tool == superviseTool && err != nil && !relayInDoubt(err) {
+				err = errors.Join(errReviewRejected, err)
+			} else {
+				err = nil
+			}
+		case state == "rejected" && msg.Tool == superviseTool && msg.awaitsMain():
+			err = errReviewRejected
 		case readErr != nil || state != "" && state != "rejected":
 			return errLogicalPending
 		case err == nil:
@@ -1071,7 +1085,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			// during a running turn. It never authorizes another send.
 			confirmed := false
 			for pos, msg := range b.st.Queue[c.SessionID] {
-				if msg.TriedAt.IsZero() {
+				if msg.TriedAt.IsZero() || msg.stopped(c.SessionID) {
 					continue
 				}
 				state, err := s.logicalRelayState(context.Background(), machine, c.SessionID, msg)
@@ -1141,12 +1155,17 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			var retry time.Duration
 			landed := false
 			logical := false
-			if !msg.TriedAt.IsZero() {
+			// Older queues cleared TriedAt on a definite refusal even though
+			// the logical input had a permanent receipt. Check before rendering.
+			attempted := !msg.TriedAt.IsZero()
+			if attempted || msg.Tool == superviseTool && msg.OnceID != "" {
 				state, readErr := s.logicalRelayState(ctx, machine, id, msg)
 				logical = readErr != nil || state != ""
 				if logical {
-					landed = state == "accepted"
-					keep = !landed && state != "rejected" && state != "cancelled"
+					// ReserveAttempt precedes admission. Without proof for this exact
+					// review, require the ordinary payload comparison even on restart.
+					landed = attempted && state == "accepted" && (msg.Tool != superviseTool || msg.InputProof == msg.inputProof(machine, id))
+					keep = state != "accepted" && state != "rejected" && state != "cancelled"
 					if state == "cancelled" {
 						stale = true
 					}
@@ -1157,7 +1176,11 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 						}
 					}
 					if state == "rejected" && !stale {
-						err = logicalRefusal(ctx, "unavailable")
+						if msg.Tool == superviseTool && msg.awaitsMain() {
+							err = errReviewRejected
+						} else {
+							err = logicalRefusal(ctx, "unavailable")
+						}
 					}
 				}
 			}
@@ -1204,7 +1227,12 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			var failure relayFailure
 			refused, stays := false, false
 			var then func(context.Context)
-			if err != nil && !keep {
+			if errors.Is(err, errReviewRejected) {
+				// The input is terminal but Main still owes this review. Keep the
+				// exact envelope out of subsequent merges and timed retries.
+				msg.StoppedFor = id
+				keep, logical = true, true
+			} else if err != nil && !keep {
 				failure = relayFailureOf(err)
 				if failure == relayFailedRefused {
 					refused = true
@@ -1246,7 +1274,11 @@ func (s *Service) drainRelays(machine string, list []proto.Session) bool {
 			} else {
 				if q := b.st.Queue[id]; len(q) > 0 && q[0] == original && q[0] != msg {
 					q[0] = msg
-					s.saveRelayLocked()
+					if err := s.saveRelayLocked(); err != nil {
+						q[0], msg = original, original
+					} else if msg.stopped(id) {
+						then = func(ctx context.Context) { s.reportRelayRefused(ctx, machine, id, msg.Tool) }
+					}
 				}
 				b.stuck[id] = msg // the next drain takes another one first (pickLocked)
 			}

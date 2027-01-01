@@ -144,6 +144,10 @@ const (
 	NodeUpdateIdle = "node_update_idle"
 	// NodeUpdateStage permits staging a verified image while current turns finish.
 	NodeUpdateStage = "node_update_stage"
+	// ManagerDrain lets a resident retain original tool attempts across a Manager replacement.
+	ManagerDrain           = "manager_drain_v1"
+	MethodManagerDrain     = "node.update.drain"
+	MethodManagerAdmission = "node.manager.admission"
 	// MachineDiagnose: machine.diagnose and machine.cleanup, a computer's bounded self-description (largest process
 	// groups, folders, rebuildable caches, tools) and the emptying of caches from its own catalog.
 	// Without it the manager answers node_outdated.

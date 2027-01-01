@@ -30,6 +30,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/mcpledger"
 	"github.com/shannon0321/jarvis/server/internal/node/sessiontools"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -203,14 +204,7 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 	case "claude-plugin.status": // which sessions' Persona plugin polls this node (ccplugin.go): installers, doctor
 		resp = n.ccPluginStatusNow()
 	case "ping": // personad node doctor, persona-link node switch: a round trip that changes nothing
-		n.mu.Lock()
-		machine := n.machineID
-		n.mu.Unlock()
-		pong := map[string]any{"ok": true, "program": n.Program, "version": n.Version}
-		if machine != "" {
-			pong["machine_id"] = machine
-		}
-		resp = pong
+		resp = n.residentProbe(nil)
 	case "preflight": // personad node doctor's path-access check, read with this node's permissions (preflight.go)
 		resp = n.preflightIn(ctx, i18n.Resolve(req.Locale).Or(i18n.Default))
 	case "ask": // personad ask (scriptcli.go)
@@ -248,18 +242,30 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 		}
 		res.Session, res.Assistant = session, &verified
 		resp = res
-	case "cli.call": // personad tg: the node, not the caller, says whether it is the assistant (clicall.go)
-		resp = n.cliCall(ctx, c, req)
-	case "mcp.call":
-		done, err := n.reload.enter()
+	case "cli.call", "mcp.call":
+		ledger := req.Kind == "mcp.call" && mcpledger.Valid(req.Attempt)
+		intent := mcpledger.Intent{Name: req.Name, Session: req.SessionID, Args: req.Args}
+		if ledger {
+			intent.Attempt, intent.Trace = req.Attempt, req.TraceID
+		}
+		call, done, err := n.enterManagerTool(ctx, intent)
 		if err != nil {
-			resp = proto.ErrorResult(proto.ToolErrorUnavailable, err.Error(), 0)
-			if mcpledger.Valid(req.Attempt) { // a ledger client asks the next host (mcpserver resumeCall)
+			resp = proto.ErrorResult(proto.ToolErrorUnavailable, i18n.English(err), 0)
+			if re := rpc.ErrorFrom(err); ledger && (errors.Is(err, mcpledger.ErrHeld) || re != nil && re.Code == nodeproto.CodeRestarting) {
 				resp = map[string]bool{"retry": true}
 			}
 			break
 		}
 		defer done()
+		// Validation can refuse a request before it reaches forward. This is
+		// a terminal denial unless a previous delivery is still unresolved.
+		if call != nil && !call.Prior {
+			call.State = mcpledger.Failed
+		}
+		if req.Kind == "cli.call" {
+			resp = n.cliCall(ctx, c, req)
+			break
+		}
 		ctx, traced := mcptrace.Start(ctx, n.logger.Printf, "node", req.Name, req.TraceID)
 		defer func() {
 			res, _ := resp.(proto.ToolResult)
@@ -282,10 +288,23 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 				}
 			}
 			res, err := mcpCalls.Do(ctx, req.Attempt, req.Resume, func(prior bool) (res proto.ToolResult, err error) {
-				if !mcpledger.Valid(req.Attempt) {
-					err = n.peer.Call(ctx, "mcp.call", params, &res)
-				} else if params["attempt"], params["prior"] = req.Attempt, prior; true {
-					if err = n.peer.Call(ctx, "mcp.call", params, &res); err != nil && mcpledger.Lost(err) {
+				if call != nil {
+					prior = prior || call.Prior
+					call.Prior = prior
+				}
+				if err := call.Dispatch(); err != nil {
+					return res, rpc.NotSent(err)
+				}
+				if ledger {
+					params["attempt"], params["prior"], params["reload_retry"] = req.Attempt, prior, true
+				}
+				err = n.peer.Call(ctx, "mcp.call", params, &res)
+				if err != nil && ledger {
+					if assistantwire.IsReloadRefusal(err) || errors.Is(err, rpc.ErrNotSent) {
+						call.NotSent()
+						return res, rpc.NotSent(err)
+					}
+					if mcpledger.Lost(err) {
 						return res, err // asked again by the client (mcpserver resumeCall), never answered with this
 					}
 				}
@@ -294,7 +313,19 @@ func (n *Node) serveSock(ctx context.Context, c net.Conn) {
 				}
 				return res, nil
 			})
-			lost = lost || mcpledger.Valid(req.Attempt) && err != nil
+			if call != nil {
+				switch {
+				case err != nil && errors.Is(err, rpc.ErrNotSent) && !call.Prior:
+					call.State = mcpledger.Held
+				case err != nil || call.Prior && res.IsError:
+					call.State = mcpledger.Uncertain
+				case res.IsError:
+					call.State = mcpledger.Failed
+				default:
+					call.State = mcpledger.Completed
+				}
+			}
+			lost = lost || ledger && err != nil
 			return res
 		}
 		if req.SessionToolTicket != "" {

@@ -47,6 +47,7 @@ type echoRecord struct {
 	History     string               `json:"history,omitempty"`     // the transcript version AfterSeq counts in
 	ExactRelay  bool                 `json:"exact_relay,omitempty"` // set only by nodes older than this one (a Claude desktop app session)
 	Accepted    bool                 `json:"accepted,omitempty"`    // acknowledged by the send path, including queued input
+	NativeOnly  bool                 `json:"native_only,omitempty"` // only a native user message can bind this line
 	// In is where AfterSeq and Line count: echoInTranscript or echoInRuntime. A record sent after nothing (a start's
 	// first message) or handed back by a hub from before #8358 has none: it is looked for and tagged wherever the
 	// items come from, as before, and counts where it is found from then on.
@@ -127,7 +128,7 @@ func (l *echoLog) expect(r echoRecord) bool {
 	list := l.recs[r.SessionID]
 	for _, o := range list {
 		if o.ClientMsgID == r.ClientMsgID {
-			if o.Line == "" && r.Line != "" {
+			if o.Line == "" && r.Line != "" && (!o.NativeOnly || r.NativeOnly) {
 				o.Line, o.In = r.Line, r.In
 			}
 			if o.SentAt.Equal(r.SentAt) {
@@ -193,6 +194,29 @@ func (l *echoLog) record(id, clientMsgID string) (echoRecord, bool) {
 	return echoRecord{}, false
 }
 
+func (l *echoLog) requireNative(id, client string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if r.ClientMsgID == client {
+			r.NativeOnly, r.Line = true, ""
+			return
+		}
+	}
+}
+
+func (l *echoLog) nativeLine(id, client, line string) (echoRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if r.ClientMsgID == client && r.NativeOnly && line != "" && r.Line == "" {
+			r.Line, r.In = line, echoInTranscript
+			return *r, true
+		}
+	}
+	return echoRecord{}, false
+}
+
 // forget drops the record of a send that did not reach the pane.
 func (l *echoLog) forget(id, clientMsgID string) {
 	l.mu.Lock()
@@ -209,6 +233,8 @@ func (l *echoLog) waitingFrom(id, in string) (int, bool) {
 	for _, r := range l.recs[id] {
 		at := max(r.AfterSeq, r.scanned)
 		switch {
+		case r.NativeOnly:
+			continue
 		case r.movesTo(in):
 			at = 0 // looked for from the start: its seq counted elsewhere
 		case r.Line != "" || time.Since(r.SentAt) > echoWithin:
@@ -231,7 +257,7 @@ func (l *echoLog) match(id, in string, items []proto.Item) []echoRecord {
 	recs := l.recs[id]
 	taken := map[string]bool{}
 	for _, r := range recs {
-		if r.movesTo(in) {
+		if !r.NativeOnly && r.movesTo(in) {
 			r.In, r.AfterSeq, r.scanned, r.Line = in, 0, 0, ""
 		}
 		if r.foundIn(in) {
@@ -247,7 +273,7 @@ func (l *echoLog) match(id, in string, items []proto.Item) []echoRecord {
 			}
 			taken[ln.key] = true
 			for _, r := range recs {
-				if r.ClientMsgID != it.ClientMsgID || r.Line == ln.key {
+				if r.NativeOnly || r.ClientMsgID != it.ClientMsgID || r.Line == ln.key {
 					continue
 				}
 				if r.Line != "" && (in != echoInRuntime || !r.foundIn(in) ||
@@ -264,7 +290,7 @@ func (l *echoLog) match(id, in string, items []proto.Item) []echoRecord {
 		last = items[len(items)-1].Seq
 	}
 	for _, r := range recs {
-		if r.Line != "" || time.Since(r.SentAt) > echoWithin {
+		if r.NativeOnly || r.Line != "" || time.Since(r.SentAt) > echoWithin {
 			continue
 		}
 		for _, ln := range lines {
@@ -510,9 +536,10 @@ func echoFits(r *echoRecord, line []proto.Item) bool {
 // echoAfter is where a session's items end before a send: the seq of the last one, and where it counts
 // (echoRecord.In). The zero value is after nothing, wherever the items come from.
 type echoAfter struct {
-	seq     int
-	in      string
-	history string
+	nativeOnly bool
+	seq        int
+	in         string
+	history    string
 }
 
 // echoBase is where the session's transcript ends before a send is typed (what it has so far is read, and pushed to
@@ -551,7 +578,7 @@ func (n *Node) sendWithEcho(id, clientMsgID, text string, images int, after echo
 	if retry != nil && source == nil {
 		source = retry.Source
 	}
-	r := echoRecord{SessionID: id, ClientMsgID: clientMsgID, Text: text, Source: source, Images: images, SentAt: time.Now(), AfterSeq: after.seq, In: after.in, History: after.history}
+	r := echoRecord{SessionID: id, ClientMsgID: clientMsgID, Text: text, Source: source, Images: images, SentAt: time.Now(), AfterSeq: after.seq, In: after.in, History: after.history, NativeOnly: after.nativeOnly}
 	fresh := true
 	if retry == nil {
 		fresh = n.echoes.expect(r)

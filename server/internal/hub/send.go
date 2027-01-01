@@ -273,6 +273,11 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	timing.mark("hub_received", true)
 	timing.mark("admitted", true)
 	if id == "" {
+		op, ok := h.sourceClients.Enter(r.Context(), "", m.cfg.ID+"/"+sid)
+		defer op.Finish("")
+		if !ok {
+			return
+		}
 		h.sendMessageOnce(w, r, m, p)
 		return
 	}
@@ -296,7 +301,19 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sendWait(p, row))
 	defer cancel()
 	rec := &bufferedResponse{header: http.Header{}, lang: h.requestLang(r)}
-	h.sendMessageOnce(rec, r.WithContext(ctx), m, p)
+	if r.Header.Get("X-Persona-Op-Id") == "" {
+		op, ok := h.sourceClients.Enter(ctx, id, m.cfg.ID+"/"+sid)
+		result := "unknown"
+		defer func() { op.Finish(result) }()
+		if ok {
+			result = h.sendMessageOnce(rec, r.WithContext(ctx), m, p)
+		} else {
+			result = "failed"
+			writeErrorBody(rec, http.StatusServiceUnavailable, map[string]any{"code": assistantwire.CodeAssistantOffline, "delivered": "none"})
+		}
+	} else {
+		h.sendMessageOnce(rec, r.WithContext(ctx), m, p)
+	}
 	f.status, f.body = rec.status, rec.body.Bytes()
 	state := h.messageSendState(m.cfg.ID, sid, id, f.status, f.body)
 	close(f.done)
@@ -329,7 +346,7 @@ func (h *Hub) messageSendState(mid, sid, id string, status int, body []byte) str
 	return state
 }
 
-func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine, p map[string]any) {
+func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine, p map[string]any) (receipt string) {
 	sid := r.PathValue("sid")
 	terminal := terminalAgentSend(r.Context())
 	var s proto.Session
@@ -524,6 +541,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		return
 	}
 	state := ""
+	claimed := false
 	if h.store != nil {
 		var err error
 		if state, err = h.store.ClaimSend(ctx, id, m.cfg.ID, sid); err != nil {
@@ -533,10 +551,13 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 				return
 			}
 			h.logf("send %s: %v", id, err) // no record: the send still goes, without the guard
+		} else {
+			claimed = true
 		}
 	}
 	switch state {
 	case sendDelivered:
+		receipt = state
 		f.status, f.body = http.StatusOK, withLauncherNote(http.StatusOK, []byte("{}\n"), note)
 	case sendSending, sendUnknown: // an earlier hub or connection was sending it and never learned the outcome
 		f.status, f.body = callErrBytes(l, unknownDelivery(l, "hub-send.lost_before"))
@@ -567,6 +588,11 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		if h.store != nil {
 			if err := h.store.SettleSend(context.WithoutCancel(ctx), id, outcome); err != nil {
 				h.logf("send %s: %v", id, err)
+			} else if claimed {
+				receipt = outcome
+				if receipt == "" {
+					receipt = "failed"
+				}
 			}
 		}
 	}
@@ -578,6 +604,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		h.linkSentTodo(ctx, m, todoID, sid, f.body)
 	}
 	writeRaw(w, f.status, f.body)
+	return
 }
 
 // linkSentTodo links a todo to the session its message went to: a Codex that waited for its first message answers

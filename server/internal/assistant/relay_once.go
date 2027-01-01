@@ -2,6 +2,9 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -20,6 +23,27 @@ const (
 )
 
 type queuedRelayKey struct{}
+
+func queuedRelay(ctx context.Context) *queuedRelayDelivery {
+	q, _ := ctx.Value(queuedRelayKey{}).(*queuedRelayDelivery)
+	return q
+}
+
+// The logical store binds the full input (including the delivery-time
+// targets and receipts) to its ID. Pin the source envelope that passed that
+// check so a later task revision cannot change the meaning of its receipt.
+func (msg relayMsg) inputProof(machine, to string) string {
+	msg.InputProof = ""
+	body, _ := json.Marshal([]any{machine, to, msg})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func (q *queuedRelayDelivery) bindInput(machine, to, client string) {
+	if q != nil && q.machine == machine && q.to == to && client == "segment-once:"+relayMsgID(to, q.current) {
+		q.current.InputProof = q.current.inputProof(machine, to)
+	}
+}
 
 // A withdrawn digest can no longer start a turn, even when an earlier
 // unadmitted send left its logical position waiting for idle.
@@ -64,6 +88,11 @@ func (s *Service) relayStillPending(ctx context.Context, to, id string) (bool, e
 }
 
 var errLogicalPending = errors.New("logical delivery awaits a receipt")
+var errReviewRejected = errors.New("logical input rejected the Main review")
+
+func (msg relayMsg) stopped(to string) bool {
+	return msg.StoppedFor != "" && msg.StoppedFor == to && !msg.Withdrawn
+}
 
 // The source relay retains its effects until the ordered input settles. A
 // transcript search cannot supersede a logical delivery record.
@@ -85,7 +114,7 @@ func (s *Service) logicalRelaySettled(ctx context.Context, machine, to, id strin
 		return
 	}
 	for _, msg := range b.st.Queue[to] {
-		if "segment-once:"+relayMsgID(to, msg) == id || msg.TriedAt.IsZero() {
+		if !msg.stopped(to) && ("segment-once:"+relayMsgID(to, msg) == id || msg.TriedAt.IsZero()) {
 			delete(b.stuck, to)
 			s.drainAfterLocked(machine, to, 0)
 			return
@@ -170,6 +199,7 @@ func (q *queuedRelayDelivery) ReserveAttempt(triedAt time.Time) (bool, error) {
 		return false, nil
 	}
 	msg := q.previous
+	msg.InputProof = ""
 	msg.TriedAt, msg.Looks, msg.LookAfter = triedAt, 0, time.Time{}
 	head[0] = msg
 	if err := q.s.saveRelayLocked(); err != nil {
@@ -182,7 +212,7 @@ func (q *queuedRelayDelivery) ReserveAttempt(triedAt time.Time) (bool, error) {
 
 func (q *queuedRelayDelivery) SendAttempt(ctx context.Context) (inDoubt bool, err error) {
 	if q.current.Tool == superviseTool {
-		ctx = context.WithValue(ctx, queuedRelayKey{}, relayMsgID(q.to, q.current))
+		ctx = context.WithValue(ctx, queuedRelayKey{}, q)
 	}
 	err = q.s.deliverRelay(ctx, q.machine, q.to, q.current)
 	inDoubt = relayInDoubt(err)

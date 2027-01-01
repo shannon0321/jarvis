@@ -988,6 +988,9 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 // onRequest answers what is the hub's of a node's requests (devices.request): personad notify on the machine. The
 // interactions, the MCP tools and assistant.lark are the manager's (assistant/fleet.go).
 func (m *Machine) onRequest(_ context.Context, method string, params json.RawMessage) (any, error) {
+	if method == nodeproto.MethodManagerAdmission {
+		return m.managerAdmission()
+	}
 	switch method {
 	case "notify": // personad notify on this machine (node/scriptcli.go)
 		return m.scriptNotify(params)

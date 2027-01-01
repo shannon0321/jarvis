@@ -77,6 +77,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 	"github.com/shannon0321/jarvis/server/internal/streams"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
+	"github.com/shannon0321/jarvis/server/internal/update"
 )
 
 type Node struct {
@@ -114,8 +115,10 @@ type Node struct {
 	Version  string
 	catalogs launcherCatalogs
 
-	updater *nodeupdate.Manager // resident-owned, shared across attach connections
-	reload  *ResidentReload     // admission/draining while the attach transport stays available
+	updater           *nodeupdate.Manager // resident-owned, shared across attach connections
+	reload            *ResidentReload     // admission/draining while the attach transport stays available
+	managerConnection string              // one Manager peer, including any resumed transport
+	managerExcluded   atomic.Bool         // a late nonparticipant has no hold or release grant
 
 	// decided: calls another PermissionRequest hook answered (hookdecided.go).
 	decided decisions
@@ -780,6 +783,18 @@ func (n *Node) hubSupportsPersonaContracts() bool { return n.hubPersonaContracts
 
 func (n *Node) handle(ctx context.Context, method string, params json.RawMessage) (result any, resultErr error) {
 	if n.reload != nil {
+		if devicewire.IsSessionStart(method) {
+			if !n.managerConfigured() || n.excludedFromCut(ctx) {
+				return nil, refusal("draining", i18n.T(i18n.From(ctx), "rpc-errors.draining"), nil)
+			}
+			done, allowed := n.reload.tools.BeginStart(n.managerConnection)
+			if !allowed {
+				return nil, refusal("draining", i18n.T(i18n.From(ctx), "rpc-errors.draining"), nil)
+			}
+			if !rpc.AfterReply(ctx, done) {
+				defer done()
+			}
+		}
 		if method == "assistant.send" && !ownerInputExact(params) {
 			if err := n.reload.enterHeadless(); err != nil {
 				return nil, err
@@ -1212,6 +1227,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return ghToken(ctx, c.Host)
 	case "node.configure":
 		var c struct {
+			ManagerWindow   *update.ManagerWindow `json:"manager_window"`
+			ManagerExcluded bool                  `json:"manager_excluded"`
 			// HubFeatures comes from the authenticated hub through devices.connected. Partial
 			// configuration updates omit it; a full handover without it means an older hub.
 			HubFeatures *[]string `json:"hub_features"`
@@ -1252,6 +1269,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &c); err != nil {
 			return nil, err
 		}
+		if c.ManagerWindow != nil && n.reload != nil {
+			host := n.managerHost()
+			host.Machine = c.MachineID
+			if n.reload.tools.Relay(host, *c.ManagerWindow) == nil {
+				return nil, refusal("draining", i18n.T(i18n.From(ctx), "rpc-errors.draining"), nil)
+			}
+		}
 		if c.ExtraPath != nil { // before herdr_autostart: a herdr server the node starts next has them too
 			n.setExtraPath(*c.ExtraPath)
 		}
@@ -1273,9 +1297,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.codexHanded()
 		}
 		if c.MachineID != "" {
+			n.managerExcluded.Store(c.ManagerExcluded)
 			n.mu.Lock()
 			n.machineID = c.MachineID
 			n.mu.Unlock()
+			// A resident can take over after its predecessor acknowledged
+			// the publisher. Restore the same hold on the fresh connection.
+			if n.reload != nil && c.ManagerWindow == nil {
+				n.reload.tools.Observe(n.managerHost())
+			}
 			transcript.LocalMachine.Store(c.MachineID)
 		}
 		if c.Keep != nil {
@@ -1886,6 +1916,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			var after echoAfter
 			if opts.ClientMsgID != "" {
 				after = n.echoBase(p.SessionID)
+				if op, ok := segmentOperation(ctx); ok {
+					after.nativeOnly = op.NativeRequired(n.dir)
+				}
 			}
 			return n.sendWithEcho(p.SessionID, opts.ClientMsgID, p.Text, len(p.Images), after, p.MessageSource, nil, func() error { // echo.go
 				if n.isAssistantSession(p.SessionID) {
@@ -2925,6 +2958,9 @@ func (n *Node) capabilities() []string {
 	}
 	if n.updater != nil && ResidentHandoverSupported {
 		capabilities = append(capabilities, nodeproto.NodeUpdateStage)
+		if n.reload != nil {
+			capabilities = append(capabilities, nodeproto.ManagerDrain)
+		}
 	}
 	if n.conditions != nil && n.conditions.Configured(nodeproto.DeliveryLinkCommand) {
 		capabilities = append(capabilities, nodeproto.ConditionDeliveryLink)

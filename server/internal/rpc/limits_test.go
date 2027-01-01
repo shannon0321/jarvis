@@ -37,7 +37,7 @@ func TestRuntimeFrameAndPendingBudgets(t *testing.T) {
 	if err := p.Notify("large", strings.Repeat("x", 65)); err == nil {
 		t.Fatal("oversized outgoing frame accepted")
 	}
-	p.pending["already"] = make(chan message, 1)
+	p.pending["already"] = &pendingCall{reply: make(chan message, 1)}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := p.Call(ctx, "next", nil, nil); err == nil || !strings.Contains(err.Error(), "budget") {

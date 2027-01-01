@@ -343,8 +343,10 @@ func (p *Peer) pendingMethods() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []string
-	for _, m := range p.methods {
-		out = append(out, m)
+	for _, call := range p.pending {
+		if !call.received {
+			out = append(out, call.method)
+		}
 	}
 	return out
 }

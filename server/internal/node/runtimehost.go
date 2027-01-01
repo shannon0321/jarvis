@@ -24,6 +24,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness/agy/agyruntime"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	sessionlifecycle "github.com/shannon0321/jarvis/server/internal/node/lifecycle"
+	"github.com/shannon0321/jarvis/server/internal/node/mcpledger"
 	"github.com/shannon0321/jarvis/server/internal/node/runnergen"
 	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
@@ -196,6 +197,7 @@ func (rh *RuntimeHost) serveRuntime(ctx context.Context, c io.ReadWriteCloser, d
 	defer stop()
 	defer c.Close()
 	peer := rpc.New("r", c)
+	peer.TrackReplies = true
 	pid := 0
 	if nc, ok := c.(net.Conn); ok {
 		pid, _ = peerPID(nc) // 0 for a pipe, or where the system does not tell
@@ -432,14 +434,18 @@ func (rh *RuntimeHost) request(ctx context.Context, h *runtimeConn, method strin
 		if !assistant && slices.Contains(assistantwire.CallerTools, p.Name) && !rh.reg.owns(h, p.SessionID) {
 			return proto.TextResult("Persona Agent tool requires a session owned by this runtime", true), nil
 		}
-		if g := n.gateTool(p.Name); assistant && g != nil {
-			return n.assistantGateTool(ctx, g, p.SessionID, p.Args), nil
-		}
-		done, err := n.reload.enter()
+		_, done, err := n.enterManagerTool(ctx, mcpledger.Intent{Name: p.Name, Session: p.SessionID, Args: p.Args})
 		if err != nil {
 			return nil, err
 		}
-		defer done()
+		if !rpc.AfterReply(ctx, done) {
+			defer done()
+		}
+		if assistant {
+			if g := n.gateTool(p.Name); g != nil {
+				return n.assistantGateTool(ctx, g, p.SessionID, p.Args), nil
+			}
+		}
 		var res json.RawMessage
 		guest := n.guestOf(p.SessionID) != nil
 		params := map[string]any{"name": p.Name, "args": p.Args, "session_id": p.SessionID, "assistant": assistant, "guest": guest}

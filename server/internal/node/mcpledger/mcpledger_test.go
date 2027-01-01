@@ -111,6 +111,26 @@ func TestLostAnswerIsNotKept(t *testing.T) {
 	}
 }
 
+func TestReloadRefusalKeepsAnEarlierUncertainDispatch(t *testing.T) {
+	dir := t.TempDir()
+	run := func(resume, wantPrior bool, outcome error) {
+		t.Helper()
+		l := New(func() string { return dir })
+		_, err := l.Do(t.Context(), attempt, resume, func(prior bool) (proto.ToolResult, error) {
+			if prior != wantPrior {
+				t.Fatalf("prior=%t, want %t", prior, wantPrior)
+			}
+			return proto.ToolResult{}, outcome
+		})
+		if !errors.Is(err, outcome) {
+			t.Fatal(err)
+		}
+	}
+	run(false, false, rpc.ErrDropped)
+	run(true, true, rpc.NotSent(rpc.ErrClosed))
+	run(true, true, nil)
+}
+
 // An older client sends no attempt (or one that is no token): its call runs every time, as before.
 func TestCallWithoutAttemptRunsAsBefore(t *testing.T) {
 	l := New(func() string { return t.TempDir() })

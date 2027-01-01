@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,8 +48,9 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.cfg.Token)) == 1 {
 			if state != nil {
 				response["source_admission"] = h.sourceAdmission(r.Context(), state["epoch"])
+				h.observeClientCut(response)
 			}
-			response["source_inventory"] = h.sourceInventory()
+			response["source_inventory"], response["source_peers"], response["source_peers_revision"], response["source_peers_complete"] = h.attachedPeers()
 			response["source_build_url"] = h.build.UpdateURL
 			if store, ok := h.store.(*hubstore.Store); ok {
 				if _, migrations, err := store.SnapshotSchema(r.Context()); err == nil && len(migrations) > 0 {
@@ -58,6 +60,31 @@ func (h *Hub) healthWithSource(w http.ResponseWriter, r *http.Request, sourceOf 
 		}
 	}
 	writeJSON(w, response)
+}
+
+// Serialise reading the source decision with applying it. A late probe
+// cannot re-open a cut after the publisher registered withdrawal.
+func (h *Hub) observeClientCut(response map[string]any) {
+	h.clientProbe.Lock()
+	defer h.clientProbe.Unlock()
+	state, err := update.ReadSourceState(h.cfg.dir)
+	if err != nil || state == nil || state.Pending == nil {
+		return
+	}
+	p := state.Pending
+	if p.ManagerPeers != nil && p.Epoch != 0 {
+		h.fleet.mu.Lock()
+		h.fleet.observeEpoch(p.Epoch)
+		response["source_peer_epoch"], response["source_peer_violations"] = h.fleet.epoch, maps.Clone(h.fleet.violations)
+		h.fleet.mu.Unlock()
+	}
+	if p.ManagerWatch == "" || p.ManagerDrain == nil || p.Epoch == 0 || p.Child {
+		return
+	}
+	release := p.ManagerRelease
+	granted := release != nil && release.Resident == p.ManagerDrain.Resident && release.Connection != "" &&
+		(p.Phase == "reverting" || p.Phase == "verifying" && release.Connection != p.ManagerWatch)
+	response["source_clients"] = h.sourceClients.Observe(p.Epoch, !granted && !p.ResidentSettled)
 }
 
 // sourceAdmission witnesses an RPC admitted after the source epoch was read.

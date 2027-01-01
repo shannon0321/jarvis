@@ -143,18 +143,13 @@ func RunBuiltin(ctx context.Context, build update.Build, out io.Writer) error {
 		// A new binary (an update): once it runs and nothing is going on, it stops and starts again on that one, as
 		// the hub's child would with the hub (binaryWatch).
 		run, stop := context.WithCancel(ctx)
-		var idle atomic.Pointer[assistant.Idle]
+		var idle atomic.Pointer[ServiceReload]
 		var renew atomic.Bool
 		watched := make(chan struct{})
 		if watch != nil {
 			go func() {
 				defer close(watched)
-				if watch.next(run, func() assistant.Idle {
-					if p := idle.Load(); p != nil {
-						return *p
-					}
-					return nil
-				}) {
+				if watch.next(run, idle.Load) {
 					renew.Store(true)
 					stop()
 				}
@@ -162,7 +157,7 @@ func RunBuiltin(ctx context.Context, build update.Build, out io.Writer) error {
 		} else {
 			close(watched)
 		}
-		err = runAssistant(run, build, nil, MainHooks{Ready: func(p assistant.Idle) { idle.Store(&p) }})
+		err = runAssistant(run, build, nil, MainHooks{Ready: func(p ServiceReload) { idle.Store(&p) }})
 		stop()
 		<-watched
 		if renew.Load() && ctx.Err() == nil {

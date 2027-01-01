@@ -106,13 +106,15 @@ def pinned(directory, names):
                 entry.name == "previous" and (entry / "source-state.json").is_file()):
             receipt = entry / "source-state.json" if entry.name == "previous" else entry
             state = json.loads(receipt.read_bytes())
-            if state.get("pending") or not state.get("active"):
+            if state.get("pending") or state.get("migration") or not state.get("active"):
                 return None
             for generation in (state["active"], state.get("previous")):
                 if generation:
                     pins.update(role["folder"] for role in generation["roles"].values())
                     for packages in generation.get("packages", {}).values():
                         pins.update(record["folder"] for record in packages.values())
+                    for peer in generation.get("return_peers", {}).values():
+                        pins.update(peer[key]["folder"] for key in ("before", "after"))
         elif entry.name == "sqlite-cutover":
             for plan in entry.iterdir():
                 if plan.is_symlink() or not re.fullmatch("[0-9a-f]{40}", plan.name):

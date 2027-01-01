@@ -138,6 +138,9 @@ func (b *relayBook) pickLocked(to string, now time.Time, running, steer bool) (i
 	last, stuck := b.stuck[to]
 	return conversation.PickRelay(func(yield func(int, conversation.RelayCandidate) bool) {
 		for i, m := range b.st.Queue[to] {
+			if m.stopped(to) {
+				continue
+			}
 			if running && !m.nativeFollowUp() && !(steer && m.MidTurn) {
 				continue
 			}

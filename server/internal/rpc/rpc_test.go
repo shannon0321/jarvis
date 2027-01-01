@@ -450,7 +450,7 @@ func TestPingActivityClassifiesReadAheadBeforeReply(t *testing.T) {
 			r, w := io.Pipe()
 			p := New("h", io.Discard)
 			reply := make(chan message, 1)
-			p.pending["h1"], p.methods["h1"] = reply, "ping"
+			p.pending["h1"] = &pendingCall{method: "ping", reply: reply}
 			serveDone := make(chan error, 1)
 			go func() { serveDone <- p.Serve(context.Background(), r) }()
 			t.Cleanup(func() {

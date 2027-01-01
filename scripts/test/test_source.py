@@ -731,6 +731,8 @@ class ResidentSourceUpdate(unittest.TestCase):
             (self.root / record["path"]).hardlink_to(self.executor.stored(record))
         self.serving = "old"
         self.inventory = "old"
+        self.rejoins = 0
+        self.receipts = []
         self.info = dict(program="personad", version="old", capabilities=["node_update_stage"])
         self.check = dict(version="new", program="personad", os="linux", arch="amd64", resident_handover=True)
         patches = contextlib.ExitStack()
@@ -739,9 +741,31 @@ class ResidentSourceUpdate(unittest.TestCase):
         patches.enter_context(patch.object(source.update, "check_target"))
         patches.enter_context(patch.object(source.update, "database_versions", return_value={"hub": 1}))
         self.control = patches.enter_context(patch.object(source.update, "control"))
+        self.control.side_effect = self.node_drain
         patches.enter_context(patch.object(source.release_report, "request", side_effect=self.relay))
         patches.enter_context(patch.object(subprocess, "check_output", side_effect=self.preflight))
         patches.enter_context(patch.object(source.update.time, "sleep", side_effect=TimeoutError("probe would wait")))
+
+    def node_drain(self, path, request, deadline):
+        if request == {"op": "rejoin"}:
+            self.assertEqual(path, self.root / "run/manager-handover.sock")
+            self.assertEqual((self.root / "bin/persona-manager").read_text(), "old")
+            self.rejoins += 1
+            return dict(ok=True)
+        self.assertEqual(path, self.root / "node.sock")
+        self.assertEqual(request, {"kind": "ping"})
+        pending = json.loads(self.executor.receipt.read_bytes())["pending"]
+        manager = (self.root / "bin/persona-manager").read_text()
+        reply = dict(ok=True, program="personad", version=self.serving, machine_id="local", machine_uid="uid",
+                     resident_generation="host-a", manager_connection=manager + str(self.rejoins))
+        if "manager_drain" in pending:
+            released = pending.get("manager_release") == dict(resident_generation=reply["resident_generation"],
+                                                               manager_connection=reply["manager_connection"])
+            reply.update(manager_drain_epoch=pending["epoch"],
+                         settled=pending.get("resident_settled", False) and released,
+                         manager_drain=dict(epoch=pending["epoch"], phase=pending["phase"], released=released,
+                                            inventory_complete=True, receipts=self.receipts))
+        return reply
 
     def generation(self, name):
         directory = self.executor.releases / name
@@ -773,18 +797,20 @@ class ResidentSourceUpdate(unittest.TestCase):
         pending = self.executor.state.get("pending", {})
         phase = pending.get("phase", "active")
         manager = (self.root / "bin/persona-manager").read_text()
-        version = self.serving if phase == "verifying" else "old"
-        inventory = self.inventory if phase == "verifying" else "old"
+        since = manager + phase + str(self.rejoins)
+        observing = "manager_drain" in pending and not pending.get("resident_settled")
+        version = self.serving if observing or phase == "verifying" else "old"
+        inventory = self.inventory if phase == "verifying" else version
         local = dict(id="local", kind="local", online=True, node_version=version, manager="assistant", machine_uid="uid")
         commit = pending["candidate"]["commit"] if phase == "verifying" else "old"
         bodies = {
             "/api/v1/machines": {"machines": [local]},
-            "/api/v1/managers": {"managers": [dict(builtin=True, online=True, version=manager, since=manager + phase,
+            "/api/v1/managers": {"managers": [dict(builtin=True, online=True, version=manager, since=since,
                                                     deploy="service")]},
             "/api/v1/health?source_probe=1": dict(ok=True, commit="old", version="old", hub_schema=1,
                                                  source_inventory={"local": inventory},
                                                  source_admission=dict(epoch=pending.get("epoch"), version=manager,
-                                                                       since=manager + phase),
+                                                                       since=since),
                                                  source_update=dict(phase=phase, epoch=pending.get("epoch"), commit=commit)),
             "/": b"shell", "/api/v1/assistant?manager=assistant": {},
         }
@@ -903,17 +929,452 @@ class ResidentSourceUpdate(unittest.TestCase):
         self.assertEqual(state["active"], self.before)
         self.executor.verify(self.before, installed=True)
 
+    def test_bootstrap_needs_a_serving_resident_drain_before_waking_the_old_manager(self):
+        manager = self.root / "bin/persona-manager"
+        seen = []
+
+        def ping(path, request, deadline):
+            reply = self.node_drain(path, request, deadline)
+            if "manager_drain" not in reply or manager.read_text() != "old":
+                return reply
+            seen.append(manager.read_text())
+            if len(seen) == 1:
+                del reply["manager_drain_epoch"]  # old host is still serving
+            elif len(seen) == 2:
+                reply["manager_drain_epoch"] -= 1  # delayed acknowledgement
+            elif len(seen) == 3:
+                reply["standby"] = True
+            return reply
+
+        self.control.side_effect = ping
+        with patch.object(source.update.time, "sleep", lambda _: self.assertLess(len(seen), 4)):
+            self.executor.activate(self.after)
+        self.assertEqual(seen, ["old"] * 5)
+        self.assertEqual(manager.read_text(), "new")
+
+    def test_bootstrap_withdraws_without_waking_the_service_if_the_resident_cannot_drain(self):
+        original = (self.root / "bin/persona-manager").stat().st_ino
+        self.control.side_effect = None
+        self.control.return_value = dict(ok=True, program="personad", version="old", machine_id="local")
+        with self.assertRaisesRegex(TimeoutError, "probe would wait"):
+            self.executor.activate(self.after)
+        self.assertEqual((self.root / "bin/persona-manager").stat().st_ino, original)
+        self.assert_restored()
+
+    def test_bootstrap_observes_the_hub_until_the_service_rejoins(self):
+        # The old watcher's first idle check loses to a task start. A tool
+        # enters before the next two checks. A source probe itself calls the
+        # Manager, so collecting full inventories here can spoil the next gap.
+        stale = ["starting", "busy", "busy"]
+        seen = []
+        service = self.root / "bin/persona-manager"
+
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if service.read_text() == "new":
+                if stale and path in ("/api/v1/machines", "/api/v1/health?source_probe=1"):
+                    seen.append(path)
+                if stale and path == "/api/v1/managers":
+                    data["managers"][0].update(version="old", since="oldverifying")
+                elif not stale:
+                    seen.append(path)
+            return data, headers
+
+        def advance(_):
+            stale.pop()
+
+        with patch.object(self.executor.live, "read", side_effect=read), patch.object(source.update.time, "sleep", advance):
+            self.executor.activate(self.after)
+        self.assertEqual(self.executor.state["active"], self.after)
+        self.assertEqual(seen.count("/api/v1/machines"), 1)
+        self.assertEqual(seen.count("/api/v1/health?source_probe=1"), 4)
+        self.assertIn("/api/v1/assistant?manager=assistant", seen)
+
     def test_refused_executable_restores_the_still_serving_manager(self):
         def read(path, deadline):
             data, headers = self.read(path, deadline)
-            if path == "/api/v1/managers":
+            if path == "/api/v1/managers" and not self.rejoins:
                 data["managers"][0].update(version="old", since="original")
-            if path.endswith("source_probe=1"):
+            if path.endswith("source_probe=1") and not self.rejoins:
                 data["source_admission"].update(version="old", since="original")
             return data, headers
 
         with patch.object(self.executor.live, "read", side_effect=read), self.assertRaisesRegex(TimeoutError, "probe would wait"):
             self.executor.activate(self.after)
+        self.assertEqual(self.rejoins, 1)
+        self.assert_restored()
+
+    def test_service_cut_requires_identity_before_changing_the_watched_program(self):
+        source.update.save(self.executor.receipt, self.executor.state)
+        self.info = None
+        with self.assertRaisesRegex(ValueError, "missing local resident"):
+            self.executor.activate(self.after)
+        self.control.assert_not_called()
+        self.executor.verify(self.before, installed=True)
+
+    def test_first_cut_waits_for_promotion_then_rejoins_the_original_on_abort(self):
+        # Model the ordering on a split installation. The serving resident,
+        # slot and two Manager connections move independently of the files.
+        target = self.generation("next")
+        slot, join, connection = "old", "original", "first"
+        events = []
+        self.receipts = [dict(attempt="answer", trace_id="trace", session_id="session", state="held")]
+
+        def edge(root, request, deadline):
+            nonlocal slot, join
+            if request["t"] == "status":
+                return dict(binary="persona-hub", version=slot, pid=42)
+            expected = "old" if request["kind"] == "deploy" else "next"
+            self.assertEqual((self.root / "bin/persona-manager").read_text(), expected)
+            self.assertEqual((self.root / "bin/personad").read_text(), "next")
+            self.assertIn("manager_drain", self.executor.state["pending"])
+            events.append(request["kind"])
+            slot, join = request["version"], request["kind"]
+
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if path.endswith("managers"):
+                data["managers"][0].update(version="old", since=join)
+            if path.endswith("source_probe=1"):
+                data.update(commit=slot, version=slot)
+                data["source_admission"].update(version="old", since=join)
+            return data, headers
+
+        def ping(path, request, deadline):
+            nonlocal join, connection
+            if request == {"op": "rejoin"}:
+                self.assertEqual((self.root / "bin/persona-manager").read_text(), "old")
+                join, connection = "post-withdrawal", "second"
+                events.append("rejoin")
+                return {"ok": True}
+            if not events:
+                events.append("legacy")
+                return dict(ok=True, version="old", machine_id="local", program="personad")
+            reply = self.node_drain(path, request, deadline)
+            reply["manager_connection"] = connection
+            if proof := reply.get("manager_drain"):
+                grant = self.executor.state["pending"].get("manager_release")
+                proof["released"] = bool(grant and grant["manager_connection"] == connection)
+                reply["settled"] = proof["released"] and self.executor.state["pending"].get("resident_settled", False)
+                if proof["released"]:
+                    self.assertEqual(connection, "second")
+                    self.assertEqual((self.root / "bin/personad").read_text(), "next")
+                    proof["receipts"] = [dict(self.receipts[0], state="completed")]
+                    events.append("settled" if reply["settled"] else "released")
+            return reply
+
+        def advance(_):
+            if events == ["legacy"]:
+                self.serving = self.inventory = self.info["version"] = "next"
+                events.append("promoted")
+            else:
+                raise TimeoutError("watcher still waiting")
+
+        self.control.side_effect = ping
+        with (patch.object(source.update, "edge", edge), patch.object(self.executor.live, "read", side_effect=read),
+              patch.object(source.update.time, "sleep", advance), self.assertRaisesRegex(TimeoutError, "watcher still waiting")):
+            self.executor.activate(target)
+        self.assertEqual(events, ["legacy", "promoted", "deploy", "rollback", "rejoin", "released", "settled"])
+        self.assert_restored()
+
+    def test_drain_requires_the_verified_machine_and_the_whole_cohort(self):
+        watched = self.root / "bin/persona-manager"
+        original = watched.stat().st_ino
+        for field in ("machine_uid", "inventory_complete", "uncertain", "epoch", "phase"):
+            def ping(*args):
+                reply = self.node_drain(*args)
+                pending = self.executor.state["pending"]
+                if pending["phase"] != "verifying":
+                    self.assertNotIn("manager_watch", pending)
+                    self.assertEqual((self.root / "bin/personad").read_text(), "new")
+                    return reply
+                if field == "machine_uid":
+                    reply[field] = "other"
+                elif (proof := reply.get("manager_drain")) is not None:
+                    if field == "uncertain":
+                        proof["receipts"] = [dict(self.receipts[0], state="uncertain")]
+                    elif field == "epoch":
+                        proof["epoch"] -= 1
+                    elif field == "phase":
+                        proof["phase"] = "reverting"
+                    else:
+                        del proof[field]
+                return reply
+
+            self.receipts = [dict(attempt="original", session_id="session", trace_id="trace", state="completed")]
+            self.control.side_effect = ping
+            with self.subTest(field=field):
+                with self.assertRaises((TimeoutError, ValueError)):
+                    self.executor.activate(self.after)
+                self.assertEqual(watched.stat().st_ino, original)
+                self.assertEqual(self.rejoins, 0)
+                self.assert_restored()
+
+    def test_release_tracks_late_completions_by_original_identity(self):
+        held = dict(attempt="input", trace_id="first", session_id="session", state="held")
+        late = dict(attempt="answer", trace_id="second", session_id="session", state="held")
+        self.receipts = [held]
+        grants = []
+
+        def ping(*args):
+            reply = self.node_drain(*args)
+            proof = reply.get("manager_drain")
+            if proof and reply["manager_connection"] == "new0":
+                if proof["released"]:
+                    pin = self.executor.state["pending"]["manager_drain"]
+                    self.assertCountEqual(pin["receipts"], [held, late])
+                    grants.append(self.executor.state["pending"]["manager_release"])
+                    proof["receipts"] = [dict(late, state="failed"), dict(held, state="completed")]
+                else:
+                    proof["receipts"] = [held, late]
+            return reply
+
+        self.control.side_effect = ping
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.executor.activate(self.after)
+        self.assertEqual(grants, [dict(resident_generation="host-a", manager_connection="new0")])
+        self.assertEqual(self.executor.state["active"], self.after)
+
+    def test_withdrawal_after_release_preserves_originals_and_clears_the_grant(self):
+        item = dict(attempt="original", trace_id="trace", session_id="session", state="held")
+        self.receipts = [item]
+        stages = []
+
+        def ping(path, request, deadline):
+            pending = json.loads(self.executor.receipt.read_bytes())["pending"]
+            reply = self.node_drain(path, request, deadline)
+            if request == {"op": "rejoin"}:
+                self.assertNotIn("manager_release", pending)
+                self.assertEqual(pending["manager_drain"]["receipts"], [item])
+                raise ConnectionError("lost rejoin reply")
+            proof = reply.get("manager_drain")
+            if proof and proof["released"]:
+                self.assertEqual((self.root / "bin/personad").read_text(), "new")
+                stages.append((proof["phase"], reply["manager_connection"], reply["settled"]))
+                if proof["phase"] == "verifying":
+                    proof["receipts"] = [dict(item, trace_id="different", state="completed")]
+                else:
+                    proof["receipts"] = [dict(item, state="completed")]
+            return reply
+
+        self.control.side_effect = ping
+        with self.assertRaisesRegex(ValueError, "original tool"), contextlib.redirect_stdout(io.StringIO()):
+            self.executor.activate(self.after)
+        self.assertEqual(stages, [("verifying", "new0", False), ("reverting", "old1", False), ("reverting", "old1", True)])
+        self.assertEqual(self.rejoins, 1)
+        self.assert_restored()
+
+    def test_release_observes_a_hold_still_being_persisted(self):
+        polls = []
+
+        def ping(*args):
+            reply = self.node_drain(*args)
+            proof = reply.get("manager_drain")
+            if proof and proof["released"]:
+                polls.append(self.executor.state["pending"]["manager_release"])
+                if len(polls) == 1:
+                    proof.update(inventory_complete=False, receipts=None)
+                    del reply["manager_drain_epoch"]
+                else:
+                    state = "held" if len(polls) == 2 else "completed"
+                    proof["receipts"] = [dict(attempt="answer", trace_id="trace", session_id="session", state=state)]
+            return reply
+
+        self.control.side_effect = ping
+        with patch.object(source.update.time, "sleep", lambda _: self.assertLess(len(polls), 3)), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.executor.activate(self.after)
+        self.assertEqual(polls, [dict(resident_generation="host-a", manager_connection="new0")] * 3)
+        self.assertIn("completed=1 failed=0", output.getvalue())
+
+    def test_interrupted_restoration_does_not_reissue_rejoin_or_drop_the_observer_early(self):
+        self.check["resident_handover"] = False
+        replace = source.update.os.replace
+
+        def interrupt(old, new):
+            if new == self.root / "bin/personad" and Path(old).read_text() == "old":
+                state = json.loads(self.executor.receipt.read_bytes())
+                self.assertTrue(state["pending"]["resident_settled"])
+                self.assertEqual(state["pending"]["manager_release"]["manager_connection"], "old1")
+                raise KeyboardInterrupt()
+            replace(old, new)
+
+        with patch.object(source.update.os, "replace", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.executor.activate(self.after)
+        self.assertEqual(self.rejoins, 1)
+        self.assertEqual((self.root / "bin/personad").read_text(), "new")
+        self.executor.state = json.loads(self.executor.receipt.read_bytes())
+        self.executor.recover()
+        self.assertEqual(self.rejoins, 1)
+        self.assert_restored()
+
+    def test_restored_connection_races_the_outgoing_manager_observation(self):
+        self.check["resident_handover"] = False
+        sampled = []
+
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if path.endswith("/managers") and self.executor.state.get("pending", {}).get("phase") == "reverting":
+                if (self.root / "bin/persona-manager").read_text() == "old" and not sampled:
+                    # Only this first read still sees the outgoing service.
+                    data["managers"][0].update(version="new", since="outgoing")
+                    sampled.append("outgoing")
+            return data, headers
+
+        def advance(_):
+            sampled.append("resampled")
+            if len(sampled) > 2:
+                raise TimeoutError("pinned a mixed Manager and resident observation")
+
+        with patch.object(self.executor.live, "read", side_effect=read), patch.object(source.update.time, "sleep", advance), \
+                self.assertRaisesRegex(ValueError, "resident"):
+            self.executor.activate(self.after)
+        self.assertEqual(sampled, ["outgoing", "resampled"])
+        self.assertEqual(self.rejoins, 1)
+        self.assert_restored()
+
+    def test_failed_retirement_retains_grant_and_rechecks_late_original(self):
+        self.check["resident_handover"] = False
+        replace = source.update.os.replace
+        calls = []
+        late = dict(attempt="late", trace_id="original", session_id="session", state="held")
+
+        def fail(old, new):
+            if new == self.root / "bin/personad" and Path(old).read_text() == "old":
+                raise OSError("interrupted retirement")
+            replace(old, new)
+
+        with patch.object(source.update.os, "replace", fail), self.assertRaisesRegex(RuntimeError, "interrupted retirement"):
+            self.executor.activate(self.after)
+        saved = self.executor.state["pending"]
+        self.assertEqual(saved.get("manager_release", {}).get("manager_connection"), "old1")
+
+        def ping(*args):
+            reply = self.node_drain(*args)
+            self.assertEqual((self.root / "bin/personad").read_text(), "new")
+            proof = reply["manager_drain"]
+            self.assertTrue(proof["released"])
+            calls.append("held" if not calls else "completed")
+            proof["receipts"] = [dict(late, state=calls[-1])]
+            reply["settled"] = calls[-1] == "completed"
+            return reply
+
+        self.control.side_effect = ping
+        with patch.object(source.update.time, "sleep", lambda _: self.assertEqual(calls, ["held"])):
+            self.executor.recover()
+        self.assertEqual(calls, ["held", "completed"])
+        self.assertEqual(self.rejoins, 1)
+        self.assert_restored()
+
+    def test_rejoin_ack_alone_cannot_confirm_withdrawal(self):
+        def ping(path, request, deadline):
+            if request == {"op": "rejoin"}:
+                self.assertEqual((self.root / "bin/persona-manager").read_text(), "old")
+                return {"ok": True}  # accepted but the original join has not changed
+            return self.node_drain(path, request, deadline)
+
+        self.control.side_effect = ping
+        self.check["resident_handover"] = False
+        with self.assertRaisesRegex(RuntimeError, "rollback_blocked"):
+            self.executor.activate(self.after)
+        pending = json.loads(self.executor.receipt.read_bytes())["pending"]
+        self.assertEqual(pending["phase"], "rollback_blocked")
+        self.assertNotIn("manager_release", pending)
+        self.assertEqual(sum(c.args[1] == {"op": "rejoin"} for c in self.control.call_args_list), 1)
+
+    def test_snapshot_loss_on_either_path_cannot_be_certified(self):
+        self.receipts = [dict(attempt="original", trace_id="t1", session_id="s1", state="held")]
+
+        def ping(*args):
+            reply = self.node_drain(*args)
+            if (proof := reply.get("manager_drain")) and proof["released"]:
+                proof["receipts"] = []
+            return reply
+
+        self.control.side_effect = ping
+        with self.assertRaisesRegex(RuntimeError, "rollback_blocked: original tool"), contextlib.redirect_stdout(io.StringIO()):
+            self.executor.activate(self.after)
+        self.assertEqual(self.executor.state["pending"]["manager_drain"]["receipts"], self.receipts)
+        self.assertEqual((self.root / "bin/personad").read_text(), "new")
+
+    def test_stale_resident_and_connection_are_rejected_even_with_a_new_hub_join(self):
+        for field in ("resident_generation", "manager_connection"):
+            def ping(*args):
+                reply = self.node_drain(*args)
+                if reply.get("manager_connection") == "new" + str(self.rejoins):
+                    reply[field] = "different" if field == "resident_generation" else "old" + str(self.rejoins)
+                return reply
+
+            self.control.side_effect = ping
+            with self.subTest(field=field):
+                with self.assertRaisesRegex((ValueError, TimeoutError), "changed|probe would wait"), contextlib.redirect_stdout(io.StringIO()):
+                    self.executor.activate(self.after)
+                self.assert_restored()
+
+    def test_a_new_producer_after_admission_cannot_be_assumed_drained(self):
+        def read(path, deadline):
+            data, headers = self.read(path, deadline)
+            if path.endswith("source_probe=1") and data["source_update"]["phase"] == "verifying":
+                data["source_inventory"]["new-machine"] = "other"
+            return data, headers
+
+        with patch.object(self.executor.live, "read", side_effect=read), self.assertRaisesRegex(ValueError, "new producer"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+        self.assertEqual(self.rejoins, 0)
+
+    def test_partial_inventory_never_forgets_an_admitted_attempt(self):
+        item = dict(attempt="first", session_id="session", trace_id="trace", state="held")
+        count = 0
+
+        def ping(*args):
+            nonlocal count
+            reply = self.node_drain(*args)
+            if proof := reply.get("manager_drain"):
+                count += 1
+                if count == 1:
+                    proof.update(inventory_complete=False, receipts=[item])
+                if proof["phase"] == "reverting":
+                    expected = dict(item, state="completed") if proof["released"] else item
+                    self.assertEqual(self.executor.state["pending"]["manager_drain"]["receipts"], [expected])
+                    proof["receipts"] = [dict(item, state="completed")]
+            return reply
+
+        self.control.side_effect = ping
+        with patch.object(source.update.time, "sleep", lambda _: self.assertEqual(count, 1)), \
+                self.assertRaisesRegex(ValueError, "original tool request missing"):
+            self.executor.activate(self.after)
+        self.assert_restored()
+
+    def test_withdrawal_waits_for_both_post_restore_connections(self):
+        original = self.node_drain
+        simulated = []
+
+        def ping(path, request, deadline):
+            if request == {"op": "rejoin"}:
+                simulated.append("busy")
+                raise RuntimeError("a task's agent is starting")
+            reply = original(path, request, deadline)
+            if simulated == ["busy", "put back"]:
+                reply["manager_connection"] = "old0"
+                self.assertNotIn("manager_release", self.executor.state["pending"])
+            return reply
+
+        def advance(_):
+            if simulated == ["busy"]:
+                self.rejoins += 1
+                simulated.append("put back")
+            elif simulated == ["busy", "put back"]:
+                simulated.append("connected")
+            else:
+                self.fail("unexpected wait")
+
+        self.check["resident_handover"] = False
+        self.control.side_effect = ping
+        with patch.object(source.update.time, "sleep", advance), self.assertRaisesRegex(ValueError, "resident"):
+            self.executor.activate(self.after)
+        self.assertEqual(simulated, ["busy", "put back", "connected"])
+        self.assertEqual(sum(c.args[1] == {"op": "rejoin"} for c in self.control.call_args_list), 1)
         self.assert_restored()
 
     def test_rejected_candidate_restores_the_installed_roles(self):
@@ -930,14 +1391,19 @@ class ResidentSourceUpdate(unittest.TestCase):
 
     def test_updated_manager_must_still_reach_a_staging_resident(self):
         with patch.object(source.release_report, "request", side_effect=[
-                (json.dumps(self.info), {}), (json.dumps(dict(self.info, capabilities=[])), {})]), \
+                (json.dumps(self.info), {}), (json.dumps(self.info), {}),
+                (json.dumps(dict(self.info, capabilities=[])), {}),
+                (json.dumps(self.info), {})]), \
                 self.assertRaisesRegex(TimeoutError, "probe would wait"):
             self.executor.activate(self.after)
         self.assert_restored()
 
     def test_activated_node_does_not_report_a_pending_reload(self):
         self.serving = self.inventory = "new"
-        with contextlib.redirect_stdout(io.StringIO()) as output:
+        with patch.object(source.release_report, "request", side_effect=[
+                (json.dumps(self.info), {}), (json.dumps(dict(self.info, version="new")), {}),
+                (json.dumps(dict(self.info, version="new")), {})]), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
             self.executor.activate(self.after)
         self.assertNotIn("pending_reload", output.getvalue())
         self.assertEqual(self.executor.state["active"], self.after)
@@ -954,7 +1420,285 @@ class ResidentSourceUpdate(unittest.TestCase):
         self.assert_restored()
 
 
+class SourceBridge(unittest.TestCase):
+    """The transport, Manager, Node and RPC response move independently."""
+
+    def setUp(self):
+        base = self.base = ResidentSourceUpdate()
+        base.setUp()
+        self.addCleanup(base.doCleanups)
+        self.root = base.root
+        self.executor = base.executor
+        self.target = base.generation("next")
+        self.hub = self.remote = "old"
+        self.revision = 1
+        self.events = []
+        self.fault = None
+        self.late = 0
+        self.unexpected = None
+        self.work = dict(tasks=[], runs=[], seats=[], links=[], queue=[], claims=[])
+        self.work_reads = []
+        self.original = dict(attempt="retained", trace_id="original", session_id="worker")
+        for generation in (self.base.before, self.target):
+            version = generation["commit"]
+            generation["tree"] = version + "-tree"
+            file = self.executor.releases / version / "nodes/linux-amd64/persona-node"
+            file.parent.mkdir(parents=True)
+            file.write_text(version)
+            record = dict(input_key=version, version=version, folder=version, path=str(file.relative_to(self.root)),
+                          file_sha256=source.digest(file))
+            generation["packages"] = {"linux-amd64": {"persona-node": record}}
+        self.executor.persist()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(source.update, "edge", self.edge))
+        stack.enter_context(patch.object(self.executor.live, "read", side_effect=self.read))
+        stack.enter_context(patch.object(source.release_report, "request", side_effect=self.relay))
+        self.base.control.side_effect = self.control
+        stack.enter_context(patch.object(source.update.handover_work, "capture", side_effect=self.capture))
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def capture(self, live, deadline):
+        pending = self.executor.state["pending"]
+        self.work_reads.append((pending["phase"], self.installed("persona-manager")))
+        if self.fault == "drift" and self.installed("persona-manager") == "next":
+            return dict(self.work, claims=[["seat:task", "task", "ready", "original-launch"]])
+        return self.work
+
+    def control(self, *args):
+        self.base.serving = self.installed("personad")
+        return self.base.node_drain(*args)
+
+    def installed(self, program):
+        return (self.root / "bin" / program).read_text()
+
+    def edge(self, root, request, deadline):
+        if request["t"] == "status":
+            return dict(binary="persona-hub", version=self.hub, pid=42)
+        self.assertEqual(self.installed("persona-manager"), "old")
+        self.assertEqual(self.remote, "old")
+        self.hub = request["version"]
+        self.events.append("hub " + self.hub)
+
+    def identity(self, local):
+        image = self.installed("personad") if local else self.remote
+        return dict(manager_id="assistant", machine_uid="uid" if local else "remote-uid",
+                    executable=str(self.root / "bin/personad") if local else "/opt/example/persona-node",
+                    program="personad" if local else "persona-node", os="linux", arch="amd64", version=image,
+                    connected_at=image + self.installed("persona-manager") + str(self.base.rejoins + self.late),
+                    node_update=True, capabilities=["node_update", "node_update_stage", "manager_drain_v1"])
+
+    def read(self, path, deadline):
+        self.base.serving = self.base.inventory = self.installed("personad")
+        data, headers = self.base.read(path, deadline)
+        manager = self.installed("persona-manager")
+        since = manager + self.hub + str(self.base.rejoins)
+        pending = self.executor.state.get("pending", {})
+        if path.endswith("/managers"):
+            data["managers"][0]["since"] = since
+        if path.endswith("/machines"):
+            data["machines"][0]["node_version"] = self.installed("personad")
+            data["machines"].append(dict(id="remote", kind="link", manager="assistant", machine_uid="remote-uid",
+                                         online=True, node_version=self.remote, os="linux", arch="amd64"))
+        if path.endswith("source_probe=1"):
+            data.update(version=self.hub, commit=self.hub)
+            data["source_inventory"]["local"] = self.installed("personad")
+            data["source_inventory"]["remote"] = self.remote
+            data["source_admission"]["since"] = since
+            if pending:
+                current = pending["candidate"] if pending["phase"] == "verifying" else self.executor.state["active"]
+                data["source_update"]["commit"] = current["commit"]
+            if self.hub == "next":
+                if self.fault == "reconnect" and pending.get("manager_watch"):
+                    self.late += 1
+                    self.fault = None
+                data.update(source_peers_complete=True, source_peers_revision=self.revision + self.late,
+                            source_peers={"local": self.identity(True), "remote": self.identity(False)})
+                if "manager_peers" in pending:
+                    data.update(source_peer_epoch=pending["epoch"], source_peer_violations={})
+                    if self.unexpected and "manager_watch" in pending:
+                        data["source_peer_violations"]["other"] = dict(machine_uid="foreign", connected_at="late",
+                                                                       reason=self.unexpected)
+                        if self.unexpected == "unapproved":
+                            data["source_inventory"]["other"] = "different"
+                            data["source_peers"]["other"] = dict(self.identity(False), machine_uid="foreign", version="different")
+                if pending.get("manager_watch"):
+                    released = "manager_release" in pending
+                    done = [dict(id="client", state="completed")] if released else []
+                    if self.fault == "lost client" and released:
+                        done = []
+                        self.fault = None
+                    data["source_clients"] = dict(epoch=pending["epoch"], held=not released, in_flight=0,
+                                                  anonymous_waiting=0 if released else 1,
+                                                  inventory_complete=True, waiting=[] if released else ["client"],
+                                                  receipts=done)
+                    if self.fault == "reject" and manager == "next":
+                        self.fault = None
+                        raise ValueError("rejected target")
+        return data, headers
+
+    def relay(self, config, path, token, timeout, payload):
+        self.assertTrue(token)
+        if "/local/" in path:
+            return json.dumps(self.identity(True)).encode(), {}
+        self.assertEqual(self.hub, "next")
+        self.assertTrue(path.startswith("/api/v1/machines/remote/node-update/"))
+        action = path.rsplit("/", 1)[1]
+        params = payload.get("params")
+        info = self.identity(False)
+        for key in source.update.peer_update.IDENTITY:
+            self.assertEqual(payload[key], info[key])
+        if action == "info":
+            result = info
+        elif action == "begin":
+            self.upload = params["version"]
+            self.assertEqual(self.installed("persona-manager"), "old")
+            result = dict(id="issued-by-node", offset=0)
+        elif action == "chunk":
+            import base64
+            self.assertEqual(base64.b64decode(params["data"]).decode(), self.upload)
+            result = dict(offset=len(self.upload))
+        elif action == "commit":
+            self.remote = self.upload
+            self.events.append("node " + self.remote)
+            self.revision += 1
+            result = dict(accepted=True, id="issued-by-node")
+        elif action == "confirm":
+            self.assertEqual(params["version"], self.remote)
+            result = dict(ok=True)
+        elif action == "drain":
+            self.assertEqual(params, {})
+            manager = self.installed("persona-manager")
+            connection = manager + str(self.base.rejoins)
+            generation = "remote-host"
+            pending = json.loads(self.executor.receipt.read_bytes())["pending"]
+            member = pending.get("manager_peers", {}).get("remote")
+            result = dict(ok=True, machine_id="remote", machine_uid="remote-uid", program=info["program"],
+                          version=self.remote, resident_generation=generation, manager_connection=connection)
+            if member:
+                grant = member.get("manager_release")
+                released = grant == dict(resident_generation=generation, manager_connection=connection)
+                if released and pending.get("watch_armed"):
+                    self.assertNotEqual(member["manager_watch"], connection)
+                receipts = [dict(self.original, state="completed" if released else "held")]
+                result.update(manager_drain_epoch=pending["epoch"], settled=member.get("settled", False),
+                              manager_drain=dict(epoch=pending["epoch"], phase=pending["phase"], released=released,
+                                                 inventory_complete=True, receipts=receipts))
+                if result["settled"]:
+                    self.assertEqual(member["manager_drain"]["receipts"], receipts)
+                    self.events.append("settled " + manager)
+                    if self.fault == "lost settlement":
+                        self.fault = None
+                        raise ValueError("lost settlement acknowledgement")
+        else:
+            self.fail(action)
+        return json.dumps(result).encode(), {}
+
+    def test_promote_and_restore_through_the_same_transport(self):
+        self.executor.publish(self.target)
+        self.assertEqual(self.executor.state["active"], self.target)
+        self.assertEqual(self.events, ["hub next", "node next", "settled next"])
+        self.executor.publish(self.executor.state["previous"], rollback=True)
+        self.assertEqual(self.events[3:], ["settled old", "node old", "hub old"])
+        self.assertEqual(self.executor.state["active"]["commit"], "old")
+        self.assertNotIn("migration", self.executor.state)
+        self.assertNotIn("pending", self.executor.state)
+
+    def test_settlement_interruption_never_rearms_or_switches_again(self):
+        self.fault = "lost settlement"
+        with self.assertRaisesRegex(ValueError, "lost settlement"):
+            self.executor.publish(self.target)
+        pending = json.loads(self.executor.receipt.read_bytes())["pending"]
+        self.assertTrue(pending["resident_settled"])
+        self.assertTrue(pending["manager_peers"]["remote"]["settled"])
+        self.executor.recover()
+        self.executor.finish_migration()
+        self.assertEqual(self.events.count("hub next"), 1)
+        self.assertEqual(self.events.count("node next"), 1)
+        self.assertNotIn("hub old", self.events)
+        self.assertEqual(self.executor.state["active"], self.target)
+
+    def test_failed_manager_restores_peers_before_retiring_bridge(self):
+        self.fault = "reject"
+        with self.assertRaisesRegex(ValueError, "rejected target"):
+            self.executor.publish(self.target)
+        self.assertEqual(self.events, ["hub next", "node next", "settled old", "node old", "hub old"])
+        self.assertEqual(self.base.rejoins, 1)
+        self.base.assert_restored()
+
+    def test_extra_capable_peer_is_never_enrolled_and_originals_settle(self):
+        self.unexpected = "unapproved"
+        with self.assertRaisesRegex(RuntimeError, "late work unverified"):
+            self.executor.publish(self.target)
+        self.assertEqual(self.events, ["hub next", "node next", "settled old", "node old", "hub old"])
+        self.assertEqual(self.executor.state["peer_violations"]["other"]["reason"], "unapproved")
+        self.base.assert_restored()
+
+    def test_legacy_transient_cannot_disappear_from_the_original_check(self):
+        self.unexpected = "legacy_unfenced"
+        with self.assertRaisesRegex(RuntimeError, "late work unverified"):
+            self.executor.publish(self.target)
+        self.assertIn("settled old", self.events)
+        self.assertEqual(self.executor.state["peer_violations"]["other"]["reason"], "legacy_unfenced")
+        self.base.assert_restored()
+
+    def test_changed_claim_retains_both_observations_through_withdrawal(self):
+        self.fault = "drift"
+        with self.assertRaisesRegex(RuntimeError, "reconcile the recorded"):
+            self.executor.publish(self.target)
+        drift = self.executor.state["work_drift"]
+        self.assertEqual(drift["original"]["claims"], [])
+        self.assertEqual(drift["observations"][0]["changed"]["claims"][0][3], "original-launch")
+        self.assertIn(("reverting", "old"), self.work_reads)
+        self.base.assert_restored()
+
+    def test_same_machine_reconnect_cannot_reuse_admission(self):
+        self.fault = "reconnect"
+        with self.assertRaisesRegex(ValueError, "peer membership changed"):
+            self.executor.publish(self.target)
+        self.assertNotIn("settled next", self.events)
+        self.base.assert_restored()
+
+    def test_missing_owner_receipt_reverses_without_replaying(self):
+        self.fault = "lost client"
+        with self.assertRaisesRegex(ValueError, "lost or changed client"):
+            self.executor.publish(self.target)
+        self.assertIn("settled old", self.events)
+        self.base.assert_restored()
+
+
 class SourceProbes(unittest.TestCase):
+    def test_receipt_identity_and_terminal_states_are_immutable(self):
+        original = dict(attempt="owner", trace_id="trace", session_id="s", state="completed")
+        for change in (dict(state="failed"), dict(state="held"), dict(session_id="other"), dict(trace_id="other")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                source.update.tool_receipts([original], [dict(original, **change)], True)
+        for invalid in (None, [original, original], [dict(original, attempt="")], [dict(original, state="unknown")]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                source.update.tool_receipts([], invalid, True)
+        with self.assertRaises(ValueError):
+            source.update.tool_receipts([dict(original, state="uncertain")], [dict(original, state="held")], True)
+        self.assertEqual(source.update.tool_receipts([original], [], False), [original])
+
+    def test_resident_reconnect_retries_only_a_clean_eof(self):
+        live = source.update.Live(Path(), {}, {})
+        generation = {"roles": {"node": dict(path="bin/personad", version="new")}}
+        pending = dict(epoch=4, local_node="local", candidate=generation, resident=dict(version="old", uid="uid"))
+        answer = dict(ok=True, program="personad", version="new", machine_id="local", machine_uid="uid",
+                      resident_generation="r1", manager_connection="m1")
+        with (patch.object(source.update.socket, "socket") as connect, patch.object(source.update.time, "sleep") as wait,
+              patch.object(source.update.time, "monotonic", return_value=10)):
+            sock = connect.return_value.__enter__.return_value
+            stream = sock.makefile.return_value.__enter__.return_value
+            stream.readline.side_effect = [b"", json.dumps(answer).encode() + b"\n", b'{"ok":']
+            deadline = 11
+            self.assertEqual(source.update.observe(lambda: live.resident_probe(pending, deadline), deadline), answer)
+            with self.assertRaises(json.JSONDecodeError):
+                live.resident_probe(pending, deadline)
+            self.assertEqual(connect.call_count, 3)
+            wait.assert_called_once()
+            sock.settimeout.assert_called_with(1)
+
     def test_warm_only_rows_are_never_frozen_as_connected(self):
         live = source.update.Live(Path(), {}, {})
         rows = [{"id":"warm", "online":True}, {"id":"joined", "online":True}]

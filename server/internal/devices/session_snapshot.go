@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"time"
@@ -11,8 +12,37 @@ import (
 )
 
 type sessionSnapshot struct {
-	peer     *rpc.Peer
-	revision uint64
+	forward    bool
+	raw        *json.RawMessage
+	sessions   []proto.Session
+	updateBusy *bool
+	accepted   bool
+}
+
+// pullSessions binds the snapshot to the actual attempt. Commit and forward
+// it at its wire position before another turn can start on the same stream.
+func (m *Machine) pullSessions(ctx context.Context, peer *rpc.Peer, params any, snapshot *sessionSnapshot) error {
+	revision := m.sessionsRevision()
+	return peer.Call(ctx, "sessions.list", params, rpc.ApplyResult(func(raw json.RawMessage) error {
+		var list struct {
+			Sessions   []proto.Session `json:"sessions"`
+			UpdateBusy *bool           `json:"update_busy"`
+		}
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return err
+		}
+		if snapshot.raw != nil {
+			// The Hub's explicit relist forwards the opaque response. A null
+			// list on that path carries no replacement for the current rows.
+			*snapshot.raw = raw
+			if list.Sessions == nil {
+				return nil
+			}
+		}
+		snapshot.updateBusy = list.UpdateBusy
+		snapshot.sessions, snapshot.accepted = m.acceptSessionsList(peer, revision, list.Sessions, snapshot.forward)
+		return nil
+	}))
 }
 
 func (m *Machine) sessionsRevision() uint64 {
@@ -87,10 +117,10 @@ func sessionForkEvent(params json.RawMessage, machine string) (json.RawMessage, 
 // acceptSessionsList installs and optionally forwards a response only while its attempt still owns the current list.
 // It always returns the current accepted list so a caller can make its own decision without using rejected rows.
 // sessionsEventMu makes accepting the response, reading the current list, and forwarding it one ordering unit.
-func (m *Machine) acceptSessionsList(snapshot *sessionSnapshot, list []proto.Session, forward bool) ([]proto.Session, bool) {
+func (m *Machine) acceptSessionsList(peer *rpc.Peer, revision uint64, list []proto.Session, forward bool) ([]proto.Session, bool) {
 	m.sessionsEventMu.Lock()
 	defer m.sessionsEventMu.Unlock()
-	if !m.setInitialSessions(snapshot.peer, snapshot.revision, list) {
+	if !m.setInitialSessions(peer, revision, list) {
 		return m.sessionList(), false
 	}
 	m.d.heldWake(m.cfg.ID) // a message held for a session listed now goes (held.go)

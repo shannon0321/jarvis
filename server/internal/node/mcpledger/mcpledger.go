@@ -113,7 +113,11 @@ func (l *Ledger) Do(ctx context.Context, attempt string, resume bool, call func(
 			_ = os.WriteFile(path, nil, 0o600)
 		}
 		f.res, f.err = call(prior)
-		if f.err == nil {
+		if !prior && errors.Is(f.err, rpc.ErrNotSent) {
+			// Only this dispatch was refused. An earlier, unacknowledged
+			// dispatch must still be marked prior on the next connection.
+			_ = os.Remove(path)
+		} else if f.err == nil {
 			if raw, err := json.Marshal(f.res); err == nil && len(raw) <= maxResult {
 				_ = writeAtomic(path, raw)
 			}

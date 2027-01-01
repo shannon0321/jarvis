@@ -688,15 +688,7 @@ func (d *Devices) Relist(ctx context.Context, id string) error {
 	if m == nil {
 		return ErrNoMachine
 	}
-	var list struct {
-		Sessions []proto.Session `json:"sessions"`
-	}
-	snapshot := new(sessionSnapshot)
-	if err := m.callWithSnapshot(ctx, "sessions.list", json.RawMessage(`{}`), &list, snapshot); err != nil {
-		return err
-	}
-	m.acceptSessionsList(snapshot, list.Sessions, true)
-	return nil
+	return m.call(ctx, "sessions.list", json.RawMessage(`{}`), &sessionSnapshot{forward: true})
 }
 
 func TestWireRoutesAreServed(t *testing.T) {

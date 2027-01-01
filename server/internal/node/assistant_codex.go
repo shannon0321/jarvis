@@ -9,6 +9,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
+	"github.com/shannon0321/jarvis/server/internal/node/segmentjournal"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
 
@@ -53,6 +54,8 @@ type codexConn struct {
 	files               map[string][]string           // fileChange item id → paths, for the approval card
 	mcpCalls            map[string]codexMCPCall       // mcpToolCall item id → the call, for its approval's hooks
 	threadID            string
+	segmentInput        segmentjournal.Operation
+	segmentApplied      bool
 	speedModel          string
 	serviceTier         string
 	serviceTierRevision uint64

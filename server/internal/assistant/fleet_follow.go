@@ -27,6 +27,7 @@ func (s *Service) inOrder(fn func()) { s.fleet.q.Put(fn) }
 // started. The Manager stops event producers first and closes its store last.
 func (s *Service) DrainFleet() {
 	s.fleet.q.Wait()
+	s.taskStarting.Join()
 	s.agentNative.workers.Wait()
 }
 

@@ -325,12 +325,12 @@ func runBuiltinTo(t *testing.T, out *syncBuffer, idle func(context.Context) (boo
 		}
 		n := int(runs.Add(1))
 		if h.Ready != nil {
-			h.Ready(func(ctx context.Context) (func() bool, string) {
+			h.Ready(testReload(func(ctx context.Context) (func() bool, string) {
 				if ok, why := idle(ctx); !ok {
 					return nil, why
 				}
 				return func() bool { return true }, ""
-			})
+			}))
 		}
 		if during != nil {
 			go during(n)
@@ -371,6 +371,10 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+func testReload(check assistant.Idle) ServiceReload {
+	return ServiceReload{Check: check, PauseTools: func() func() { return func() {} }}
+}
+
 // A verified replacement can take over as soon as the first probe's drain has finished.
 func TestBuiltinReloadAfterDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -395,10 +399,54 @@ func TestBuiltinReloadAfterDrain(t *testing.T) {
 		}
 		// Drive the reconciliation tick with virtual time. An OS watcher is
 		// external I/O and would prevent the clock from advancing.
-		if !watch.monitor(ctx, func() assistant.Idle { return probe }, nil, nil) || probes != 3 {
+		reload := testReload(probe)
+		if !watch.monitor(ctx, func() *ServiceReload { return &reload }, nil, nil) || probes != 3 {
 			t.Fatalf("still waiting for the replacement after %v", time.Since(start))
 		}
 	})
+}
+
+func TestWithdrawnManagerCandidateReopensTools(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ready=%t", ready), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "manager")
+				if err := os.WriteFile(path, []byte("candidate"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				candidate, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := &binaryWatch{path: path, out: io.Discard}
+				var pauses, releases, checks int
+				reload := ServiceReload{
+					PauseTools: func() func() {
+						pauses++
+						return func() { releases++ }
+					},
+					Check: func(context.Context) (func() bool, string) {
+						checks++
+						if checks == 3 {
+							if err := os.Remove(path); err != nil {
+								t.Error(err)
+							}
+							if ready {
+								return func() bool { return true }, ""
+							}
+						}
+						return nil, "busy"
+					},
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				if w.waitIdle(ctx, candidate, func() *ServiceReload { return &reload }) || ctx.Err() != nil ||
+					pauses != 1 || releases != 1 || checks != 3 {
+					t.Fatalf("paused %d, released %d, checked %d: %v", pauses, releases, checks, ctx.Err())
+				}
+			})
+		})
+	}
 }
 
 // (a) A new binary that runs: the manager starts again on it only once it is idle, saying what it waits for.
@@ -485,26 +533,28 @@ func TestBuiltinStopsWhileWaitingForIdle(t *testing.T) {
 }
 
 func TestBuiltinIdleThatHangsDoesNotStartTheNewBinary(t *testing.T) {
-	_, _, restarts := newBinaryEnv(t, nil)
+	bin, _, restarts := newBinaryEnv(t, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	stuck := make(chan struct{})
 	defer close(stuck)
 	var out bytes.Buffer
-	watch := &binaryWatch{out: &out}
-	if watch.waitIdle(ctx, func() assistant.Idle {
-		return func(context.Context) (func() bool, string) {
-			<-stuck
-			return func() bool { return true }, ""
-		}
-	}) || restarts.Load() != 0 || !strings.Contains(out.String(), "does not answer") {
+	watch := &binaryWatch{out: &out, path: bin}
+	fi, err := os.Stat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload := testReload(func(context.Context) (func() bool, string) {
+		<-stuck
+		return func() bool { return true }, ""
+	})
+	if watch.waitIdle(ctx, fi, func() *ServiceReload { return &reload }) || restarts.Load() != 0 || !strings.Contains(out.String(), "does not answer") {
 		t.Fatalf("busy check allowed a restart: %s", out.String())
 	}
 }
 
-// (b) Checked again right before the exec: a file that stopped running while it waited for idle is not started on;
-// the manager runs again on its old code, and that file is not tried again. One put back while it waited (the very
-// file it started with, renamed back) is not started on either.
+// Even after admission closed, a file changed during shutdown must pass verification
+// before exec. A rejected file or the restored predecessor must not trigger another reload.
 func TestBuiltinCheckedAgainBeforeExec(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -525,25 +575,22 @@ func TestBuiltinCheckedAgainBeforeExec(t *testing.T) {
 			if err := os.Link(bin, bin+".start"); err != nil { // keep the start file to put it back
 				t.Fatal(err)
 			}
-			var asked atomic.Bool
-			release := make(chan struct{})
-			// Idle is asked only once the new file passed its check: the file changes then, before the answer.
-			out, runs, err := runBuiltin(t, func(context.Context) (bool, string) {
-				if asked.CompareAndSwap(false, true) {
-					c.then(bin, write)
+			var out bytes.Buffer
+			watch := newBinaryWatch(&out)
+			write(goodBinary+"# new\n", 0o755)
+			c.then(bin, write)
+			original := checkBinary
+			t.Cleanup(func() { checkBinary = original })
+			checkBinary = func(context.Context, string) error {
+				if c.name == "put back" {
+					t.Error("checked the restored predecessor")
 				}
-				return true, ""
-			}, func(run int) {
-				switch run {
-				case 1:
-					write(goodBinary+"# new\n", 0o755)
-				case 2:
-					time.Sleep(100 * time.Millisecond) // not tried again
-					close(release)
-				}
-			}, release)
-			if err != nil || runs != 2 || restarts.Load() != 0 || !strings.Contains(out, c.want) {
-				t.Fatalf("err %v, runs %d, restarts %d\n%s", err, runs, restarts.Load(), out)
+				return errors.New("executable rejected")
+			}
+			watch.restartOnNew(t.Context(), nil)
+			fi, err := os.Stat(bin)
+			if err != nil || !sameFile(fi, watch.seen) || restarts.Load() != 0 || !strings.Contains(out.String(), c.want) {
+				t.Fatalf("err %v, restarts %d\n%s", err, restarts.Load(), out.String())
 			}
 		})
 	}
@@ -742,10 +789,15 @@ func TestSourceManagerHandoverHoldsOnlyFreshIdle(t *testing.T) {
 				return func() bool { return mode != "stale" }, ""
 			}
 			var resumed, rejoined bool
+			var preparations, releases int
+			probe := ServiceReload{Check: idle, PauseTools: func() func() {
+				preparations++
+				return func() { releases++ }
+			}}
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				handleHandover(t.Context(), server, "child", idle, func() { resumed = true }, func() { rejoined = true })
+				handleHandover(t.Context(), server, "child", probe, func() { resumed = true }, func() { rejoined = true })
 			}()
 			op := "reserve"
 			if mode == "rejoin" {
@@ -763,9 +815,52 @@ func TestSourceManagerHandoverHoldsOnlyFreshIdle(t *testing.T) {
 			}
 			client.Close()
 			<-done
+			if preparations != 1 || releases != 1 {
+				t.Fatalf("preparations=%d releases=%d", preparations, releases)
+			}
 			if resumed != (mode == "idle") || rejoined != (mode == "rejoin") {
 				t.Fatalf("resumed=%t rejoined=%t", resumed, rejoined)
 			}
 		})
 	}
+}
+
+func TestLateManagerProbeCannotKeepOrReacquirePreparation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "candidate")
+		if err := os.WriteFile(path, []byte("verified"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &binaryWatch{path: path, out: io.Discard}
+		release := make(chan struct{})
+		var held, committed atomic.Bool
+		probe := ServiceReload{
+			PauseTools: func() func() { held.Store(true); return func() { held.Store(false) } },
+			Check: func(context.Context) (func() bool, string) {
+				<-release
+				return func() bool { committed.Store(true); return true }, ""
+			},
+		}
+		watched := make(chan bool, 1)
+		go func() { watched <- w.waitIdle(t.Context(), fi, func() *ServiceReload { return &probe }) }()
+		synctest.Wait()
+		if !held.Load() {
+			t.Fatal("no preparation")
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if <-watched || held.Load() {
+			t.Fatal("withdrawal waited for the late probe")
+		}
+		close(release)
+		synctest.Wait()
+		if held.Load() || committed.Load() {
+			t.Fatal("late probe took back admission")
+		}
+	})
 }

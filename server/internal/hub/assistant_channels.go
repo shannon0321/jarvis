@@ -58,6 +58,9 @@ func (h *Hub) channelsDeviceCall(ctx context.Context, m *Machine, p assistantwir
 func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[string]any) error {
 	id, _ := p["client_msg_id"].(string)
 	sid, _ := p["session_id"].(string)
+	op := h.sourceClients.Reply(id)
+	receipt := "unknown"
+	defer func() { op.Finish(receipt) }()
 	if h.store != nil {
 		if !h.quiesce.begin() {
 			return i18n.Err("hub-selfupdate.err_quiesced")
@@ -68,6 +71,7 @@ func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[str
 		case err != nil:
 			return err
 		case state == sendDelivered:
+			receipt = state
 			return nil
 		case state == sendSending || state == sendUnknown:
 			return &rpc.Error{Code: assistantwire.CodeSendInDoubt, Message: i18n.T(i18n.Default, "hub-assistant_channels.send_in_doubt")}
@@ -81,6 +85,11 @@ func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[str
 	if h.store != nil {
 		if serr := h.store.SettleSend(context.WithoutCancel(ctx), id, sendOutcome(err)); serr != nil {
 			h.logf("channels: settle send: %v", serr)
+		} else {
+			receipt = sendOutcome(err)
+			if receipt == "" {
+				receipt = "failed"
+			}
 		}
 	}
 	return err

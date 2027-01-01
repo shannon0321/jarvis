@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/db/hubstore"
+	"github.com/shannon0321/jarvis/server/internal/hub/overlap"
 )
 
 type clientOpsStore struct {
@@ -330,4 +334,182 @@ func TestClientOpsMessageDigestIgnoresDispatchGuards(t *testing.T) {
 	if w := post(`{"text":"different message"}`); w.Code != http.StatusConflict || strings.TrimSpace(w.Body.String()) != `{"code":"op_id_reused"}` {
 		t.Fatalf("changed text = %d %s, want 409 op_id_reused", w.Code, w.Body.String())
 	}
+}
+
+func TestSourceClientCutAtOriginalReceipts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		sends := newSentStore()
+		h.store = sends
+		var typed atomic.Int32
+		pipeNode(t, h, "box", func(context.Context) error { typed.Add(1); return nil })
+		mux := h.routes()
+		probe := func(phase, conn string) overlap.ClientSnapshot {
+			p := map[string]any{"epoch": 7, "phase": phase, "manager_watch": "first", "manager_drain": map[string]string{"resident_generation": "resident", "manager_connection": "first"}}
+			if conn != "" {
+				p["manager_release"] = map[string]string{"resident_generation": "resident", "manager_connection": conn}
+			}
+			data, _ := json.Marshal(map[string]any{"epoch": 7, "pending": p})
+			path := filepath.Join(h.cfg.dir, "releases", "hub", "source-state.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			response := map[string]any{}
+			h.observeClientCut(response)
+			return response["source_clients"].(overlap.ClientSnapshot)
+		}
+		if !probe("verifying", "").Held {
+			t.Fatal("missing client cut")
+		}
+		var done sync.WaitGroup
+		for _, id := range []string{"first", "second"} {
+			done.Go(func() {
+				status, _ := call(t, mux, "POST", sendPath, h.cfg.Token, `{"client_msg_id":"`+id+`","text":"owner"}`)
+				if status != 200 {
+					t.Errorf("owner status=%d", status)
+				}
+			})
+			synctest.Wait()
+		}
+		if x := probe("verifying", "first"); len(x.Waiting) != 2 || typed.Load() != 0 || !x.Held {
+			t.Fatalf("stale grant advanced owner: %+v", x)
+		}
+		if err := h.sendOnce(t.Context(), h.localMachine("box"), "session.send", map[string]any{"session_id": "ch", "client_msg_id": "channel", "text": "reply"}); err != nil {
+			t.Fatal(err)
+		}
+		if x := probe("verifying", "next"); x.Held || len(x.Receipts) != 1 || x.Receipts[0].ID != "channel" {
+			t.Fatalf("channel not joined: %+v", x)
+		}
+		done.Wait()
+		if x := probe("verifying", "next"); len(x.Waiting) != 0 || len(x.Receipts) != 3 || x.InFlight != 0 || !x.Complete || typed.Load() != 3 {
+			t.Fatalf("owner receipt: %+v typed=%d", x, typed.Load())
+		}
+		for _, id := range []string{"first", "second", "channel"} {
+			if sends.rows[id] != sendDelivered {
+				t.Fatalf("missing sent_messages for %s", id)
+			}
+		}
+		ctrl := &receiptStore{memStore: newMemStore(), ops: &clientOpsStore{ops: map[string]hubstore.ClientOp{}}}
+		h.store = ctrl
+		if !probe("reverting", "").Held {
+			t.Fatal("did not rearm")
+		}
+		const id = "11111111-2222-4444-8888-111111111111"
+		edit := func() int {
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/box/s1/queue", strings.NewReader(`{"keep":[1]}`))
+			r.RemoteAddr = "127.0.0.1:12345"
+			r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			r.Header.Set("X-Persona-Op-Id", id)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			return w.Code
+		}
+		done.Go(func() {
+			if status := edit(); status != 200 {
+				t.Errorf("queue edit %d", status)
+			}
+		})
+		synctest.Wait()
+		if x := probe("reverting", ""); len(x.Waiting) != 1 || x.Waiting[0] != id {
+			t.Fatalf("queue identity lost: %+v", x)
+		}
+		probe("reverting", "restored")
+		done.Wait()
+		saved, err := ctrl.ClientOp(t.Context(), id)
+		if err != nil || saved == nil || saved.State != "done" || saved.Kind != "queue_edit" || edit() != 200 {
+			t.Fatalf("control receipt=%+v err=%v", saved, err)
+		}
+		end := probe("reverting", "restored")
+		if !end.Complete || end.Held || len(end.Receipts) != 4 || end.InFlight != 0 {
+			t.Fatal(end)
+		}
+		for _, r := range end.Receipts {
+			if r.State != "completed" {
+				t.Fatal(r)
+			}
+		}
+		t.Log("original owner IDs=2 channel=1 queue edits=1 rollback cohort=4")
+	})
+}
+
+// Legacy controls have no replay identity. Keep them on their original
+// transport through the reply without making release depend on a future ID.
+func TestAnonymousControlThroughWithdrawal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		replies := make(chan chan struct{}, 2)
+		handler := h.withClientOp("interrupt", func(w http.ResponseWriter, r *http.Request) {
+			gate := make(chan struct{})
+			replies <- gate
+			<-gate
+			w.WriteHeader(http.StatusOK)
+		})
+		do := func() { handler(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil)) }
+		go do()
+		old := <-replies
+		if s := h.sourceClients.Observe(5, true); s.InFlight != 1 {
+			t.Fatal(s)
+		}
+		go do()
+		synctest.Wait()
+		close(old)
+		synctest.Wait()
+		if s := h.sourceClients.Observe(5, true); s.InFlight != 0 || !s.Complete || s.AnonymousWaiting != 1 || len(s.Receipts) != 0 {
+			t.Fatal(s)
+		}
+		h.sourceClients.Observe(5, false)
+		second := <-replies
+		if s := h.sourceClients.Observe(5, false); s.InFlight != 1 || s.AnonymousWaiting != 0 {
+			t.Fatal(s)
+		}
+		close(second)
+		synctest.Wait()
+		if s := h.sourceClients.Observe(5, false); s.InFlight != 0 || !s.Complete || len(s.Receipts) != 0 {
+			t.Fatal(s)
+		}
+		if s := h.sourceClients.Observe(6, true); !s.Complete || !s.Held || s.Epoch != 6 {
+			t.Fatal(s)
+		}
+		admitted := make(chan string, 3)
+		release := make(chan struct{})
+		run := func(ctx context.Context, id string) {
+			op, ok := h.sourceClients.Enter(ctx, id, "session")
+			if !ok {
+				op.Finish("failed")
+				return
+			}
+			admitted <- id
+			if id == "first" {
+				<-release
+			}
+			op.Finish("done")
+		}
+		middle, cancel := context.WithCancel(t.Context())
+		go run(t.Context(), "first")
+		synctest.Wait()
+		go run(middle, "cancel")
+		synctest.Wait()
+		go run(t.Context(), "last")
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if s := h.sourceClients.Observe(6, false); len(s.Waiting) != 2 || len(s.Receipts) != 1 || s.Receipts[0].State != "failed" {
+			t.Fatalf("cancel: %+v", s)
+		}
+		synctest.Wait()
+		if len(admitted) != 1 || <-admitted != "first" {
+			t.Fatal("owner order lost")
+		}
+		close(release)
+		synctest.Wait()
+		if <-admitted != "last" {
+			t.Fatal("lost last input")
+		}
+		if s := h.sourceClients.Observe(6, false); s.InFlight != 0 || s.AnonymousWaiting != 0 || len(s.Receipts) != 3 {
+			t.Fatal(s)
+		}
+	})
 }

@@ -286,13 +286,7 @@ func (m *Machine) reconfigureClaudeDirs(ctx context.Context) {
 		m.d.logf("[%s] configure claude dirs: %v", m.cfg.ID, err)
 		return
 	}
-	var list struct {
-		Sessions []proto.Session `json:"sessions"`
-	}
-	snapshot := new(sessionSnapshot)
-	if err := m.callWithSnapshot(ctx, "sessions.list", map[string]any{}, &list, snapshot); err == nil {
-		m.acceptSessionsList(snapshot, list.Sessions, true)
-	}
+	_ = m.call(ctx, "sessions.list", map[string]any{}, &sessionSnapshot{forward: true})
 }
 
 func (m *Machine) storeBlockedClaudeDirs(ctx context.Context, patterns []string) error {

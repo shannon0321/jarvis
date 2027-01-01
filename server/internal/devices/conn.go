@@ -52,6 +52,9 @@ func (c *nodeConn) close() {
 	c.peer.Close(errors.New("closed"))
 	c.cancel()
 	c.pipe().close()
+	// Stop the reader before detaching its machine. The transport can be
+	// gone while acknowledged frames still wait behind a projection.
+	<-c.served
 }
 
 // pipe is the transport in use.
@@ -288,10 +291,16 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 		return nil, err
 	}
 	peer := rpc.New("h", l.w)
+	peer.TrackReplies = true // a manager reload owns each admitted request through the reply write
 	peer.ReadLimit = nodeproto.RPCReadLimit
 	// Lanes are asked for below, once node.info says the node has them; until then (and with an older node for good)
 	// the connection is JSON lines.
 	peer.EnableLanes(nodeproto.ControlLane, nodeproto.BulkLane)
+	// A history page, a heartbeat and a native receipt acknowledgement depend
+	// only on the matching call. Watch and configuration replies still follow
+	// the inventory and replay events that preceded them.
+	peer.BeginDispatch = m.d.beginDispatch
+	peer.IndependentReplies = map[string]bool{"session.items": true, "ping": true, proto.MethodAckTurns: true}
 	// Stop these operations on the node when the manager stops waiting (an older node ignores it).
 	peer.Cancels = map[string]bool{
 		proto.MethodModelHTTP:    true,
@@ -334,21 +343,10 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 			m.mu.Unlock()
 			return
 		}
-		// Close does not wait for an admitted callback: finish it before detach, or drop it when it arrives after.
-		select {
-		case <-peer.Done():
-			return
-		default:
-		}
 		m.eventRetire.Lock()
 		defer m.eventRetire.Unlock()
 		if m.stopped() {
 			return
-		}
-		select {
-		case <-peer.Done():
-			return
-		default:
 		}
 		if event == proto.CodexInventoryEvent && !m.inventory.admit(peer, params) {
 			return
@@ -374,7 +372,10 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 			m.d.logf("[%s] lanes over %s: on after all (the node's answer came after the wait)", m.cfg.ID, via)
 		}
 	}
-	go func() { c.served <- peer.Serve(cctx, l.r) }()
+	go func() {
+		defer close(c.served)
+		c.served <- peer.Serve(cctx, l.r)
+	}()
 
 	ictx, icancel := context.WithTimeout(cctx, wait)
 	err = peer.Call(ictx, "node.info", nodeproto.NodeInfoQuery{ManagerFeatures: []string{nodeproto.SourcePermissions, proto.FeatureSessionStream, nodeproto.TurnReceipts, hookwire.NodeRelayV1, hookwire.ManagerMCPHooksV1, nodeproto.UsageFileWindows}}, &c.info)
@@ -514,14 +515,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		// Beside the list, not after it: it takes a busy computer many seconds, and nothing an open chat follows is
 		// pushed until its watch is back.
 		go m.rewatch(sctx, c.peer, slices.Sorted(maps.Keys(rewatch)), listed)
-		var list struct {
-			Sessions []proto.Session `json:"sessions"`
-		}
-		snapshot := &sessionSnapshot{peer: c.peer, revision: m.sessionsRevision()}
-		if err := c.peer.Call(ctx, "sessions.list", map[string]any{}, &list); err == nil {
-			m.acceptSessionsList(snapshot, list.Sessions, true)
-			updates = true
-		}
+		updates = m.pullSessions(ctx, c.peer, map[string]any{}, &sessionSnapshot{forward: true}) == nil
 	} else {
 		updates = true // node.update.* stays available so this node can become compatible again
 	}

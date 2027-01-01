@@ -163,10 +163,12 @@ type Devices struct {
 	fleet   fleet
 	tailcat tailcatDialer
 	// clipboard: the machines the user turned clipboard sharing on for (clipboard.go).
-	clipboard clipboardSwitches
-	links     linkSet
-	stopping  atomic.Bool
-	workers   sync.WaitGroup
+	clipboard   clipboardSwitches
+	links       linkSet
+	stopping    atomic.Bool
+	dispatching int // under mu, from receipt through event admission or reply write
+	dispatched  chan struct{}
+	workers     sync.WaitGroup
 
 	// attention: the assistant's latest "Needs you" summary for Persona Link (attention.go); nil before the first.
 	attention atomic.Pointer[link.Attention]
@@ -297,12 +299,13 @@ func (d *Devices) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	<-ctx.Done()
-	d.stopping.Store(true)
+	// Admission to a saturated state writer and persistence share one budget.
+	drain, cancelDrain := context.WithTimeout(mctx, nodeStoreWait)
+	d.stopDispatch(drain)
 	sctx, cancel := context.WithTimeout(mctx, 5*time.Second)
 	d.saveWarm(sctx)
 	cancel()
 	d.links.closeAll("manager stopping")
-	drain, cancelDrain := context.WithTimeout(mctx, nodeStoreWait)
 	for _, m := range d.cfgMachines() {
 		if err := m.waitNodeState(drain, false); err != nil {
 			d.logf("[%s] node state persistence did not drain before shutdown", m.cfg.ID)
@@ -797,10 +800,6 @@ func (d *Devices) callNodeAdmitted(ctx context.Context, m *Machine, p devicewire
 	if p.Method == "session.unwatch" && m.follows(params) {
 		return json.RawMessage(`{}`), nil // the manager still follows it: the node keeps sending its items
 	}
-	var snapshot *sessionSnapshot
-	if p.Method == "sessions.list" {
-		snapshot = new(sessionSnapshot)
-	}
 	modeSID, modeFrom, modeTo, recordMode := m.modeSetFrom(p, params) // the record of mode changes (mode_changes.go)
 	var nodeParams any = params
 	if p.Method == devicewire.MethodPortDial {
@@ -815,7 +814,11 @@ func (d *Devices) callNodeAdmitted(ctx context.Context, m *Machine, p devicewire
 		nodeParams = dial
 	}
 	var out json.RawMessage
-	err := m.callWithSnapshot(ctx, p.Method, nodeParams, &out, snapshot)
+	var destination any = &out
+	if p.Method == "sessions.list" {
+		destination = &sessionSnapshot{forward: true, raw: &out}
+	}
+	err := m.call(ctx, p.Method, nodeParams, destination)
 	if try, ok := ctx.Value(heldDeliveryKey{}).(*heldTry); ok {
 		try.called, try.err = true, err // a held delivery is judged on this call alone (held.go)
 		if err == nil {
@@ -834,14 +837,6 @@ func (d *Devices) callNodeAdmitted(ctx context.Context, m *Machine, p devicewire
 	m.noteOpened(p.Method, params, err)
 	if err != nil {
 		return nil, err
-	}
-	if p.Method == "sessions.list" { // the hub had the node list them again (its agent filters): the manager's list
-		var list struct {
-			Sessions []proto.Session `json:"sessions"`
-		}
-		if json.Unmarshal(out, &list) == nil && list.Sessions != nil {
-			m.acceptSessionsList(snapshot, list.Sessions, true)
-		}
 	}
 	if out == nil {
 		out = json.RawMessage(`{}`)

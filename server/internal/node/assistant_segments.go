@@ -166,11 +166,45 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 			return nil, err
 		}
 		if op.Reserve {
-			return op.Grant(n.dir)
+			native, _ := p["require_native"].(bool)
+			if !native {
+				return op.Grant(n.dir)
+			}
+			if h, _, known := n.runtimes.belongs(op.Session); known {
+				if h == nil {
+					return nil, refusal(assistantwire.CodeConversationBusy, "", nil)
+				}
+				h.mu.Lock()
+				outcomes := h.hello.Caps.SegmentOutcomes
+				h.mu.Unlock()
+				if !outcomes {
+					return nil, refusal(proto.CodeNodeOutdated, i18n.T(i18n.From(ctx), "rpc-errors.node_outdated"), nil)
+				}
+			}
+			grant, err := op.Grant(n.dir)
+			if err != nil {
+				return nil, err
+			}
+			op.Dispatch = grant.DispatchID
+			if err := op.RequireNative(n.dir); err != nil {
+				return nil, err
+			}
+			grant.SessionID = op.Session
+			return grant, nil
 		}
 		if op.Dispatch != "" {
+			if method == "assistant.segment.input" {
+				n.mu.Lock()
+				proc := n.procs[op.Session]
+				n.mu.Unlock()
+				if proc != nil && proc.cx != nil {
+					if err := proc.cx.persistApplication(n.dir, op); err != nil {
+						return nil, err
+					}
+				}
+			}
 			receipt, err := op.Reconcile(n.dir)
-			if err != nil || receipt.Cancelled || receipt.Refused || receipt.Undispatched || receipt.Applied || receipt.Prepared {
+			if err != nil || receipt.DispatchID != "" || receipt.Cancelled || receipt.Refused || receipt.Undispatched || receipt.Applied || receipt.Prepared {
 				return receipt, err
 			}
 			if method == "assistant.segment.input" {

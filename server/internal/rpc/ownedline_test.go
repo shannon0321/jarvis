@@ -261,7 +261,7 @@ func TestServeHandsOnLongLines(t *testing.T) {
 				got[event] = params
 			}
 			reply := make(chan message, 1)
-			p.pending["h7"] = reply
+			p.pending["h7"] = &pendingCall{reply: reply}
 			r := &chunks{data: bytes.Clone(stream.Bytes()), sizes: reads, scale: 1024, end: io.EOF}
 			if err := p.Serve(context.Background(), r); err != io.EOF {
 				t.Fatal(err)

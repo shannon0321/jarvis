@@ -912,9 +912,14 @@ const taskFailTimeout = 30 * time.Second
 // startPlanTaskAsync reserves the start before launching its goroutine: the request may return before the
 // goroutine is scheduled, and the manager must not see that gap as idle. Keep the reservation through cleanup.
 func (s *Service) startPlanTaskAsync(planID, conversation string, i int, t PlanTask, retry bool, after func()) {
-	s.taskStarting.Add(1)
+	if !s.taskStarting.BeginEffect() {
+		if after != nil {
+			after()
+		}
+		return
+	}
 	go func() {
-		defer s.taskStarting.Add(-1)
+		defer s.taskStarting.Finish()
 		if after != nil {
 			defer after()
 		}
@@ -1174,9 +1179,11 @@ func (s *Service) recordPlanAgent(ctx context.Context, planID string, index int,
 // startPlanWorkersAsync runs startPlanWorkers for task t, whose own Agent mid/sid was just linked; the manager counts the
 // starts as under way until they end.
 func (s *Service) startPlanWorkersAsync(planID, conversation string, index int, t PlanTask, mid, sid string) {
-	s.taskStarting.Add(1)
+	if !s.taskStarting.BeginEffect() {
+		return
+	}
 	go func() {
-		defer s.taskStarting.Add(-1)
+		defer s.taskStarting.Finish()
 		s.startPlanWorkers(planID, conversation, index, t, mid, sid)
 	}()
 }

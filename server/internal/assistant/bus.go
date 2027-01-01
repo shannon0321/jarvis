@@ -90,10 +90,11 @@ type BusHub struct {
 	conns   atomic.Uint64  // the connections whose hello was answered: the current one's number (busEvent.conn)
 	pending atomic.Int64   // events received and not yet taken
 	// Under mu, a reload can close admission only at the same quiet boundary it checked.
-	answering int           // through the reply write
-	admitted  uint64        // advances even when a call finishes during the idle check
-	drained   chan struct{} // closed by the last reply when the watcher is waiting
-	reloading bool
+	answering     int           // through the reply write
+	nodeAnswering int           // node requests through the reply write
+	admitted      uint64        // advances even when a call finishes during the idle check
+	drained       chan struct{} // closed by the last reply when the watcher is waiting
+	reloading     bool
 
 	// deltas are the text a followed conversation writes (session.delta), the latest one per conversation: one waits
 	// in events for each at most, so they never crowd out the others (bus_events.go).
@@ -294,7 +295,11 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 		svc.setMutes(*h.Mutes) // the hub's, before anything is pushed (fleet_mutes.go)
 	}
 	if svc != nil {
-		svc.rooms.ResumeSync()
+		b.mu.Lock()
+		if !svc.taskStarting.Paused() {
+			svc.rooms.ResumeSync()
+		}
+		b.mu.Unlock()
 		svc.workReconnected() // turns that ended while it was away are looked for at the next tick (agents_work.go)
 		// The whole snapshot goes once the connection counts as up (after this returns): before that it is offline,
 		// and the hub would show nothing of the assistant until its next change.
@@ -528,8 +533,7 @@ func (b *BusHub) answer(ctx context.Context, method string, params json.RawMessa
 	b.mu.Lock()
 	if b.reloading {
 		b.mu.Unlock()
-		return nil, &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: i18n.T(i18n.From(ctx), "hub-assistant_link.offline"),
-			Data: json.RawMessage(`{"manager_reloading":true}`)}
+		return nil, reloadRefusal(ctx)
 	}
 	b.admitted++
 	b.answering++
@@ -543,6 +547,11 @@ func (b *BusHub) answer(ctx context.Context, method string, params json.RawMessa
 		return nil, &rpc.Error{Code: ce.code, Message: ce.msg}
 	}
 	return out, err
+}
+
+func reloadRefusal(ctx context.Context) error {
+	return &rpc.Error{Code: assistantwire.CodeAssistantOffline, Message: i18n.T(i18n.From(ctx), "hub-assistant_link.offline"),
+		Data: json.RawMessage(assistantwire.ReloadRefusal)}
 }
 
 // ---- what the hub asks of the assistant ----

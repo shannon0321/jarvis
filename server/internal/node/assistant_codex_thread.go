@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantskills"
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/speed"
+	"github.com/shannon0321/jarvis/server/internal/node/segmentjournal"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -83,6 +85,21 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	}
 	if res.Thread.ID == "" {
 		return errors.New("no thread id")
+	}
+	if resume && res.Thread.ID != id {
+		return resumeUnknown()
+	}
+	if !resume && c.p.model.FirstInputDeferred {
+		// thread/start assigns a path before the empty rollout exists.
+		// Reading turns materializes it without consuming a model turn.
+		var saved struct{ Thread struct{ ID, Path string } }
+		if err := c.call(ctx, "thread/read", map[string]any{"threadId": res.Thread.ID, "includeTurns": true}, &saved); err != nil {
+			return err
+		}
+		if saved.Thread.ID != res.Thread.ID || !fileExists(saved.Thread.Path) || !n.scopedTranscriptAllows(saved.Thread.Path) {
+			return resumeUnknown()
+		}
+		res.Thread.Path = saved.Thread.Path
 	}
 	contextConfig := init.ReadThreadContext(ctx, c.call, cwd, config)
 	c.mu.Lock()
@@ -189,17 +206,44 @@ func (c *codexConn) deliver(ctx context.Context, turnPrefix, text string, images
 	for _, p := range paths {
 		input = append(input, map[string]any{"type": "localImage", "path": p})
 	}
+	op, tracked := segmentOperation(ctx)
+	if tracked {
+		if err := op.RequireNative(n.dir); err != nil {
+			return undelivered(err)
+		}
+		n.echoes.requireNative(op.Session, op.Client)
+	}
 	c.mu.Lock()
-	thread, turn := c.threadID, c.turnID
+	thread, turn, last := c.threadID, c.turnID, c.lastTurnID
+	if tracked {
+		// The Manager dispatches only the head. Register it before the
+		// RPC because the userMessage event can precede the reply.
+		c.segmentInput, c.segmentApplied = op, false
+	}
 	c.mu.Unlock()
+	params := map[string]any{"threadId": thread, "input": input}
+	if tracked {
+		params["clientUserMessageId"] = op.Client
+		markSendQueued(ctx)
+	}
 	if turn != "" {
 		if recovery, _ := assistantRecoveryOf(ctx); recovery != nil {
 			return errAssistantRecoveryCancelled
 		}
-		err := c.call(ctx, "turn/steer", map[string]any{"threadId": thread, "input": input, "expectedTurnId": turn}, nil)
+		params["expectedTurnId"] = turn
+		err := c.call(ctx, "turn/steer", params, nil)
+		if codex.TurnNotSteerable(err) {
+			c.mu.Lock()
+			if tracked && c.segmentInput == op && !c.segmentApplied {
+				c.segmentInput = segmentjournal.Operation{}
+			}
+			c.mu.Unlock()
+			return refusal(assistantwire.CodeConversationBusy, "", nil)
+		}
 		if !appserver.NoActiveTurn(err) {
 			return err
 		}
+		delete(params, "expectedTurnId")
 	}
 	_, effort := n.modesOf(c.p.id)
 	mode := n.codexPermissionMode(c.p.id)
@@ -209,7 +253,6 @@ func (c *codexConn) deliver(ctx context.Context, turnPrefix, text string, images
 	if execution.UseEffort {
 		effort = execution.Effort
 	}
-	params := map[string]any{"threadId": thread, "input": input}
 	if mode != "" {
 		approval, _ := codexPolicy(mode)
 		params["approvalPolicy"], params["sandboxPolicy"] = approval, codexSandboxPolicy(mode, c.memDir)
@@ -229,10 +272,12 @@ func (c *codexConn) deliver(ctx context.Context, turnPrefix, text string, images
 	if err := c.call(ctx, "turn/start", params, &res); err != nil {
 		return err
 	}
-	n.ttft.arm(c.p.id, sentAt, res.Turn.ID)
 	c.mu.Lock()
-	if res.Turn.ID != "" {
+	// Native events may have completed this turn or started its successor
+	// while the request was waiting for its response.
+	if res.Turn.ID != "" && c.lastTurnID == last && c.lastTurnID != res.Turn.ID && (c.turnID == turn || c.turnID == "") {
 		c.turnID = res.Turn.ID
+		n.ttft.arm(c.p.id, sentAt, res.Turn.ID)
 	}
 	c.mu.Unlock()
 	return nil

@@ -183,10 +183,16 @@ def apply(action, executor, installed):
         if not state.get("active"):
             raise RuntimeError("complete the source installation first")
         executor.recover()
+    if state.get("migration"):
+        executor.finish_migration()
+        raise RuntimeError("interrupted source migration reconciled; inspect the serving generation")
     if action == "rollback":
         if not state.get("previous"):
             raise RuntimeError("no verified predecessor")
-        executor.activate(state["previous"], rollback=True)
+        if "return_peers" in state["previous"]:
+            executor.publish(state["previous"], rollback=True)
+        else:
+            executor.activate(state["previous"], rollback=True)
         return
     revision = update.source_revision(ROOT, host)
     executor.adopt_programs({part: service.program for part, service in installed.items()}, revision)
@@ -224,7 +230,7 @@ def source(action, root, installed):
             target = json.loads(Path(os.environ["PERSONA_DEPLOY_RECEIPT"]).with_suffix(".source").read_bytes())
             if update.git(ROOT, "rev-parse", "HEAD^{tree}") != target["tree"]:
                 raise RuntimeError("source changed after publication")
-            executor.activate(target)
+            executor.publish(target)
         else:
             apply("rollback" if action == "revert" else action, executor, installed)
         return

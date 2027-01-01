@@ -212,21 +212,33 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 	if event == proto.EventTurnEnded {
 		s.logical.wake(c.MachineID, c.SessionID)
 	}
-	// Only an exact native boundary or a linked echo on the active segment
-	// may complete an input that the adapter had queued.
+	// A presentation echo can come from a text match. For a native grant,
+	// use events only to wake the original receipt lookup.
 	if event == proto.EventTurnStarted || event == "session.echo" {
 		var r struct {
-			Client string `json:"client_msg_id"`
-			Turn   uint32 `json:"turn"`
-			Line   string `json:"line"`
+			Turn uint32 `json:"turn"`
+			Line string `json:"line"`
 		}
-		if json.Unmarshal(raw, &r) == nil && r.Client != "" && (event == proto.EventTurnStarted && r.Turn != 0 || event == "session.echo" && r.Line != "") {
+		if json.Unmarshal(raw, &r) == nil && p.ClientID != "" && (event == proto.EventTurnStarted && r.Turn != 0 || event == "session.echo" && r.Line != "") {
 			if queue, ok := st.(logicalSwitchStore); ok {
-				if err := queue.ObserveConversationInput(ctx, c.MachineID, c.SessionID, r.Client, c.Epoch, true); err != nil {
+				input, err := queue.ConversationUnresolvedInput(ctx, c.MachineID, c.SessionID)
+				if err != nil {
+					return false
+				}
+				if input != nil && needsNativeApplication(a, input.DispatchID) {
+					if input.ClientMsgID == p.ClientID && input.Epoch == c.Epoch {
+						s.logical.wake(c.MachineID, c.SessionID)
+					}
+					if event == "session.echo" {
+						return false
+					}
+					// Preserve the turn boundary without attributing unproved input.
+					p.ClientID = ""
+				} else if err := queue.ObserveConversationInput(ctx, c.MachineID, c.SessionID, p.ClientID, c.Epoch, true); err != nil {
 					s.logf("assistant: record applied segment input: %v", err)
 				} else {
 					if event == proto.EventTurnStarted {
-						s.restoreLogicalRun(ctx, queue, c, r.Client)
+						s.restoreLogicalRun(ctx, queue, c, p.ClientID)
 					}
 					s.logical.wake(c.MachineID, c.SessionID)
 				}

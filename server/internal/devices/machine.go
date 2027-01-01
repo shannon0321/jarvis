@@ -554,7 +554,7 @@ func (m *Machine) open(ctx context.Context, via string) (*nodePipe, error) {
 	}, nil
 }
 
-func (m *Machine) callOnce(ctx context.Context, method string, params any, out any, snapshot *sessionSnapshot) error {
+func (m *Machine) callOnce(ctx context.Context, method string, params any, out any) error {
 	m.mu.Lock()
 	p := m.peer
 	info := m.info
@@ -743,11 +743,6 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	if method == "node.configure" {
 		params = m.withClaudeDirs(ctx, params)
 	}
-	if snapshot != nil {
-		m.mu.Lock()
-		snapshot.peer, snapshot.revision = p, m.sessionRevision
-		m.mu.Unlock()
-	}
 	if method == proto.MethodSessionEchoStatus && !nodeHas(info, nodeproto.SessionEchoStatus) {
 		return errEchoStatusUnsupported
 	}
@@ -795,6 +790,9 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	}
 	if dial, ok := params.(devicewire.PortDial); method == devicewire.MethodPortDial && ok && dial.ID != "" {
 		return m.callPortDial(ctx, p, dial, out)
+	}
+	if snapshot, ok := out.(*sessionSnapshot); ok {
+		return m.pullSessions(ctx, p, params, snapshot)
 	}
 	return p.Call(ctx, method, params, out)
 }

@@ -180,8 +180,7 @@ type Peer struct {
 	lastWrite    atomic.Int64 // unix nanoseconds; the latest write that went through (LastWrite)
 	writeWaiters atomic.Int64
 	mu           sync.Mutex
-	pending      map[string]chan message
-	methods      map[string]string // the method of each pending call, by id: what Close reports as cut off
+	pending      map[string]*pendingCall
 	suspended    bool
 	closed       chan struct{}
 	once         sync.Once
@@ -189,6 +188,12 @@ type Peer struct {
 
 	OnRequest Handler
 	OnEvent   EventHandler
+	// IndependentReplies identifies calls whose answers can pass earlier application
+	// events. Requests, events and all other answers retain their wire order.
+	IndependentReplies map[string]bool
+	// BeginDispatch reserves application work before read-ahead. The returned
+	// release, when present, runs after event handling or the request's reply.
+	BeginDispatch func(method, event string) func()
 	// Cancels: the methods whose calls tell the other side when their ctx ends first (cancelEvent), which cancels
 	// that request's ctx. None by default: extensions and connectors speak this protocol too and need not know the
 	// event, and most calls are meant to finish on the other side anyway. A peer that does not know the event ignores
@@ -253,7 +258,7 @@ func ConnContext(ctx context.Context) context.Context {
 
 // New creates a peer. prefix distinguishes request ids by side ("h" for hub, "n" for node).
 func New(prefix string, w io.Writer) *Peer {
-	return &Peer{prefix: prefix, w: w, pending: map[string]chan message{}, methods: map[string]string{}, running: map[string]context.CancelFunc{}, closed: make(chan struct{}), wsem: make(chan struct{}, 1)}
+	return &Peer{prefix: prefix, w: w, pending: map[string]*pendingCall{}, running: map[string]context.CancelFunc{}, closed: make(chan struct{}), wsem: make(chan struct{}, 1)}
 }
 
 // PingActivity is when this connection last received input that can explain a ping answered late (#8771): a reply to a
@@ -363,6 +368,10 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 	if maximum <= 0 {
 		maximum = 64 << 20
 	}
+	var ordered *dispatchQueue
+	if len(p.IndependentReplies) != 0 {
+		ordered = newDispatchQueue()
+	}
 	act := &readActivity{r: r}
 	lr := newLineReader(act, maximum)
 	// lastReply is when the latest reply, or line that could be one (it did not decode), arrived. The middle of a frame
@@ -424,7 +433,12 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 			}
 			p.running[m.ID] = cancel
 			p.mu.Unlock()
-			go p.handle(hctx, m)
+			if ordered != nil {
+				done := p.beginDispatch(m)
+				ordered.add(len(sc.Bytes()), func() { p.dispatchRequest(hctx, m, done) })
+			} else {
+				go p.handle(hctx, m)
+			}
 		case m.Event == cancelEvent:
 			var c struct {
 				ID string `json:"id"`
@@ -438,20 +452,43 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 			}
 		case m.Event != "":
 			if p.OnEvent != nil {
-				p.OnEvent(m.Event, m.Params)
+				if ordered != nil {
+					done := p.beginDispatch(m)
+					ordered.add(len(sc.Bytes()), func() {
+						p.OnEvent(m.Event, m.Params)
+						if done != nil {
+							done()
+						}
+					})
+				} else {
+					p.OnEvent(m.Event, m.Params)
+				}
 			}
 		case m.ID != "":
 			p.mu.Lock()
-			ch := p.pending[m.ID]
-			if ch != nil {
-				ch <- m // publish the reply before WaitPending can observe its completion
-			}
-			delete(p.pending, m.ID)
-			delete(p.methods, m.ID)
 			lanesAnswer := m.ID == p.lanesCall
 			if lanesAnswer {
 				p.lanesCall = ""
 			}
+			// Receipt and delivery are distinct. Close can only cut off a
+			// missing answer. WaitPending still waits for ordered delivery.
+			call := p.pending[m.ID]
+			if call != nil {
+				call.received = true
+			}
+			if ordered != nil && !lanesAnswer && call != nil && !p.IndependentReplies[call.method] {
+				p.mu.Unlock()
+				ordered.add(len(sc.Bytes()), func() {
+					p.mu.Lock()
+					applied := p.deliverReplyLocked(m)
+					p.mu.Unlock()
+					if applied != nil {
+						<-applied
+					}
+				})
+				continue
+			}
+			p.deliverReplyLocked(m)
 			p.mu.Unlock()
 			// The answer to this side's rpc.lanes is the other side's last line, whether or not its caller still
 			// waits: frames follow it, and this side's own output follows suit.
@@ -462,6 +499,9 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 			}
 		}
 	}
+	if ordered != nil {
+		ordered.drain()
+	}
 	err := sc.Err()
 	if err == nil {
 		err = io.EOF
@@ -470,21 +510,35 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 	return err
 }
 
+func (p *Peer) deliverReplyLocked(m message) <-chan struct{} {
+	call := p.pending[m.ID]
+	if call == nil {
+		return nil
+	}
+	call.reply <- m // publish the reply before WaitPending can observe its completion
+	if call.applied == nil {
+		delete(p.pending, m.ID)
+	}
+	return call.applied
+}
+
+func (p *Peer) finishRequest(id string) {
+	p.mu.Lock()
+	cancel := p.running[id]
+	delete(p.running, id)
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (p *Peer) handle(ctx context.Context, m message) {
 	if p.TrackReplies {
 		hooks := &replyHooks{}
 		ctx = context.WithValue(ctx, replyKey{}, hooks)
 		defer hooks.run()
 	}
-	defer func() {
-		p.mu.Lock()
-		cancel := p.running[m.ID]
-		delete(p.running, m.ID)
-		p.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-	}()
+	defer p.finishRequest(m.ID)
 	var res any
 	var err error
 	if p.OnRequest == nil {
@@ -670,6 +724,12 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 	}
 	id := fmt.Sprintf("%s%d", p.prefix, p.nextID.Add(1))
 	ch := make(chan message, 1)
+	call := &pendingCall{method: method, reply: ch}
+	apply, _ := out.(ApplyResult)
+	if apply != nil {
+		call.applied = make(chan struct{})
+		defer close(call.applied)
+	}
 	p.mu.Lock()
 	if p.suspended {
 		p.mu.Unlock()
@@ -679,13 +739,11 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 		p.mu.Unlock()
 		return errors.New("rpc: runtime pending-call budget exceeded")
 	}
-	p.pending[id] = ch
-	p.methods[id] = method
+	p.pending[id] = call
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
 		delete(p.pending, id)
-		delete(p.methods, id)
 		p.mu.Unlock()
 	}()
 	var req message
@@ -729,17 +787,26 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 		}
 		return ctx.Err()
 	case <-p.closed:
-		// A drain can close the transport after Serve published the reply but before this goroutine resumed.
-		// That known result wins over an ambiguous connection drop.
+		// A received reply can still be behind an earlier event. The
+		// reader owns it through delivery even when resumption failed.
+		p.mu.Lock()
+		received := call.received
+		p.mu.Unlock()
+		if !received {
+			return ErrDropped
+		}
 		select {
 		case m = <-ch:
-		default:
-			return ErrDropped
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 	if m.Error != nil {
 		m.Error.method = method
 		return m.Error
+	}
+	if apply != nil {
+		return apply(m.Result)
 	}
 	if out != nil && len(m.Result) > 0 {
 		return json.Unmarshal(m.Result, out)
@@ -783,8 +850,10 @@ func (p *Peer) Close(err error) {
 		var inflight []string
 		p.mu.Lock() // taken before the waiters wake: they drop their entries as they return
 		if p.OnClose != nil {
-			for _, m := range p.methods {
-				inflight = append(inflight, m)
+			for _, call := range p.pending {
+				if !call.received {
+					inflight = append(inflight, call.method)
+				}
 			}
 		}
 		p.err = err

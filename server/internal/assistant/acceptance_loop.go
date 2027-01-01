@@ -24,7 +24,11 @@ func (s *Service) acceptLoop(ctx context.Context) {
 			return
 		case <-due.C:
 			s.goSweepDecisionDeadlines(time.Now())
+			if !s.taskStarting.BeginPass() {
+				continue
+			}
 			go func() {
+				defer s.taskStarting.Finish()
 				s.settleSeatLaunches(ctx) // before the inputs: a seat found now gets its own with it
 				s.retryTaskFirstInputs(ctx)
 			}()

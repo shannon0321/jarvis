@@ -164,7 +164,9 @@ func TestTaskStartIdleIncludesFailureBookkeeping(t *testing.T) {
 // that did start stays in the task and the close loop retires it (tasks_close.go). Use startPlanTaskAsync to
 // schedule it: go startPlanTask would register too late for the manager's idle check.
 func (s *Service) startPlanTask(planID, conversation string, i int, t PlanTask, retry bool) {
-	s.taskStarting.Add(1)
-	defer s.taskStarting.Add(-1)
+	if !s.taskStarting.BeginEffect() {
+		return
+	}
+	defer s.taskStarting.Finish()
 	s.runPlanTaskStart(planID, conversation, i, t, retry)
 }

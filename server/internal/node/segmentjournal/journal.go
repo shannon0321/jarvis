@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/managerconf"
 )
 
 type Operation struct {
@@ -59,6 +60,20 @@ func (op Operation) Begin(dir string) (bool, error) {
 	return err == nil, err
 }
 
+// RequireNative records which attempts can only be settled by the adapter,
+// including when the process disappears before replying.
+func (op Operation) RequireNative(dir string) error {
+	if op.NativeRequired(dir) {
+		return nil
+	}
+	return managerconf.WriteFileAtomic(op.path(dir)+".native", []byte("pending"), 0600)
+}
+
+func (op Operation) NativeRequired(dir string) bool {
+	_, err := os.Stat(op.path(dir) + ".native")
+	return err == nil
+}
+
 func (op Operation) Reconcile(dir string) (assistantwire.SegmentReceipt, error) {
 	path := op.path(dir)
 	var receipt assistantwire.SegmentReceipt
@@ -72,11 +87,17 @@ func (op Operation) Reconcile(dir string) (assistantwire.SegmentReceipt, error) 
 		return receipt, err
 	}
 	if result, err := os.ReadFile(path + ".native"); err == nil {
+		receipt.SessionID, receipt.DispatchID = op.Session, op.Dispatch
 		switch string(result) {
 		case "applied":
-			return assistantwire.SegmentReceipt{Accepted: true, Applied: true}, nil
+			receipt.Accepted, receipt.Applied = true, true
+			return receipt, nil
 		case "cancelled":
 			return assistantwire.SegmentReceipt{Cancelled: true}, nil
+		case "pending":
+			// The RPC result can prove admission or refusal, never application.
+		default:
+			return receipt, errors.New("invalid native segment receipt")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return receipt, err
@@ -89,6 +110,9 @@ func (op Operation) Reconcile(dir string) (assistantwire.SegmentReceipt, error) 
 		return receipt, err
 	}
 	err = json.Unmarshal(raw, &receipt)
+	if receipt.DispatchID != "" {
+		receipt.Applied = false
+	}
 	return receipt, err
 }
 
@@ -118,5 +142,5 @@ func (op Operation) Native(dir string, cancelled bool) error {
 	if cancelled {
 		result = "cancelled"
 	}
-	return os.WriteFile(op.path(dir)+".native", []byte(result), 0600)
+	return managerconf.WriteFileAtomic(op.path(dir)+".native", []byte(result), 0600)
 }

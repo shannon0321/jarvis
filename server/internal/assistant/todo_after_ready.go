@@ -183,6 +183,10 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, t Todo)
 // conversation, unless the same state of its prerequisites was told already. A start its prerequisites hold goes by
 // itself when they are met.
 func (s *Service) maybeEmitTodoReady(ctx context.Context, candidate Todo) {
+	if !s.taskStarting.BeginPass() {
+		return // the next prerequisite sweep observes the durable queue
+	}
+	defer s.taskStarting.Finish()
 	if plan, i, err := s.currentPlanAssignment(ctx, candidate); err == nil {
 		if task := plan.Tasks[i]; task.Queue != nil && task.Queue.Key == requestGateKey && !task.Queue.Claimed {
 			s.startPlanTaskAsync(plan.ID, plan.Conversation, i, task, task.Queue.Retry, nil)

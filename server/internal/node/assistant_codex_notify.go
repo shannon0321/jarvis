@@ -10,6 +10,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex/appserver"
+	"github.com/shannon0321/jarvis/server/internal/node/segmentjournal"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/transcript"
@@ -149,7 +150,20 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		c.mu.Lock()
 		delete(c.files, ev.Item.ID)
 		delete(c.mcpCalls, ev.Item.ID)
+		op := c.segmentInput
+		applied := ev.Item.Type == "userMessage" && ev.Item.ClientID != "" && ev.Item.ClientID == op.Client && ev.ThreadID == op.Session
+		if applied {
+			c.segmentApplied = true
+		}
 		c.mu.Unlock()
+		if applied {
+			if err := c.persistApplication(n.dir, op); err != nil {
+				n.logger.Printf("segment input receipt: %v", err)
+			}
+			if r, ok := n.echoes.nativeLine(op.Session, op.Client, ev.Item.ID); ok {
+				n.notifyEcho(r)
+			}
+		}
 		if ev.Item.Type == "contextCompaction" {
 			c.compacted(ev.TurnID, ev.Item.ID)
 		}
@@ -236,6 +250,27 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			cancel()
 		}
 	}
+}
+
+// The event can be earlier than the send response. Retain a failed write for
+// reconciliation by the same grant without holding the connection lock over I/O.
+func (c *codexConn) persistApplication(dir string, op segmentjournal.Operation) error {
+	c.mu.Lock()
+	pending := c.segmentApplied && c.segmentInput == op
+	c.mu.Unlock()
+	if !pending {
+		return nil
+	}
+	if err := op.Native(dir, false); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.segmentInput == op {
+		c.segmentApplied = false
+		c.segmentInput = segmentjournal.Operation{}
+	}
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *codexConn) askAsyncQuestion(ix proto.Interaction) {

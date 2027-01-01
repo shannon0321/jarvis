@@ -35,6 +35,13 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 		// client_msg_id in sendMessage (sent_messages), so a non-UUID client_msg_id must still go through.
 		id := r.Header.Get("X-Persona-Op-Id")
 		if id == "" {
+			if kind != "message" { // message ownership is resolved by client_msg_id at sendMessage
+				op, ok := h.sourceClients.Enter(r.Context(), "", "")
+				defer op.Finish("")
+				if !ok {
+					return
+				}
+			}
 			next(w, r)
 			return
 		}
@@ -158,6 +165,13 @@ func clientOpRetry(kind string, body []byte) bool {
 type clientOpStoredKey struct{}
 
 func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id string, next http.HandlerFunc) {
+	key := ""
+	if kind == "message" {
+		key = r.PathValue("mid") + "/" + r.PathValue("sid")
+	}
+	op, admitted := h.sourceClients.Enter(r.Context(), id, key)
+	receipt := "unknown"
+	defer func() { op.Finish(receipt) }()
 	state := "unknown"
 	var result json.RawMessage
 	finished := false
@@ -173,7 +187,11 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 		}
 	}()
 	capture := &clientOpWriter{header: make(http.Header)}
-	next(capture, r)
+	if admitted {
+		next(capture, r)
+	} else {
+		writeErrorBody(capture, http.StatusServiceUnavailable, map[string]any{"code": assistantwire.CodeAssistantOffline, "delivered": "none"})
+	}
 	capture.WriteHeader(http.StatusOK)
 	state = clientOpState(capture.status, capture.body.Bytes())
 	if kind == todoAnswerOp || kind == todoRouteOp { // read as its final todo_send_state is (todo_receipts.go)
@@ -201,8 +219,13 @@ func (h *Hub) executeClientOp(w http.ResponseWriter, r *http.Request, kind, id s
 		return
 	}
 	if capture.reconnect {
+		receipt = "failed"
 		// Only a released claim can be retried on the next connection.
 		panic(http.ErrAbortHandler)
+	}
+	receipt = state
+	if !admitted {
+		receipt = "failed"
 	}
 	for key, values := range capture.header {
 		w.Header()[key] = values

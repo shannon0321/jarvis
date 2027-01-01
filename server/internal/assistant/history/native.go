@@ -145,6 +145,7 @@ func (p *LivePage) ProjectLive(seg conversationlog.Segment, machine, session, hi
 type LiveEvent struct {
 	MachineID *string        `json:"machine_id,omitempty"`
 	SessionID string         `json:"session_id"`
+	ClientID  string         `json:"client_msg_id,omitempty"`
 	Text      *string        `json:"text,omitempty"`
 	Phase     string         `json:"phase,omitempty"`
 	InputSeq  livePosition   `json:"input_seq,omitzero"`

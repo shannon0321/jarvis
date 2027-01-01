@@ -193,10 +193,8 @@ type Service struct {
 	build string
 	// northStarOn: the north star's recording start is saved (north_star.go).
 	northStarOn atomic.Bool
-	// nodeAnswering: the computers' requests being answered now, but the ones that wait on a person (idle.go).
-	nodeAnswering atomic.Int64
 	// taskStarting counts queued and running task starts through linking or failure bookkeeping (idle.go).
-	taskStarting atomic.Int64
+	taskStarting tasks.StartAdmission
 	// mcpChanges wakes tool discovery when task membership or leader rights change.
 	mcpChanges mcpToolChanges
 	// ext is the extensions' tools in this process (extensions.go SetExtensions); nil: none (tests).

@@ -61,10 +61,11 @@ type Event struct {
 
 // EventItem is the app-server's live ThreadItem and its small fields used for approval and streaming.
 type EventItem struct {
-	Type    string `json:"type"`
-	ID      string `json:"id"`
-	Text    string `json:"text"`
-	Changes []struct {
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	ClientID string `json:"clientId"`
+	Text     string `json:"text"`
+	Changes  []struct {
 		Path string `json:"path"`
 	} `json:"changes"`
 	Raw           json.RawMessage `json:"-"`

@@ -10,7 +10,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/assistantwire"
 	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
+	"github.com/shannon0321/jarvis/server/internal/nodeproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -172,6 +174,270 @@ func TestLogicalRelayWaitsForPhysicalReceipt(t *testing.T) {
 	}
 	if pending, _ := d.ConversationInputPending(ctx, "server", c.SessionID); pending || sends != 1 {
 		t.Fatalf("receipt: pending=%t sends=%d", pending, sends)
+	}
+}
+
+type segmentProofDevices struct {
+	*fleetDevs
+	grants, proof bool
+}
+
+func (d segmentProofDevices) NodeAnnounced(_ string, capability string) bool {
+	return capability == nodeproto.SegmentDispatch && d.grants || capability == nodeproto.SegmentNativeInput && d.proof
+}
+
+func TestSegmentDispatchNegotiatesNativeProofBeforeAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name, engine                   string
+		grants, proof, blocked, queued bool
+	}{
+		{"no grants", "codex", false, false, false, false},
+		{"unbound node", "codex", true, false, true, false},
+		{"unbound alias", "codex|runtime:side", true, false, true, false},
+		{"bound native", "codex", true, true, false, true},
+		{"bound alias", "codex|runtime:side", true, true, false, true},
+		{"other engine", "claude", true, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, d, _ := historyFixture(t)
+			ctx := t.Context()
+			if err := d.AdoptConversation(ctx, "server", "main-chat", "root", tc.engine, "h1"); err != nil {
+				t.Fatal(err)
+			}
+			dev := segmentProofDevices{newFleetDevs(), tc.grants, tc.proof}
+			s.devs = &logicalDevices{s: s, Devices: dev}
+			grants, sends := 0, 0
+			dev.add("server", "computer").call = func(method string, raw json.RawMessage) (any, error) {
+				switch method {
+				case "assistant.segment.input":
+					grants++
+					var request struct {
+						RequireNative bool `json:"require_native"`
+					}
+					if json.Unmarshal(raw, &request) != nil || request.RequireNative != tc.queued {
+						t.Errorf("unexpected grant policy: %s", raw)
+					}
+					return assistantwire.SegmentReceipt{SessionID: "main-chat", DispatchID: "grant"}, nil
+				case DeviceSessionSend:
+					sends++
+					return map[string]bool{"ok": true}, nil
+				}
+				return nil, fmt.Errorf("unexpected %s", method)
+			}
+			out, handled, err := s.logicalCall(ctx, "server", DeviceSessionSend, json.RawMessage(`{"session_id":"main-chat","client_msg_id":"input","text":"test"}`))
+			state, readErr := d.ConversationInputState(ctx, "server", "main-chat", "input")
+			t.Logf("grants=%d sends=%d state=%q err=%v", grants, sends, state, err)
+			if !handled || readErr != nil {
+				t.Fatalf("handled=%v read=%v", handled, readErr)
+			}
+			if tc.blocked {
+				if !refusedWith(err, proto.CodeNodeOutdated) || !logicalNotTaken(err) || grants != 0 || sends != 0 || state != "" {
+					t.Fatalf("unbound operation admitted: %s %v", out, err)
+				}
+				return
+			}
+			if err != nil || sends != 1 || (grants == 1) != tc.grants || tc.queued && state != "sending" || !tc.queued && state != "accepted" {
+				t.Fatalf("unexpected send result %s: %v", out, err)
+			}
+		})
+	}
+}
+
+func TestDefiniteSegmentGrantRefusalCannotDispatchAfterUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name, engine string
+		downgrade    bool
+	}{
+		{"runtime lacks segment outcomes", "codex|runtime:side", false},
+		{"node downgraded after reservation", "codex", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, d, _ := historyFixture(t)
+			ctx := t.Context()
+			const machine, session, client = "server", "lead-chat", "original"
+			if err := d.AdoptConversation(ctx, machine, session, "root", tc.engine, "h1"); err != nil {
+				t.Fatal(err)
+			}
+			dev := &segmentProofDevices{newFleetDevs(), true, true}
+			s.devs = &logicalDevices{s: s, Devices: dev}
+			ready, sends := false, 0
+			dev.add(machine, "computer").call = func(method string, raw json.RawMessage) (any, error) {
+				switch method {
+				case "assistant.segment.input":
+					if !ready {
+						return nil, segmentPeerOutdated(ctx)
+					}
+					return assistantwire.SegmentReceipt{SessionID: session, DispatchID: "supported"}, nil
+				case DeviceSessionSend:
+					sends++
+					return map[string]bool{"ok": true}, nil
+				}
+				return nil, fmt.Errorf("unexpected %s", method)
+			}
+			if tc.downgrade {
+				s.logical.send = func(ctx context.Context, st logicalSwitchStore, c *managerstore.LogicalConversation, input *managerstore.ConversationInput, h mainHandoff, reply *json.RawMessage) error {
+					dev.proof = false
+					return s.sendReservedInput(ctx, st, c, input, h, reply)
+				}
+			}
+			body, _ := json.Marshal(map[string]string{"session_id": session, "client_msg_id": client, "text": "test"})
+			_, handled, err := s.logicalCall(ctx, machine, DeviceSessionSend, body)
+			if !handled || !refusedWith(err, proto.CodeNodeOutdated) || !logicalNotTaken(err) {
+				t.Fatalf("expected a definite refusal: handled=%t err=%v", handled, err)
+			}
+			state := func() string {
+				t.Helper()
+				value, err := d.ConversationInputState(ctx, machine, session, client)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			before := state()
+			ready, dev.proof = true, true
+			next := New(Options{Hub: f, Store: func() Store { return d }, Logf: testLogf(t)})
+			next.devs = &logicalDevices{s: next, Devices: dev}
+			c, err := d.LogicalConversation(ctx, machine, session)
+			if err != nil || c == nil {
+				t.Fatalf("reload: %+v %v", c, err)
+			}
+			if err := next.drainLogicalInput(ctx, d, c); err != nil {
+				t.Fatal(err)
+			}
+			after := state()
+			t.Logf("node_outdated delivered=none state=%s after restart=%s sends=%d", before, after, sends)
+			if before != "rejected" || after != before || sends != 0 || next.settings(ctx).Main != "main-chat" {
+				t.Fatal("a refused input survived as dispatchable work or changed Main")
+			}
+		})
+	}
+}
+
+func TestPreparedCodexSwitchChecksReplacementBeforeRetirement(t *testing.T) {
+	s, _, d, c := logicalPair(t, "codex")
+	dev := segmentProofDevices{newFleetDevs(), true, false}
+	dev.add("server", "old node")
+	s.devs = &logicalDevices{s: s, Devices: dev}
+	err := s.advanceLogicalConversation(t.Context(), d, c)
+	op, readErr := d.ConversationSwitch(t.Context(), c.MachineID, c.SessionID, c.Switch.OperationID)
+	if !refusedWith(err, proto.CodeNodeOutdated) || readErr != nil || op.Phase != "rejected" || len(dev.callsTo("server", "assistant.segment.retire")) != 0 {
+		t.Fatalf("old node took source: %+v %v %v", op, err, readErr)
+	}
+}
+
+func TestNativeCodexApplicationRequiresTheActiveDispatch(t *testing.T) {
+	for _, method := range []string{DeviceSessionSend, DeviceAssistantSend} {
+		t.Run(method, func(t *testing.T) {
+			s, f, d, _ := logicalPair(t, "codex")
+			ctx := t.Context()
+			const machine, root = "server", "side-chat"
+			if method == DeviceAssistantSend {
+				setSettings(t, s, func(cfg *Settings) { cfg.Main = root })
+			}
+			body := json.RawMessage(`{"session_id":"side-chat","client_msg_id":"original","text":"same words"}`)
+			if _, handled, err := s.logicalCall(ctx, machine, method, body); err != nil || !handled {
+				t.Fatalf("queue: %v", err)
+			}
+			c := activatePair(t, d)
+			head, err := d.ClaimConversationInput(ctx, machine, root, c.Epoch)
+			if err != nil || head == nil {
+				t.Fatalf("claim: %+v %v", head, err)
+			}
+			if won, err := d.DispatchConversationInput(ctx, machine, root, head.ClientMsgID, c.Epoch, "exact"); err != nil || !won {
+				t.Fatalf("dispatch: %v", err)
+			}
+			stale := *c
+			stale.Epoch--
+			if err := s.drainLogicalInput(ctx, d, &stale); !errors.Is(err, managerstore.ErrConversationEpoch) {
+				t.Fatalf("stale epoch could reconcile an input: %v", err)
+			}
+			for _, event := range []string{"session.echo", proto.EventTurnStarted} {
+				s.NodeEvent(machine, event, json.RawMessage(`{"session_id":"target-chat","client_msg_id":"original","line":"same","turn":1}`))
+				row, err := d.ConversationUnresolvedInput(ctx, machine, root)
+				if err != nil || row == nil || row.Applied || row.Accepted {
+					t.Errorf("%s promoted a hint: %+v %v", event, row, err)
+				}
+			}
+			var receipt assistantwire.SegmentReceipt
+			f.answerNode("assistant.segment.input", func(_ string, _ json.RawMessage) (any, error) { return receipt, nil })
+			f.answerNode(method, func(string, json.RawMessage) (any, error) { t.Fatal("resent input"); return nil, nil })
+			// A prior Manager may have stored an echo as applied before exiting.
+			if err := d.ObserveConversationInput(ctx, machine, root, head.ClientMsgID, c.Epoch, true); err != nil {
+				t.Fatal(err)
+			}
+			for _, proof := range []assistantwire.SegmentReceipt{
+				{Accepted: true, Applied: true},
+				{Accepted: true, Applied: true, DispatchID: "old-epoch", SessionID: "target-chat"},
+				{Accepted: true, Applied: true, DispatchID: "exact", SessionID: "other-thread"},
+				{Accepted: true, Applied: true, DispatchID: "exact", SessionID: "target-chat"},
+			} {
+				receipt = proof
+				if err := s.drainLogicalInput(ctx, d, c); err != nil {
+					t.Fatal(err)
+				}
+				now, err := d.LogicalConversation(ctx, machine, root)
+				want := proof.DispatchID == "exact" && proof.SessionID == "target-chat"
+				if err != nil || (now.Switch == nil) != want || now.Segments[0].ClosePending != want || now.Epoch != c.Epoch {
+					t.Fatalf("proof=%+v released source=%v, err=%v", proof, now.Switch == nil, err)
+				}
+			}
+		})
+	}
+}
+
+func TestUnknownFirstInputKeepsItsOriginalDispatchAndQueuePosition(t *testing.T) {
+	s, f, d, _ := logicalPair(t, "codex")
+	ctx := t.Context()
+	const machine, session = "server", "side-chat"
+	for _, id := range []string{"first", "next"} {
+		raw, _ := json.Marshal(map[string]string{"session_id": session, "client_msg_id": id, "text": id})
+		if _, handled, err := s.logicalCall(ctx, machine, DeviceAssistantSend, raw); err != nil || !handled {
+			t.Fatalf("queue %q: %v", id, err)
+		}
+	}
+	c := activatePair(t, d)
+	head, err := d.ClaimConversationInput(ctx, machine, session, c.Epoch)
+	if err != nil || head == nil || head.ClientMsgID != "first" {
+		t.Fatalf("head: %+v %v", head, err)
+	}
+	head.DispatchID = "original-dispatch"
+	if won, err := d.DispatchConversationInput(ctx, machine, session, head.ClientMsgID, c.Epoch, head.DispatchID); err != nil || !won {
+		t.Fatalf("dispatch: %t %v", won, err)
+	}
+	if err := d.ResolveConversationDelivery(ctx, machine, session, *head, c.Switch.OperationID, "in_doubt"); err != nil {
+		t.Fatal(err)
+	}
+	f.answerNode(DeviceAssistantSend, func(string, json.RawMessage) (any, error) {
+		t.Fatal("a receipt lookup dispatched input")
+		return nil, nil
+	})
+	var receipt assistantwire.SegmentReceipt
+	f.answerNode("assistant.segment.input", func(_ string, raw json.RawMessage) (any, error) {
+		var p map[string]string
+		if json.Unmarshal(raw, &p) != nil || p["session_id"] != "target-chat" || p["dispatch_id"] != head.DispatchID || p["client_msg_id"] != head.ClientMsgID {
+			t.Fatalf("wrong identity: %s", raw)
+		}
+		return receipt, nil
+	})
+	for _, phase := range []string{"unknown", "admitted", "applied"} {
+		receipt.Accepted, receipt.Applied = phase != "unknown", phase == "applied"
+		receipt.SessionID, receipt.DispatchID = "target-chat", head.DispatchID
+		current, err := d.LogicalConversation(ctx, machine, session)
+		if err != nil || current.Switch == nil || current.Switch.Phase != "in_doubt" || current.Epoch != c.Epoch {
+			t.Fatalf("lost fence: %+v %v", current, err)
+		}
+		if err := s.advanceLogicalConversation(ctx, d, current); err != nil {
+			t.Fatal(err)
+		}
+		first, err := d.ConversationInputState(ctx, machine, session, head.ClientMsgID)
+		if err != nil || !receipt.Applied && first != "in_doubt" || receipt.Applied && first != "accepted" {
+			t.Fatalf("%s first=%q: %v", phase, first, err)
+		}
+		next, err := d.ConversationInputState(ctx, machine, session, "next")
+		if err != nil || next != "queued" {
+			t.Fatalf("%s next=%q: %v", phase, next, err)
+		}
+		t.Logf("%s: first=%s next=%s", phase, first, next)
 	}
 }
 

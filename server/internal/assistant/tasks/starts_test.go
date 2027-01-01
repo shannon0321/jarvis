@@ -63,3 +63,43 @@ func TestTaskStartWaitPreservesUncertainOutcome(t *testing.T) {
 		}
 	})
 }
+
+func TestStartAdmissionJoinsEffectsAndKeepsIndependentHolds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var a StartAdmission
+		if !a.BeginPass() {
+			t.Fatal("initial pass was fenced")
+		}
+		a.Prepare()
+		a.Prepare()
+		a.Release()
+		if a.BeginPass() || a.Seal() || !a.BeginEffect() {
+			t.Fatal("a pending pass must be able to reserve its settlement")
+		}
+		a.Finish()
+		if a.Seal() {
+			t.Fatal("a linked effect is still running")
+		}
+		a.Release()
+		if a.Paused() {
+			t.Fatal("a withdrawn candidate left a hold")
+		}
+		done := make(chan struct{})
+		go func() { a.Join(); close(done) }()
+		synctest.Wait()
+		if a.BeginPass() || a.BeginEffect() {
+			t.Fatal("work entered during shutdown")
+		}
+		select {
+		case <-done:
+			t.Fatal("shutdown overtook settlement")
+		default:
+		}
+		a.Finish()
+		<-done
+		if a.Load() != 0 {
+			t.Fatal("settlement did not drain")
+		}
+	})
+}

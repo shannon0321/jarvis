@@ -58,6 +58,8 @@ type Hub struct {
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer
 	foreground    writeQuiescer // foreground API handlers admitted by this slot
+	sourceClients overlap.Clients
+	clientProbe   sync.Mutex
 	assistantProc assistantGate
 	// deviceFinishes: device sessions that ended while a snapshot paused
 	// writes, written on resume (devicesessions.go).

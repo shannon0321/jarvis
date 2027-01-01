@@ -1,11 +1,43 @@
 package assistantwire
 
-import "github.com/shannon0321/jarvis/server/internal/devicewire"
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/shannon0321/jarvis/server/internal/devicewire"
+)
 
 // ---- the bus ----
 
 // AssistantID is the bus identity the assistant connects as (a manager's token, hub/bustokens.go).
 const AssistantID = "assistant"
+
+// ReloadRefusal marks an offline error sent before dispatch.
+const ReloadRefusal = `{"manager_reloading":true}`
+
+// CompletesWork identifies tool calls that can settle work already admitted.
+// They still use ordinary authorization and reply accounting during a drain.
+func CompletesWork(name string) bool {
+	switch name {
+	case "interaction_answer", "ask_escalate", "decision_complete", "report_to_supervisor", "task_review", "lease_release":
+		return true
+	}
+	return false
+}
+
+func IsReloadRefusal(err error) bool {
+	var refusal interface {
+		WireError() (string, json.RawMessage)
+	}
+	if !errors.As(err, &refusal) {
+		return false
+	}
+	code, detail := refusal.WireError()
+	var data struct {
+		Reloading bool `json:"manager_reloading"`
+	}
+	return code == CodeAssistantOffline && json.Unmarshal(detail, &data) == nil && data.Reloading
+}
 
 // Capabilities a manager names in manager.hello's capabilities (stable names: never renamed or reused).
 const (

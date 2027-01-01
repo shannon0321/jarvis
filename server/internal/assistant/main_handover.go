@@ -125,10 +125,9 @@ func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
 	if len(moved) > 0 {
 		// Main startup can hold the book a digest needs. Join the routing
 		// lock after startup, including cards still choosing their holder.
-		if from != to {
-			s.taskStarting.Add(1)
+		if from != to && s.taskStarting.BeginEffect() {
 			go func() {
-				defer s.taskStarting.Add(-1)
+				defer s.taskStarting.Finish()
 				for _, id := range moved {
 					s.moveWorkerQuestions(context.WithoutCancel(ctx), id, from, to)
 				}
