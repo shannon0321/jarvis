@@ -58,12 +58,8 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			}
 		} else {
 			s.tasks.mu.Lock()
-			for id, p := range s.tasks.plans {
-				if p.Conversation == conversation {
-					cp := *p
-					cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-					plans[id] = &cp
-				}
+			for _, p := range s.tasks.plans.InConversation(conversation) {
+				plans[p.ID] = p
 			}
 			s.tasks.mu.Unlock()
 		}

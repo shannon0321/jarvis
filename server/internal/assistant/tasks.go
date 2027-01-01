@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -246,6 +247,27 @@ func (t *PlanTask) UnmarshalJSON(data []byte) error {
 	}
 	t.Unenforced = slices.DeleteFunc(t.Unenforced, func(kind string) bool { return kind == "readonly" })
 	return nil
+}
+
+// CloneTask isolates mutable heap fields when MemoryPlans snapshots a plan in place of JSON persistence.
+func (t PlanTask) CloneTask() PlanTask {
+	if t.Queue != nil {
+		q := *t.Queue
+		q.Blockers = slices.Clone(q.Blockers)
+		if q.Gateway != nil {
+			gw := *q.Gateway
+			q.Gateway = &gw
+		}
+		t.Queue = &q
+	}
+	if t.Start != nil {
+		start := *t.Start
+		t.Start = &start
+	}
+	t.ErrorArgs = maps.Clone(t.ErrorArgs)
+	t.After = slices.Clone(t.After)
+	t.RetryWith = slices.Clone(t.RetryWith)
+	return t
 }
 
 // memberPart is the part this start's Agent does of a task several Agents share (member), nil for a task one Agent does.

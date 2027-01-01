@@ -43,14 +43,16 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 		// A peer can finish the task and clear this claim during the start's
 		// preflight. Only the exact claim may become a runner wait.
 		q := supervision.DrainRetry(now, reason, retry, t.Queue)
+		attempt := q.Attempt
 		if s.replaceTaskQueue(ctx, t, &q, queueQuotaStart) {
-			s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
+			s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, attempt, reason)
 		}
 		return
 	}
-	var q TaskQueue
+	var attempt int
 	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
-		q = supervision.DrainRetry(now, reason, retry, pt.Queue)
+		q := supervision.DrainRetry(now, reason, retry, pt.Queue)
+		attempt = q.Attempt
 		pt.Queue = &q
 		pt.Error = ""
 		pt.ErrorCode, pt.ErrorArgs = "", nil
@@ -58,7 +60,7 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 		s.logf("task %s: admission queue: persist: %v", t.TodoID, perr)
 		return
 	}
-	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
+	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, attempt, reason)
 }
 
 // admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds, on a timer and when a
@@ -284,12 +286,7 @@ func (s *Service) queueCandidatePlans(ctx context.Context) []*TaskPlan {
 	st := s.store()
 	if st == nil {
 		s.tasks.mu.Lock()
-		out := make([]*TaskPlan, 0, len(s.tasks.plans))
-		for _, p := range s.tasks.plans {
-			cp := *p
-			cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-			out = append(out, &cp)
-		}
+		out := s.tasks.plans.All()
 		s.tasks.mu.Unlock()
 		return out
 	}

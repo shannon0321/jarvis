@@ -121,6 +121,14 @@ func (m MemoryPlans[T]) InConversation(conversation string) []*Plan[T] {
 	return plans
 }
 
+func (m MemoryPlans[T]) All() []*Plan[T] {
+	plans := make([]*Plan[T], 0, len(m))
+	for _, plan := range m {
+		plans = append(plans, plan.snapshot())
+	}
+	return plans
+}
+
 func (m MemoryPlans[T]) ExecutionHistory() *PlanHistory[T] {
 	history := newPlanHistory[T](len(m))
 	for _, plan := range m {
@@ -131,10 +139,21 @@ func (m MemoryPlans[T]) ExecutionHistory() *PlanHistory[T] {
 	return history
 }
 
+type taskCloner[T any] interface {
+	CloneTask() T
+}
+
 func (p *Plan[T]) snapshot() *Plan[T] {
-	copy := *p
-	copy.Tasks = append([]T(nil), p.Tasks...)
-	return &copy
+	cp := *p
+	if p.Tasks != nil {
+		cp.Tasks = append([]T(nil), p.Tasks...)
+		for i := range cp.Tasks {
+			if c, ok := any(cp.Tasks[i]).(taskCloner[T]); ok {
+				cp.Tasks[i] = c.CloneTask()
+			}
+		}
+	}
+	return &cp
 }
 
 type HistoryReader[T AssignedTask] func(context.Context) (*PlanHistory[T], error)
