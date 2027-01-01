@@ -155,7 +155,7 @@ func checkPlanSupervisor(t *testing.T, answer, id, want string) {
 	t.Errorf("expected %q for %s in %s", want, id, answer)
 }
 
-func pairedDispatchService(t *testing.T) (*Service, *fakeHub, map[string]ModelTier) {
+func supervisorDispatchService(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	f := newFakeHub().withMachine()
 	f.ownModels, f.known["conv1"] = true, true
@@ -163,12 +163,22 @@ func pairedDispatchService(t *testing.T) (*Service, *fakeHub, map[string]ModelTi
 	f.setSessions("box")
 	s := newServiceOn(t, f, todoTestDB(t))
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-	return s, f, setDispatchTiers(t, s, f)
+	return s, f
+}
+
+// holdSessionStarts releases one start per send and all remaining starts on close.
+func holdSessionStarts(f *fakeHub) chan struct{} {
+	start := make(chan struct{}, 1)
+	f.mu.Lock()
+	f.beforeNodeCall = map[string]func(){DeviceSessionStart: func() { <-start }}
+	f.mu.Unlock()
+	return start
 }
 
 func TestPairedSupervisorCandidatesRespectTheRootProfile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, f, tiers := pairedDispatchService(t)
+		s, f := supervisorDispatchService(t)
+		tiers := setDispatchTiers(t, s, f)
 		worker := boxAgent("parent-worker")
 		worker.Launcher = tiers["simple"].Launcher
 		f.setSessions("box", worker)
@@ -197,7 +207,8 @@ func TestPairedSupervisorCandidatesRespectTheRootProfile(t *testing.T) {
 
 func TestPairedSupervisorSharesFollowUpAndTakesItBackWithoutRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, f, tiers := pairedDispatchService(t)
+		s, f := supervisorDispatchService(t)
+		tiers := setDispatchTiers(t, s, f)
 		root := createRequestAndPiece(t, s, "conv1", "Publish notes", "", "", nil)
 		plan := func(title string, more map[string]any) (Todo, string) {
 			t.Helper()
@@ -209,10 +220,7 @@ func TestPairedSupervisorSharesFollowUpAndTakesItBackWithoutRestart(t *testing.T
 			return mustTodo(t, s, title), answer
 		}
 		// Hold both starts so the receipt precedes the worker binding, then let only the worker bind.
-		start := make(chan struct{}, 1)
-		f.mu.Lock()
-		f.beforeNodeCall = map[string]func(){DeviceSessionStart: func() { <-start }}
-		f.mu.Unlock()
+		start := holdSessionStarts(f)
 		queued, initial := plan("Draft notes", map[string]any{"supervisor": true})
 		started, err := s.loadPlan(t.Context(), queued.PlanID)
 		start <- struct{}{}

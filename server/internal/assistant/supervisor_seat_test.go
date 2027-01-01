@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/decisions"
@@ -654,9 +655,10 @@ func TestPlanGroupChoosesOnceAndReportsMainsDirectCount(t *testing.T) {
 	}{
 		{"default", "agent", nil}, {"opt in", "agent", new(true)}, {"keep", "main", new(false)},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		run := func(t *testing.T) {
 			ctx := t.Context()
-			s, f, root, _ := seatRequest(t, todoTestDB(t))
+			s, f := supervisorDispatchService(t)
+			root := createRequestAndPiece(t, s, "", "Release checklist", "Track the release", "", nil)
 			var tasks []map[string]any
 			for _, name := range []string{"build", "check", "publish"} {
 				task := part("", name, nil)
@@ -667,37 +669,51 @@ func TestPlanGroupChoosesOnceAndReportsMainsDirectCount(t *testing.T) {
 			if tc.explicit != nil {
 				args["supervisor"] = *tc.explicit
 			}
+			// The first worker can start a supervisor that takes over one piece at a time.
+			// Capture the queued receipt before any worker binds.
+			start := holdSessionStarts(f)
 			receipt, err := runJSON(t, s, "conv1", "task_plan", args)
+			close(start)
 			if err != nil {
 				t.Fatal(err)
 			}
-			requestTestIdle(t, s)
+			synctest.Wait()
 			group := mustTodo(t, s, "Packaging")
 			if group.SupervisorChoice != tc.choice || todoNow(s, root.ID).SupervisorChoice != "" {
 				t.Fatalf("wrong seat: %s", receipt)
 			}
-			if strings.Count(receipt, "Main directly supervises") != 1 || strings.Contains(receipt, "supervise this task") {
-				t.Fatalf("repeated group: %s", receipt)
+			if strings.Count(receipt, "Main directly supervises") != 1 ||
+				!strings.Contains(receipt, "Main directly supervises 3 open") || strings.Contains(receipt, "supervise this task") {
+				t.Fatalf("queued group: %s", receipt)
 			}
 			if tc.choice == "main" {
-				if !strings.Contains(receipt, "Main directly supervises 3 open") || !strings.Contains(receipt, "You check this group") {
+				if !strings.Contains(receipt, "You check this group") {
 					t.Fatal(receipt)
 				}
-				planWithTool(t, s, f, part(group.ID, "later", nil))
+				pieceTool(t, s, "conv1", "task_plan", map[string]any{"tasks": []any{part(group.ID, "later", nil)}})
+				synctest.Wait()
+				listAutoAgents(s, f)
 				s.reseat(ctx, "", "")
-				if f.agentCount() != 4 || todoNow(s, group.ID).SupervisorChoice != "main" {
+				synctest.Wait()
+				later := mustTodo(t, s, "later")
+				if len(later.Agents) != 1 || supervisorOf(later) != "conv1" || f.agentCount() != 4 || todoNow(s, group.ID).SupervisorChoice != "main" {
 					t.Fatal("lost explicit Main choice")
 				}
 			} else {
-				if strings.Count(strings.ToLower(receipt), "supervisor agent") != 1 {
+				if strings.Count(strings.ToLower(receipt), "supervisor agent") != 1 || !strings.Contains(receipt, "One supervisor Agent is pending") {
 					t.Fatal(receipt)
 				}
 				lead, ok := supervisorAgentOf(s, group.ID)
 				if !ok || !supervises(s, lead, group.ID) || f.agentCount() != 4 {
 					t.Fatalf("group supervisor missing: %s", receipt)
 				}
+				confirmed, _ := s.planReceipts(ctx, "conv1", planOf(t, s, "conv1"), nil, nil)
+				if confirmed.Shared() != "agent" || confirmed.MainOpen == nil || *confirmed.MainOpen != 0 {
+					t.Fatalf("after handoff: %+v", confirmed)
+				}
 			}
-		})
+		}
+		t.Run(tc.name, func(t *testing.T) { synctest.Test(t, run) })
 	}
 }
 
