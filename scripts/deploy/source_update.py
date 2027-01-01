@@ -24,6 +24,7 @@ from .release_gc import digest
 POLICY = Path("scripts/deploy/source-policy.json")
 DEFAULT_POLICY = {"format": 1, "classifier": 1,
                   "min_schema_version": {"hub": 20261228130248, "manager": 20261229150924}}
+LOCAL_PROMOTION_SECONDS = 60
 
 
 def git(repo, *args):
@@ -332,23 +333,49 @@ class Live:
             pass
         return False
 
-    def resident_identity(self, machine, generation, deadline):
-        """Ask the connected Node. An attach socket can belong to a separate standby."""
+    def resident_target(self, machine, generation):
         if not machine.get("manager") or not machine.get("machine_uid") or not machine.get("node_version"):
             return None
         program = self.root / generation["roles"]["node"]["path"]
         system, arch = generation["platform"].split("-")
-        identity = dict(manager_id=machine["manager"], machine_uid=machine["machine_uid"],
-                        executable=str(program), os=system, arch=arch)
+        return dict(manager_id=machine["manager"], machine_uid=machine["machine_uid"],
+                    executable=str(program), os=system, arch=arch), program.name
+
+    def resident_info(self, machine, generation, deadline):
+        """Ask the connected Node. An attach socket can belong to a separate standby."""
+        target = self.resident_target(machine, generation)
+        if not target:
+            return None
+        identity, name = target
         try:
             info = peer_update.request(self.config, machine["id"], identity, "info", None, deadline)
         except urllib.error.HTTPError as error:
             if error.code in (404, 409):  # Older Hub, or no resident updater for this identity.
                 return None
             raise
-        if (info.get("version") == machine["node_version"] and info.get("program") == program.name
+        if (info.get("version") == machine["node_version"] and info.get("program") == name
                 and "node_update_stage" in info.get("capabilities", ())):
+            return info
+        return None
+
+    def resident_identity(self, machine, generation, deadline):
+        info = self.resident_info(machine, generation, deadline)
+        if info is not None:
             return dict(manager=machine["manager"], uid=machine["machine_uid"], version=info["version"])
+
+    def resident_ready(self, machine, generation, deadline):
+        """Require positive current readiness on the installed Node before staging a promotion."""
+        target = self.resident_target(machine, generation)
+        if not target:
+            raise ValueError("missing local resident identity")
+        identity, _ = target
+        reply = peer_update.request(self.config, machine["id"], identity, "sessions", {}, deadline)
+        if (not isinstance(reply, dict) or "sessions" not in reply
+                or not isinstance(reply["sessions"], (list, type(None)))
+                or type(reply.get("update_busy")) is not bool):
+            raise ValueError("incomplete local resident readiness report")
+        if reply["update_busy"]:
+            raise RuntimeError("local resident has active host work; deferring promotion")
 
     def verify_staged_node(self, generation, deadline):
         record = generation["roles"]["node"]
@@ -773,20 +800,111 @@ class Executor:
     def fleet(self):
         return peer_update.Fleet(self.live, self.state["migration"], self.persist, observe, self.state.get("pending"))
 
-    def publish(self, target, rollback=False):
-        """Keep the transport Hub in service until every participant has settled."""
+    def preflight_publish(self, target, rollback=False):
+        """Validate a split service Manager cut and local resident readiness before mutating state."""
         active = self.state["active"]
         if ("manager" not in active["roles"] or "node" not in target["roles"]
                 or active["roles"]["manager"] == target["roles"].get("manager")):
-            return self.activate(target, rollback)
-        online, joined = self.live.roster(time.monotonic() + 9)
+            return None
+        deadline = time.monotonic() + 9
+        online, joined = self.live.roster(deadline)
         if child_manager(joined):
-            return self.activate(target, rollback)
+            return None
         local = [m for m in online if m["kind"] == "local" and m.get("manager") == "assistant"]
         if len(local) != 1 or not local[0].get("machine_uid"):
             raise ValueError("missing unique local source identity")
         if self.state.get("migration") or self.state.get("pending"):
             raise ValueError("unresolved source migration")
+        promote_local = False
+        if not rollback:
+            self.verify(active, installed=True)
+            self.verify(target)
+            require_schema(database_versions(self.live.databases), target["min_schema_version"])
+            info = self.live.resident_info(local[0], target, deadline)
+            if info is None:
+                raise ValueError("missing local resident for Manager handover")
+            capabilities = info.get("capabilities") or ()
+            if peer_update.DRAIN not in capabilities:
+                if target["roles"]["node"]["version"] == info["version"]:
+                    raise ValueError("candidate local resident cannot enable tool handover")
+                if "node_update_idle" not in capabilities:
+                    raise ValueError("local resident lacks readiness probe")
+                self.live.resident_ready(local[0], target, deadline)
+                promote_local = True
+        return online, local[0], promote_local
+
+    def promote_local_resident(self, target, local_id, local_uid):
+        """Promote a legacy local resident separately before the bounded Manager cut begins."""
+        node_role = target["roles"]["node"]
+        node_program = Path(node_role["path"]).name
+        node_path = str(self.root / node_role["path"])
+        migration = self.state["migration"]
+        fleet = self.fleet()
+
+        def peer_state(deadline):
+            health, _ = self.live.read("/api/v1/health?source_probe=1", deadline)
+            bridge = migration["hub"]
+            if health.get("version") != bridge["version"] or health.get("commit") != bridge["built_from"]:
+                raise ValueError("transport Hub changed")
+            fleet.inventory(health)
+            row = health["source_peers"][local_id]
+            if (row.get("machine_uid") != local_uid or row.get("program") != node_program
+                    or row.get("executable") != node_path or row.get("node_update") is not True):
+                raise ValueError("local resident identity changed during preparation")
+            return row
+
+        check_deadline = time.monotonic() + 9
+        row = observe(lambda: peer_state(check_deadline), check_deadline)
+        local_machine = dict(id=local_id, manager="assistant", machine_uid=local_uid, node_version=row["version"])
+        already_capable = (row.get("version") == node_role["version"]
+                           and peer_update.DRAIN in (row.get("capabilities") or ()))
+        if not already_capable:
+            # Re-verify current readiness after remote peer staging before replacing bin/personad.
+            self.live.resident_ready(local_machine, target, check_deadline)
+        if self.state["active"]["roles"]["node"] != node_role:
+            staged = dict(self.state["active"],
+                          roles=dict(self.state["active"]["roles"], node=node_role),
+                          partial=True, commit=target["commit"], tree=target["tree"])
+            self.activate(staged)
+        else:
+            self.live.verify_staged_node(target, check_deadline)
+
+        deadline = time.monotonic() + LOCAL_PROMOTION_SECONDS
+
+        def promoted():
+            # Observe only the passive Hub inventory while the local resident drains
+            # and execs; polling the Node directly can disturb its pause boundary.
+            row = peer_state(deadline)
+            if row.get("version") != node_role["version"]:
+                raise RuntimeError("waiting for local resident promotion")
+            if not {"node_update", "node_update_stage", peer_update.DRAIN}.issubset(row.get("capabilities") or ()):
+                raise ValueError("promoted local resident lacks tool handover")
+            machine = dict(id=local_id, manager="assistant", machine_uid=local_uid, node_version=row["version"])
+            info = self.live.resident_info(machine, target, deadline)
+            if info is None:
+                raise RuntimeError("waiting for authenticated promoted local resident")
+            if (info.get("machine_uid") != local_uid or info.get("node_update") is not True
+                    or not {"node_update", "node_update_stage", peer_update.DRAIN}.issubset(info.get("capabilities") or ())):
+                raise ValueError("promoted local resident lacks tool handover")
+            reply = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+            if (reply.get("standby") or reply.get("machine_id") != local_id
+                    or reply.get("machine_uid") != local_uid or reply.get("program") != node_program
+                    or reply.get("version") != node_role["version"]
+                    or not all(isinstance(reply.get(k), str) and reply[k]
+                               for k in ("resident_generation", "manager_connection"))):
+                raise RuntimeError("waiting for promoted local resident socket")
+            check_target(target)
+
+        with budget(deadline):
+            observe(promoted, deadline)
+
+    def publish(self, target, rollback=False):
+        """Keep the transport Hub in service until every participant has settled."""
+        active = self.state["active"]
+        checked = self.preflight_publish(target, rollback)
+        if checked is None:
+            return self.activate(target, rollback)
+        online, local_row, promote_local = checked
         peers = peer_update.identities(online)
         cohort = {mid: dict(version=row["version"], identity={k: v for k, v in row.items() if k != "version"})
                   for mid, row in peers.items()}
@@ -798,7 +916,7 @@ class Executor:
         if not rollback:
             bridge.update(commit=target["commit"], tree=target["tree"])
         migration = dict(origin=active, target=target, original_previous=self.state.get("previous"),
-                         local=local[0]["id"], peers=cohort, hub=hub, rollback=rollback)
+                         local=local_row["id"], peers=cohort, hub=hub, rollback=rollback)
         self.state["migration"] = migration
         self.persist()
         try:
@@ -829,6 +947,8 @@ class Executor:
                     predecessors.append(migration["original_previous"])
                 fleet.plan(target, predecessors, time.monotonic() + peer_update.TRANSFER_SECONDS)
                 fleet.deploy()
+                if promote_local:
+                    self.promote_local_resident(target, local_row["id"], local_row["machine_uid"])
                 self.activate(target)
         except Exception:
             self.state = json.loads(self.receipt.read_bytes())

@@ -205,6 +205,7 @@ def apply(action, executor, installed):
         names = {"web": "web"}
     target = executor.stage(ROOT, revision, names)
     if action == "prepare":
+        executor.preflight_publish(target)
         executor.stage_packages(ROOT, target)
     elif action == "upgrade":
         platforms = target["packages"].keys() | executor.live.fleet_platforms()

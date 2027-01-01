@@ -1666,6 +1666,189 @@ class SourceBridge(unittest.TestCase):
         self.assertIn("settled old", self.events)
         self.base.assert_restored()
 
+    def legacy_local_harness(self, *, promo_at_s=0, sessions_reply=None, capabilities=None, flip_busy_on_peer_commit=False):
+        """Model a first upgrade where the running local resident lacks manager_drain_v1."""
+        state = dict(serving="old", staged_at=None, now=100.0, node_probes_while_draining=0,
+                     sessions_calls=0, busy=False if sessions_reply is None else sessions_reply)
+        orig_read, orig_relay = self.read, self.relay
+
+        def fake_monotonic():
+            return state["now"]
+
+        def fake_sleep(dt):
+            state["now"] += dt
+            if (state["staged_at"] is not None and promo_at_s is not None
+                    and state["now"] - state["staged_at"] >= promo_at_s):
+                state["serving"] = "next"
+
+        def local_identity():
+            if state["serving"] == "next":
+                caps = ["node_update", "node_update_stage", "manager_drain_v1"]
+            else:
+                caps = list(capabilities) if capabilities is not None else ["node_update", "node_update_stage", "node_update_idle"]
+            return dict(
+                manager_id="assistant", machine_uid="uid", executable=str(self.root / "bin/personad"),
+                program="personad", os="linux", arch="amd64", version=state["serving"],
+                connected_at=state["serving"] + self.installed("persona-manager") + str(self.base.rejoins),
+                node_update=True, capabilities=caps,
+            )
+
+        def draining_local():
+            return (state["staged_at"] is not None and state["serving"] == "old"
+                    and not self.executor.state.get("pending")
+                    and not self.executor.state.get("migration", {}).get("withdrawing"))
+
+        def read(path, deadline):
+            if self.installed("personad") == "next" and state["staged_at"] is None:
+                state["staged_at"] = state["now"]
+            data, headers = orig_read(path, deadline)
+            self.base.serving = self.base.inventory = state["serving"]
+            if path.endswith("/machines"):
+                data["machines"][0]["node_version"] = state["serving"]
+            if path.endswith("source_probe=1"):
+                data["source_inventory"]["local"] = state["serving"]
+                if "source_peers" in data:
+                    data["source_peers"]["local"] = local_identity()
+            return data, headers
+
+        def control(path, request, deadline):
+            if request == {"kind": "ping"}:
+                if state["serving"] == "old":
+                    if draining_local():
+                        state["node_probes_while_draining"] += 1
+                    return dict(ok=True, program="personad", version="old", machine_id="local")
+                saved = json.loads(self.executor.receipt.read_bytes())
+                if "pending" not in saved:
+                    manager = self.installed("persona-manager")
+                    return dict(ok=True, program="personad", version=state["serving"], machine_id="local",
+                                machine_uid="uid", resident_generation="host-a",
+                                manager_connection=manager + str(self.base.rejoins))
+            self.base.serving = state["serving"]
+            return self.base.node_drain(path, request, deadline)
+
+        def relay(config, path, token, timeout, payload):
+            if "/local/node-update/info" in path:
+                if draining_local():
+                    state["node_probes_while_draining"] += 1
+                return json.dumps(local_identity()).encode(), {}
+            if "/local/node-update/sessions" in path:
+                self.assertEqual(payload.get("params"), {})
+                state["sessions_calls"] += 1
+                body = state["busy"] if isinstance(state["busy"], dict) else {"sessions": [], "update_busy": state["busy"]}
+                return json.dumps(body).encode(), {}
+            result = orig_relay(config, path, token, timeout, payload)
+            if flip_busy_on_peer_commit and path.endswith("/commit") and self.remote == "next":
+                state["busy"] = True
+            return result
+
+        def preflight(args, **kwargs):
+            self.assertEqual(args, [self.root / "bin/personad", "node-update-check"])
+            return json.dumps(dict(version=args[0].read_text(), program="personad", os="linux",
+                                   arch="amd64", resident_handover=True)).encode()
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(source.update.time, "monotonic", side_effect=fake_monotonic))
+        stack.enter_context(patch.object(source.update.peer_update.time, "monotonic", side_effect=fake_monotonic))
+        stack.enter_context(patch.object(source.update.time, "sleep", side_effect=fake_sleep))
+        budget_mock = stack.enter_context(patch.object(source.update, "budget"))
+        budget_mock.return_value.__enter__.return_value = None
+        budget_mock.return_value.__exit__.return_value = False
+        stack.enter_context(patch.object(self.executor.live, "read", side_effect=read))
+        stack.enter_context(patch.object(source.release_report, "request", side_effect=relay))
+        stack.enter_context(patch.object(subprocess, "check_output", side_effect=preflight))
+        self.base.control.side_effect = control
+        return stack, state
+
+    def test_legacy_local_resident_blocks_before_mutating_when_busy_or_unknown(self):
+        cases = [
+            ("busy", True, None, RuntimeError, "active host work"),
+            ("missing_key", {"sessions": []}, None, ValueError, "incomplete local resident readiness"),
+            ("null_busy", {"sessions": [], "update_busy": None}, None, ValueError, "incomplete local resident readiness"),
+            ("string_busy", {"sessions": [], "update_busy": "false"}, None, ValueError, "incomplete local resident readiness"),
+            ("bad_sessions", {"sessions": "bad", "update_busy": False}, None, ValueError, "incomplete local resident readiness"),
+            ("no_idle_cap", False, ["node_update", "node_update_stage"], ValueError, "lacks readiness probe"),
+        ]
+        for label, reply, caps, exc_type, pattern in cases:
+            with self.subTest(case=label):
+                stack, state = self.legacy_local_harness(sessions_reply=reply, capabilities=caps)
+                with stack:
+                    with self.assertRaisesRegex(exc_type, pattern):
+                        self.executor.publish(self.target)
+                self.assertEqual(self.events, [])
+                self.assertEqual(self.work_reads, [])
+                self.assertEqual(self.executor.state["epoch"], 0)
+                self.assertNotIn("migration", self.executor.state)
+                self.assertEqual(self.installed("personad"), "old")
+                self.assertEqual(self.installed("persona-manager"), "old")
+
+    def test_prepare_checks_legacy_local_readiness_before_staging_packages(self):
+        stack, state = self.legacy_local_harness(sessions_reply=True)
+        with stack, \
+                patch.object(source, "live", return_value=self.executor.live), \
+                patch.object(source.update, "source_revision", return_value={"platform": "linux-amd64"}), \
+                patch.object(source.update.Executor, "adopt_programs"), \
+                patch.object(source.update.Executor, "stage", return_value=self.target), \
+                patch.object(source.update.Executor, "stage_packages") as stage_packages:
+            with self.assertRaisesRegex(RuntimeError, "active host work"):
+                source.apply("prepare", self.executor, {})
+        stage_packages.assert_not_called()
+        self.assertEqual(state["sessions_calls"], 1)
+
+    def test_legacy_local_resident_promotes_separately_when_promotion_exceeds_manager_cut_budget(self):
+        stack, state = self.legacy_local_harness(promo_at_s=24, sessions_reply=False)
+        with stack:
+            self.executor.publish(self.target)
+            self.assertEqual(self.executor.state["active"], self.target)
+            self.assertEqual(self.executor.state["previous"]["commit"], "old")
+            self.assertEqual(state["sessions_calls"], 2)
+            self.assertEqual(state["node_probes_while_draining"], 0)
+            self.assertEqual(self.events, ["hub next", "node next", "settled next"])
+            self.assertEqual(self.work_reads, [("verifying", "old"), ("verifying", "next"), ("verifying", "next")])
+            self.executor.publish(self.executor.state["previous"], rollback=True)
+        self.assertEqual(self.events[3:], ["settled old", "node old", "hub old"])
+        self.assertEqual(self.executor.state["active"]["commit"], "old")
+        self.assertNotIn("migration", self.executor.state)
+        self.assertNotIn("pending", self.executor.state)
+        self.executor.verify(self.base.before, installed=True)
+
+    def test_legacy_local_resident_rechecks_readiness_after_peer_deploy_before_staging(self):
+        node_ino = (self.root / "bin/personad").stat().st_ino
+        manager_ino = (self.root / "bin/persona-manager").stat().st_ino
+        stack, state = self.legacy_local_harness(promo_at_s=0, sessions_reply=False, flip_busy_on_peer_commit=True)
+        with stack:
+            with self.assertRaisesRegex(RuntimeError, "active host work"):
+                self.executor.publish(self.target)
+        self.assertEqual(state["sessions_calls"], 2)
+        self.assertEqual((self.root / "bin/personad").stat().st_ino, node_ino)
+        self.assertEqual((self.root / "bin/persona-manager").stat().st_ino, manager_ino)
+        self.assertEqual(self.events, ["hub next", "node next", "node old", "hub old"])
+        self.assertEqual(self.work_reads, [])
+        self.base.assert_restored()
+
+    def test_legacy_local_resident_promotion_timeout_rolls_back_without_waking_manager(self):
+        manager_ino = (self.root / "bin/persona-manager").stat().st_ino
+        stack, state = self.legacy_local_harness(promo_at_s=None, sessions_reply=False)
+        with stack:
+            with self.assertRaisesRegex(TimeoutError, "deadline expired"):
+                self.executor.publish(self.target)
+        self.assertEqual(state["node_probes_while_draining"], 0)
+        self.assertEqual((self.root / "bin/persona-manager").stat().st_ino, manager_ino)
+        self.assertEqual(self.base.rejoins, 0)
+        self.assertEqual(self.events, ["hub next", "node next", "node old", "hub old"])
+        self.assertEqual(self.work_reads, [])
+        self.base.assert_restored()
+
+    def test_legacy_local_resident_failed_manager_cut_restores_staged_node_and_hub(self):
+        self.fault = "reject"
+        stack, state = self.legacy_local_harness(promo_at_s=24, sessions_reply=False)
+        with stack:
+            with self.assertRaisesRegex(ValueError, "rejected target"):
+                self.executor.publish(self.target)
+        self.assertEqual(state["node_probes_while_draining"], 0)
+        self.assertEqual(self.events, ["hub next", "node next", "settled old", "node old", "hub old"])
+        self.assertEqual(self.base.rejoins, 1)
+        self.base.assert_restored()
+
 
 class SourceProbes(unittest.TestCase):
     def test_receipt_identity_and_terminal_states_are_immutable(self):
