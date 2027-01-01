@@ -317,14 +317,19 @@ func recordNames(ctx context.Context, tx *db.Tx, l Line) error {
 	if err := json.Unmarshal(l.Body, &body); err != nil {
 		return err
 	}
-	if !strings.ContainsAny(body.Text, "@＠") {
+	mentions := strings.ContainsAny(body.Text, "@＠")
+	if !mentions && (l.Assistant || l.ReplyTo == "") {
 		return nil
 	}
+	// The quote was validated on insert. Pin its assistant author with the
+	// active names so replay never depends on the current history window.
 	_, err := tx.Exec(ctx, `UPDATE room_lines SET call_names=(
-  SELECT json_group_array(json_object('side',side_id,'name',json_extract(profile,'$.name'),
-   'assistant',json_extract(profile,'$.assistant'),'calls',json(profile -> '$.calls')))
-  FROM room_people WHERE room_id=$2 AND left_at IS NULL
- ) WHERE id=$1`, l.ID, l.Room)
+  SELECT json_group_array(json_object('side',p.side_id,'name',json_extract(p.profile,'$.name'),
+   'assistant',json_extract(p.profile,'$.assistant'),'calls',json(p.profile -> '$.calls'),
+   'quoted',json(CASE WHEN q.id IS NOT NULL THEN 'true' END)))
+  FROM room_people p LEFT JOIN room_lines q ON q.id=$3 AND q.side_id=p.side_id AND q.by_assistant=1
+  WHERE p.room_id=$2 AND p.left_at IS NULL AND ($4 OR q.id IS NOT NULL)
+ ) WHERE id=$1`, l.ID, l.Room, l.ReplyTo, mentions)
 	return err
 }
 

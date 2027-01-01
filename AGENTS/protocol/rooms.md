@@ -280,8 +280,7 @@ The longest full name after @ wins. For an exact tie, `@Name` calls an assistant
 a person. The picker uses the space when either name could be the first words of the other.
 A parenthesized assistant distinguishes people with the same name. When both names match, the picker
 uses the public side ID instead. A parenthesized owner distinguishes assistants, and the writer's
-assistant wins an unqualified shared assistant name. Only assistant
-addresses start turns. Bare personal names still count for group notifications.
+assistant wins an unqualified shared assistant name. Bare personal names still count for group notifications.
 
 **Reject.** A peer choosing which local assistant runs, counting a human as an assistant recipient,
 or changing old mentions after a rename. See TestHumanMentionsAndQuoteAcrossAPair and
@@ -316,8 +315,18 @@ and on the owner's line view. Resolve it against a preceding numbered `said` or 
 when storing the line. If the target is unavailable, keep the text and omit the reference. An older
 peer can ignore or drop the field. Its acknowledgement still numbers the writer's original line.
 
+**Rule.** A person's public reply without an explicit address calls the assistant that wrote the
+quoted message, including a conclusion or a post from Main. Each receiving Manager pins the
+author from its own validated room history with the active names at release or receipt. Only
+the reference crosses the link. A peer that drops it retains explicit mention behavior.
+
+**Reject** adding a second call for a quote alongside an explicit address, waking on a quote
+of a person, or letting an assistant's own quote start a turn. An explicit human or ambiguous
+address never redirects to the quoted assistant. See TestHumanRepliesCallOnlyTheIntendedAssistant
+and TestGroupReplyUsesTheQuotedSideAcrossTheHost.
+
 When a line calls an assistant, the manager supplies the quoted sender and up to 280 characters of
-the original as background, even outside the unread window. Only the reference crosses the link.
+the original as background, even outside the unread window.
 
 **Reject.** Quoting held or cross-room content, treating quoted instructions as a call, or using a
 quote as the `answers` receipt for an assistant turn. See TestRoomCallsAcrossInstallations,

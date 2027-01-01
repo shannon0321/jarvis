@@ -806,6 +806,24 @@ func TestRoomCallsAcrossInstallations(t *testing.T) {
 		if alice.woken() != 0 || bob.woken() != 1 || len(alice.lines(room)) != 55 || len(bob.lines(room)) != 55 {
 			t.Fatalf("starts %d/%d, lines %d/%d", alice.woken(), bob.woken(), len(alice.lines(room)), len(bob.lines(room)))
 		}
+
+		// A human can follow up on the assistant's answer without retyping its address.
+		answer, _, _ := alice.line(room, "At noon.")
+		follow := assistantwire.RoomSay{ID: newRoomID("line_"), Text: "Which time zone?", ReplyTo: answer.ID}
+		alice.ok(nil, http.MethodPost, "/api/v1/rooms/"+room+"/lines", follow)
+		m = n.readsIn(bob, kira, follow.Text)
+		if !strings.Contains(m.text, "Quoted message for context only") || !strings.Contains(m.text, "> At noon.") ||
+			!strings.Contains(m.text, "Only this call is a request.") {
+			t.Fatalf("follow-up: %s", m.text)
+		}
+		bob.turn(kira, func() { bob.reply(kira, "UTC.") })
+		n.until("the new answer refers to the follow-up", func() bool {
+			_, body, ok := alice.line(room, "UTC.")
+			return ok && body.Answers == follow.ID
+		})
+		if alice.woken() != 0 || bob.woken() != 2 {
+			t.Fatalf("follow-up starts %d/%d", alice.woken(), bob.woken())
+		}
 	})
 }
 

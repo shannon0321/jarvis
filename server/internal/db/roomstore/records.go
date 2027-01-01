@@ -58,7 +58,7 @@ type Line struct {
 	Files     []assistantwire.RoomFile // Insert only. Reads load bytes separately from the page.
 	ReplyTo   string                   // A previous public message in this room.
 	Call      string                   // The public request behind this side’s completed check.
-	Names     json.RawMessage          // Local names at release, only for lines containing an address.
+	Names     json.RawMessage          // Local names and quoted assistant at release or receipt.
 	Collected bool                     // This side handled a call or the replies to its own call.
 	Limited   bool                     // A local request written under the limited-call policy.
 	ID        string

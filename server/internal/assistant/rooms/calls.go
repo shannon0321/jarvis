@@ -19,13 +19,14 @@ type conversation struct {
 	stopped map[string]bool
 }
 
-// Only the names this installation pinned at release can decide who is addressed.
+// Only this installation's snapshot can address a turn. An explicit
+// address wins over a human reply. An assistant's quote is context only.
 func addressed(l roomstore.Line, text string) addresses {
-	var names []assistantwire.RoomPerson
+	var names addressBook
 	if len(l.Names) == 0 || json.Unmarshal(l.Names, &names) != nil || len(names) == 0 {
 		return addresses{plain: text}
 	}
-	return addressesIn(text, l.Side, l.Assistant, names)
+	return names.resolve(text, l.Side, l.Assistant)
 }
 
 // FinalOutcome keeps a plain final message terminal unless it explicitly

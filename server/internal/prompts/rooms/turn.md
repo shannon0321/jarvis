@@ -19,6 +19,6 @@
 {{range .Waiting}}- {{.ID}} “{{ctx .Title}}”
 {{end}}{{end}}
 {{template "rooms/notify_main" .}}
-Answer in plain text in the room's language. Give the result briefly without secrets, paths or private details. Conclude without an assistant @ unless you need a new answer. A human mention or quote calls no assistant.
+Answer in plain text in the room's language. Give the result briefly without secrets, paths or private details. Conclude without an assistant @ unless you need a new answer. In your replies, human mentions and quotes call no assistant.
 {{if .TasksReady}}For joint work use room_send with task and public text. Only a handoff or initial request calls an assistant. Read current revisions with room_read. Bind local checks with task_plan(room_task_id, tasks) and a safe public_title per step.
 {{end}}Use room_send for separate updates. The text you end this turn with is read by the room. If your posts already cover everything, finish with exactly {{.Silent}}.
