@@ -88,11 +88,12 @@ func (s *Service) releaseAsk(ctx context.Context, p *pending) {
 	}
 	var released proto.Interaction
 	defer func() {
-		s.finishOpeningAskLater(ctx, id, released.ID != "")
-		if released.ID != "" {
-			s.show(released)
-			s.publish(context.WithoutCancel(ctx))
+		if released.ID == "" {
+			s.finishOpeningAskLater(ctx, id, false)
+			return
 		}
+		s.show(released)
+		s.publish(context.WithoutCancel(ctx))
 	}()
 	if st, has := s.fleetStore().(resumableMarker); has {
 		ok, err := st.MarkInteractionResumable(ctx, id)
@@ -106,15 +107,19 @@ func (s *Service) releaseAsk(ctx context.Context, p *pending) {
 			return
 		}
 	}
+	// Match detachedQuestion's lock order. The native caller can read or
+	// answer the card as soon as release closes, before show or publish.
+	b := &s.askLaters
+	b.mu.Lock()
 	s.fleet.mu.Lock()
-	if s.fleet.interactions[id] != p || p.claimed {
-		s.fleet.mu.Unlock()
-		return
+	if s.fleet.interactions[id] == p && !p.claimed {
+		p.ix = p.ix.WithoutWaiting()
+		released = p.ix
+		b.publishLocked(id)
+		close(p.release)
 	}
-	p.ix = p.ix.WithoutWaiting()
-	released = p.ix
-	close(p.release)
 	s.fleet.mu.Unlock()
+	b.mu.Unlock()
 }
 
 // withdrawAskUser dismisses blocking native questions when the owner writes in the same conversation.
@@ -160,17 +165,26 @@ func (s *Service) keepAskLater(ctx context.Context, ix proto.Interaction) error 
 	return nil
 }
 
+func (b *askLaterBook) publishLocked(id string) {
+	for i := range b.list {
+		if b.list[i].Interaction.ID == id {
+			b.list[i].opening = false
+			return
+		}
+	}
+}
+
 // finishOpeningAskLater makes a reserved record visible or removes it if its card could not go out.
 func (s *Service) finishOpeningAskLater(ctx context.Context, id string, published bool) {
 	b := &s.askLaters
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	i := slices.IndexFunc(b.list, func(a askLater) bool { return a.Interaction.ID == id && a.opening })
-	if i < 0 {
+	if published {
+		b.publishLocked(id)
 		return
 	}
-	if published {
-		b.list[i].opening = false
+	i := slices.IndexFunc(b.list, func(a askLater) bool { return a.Interaction.ID == id && a.opening })
+	if i < 0 {
 		return
 	}
 	b.list = slices.Delete(b.list, i, i+1)

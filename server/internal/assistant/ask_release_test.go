@@ -69,21 +69,27 @@ func TestAWaitingQuestionLetsGoOfItsTurnForAMessageFromAnotherConversation(t *te
 	if len(qs) != 1 || qs[0].ID != ix.ID || !qs[0].Resumable || !qs[0].AskedWithoutWaiting() || !qs[0].ExpiresAt.Equal(ix.ExpiresAt) {
 		t.Fatalf("the card after letting go: %+v, want the same one, resumable", qs)
 	}
+	want := ix
+	want.Resumable, want.AssistantQuestion = true, proto.QuestionLater
+	if card, ok := e.s.detachedQuestion(ix.ID); !ok || !reflect.DeepEqual(card, want) || !reflect.DeepEqual(qs[0], card) {
+		t.Fatalf("the original card must be actionable on return: %+v, visible: %+v", card, qs)
+	}
 	if !e.s.askLaterSpokeOrKept(ix.ID) {
 		t.Fatal("no record kept for the question: a restart would lose its answer")
 	}
 	// The runtime accepted the follow-up before the waiting turn let go.
-	waitFor(t, "the message from the main conversation", func() bool {
-		got := e.told("c1x1x1")
-		return len(got) == 1 && strings.Contains(got[0], "the numbers are in")
-	})
+	if got := e.told("c1x1x1"); len(got) != 1 || !strings.Contains(got[0], "the numbers are in") {
+		t.Fatalf("the native follow-up at release: %q", got)
+	}
 	// The owner answers the card later: one message that quotes the question and the answer.
 	e.sessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "c1x1x1", Title: "Release chat", Assistant: true, Status: proto.StatusIdle})
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
-	waitFor(t, "the answer as a message", func() bool { return len(e.told("c1x1x1")) == 2 })
-	if got := e.told("c1x1x1")[1]; !strings.Contains(got, "Merge the release PR now? → Wait") {
-		t.Fatalf("the answer's message:\n%s", got)
+	if err := e.end(ix.ID, `{"answers":{"Merge the release PR now?":"Merge (Recommended)"}}`); rpcCode(err) != CodeGone {
+		t.Fatalf("a second answer: %v, want gone", err)
+	}
+	if got := e.told("c1x1x1"); len(got) != 2 || !strings.Contains(got[1], "Merge the release PR now? → Wait") {
+		t.Fatalf("want the follow-up and one answer: %q", got)
 	}
 	if qs := e.s.pendingQuestions(); len(qs) != 0 {
 		t.Fatalf("the question is still out after its answer was told: %+v", qs)
