@@ -506,8 +506,8 @@ func fakeCodexHome(t *testing.T, thread string) (addrFile string) {
 	return addrFile
 }
 
-// TestFakeCodexAppServer is the program fakeCodexHome puts on PATH, not a test: it answers the app-server's handshake
-// and thread/start, and ends when its input does.
+// TestFakeCodexAppServer materializes a deferred thread on a read with turns.
+// A resume can open only the original thread's existing rollout.
 func TestFakeCodexAppServer(t *testing.T) {
 	thread := os.Getenv("PERSONA_FAKE_CODEX_THREAD")
 	if thread == "" {
@@ -516,21 +516,35 @@ func TestFakeCodexAppServer(t *testing.T) {
 	_ = os.WriteFile(os.Getenv("PERSONA_FAKE_CODEX_ADDRESS"), []byte(os.Getenv("EXAMPLE_BASE")), 0o600)
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	home := os.Getenv("HOME")
+	var cwd string
 	for sc.Scan() {
 		var m struct {
-			ID     json.RawMessage              `json:"id"`
-			Method string                       `json:"method"`
-			Params struct{ ServiceTier string } `json:"params"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				ServiceTier, ThreadID, Cwd string
+				IncludeTurns               bool
+			} `json:"params"`
 		}
 		if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 || m.Method == "" {
 			continue // a notification, or the node answering a request of ours
 		}
 		var result any = map[string]any{}
 		if m.Method == "thread/start" {
+			cwd = m.Params.Cwd
 			if record := os.Getenv("PERSONA_FAKE_CODEX_START"); record != "" {
 				_ = os.WriteFile(record, append([]byte(nil), sc.Bytes()...), 0o600)
 			}
 			result = map[string]any{"thread": map[string]any{"id": thread, "path": ""}, "model": "fixture", "serviceTier": m.Params.ServiceTier}
+		} else if (m.Method == "thread/read" || m.Method == "thread/resume") && m.Params.ThreadID == thread {
+			if m.Method == "thread/read" && m.Params.IncludeTurns && cwd != "" {
+				now := time.Now()
+				writeRollout(t, home, thread, cwd, now, now)
+			}
+			if path := rolloutPath(filepath.Join(home, ".codex"), thread); path != "" {
+				result = map[string]any{"thread": map[string]string{"id": thread, "path": path}}
+			}
 		} else if m.Method == "model/list" {
 			result = json.RawMessage(`{"data":[{"id":"fixture","serviceTiers":[{"id":"priority","name":"Fast"}]}]}`)
 		}

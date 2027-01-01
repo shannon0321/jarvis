@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -176,14 +178,23 @@ func TestAssistantBypassPreservesRuntimeSelection(t *testing.T) {
 func TestAssistantBypassResumePersistsDefault(t *testing.T) {
 	fakeCodexHome(t, testThread)
 	n := codexTestNode(t)
+	n.home = os.Getenv("HOME")
 	withFakeHub(t, n)
 	cwd := t.TempDir()
+	now := time.Now()
+	writeRollout(t, n.home, testThread, cwd, now, now)
+	start := filepath.Join(n.home, "unexpected-start")
+	t.Setenv("PERSONA_FAKE_CODEX_START", start)
 	n.state.Put(testThread, sessions.Record{Launcher: "codex", Cwd: cwd})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	defer n.stopAtConnectionEnd([]string{testThread})
-	if _, err := n.assistantSend(ctx, testThread, "", "", "next", nil, "", ""); err != nil {
+	id, err := n.assistantSend(ctx, testThread, "", "", "next", nil, "", "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if id != testThread || fileExists(start) {
+		t.Fatalf("expected resume of %q without thread/start, got %q", testThread, id)
 	}
 	st, _ := n.state.Get(testThread)
 	if st.AppMode != proto.ModeBypass {
