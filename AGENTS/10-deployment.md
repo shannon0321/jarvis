@@ -208,11 +208,18 @@ authenticates with `manager_drain_v1` and a live control-socket generation befor
 Manager cut. When the serving local resident already advertises `manager_drain_v1`, validate the stored
 candidate node executable up front and defer replacing the installed local node executable until after
 Manager handover settlement is durable, while the resident itself defers binary reload while an unsettled
-Manager handover drain is active. During recovery of a pre-watch withdrawal where the Manager executable
+Manager handover drain is active. Wrap read-only handover work observations (`observe_work`) in `observe()`
+so transient cold-start HTTP timeouts retry within the existing transaction deadline instead of aborting
+early. During recovery of a pre-watch withdrawal where the Manager executable
 and live service remained untouched, zero local receipts were recorded, and the local resident already
 promoted to the verified candidate executable, recovery may re-pin the local drain to that promoted
 resident so `OpenHandover` proves zero unresolved sealed ledger entries and all remote peers settle
-cleanly before restoring the predecessor executable.
+cleanly before restoring the predecessor executable. During recovery of a prior `rollback_blocked`
+withdrawal (`phase == "reverting"`), after granting release and draining live retries for a bounded grace
+window, never-dispatched abandoned `held` receipts (with zero `uncertain` receipts) may settle and retire;
+if a legacy local resident still refuses settlement solely on abandoned `held` receipts, post-settlement
+recovery may cycle the verified candidate and predecessor node executables after verifying `update_busy=false`
+so the resident clears its wedged drain via normal self-exec without restarting the node service.
 **Reject** authorizing a cut from a quiet interval, a PID, a local drain alone, or a successful rejoin
 command. Missing coverage keeps publication on hold. Reject replay of an uncertain write, probing
 inventory before the target joins, accepting a stale join, rolling back healthy core components for a

@@ -297,3 +297,80 @@ func TestDrainAcrossSourceEpochs(t *testing.T) {
 		})
 	}
 }
+
+func TestAbandonedHeldReceiptsSettleOnlyOnRevertingAndNeverWhenUncertain(t *testing.T) {
+	d := NewDrain()
+	h := Host{Root: t.TempDir(), Machine: "box", Version: "node", UID: "dev", Connection: d.Attach()}
+	path := filepath.Join(h.Root, "releases", "hub", "source-state.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pin := update.ManagerBinding{Resident: d.Generation, Connection: h.Connection, Version: h.Version}
+	p := map[string]any{"epoch": 1, "changed": []string{"manager"}, "local_node": h.Machine,
+		"resident": map[string]string{"uid": h.UID, "version": h.Version}, "manager_drain": pin, "phase": "verifying"}
+	observe := func() *Proof {
+		data, _ := json.Marshal(map[string]any{"pending": p})
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return d.Observe(h)
+	}
+	if x := observe(); x == nil || !x.Complete {
+		t.Fatal("missing initial seal")
+	}
+	heldReq := Intent{Attempt: "held-abandoned", Trace: "t1", Session: "s1", Name: "todo_get"}
+	if _, err := d.Enter(h.Connection, heldReq, true); !errors.Is(err, ErrHeld) {
+		t.Fatalf("expected ErrHeld, got %v", err)
+	}
+	// Forward verifying must NOT settle while a held receipt remains unretried.
+	h.Connection = d.Attach()
+	p["manager_release"] = update.ManagerBinding{Resident: d.Generation, Connection: h.Connection}
+	p["resident_settled"] = true
+	if x := observe(); x == nil || !x.Released || x.Settled {
+		t.Fatalf("verifying settled with held receipt: %+v", x)
+	}
+	// Reverting with an uncertain receipt must STILL refuse settlement.
+	p["phase"] = "reverting"
+	uncertainReq := Intent{Attempt: "uncertain-call", Trace: "t2", Session: "s2", Name: "task_review"}
+	p["resident_settled"] = false
+	delete(p, "manager_release")
+	if x := observe(); x == nil || x.Released {
+		t.Fatalf("expected unreleased before uncertain hold: %+v", x)
+	}
+	if _, err := d.Enter(h.Connection, uncertainReq, true); !errors.Is(err, ErrHeld) {
+		t.Fatalf("expected ErrHeld on uncertainReq, got %v", err)
+	}
+	p["manager_release"] = update.ManagerBinding{Resident: d.Generation, Connection: h.Connection}
+	if x := observe(); x == nil || !x.Released {
+		t.Fatalf("expected released: %+v", x)
+	}
+	c, err := d.Enter(h.Connection, uncertainReq, true)
+	if err != nil {
+		t.Fatalf("re-enter uncertainReq: %v", err)
+	}
+	if err := c.Dispatch(); err != nil {
+		t.Fatal(err)
+	}
+	c.Finish()
+	p["resident_settled"] = true
+	if x := observe(); x == nil || x.Settled {
+		t.Fatalf("reverting settled with uncertain receipt: %+v", x)
+	}
+	// Complete the uncertain receipt; now only the abandoned never-dispatched Held receipt remains.
+	c2, err := d.Enter(h.Connection, uncertainReq, true)
+	if err != nil || !c2.Prior {
+		t.Fatalf("re-enter prior uncertain: err=%v call=%+v", err, c2)
+	}
+	c2.State = Completed
+	c2.Finish()
+	if x := observe(); x == nil || !x.Settled {
+		t.Fatalf("reverting failed to settle with only abandoned held + completed: %+v", x)
+	}
+	// Clearing pending retires the settled drain cleanly so future MCP traffic is unblocked.
+	if err := os.WriteFile(path, []byte(`{"epoch":1,"active":{"roles":{"manager":{"version":"old"}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if x := d.Observe(h); x != nil || d.Armed() {
+		t.Fatalf("settled reverting drain did not retire: proof=%+v armed=%v", x, d.Armed())
+	}
+}

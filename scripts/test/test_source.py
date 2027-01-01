@@ -2123,6 +2123,128 @@ class SourceBridge(unittest.TestCase):
                 # Restore manager file for next subtest.
                 self.install_role(self.base.before, "manager")
 
+    def test_observe_work_retries_transient_cold_start_timeout(self):
+        import time as _time
+        self.executor.state["migration"] = dict(origin=self.base.before, target=self.target)
+        pending = dict(epoch=60, phase="verifying", handover_by=int((_time.time() + 18) * 1000))
+        snapshot = dict(tasks=[], runs=[], seats=[], links=[], queue=[], claims=[])
+        calls = 0
+
+        def capture(live, deadline):
+            nonlocal calls
+            calls += 1
+            if calls <= 2:
+                raise TimeoutError("timed out")
+            return snapshot
+
+        with patch.object(source.update.handover_work, "capture", side_effect=capture), \
+                patch.object(source.update.time, "sleep"):
+            self.executor.observe_work(pending, "pre_watch", _time.monotonic() + 5)
+            self.assertEqual(calls, 3)
+            self.assertEqual(pending["manager_work"], snapshot)
+            calls = 0
+            self.executor.observe_work(pending, "rejoined", _time.monotonic() + 5)
+            self.assertEqual(calls, 3)
+
+    def test_recover_settles_abandoned_held_receipts_and_cycles_legacy_resident(self):
+        import time as _time
+        for mode in ("new_resident", "legacy_resident", "uncertain_still_blocks"):
+            with self.subTest(mode=mode):
+                self.events.clear()
+                self.pre_watch_rollback_blocked_state()
+                self.install_role(self.base.before, "node")
+                abandoned = dict(attempt="abandoned-1", trace_id="t-held", session_id="s-held", state="held")
+                receipts = [dict(abandoned)]
+                if mode == "uncertain_still_blocks":
+                    receipts.append(dict(attempt="ambig-1", trace_id="t-unc", session_id="s-unc", state="uncertain"))
+                pending = self.executor.state["pending"]
+                pending.update(
+                    epoch=60, defer_node=True, watch_armed=True, withdrawal_started=True,
+                    manager_watch="old0", admit_managers=["old"],
+                    manager_drain=dict(resident_generation="wedged-old", manager_connection="old0",
+                                       version="old", receipts=list(receipts)),
+                )
+                pending["manager_peers"]["remote"]["manager_watch"] = "prev0"
+                self.executor.persist()
+                local_state = dict(version="old", gen="wedged-old", conn="old1", cycles=[])
+                now = [100.0]
+
+                def fake_mono():
+                    return now[0]
+
+                def fake_sleep(dt):
+                    now[0] += dt
+
+                def sync_local_from_disk():
+                    installed = self.installed("personad")
+                    if installed != local_state["version"]:
+                        local_state["cycles"].append(f"{local_state['version']}->{installed}")
+                        local_state["version"] = installed
+                        local_state["gen"] = f"fresh-{len(local_state['cycles'])}"
+                        local_state["conn"] = f"old-fresh-{len(local_state['cycles'])}"
+
+                def control(path, request, deadline):
+                    if request == {"kind": "ping"}:
+                        sync_local_from_disk()
+                        p = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
+                        reply = dict(ok=True, program="personad", version=local_state["version"],
+                                     machine_id="local", machine_uid="uid",
+                                     resident_generation=local_state["gen"],
+                                     manager_connection=local_state["conn"])
+                        pin = p.get("manager_drain")
+                        if pin and pin["resident_generation"] == local_state["gen"] and pin["version"] == local_state["version"]:
+                            released = p.get("manager_release") == dict(
+                                resident_generation=local_state["gen"], manager_connection=local_state["conn"])
+                            settled_flag = (mode == "new_resident") and p.get("resident_settled", False) and released
+                            reply.update(manager_drain_epoch=p["epoch"], settled=settled_flag,
+                                         manager_drain=dict(epoch=p["epoch"], phase=p["phase"],
+                                                            released=released, inventory_complete=True,
+                                                            receipts=list(receipts)))
+                        return reply
+                    return self.base.node_drain(path, request, deadline)
+
+                orig_read, orig_relay = self.read, self.relay
+
+                def read(path, deadline):
+                    sync_local_from_disk()
+                    data, headers = orig_read(path, deadline)
+                    if path.endswith("/machines"):
+                        data["machines"][0]["node_version"] = local_state["version"]
+                    if path.endswith("source_probe=1"):
+                        data["source_inventory"]["local"] = local_state["version"]
+                        if "source_peers" in data:
+                            data["source_peers"]["local"] = dict(self.identity(True), version=local_state["version"])
+                    return data, headers
+
+                def relay(config, path, token, timeout, payload):
+                    if "/local/node-update/sessions" in path:
+                        return json.dumps(dict(sessions=[], update_busy=False)).encode(), {}
+                    return orig_relay(config, path, token, timeout, payload)
+
+                with patch.object(self.executor.live, "read", side_effect=read), \
+                        patch.object(source.release_report, "request", side_effect=relay), \
+                        patch.object(source.update.time, "monotonic", side_effect=fake_mono), \
+                        patch.object(source.update.time, "sleep", side_effect=fake_sleep), \
+                        patch.object(source.update, "budget") as budget_mock:
+                    budget_mock.return_value.__enter__.return_value = None
+                    budget_mock.return_value.__exit__.return_value = False
+                    self.base.control.side_effect = control
+                    if mode == "uncertain_still_blocks":
+                        with self.assertRaisesRegex(RuntimeError, "rollback_blocked"):
+                            self.executor.recover(now[0] + 4.95)
+                        saved = json.loads(self.executor.receipt.read_bytes())["pending"]
+                        self.assertEqual(saved["phase"], "rollback_blocked")
+                        self.assertFalse(saved.get("resident_settled"))
+                    else:
+                        self.executor.recover(now[0] + 4.95)
+                        self.assertNotIn("pending", self.executor.state)
+                        self.assertEqual(self.installed("personad"), "old")
+                        if mode == "new_resident":
+                            self.assertEqual(local_state["cycles"], [])
+                        else:
+                            self.assertEqual(local_state["cycles"], ["old->next", "next->old"])
+                            self.assertNotEqual(local_state["gen"], "wedged-old")
+
 
 class SourceProbes(unittest.TestCase):
     def test_receipt_identity_and_terminal_states_are_immutable(self):

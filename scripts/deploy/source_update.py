@@ -1024,7 +1024,7 @@ class Executor:
             raise ValueError("remote resident changed during the drain")
         return reply
 
-    def drain_snapshot(self, pending, deadline, mid=None, *, after=None, settled=False):
+    def drain_snapshot(self, pending, deadline, mid=None, *, after=None, settled=False, allow_held=False):
         member = pending if mid is None else pending["manager_peers"][mid]
         pin = member["manager_drain"]
         release = member.get("manager_release")
@@ -1053,9 +1053,12 @@ class Executor:
                 raise RuntimeError("waiting for a fresh resident connection")
             if release and connection != release["manager_connection"]:
                 raise ValueError("Manager connection changed after release")
-            if any(r["state"] == "uncertain" or (release and r["state"] == "held") for r in receipts):
+            if any(r["state"] == "uncertain" or (release and not allow_held and r["state"] == "held") for r in receipts):
                 raise RuntimeError("waiting for original tool outcomes")
             if settled and reply.get("settled") is not True:
+                if (allow_held and mid is None and pending["phase"] == "reverting"
+                        and any(r["state"] == "held" for r in receipts)):
+                    return None
                 raise RuntimeError("waiting for final resident settlement")
             return connection
 
@@ -1088,7 +1091,7 @@ class Executor:
         if point != "pre_watch" and "manager_work" not in pending:
             return
         migration = self.state["migration"]
-        current = handover_work.capture(self.live, deadline)
+        current = observe(lambda: handover_work.capture(self.live, deadline), deadline)
         if point == "pre_watch":
             handover_work.ready(current, pending["handover_by"] / 1000 + 4.95)
             pending["manager_work"] = current
@@ -1104,7 +1107,7 @@ class Executor:
             if pending["phase"] == "verifying" and point == "rejoined":
                 raise ValueError("Manager work changed before release")
 
-    def reconcile(self, generation, pending, joined, deadline):
+    def reconcile(self, generation, pending, joined, deadline, *, allow_abandoned_held=False):
         if "manager_drain" not in pending:
             return
         remote = "manager_peers" in pending
@@ -1132,7 +1135,17 @@ class Executor:
                 self.probe(pending, deadline, mid)
             self.observe_clients(generation, pending, joined, deadline, revision, released=True)
         for mid, member in self.members(pending):
-            self.drain_snapshot(pending, deadline, mid)
+            if allow_abandoned_held and pending["phase"] == "reverting":
+                grace = min(time.monotonic() + 1.0, deadline - 1.0)
+                if grace > time.monotonic():
+                    try:
+                        self.drain_snapshot(pending, grace, mid)
+                        continue
+                    except TimeoutError:
+                        remaining(deadline)
+                self.drain_snapshot(pending, deadline, mid, allow_held=True)
+            else:
+                self.drain_snapshot(pending, deadline, mid)
         if remote or pending.get("defer_node"):
             if remote:
                 self.observe_clients(generation, pending, joined, deadline, revision, released=True)
@@ -1147,7 +1160,7 @@ class Executor:
             for member in pending.get("manager_peers", {}).values():
                 member["settled"] = True
             self.persist()
-            self.settle(generation, pending, deadline)
+            self.settle(generation, pending, deadline, allow_abandoned_held=allow_abandoned_held)
         else:
             health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
             self.live.check_inventory(health, pending)
@@ -1158,11 +1171,16 @@ class Executor:
         print(f"resident tools: {pending['phase']} epoch={pending['epoch']} "
               f"completed={counts['completed']} failed={counts['failed']}")
 
-    def settle(self, generation, pending, deadline):
+    def settle(self, generation, pending, deadline, *, allow_abandoned_held=False):
         joined = pending["settlement"]
         revision = joined.get("revision")
         for mid, _ in self.members(pending):
-            self.drain_snapshot(pending, deadline, mid, settled=True)
+            settled_conn = self.drain_snapshot(
+                pending, deadline, mid, settled=True,
+                allow_held=allow_abandoned_held and pending["phase"] == "reverting")
+            if settled_conn is None:
+                pending["legacy_held_reset"] = True
+                self.persist()
         if revision is not None:
             self.observe_clients(generation, pending, joined, deadline, revision, released=True)
         health, _ = self.live.admitted(generation, pending, joined["version"], joined["since"], deadline)
@@ -1280,6 +1298,69 @@ class Executor:
             pending["resident"], pending["manager_drain"] = old_resident, old_drain
             save(self.receipt, self.state)
             raise
+
+    def reset_legacy_held_resident(self, active, pending):
+        """Cycle a legacy local resident wedged on abandoned held receipts via normal self-exec."""
+        old_node = active["roles"]["node"]
+        candidate_node = pending["candidate"]["roles"].get("node")
+        if not candidate_node or candidate_node["file_sha256"] == old_node["file_sha256"]:
+            raise RuntimeError("legacy local resident cannot settle abandoned held receipts without alternate node binary")
+        old_stored, cand_stored = self.stored(old_node), self.stored(candidate_node)
+        if digest(old_stored) != old_node["file_sha256"] or digest(cand_stored) != candidate_node["file_sha256"]:
+            raise ValueError("stored node executable digest mismatch during legacy resident reset")
+        old_gen = pending["manager_drain"]["resident_generation"]
+        local_id = pending["local_node"]
+        local_uid = pending["resident"]["uid"]
+        node_program = Path(old_node["path"]).name
+        live_path = self.root / old_node["path"]
+        deadline = time.monotonic() + LOCAL_PROMOTION_SECONDS
+
+        def wait_ready(gen_obj, version):
+            machine = dict(id=local_id, manager="assistant", machine_uid=local_uid, node_version=version)
+            observe(lambda: self.live.resident_ready(machine, gen_obj, deadline), deadline)
+
+        def swap_binary(stored_path, expected_sha):
+            actual = digest(live_path)
+            if actual == expected_sha:
+                return
+            if actual not in (old_node["file_sha256"], candidate_node["file_sha256"]):
+                raise ValueError("unexpected local node executable during legacy resident reset")
+            with tempfile.TemporaryDirectory(dir=self.releases) as work:
+                staged = Path(work) / "node"
+                os.link(stored_path, staged)
+                os.replace(staged, live_path)
+
+        def wait_generation(want_version):
+            def ready():
+                health, _ = self.live.read("/api/v1/health?source_probe=1", deadline)
+                inv = health.get("source_inventory") or {}
+                if inv.get(local_id) != want_version:
+                    raise RuntimeError("waiting for local resident self-exec")
+                reply = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+                if (reply.get("standby") or reply.get("machine_id") != local_id
+                        or reply.get("machine_uid") != local_uid or reply.get("program") != node_program
+                        or reply.get("version") != want_version
+                        or not reply.get("resident_generation")
+                        or reply["resident_generation"] == old_gen):
+                    raise RuntimeError("waiting for fresh local resident generation")
+                return reply["resident_generation"]
+
+            return observe(ready, deadline)
+
+        with budget(deadline):
+            cur = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+            if cur.get("resident_generation") == old_gen:
+                wait_ready(active, old_node["version"])
+                swap_binary(cand_stored, candidate_node["file_sha256"])
+                wait_generation(candidate_node["version"])
+            cur = control(self.root / "node.sock", {"kind": "ping"}, deadline)
+            if cur.get("version") != old_node["version"] or digest(live_path) != old_node["file_sha256"]:
+                wait_ready(pending["candidate"], cur.get("version") or candidate_node["version"])
+                swap_binary(old_stored, old_node["file_sha256"])
+                wait_generation(old_node["version"])
+            self.live.smoke(active, pending, deadline)
+            self.outcome("rolled_back")
+            self.finish()
 
     def restore_resident(self, active, pending, deadline):
         # Persist settlement before retiring the only host that can account
@@ -1429,6 +1510,7 @@ class Executor:
             return
         if "migration" in self.state:
             self.state["migration"]["withdrawing"] = True
+        was_blocked = pending["phase"] == "rollback_blocked"
         had_release = any("manager_release" in member for _, member in self.members(pending))
         pending["phase"] = "reverting"
         if not pending.get("resident_settled"):
@@ -1446,13 +1528,17 @@ class Executor:
                     self.rebind_promoted_resident(active, pending, deadline, had_release=had_release)
                     self.switch(pending["candidate"], active, pending, deadline)
                     joined = self.live.smoke(active, pending, deadline)
-                    self.reconcile(active, pending, joined, deadline)
-                elif "settlement" in pending and not pending.get("observer_retiring"):
-                    self.settle(active, pending, deadline)
-                if "manager_drain" in pending and "node" in pending["changed"]:
-                    self.restore_resident(active, pending, deadline)
-                self.outcome("rolled_back")
-                self.finish()
+                    self.reconcile(active, pending, joined, deadline, allow_abandoned_held=was_blocked)
+                elif ("settlement" in pending and not pending.get("observer_retiring")
+                      and not pending.get("legacy_held_reset")):
+                    self.settle(active, pending, deadline, allow_abandoned_held=was_blocked)
+                if not pending.get("legacy_held_reset"):
+                    if "manager_drain" in pending and "node" in pending["changed"]:
+                        self.restore_resident(active, pending, deadline)
+                    self.outcome("rolled_back")
+                    self.finish()
+            if self.state.get("pending") and self.state["pending"].get("legacy_held_reset"):
+                self.reset_legacy_held_resident(active, pending)
         except Exception as error:
             self.state = json.loads(self.receipt.read_bytes())
             if not self.state.get("pending"):

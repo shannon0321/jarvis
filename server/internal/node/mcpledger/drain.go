@@ -120,8 +120,18 @@ func terminal(rows []Receipt) bool {
 	return !slices.ContainsFunc(rows, func(r Receipt) bool { return r.State != Completed && r.State != Failed })
 }
 
+func settled(phase string, rows []Receipt) bool {
+	if phase == "reverting" {
+		return !slices.ContainsFunc(rows, func(r Receipt) bool {
+			return r.State != Completed && r.State != Failed && r.State != Held
+		})
+	}
+	return terminal(rows)
+}
+
 // retire also covers missing the final grant observation. The next source
-// epoch is insufficient by itself. Every prior original must be terminal.
+// epoch is insufficient by itself. Every prior original must be terminal, or
+// explicitly settled during withdrawal with zero uncertain dispatches.
 func (d *Drain) retire(epoch uint64) {
 	d.mu.Lock()
 	c, revision := d.current, d.revision
@@ -129,8 +139,9 @@ func (d *Drain) retire(epoch uint64) {
 		d.mu.Unlock()
 		return
 	}
+	alreadySettled := c.settled
 	d.mu.Unlock()
-	if !terminal(c.journal.Receipts()) {
+	if !alreadySettled && !terminal(c.journal.Receipts()) {
 		return
 	}
 	d.mu.Lock()
@@ -195,7 +206,7 @@ func (d *Drain) apply(h Host, w update.ManagerWindow, remote bool) *Proof {
 	snapshot.Receipts = c.journal.Receipts()
 	d.mu.Lock()
 	snapshot.Complete = c.sealed && !c.invalid && (released || d.active == 0 && revision == d.revision) && d.connection == h.Connection
-	if w.Settled && released && snapshot.Complete && terminal(snapshot.Receipts) {
+	if w.Settled && released && snapshot.Complete && settled(w.Phase, snapshot.Receipts) {
 		c.settled = true
 	}
 	snapshot.Settled = c.settled
