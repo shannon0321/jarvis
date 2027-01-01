@@ -850,11 +850,27 @@ func (g genRunner) OfflineSessions(ctx context.Context) []string {
 	return ids
 }
 
-func (g genRunner) SupportsOfflineBatch(ctx context.Context) bool {
+func (g genRunner) CheckOfflineBatch(ctx context.Context) (bool, error) {
 	var caps struct {
 		OfflineBatch bool `json:"offline_batch"`
 	}
-	return g.Call(ctx, "runtime.generation_capabilities", struct{}{}, &caps) == nil && caps.OfflineBatch
+	err := g.Call(ctx, "runtime.generation_capabilities", struct{}{}, &caps)
+	if err != nil {
+		var coded *rpc.Error
+		if errors.As(err, &coded) && coded.Code == "unsupported" {
+			return false, nil
+		}
+		if strings.Contains(err.Error(), "not a handover call:") {
+			return false, nil
+		}
+		return false, err
+	}
+	return caps.OfflineBatch, nil
+}
+
+func (g genRunner) SupportsOfflineBatch(ctx context.Context) bool {
+	ok, err := g.CheckOfflineBatch(ctx)
+	return err == nil && ok
 }
 
 func (g genRunner) ReleaseOffline(ctx context.Context, batch []runnergen.OfflineMove, commit bool) ([]runnergen.OfflineMove, error) {
@@ -880,7 +896,7 @@ func (g genRunner) offlineBatch(ctx context.Context, method string, batch []runn
 	}
 	reply := make([]runnergen.OfflineMove, len(out))
 	for i, e := range out {
-		reply[i] = runnergen.OfflineMove{ID: e.SessionID, Epoch: e.Epoch, Record: e.Record, Err: e.Error, Before: e.Before}
+		reply[i] = runnergen.OfflineMove{ID: e.SessionID, Epoch: e.Epoch, Record: e.Record, Err: e.Error, Before: e.Before, Preserved: e.Preserved}
 	}
 	return reply, nil
 }

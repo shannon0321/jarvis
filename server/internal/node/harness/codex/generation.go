@@ -204,6 +204,7 @@ func (r *Runtime) AdoptOffline(entries []harness.OfflineTransfer) error {
 		}
 		if old := r.sessions[e.SessionID]; old != nil {
 			if s.row.UpdatedAt.Before(old.row.UpdatedAt) {
+				e.Preserved = true
 				continue
 			}
 			if e.Before != nil {
@@ -213,6 +214,7 @@ func (r *Runtime) AdoptOffline(entries []harness.OfflineTransfer) error {
 					continue
 				}
 				if harness.OfflineRecordFingerprint(record) != *e.Before {
+					e.Preserved = true
 					continue
 				}
 			}

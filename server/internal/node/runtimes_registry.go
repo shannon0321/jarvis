@@ -1126,7 +1126,13 @@ func (b *runtimeRegistry) moved(id string, from, to *runtimeConn) {
 	if found {
 		harness.MarkOffline(&row)
 		to.mu.Lock()
-		if !slices.ContainsFunc(to.sessions, func(s proto.Session) bool { return s.SessionID == id && s.Status != proto.StatusOffline }) {
+		keepExisting := false
+		if idx, exists := to.rowIndex[id]; exists {
+			existing := &to.sessions[idx]
+			keepExisting = existing.Status != proto.StatusOffline ||
+				(!existing.UpdatedAt.IsZero() && !row.UpdatedAt.After(existing.UpdatedAt))
+		}
+		if !keepExisting {
 			to.setSessionsLocked(harness.UpsertSession(to.sessions, row))
 		}
 		to.mu.Unlock()

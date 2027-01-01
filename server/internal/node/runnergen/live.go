@@ -19,7 +19,7 @@ func (c *Coordinator) move(ctx context.Context, from, to Runner, id string) erro
 	return c.moveWithBatch(ctx, from, to, id, nil)
 }
 
-func (c *Coordinator) moveWithBatch(ctx context.Context, from, to Runner, id string, batch func(Runner) OfflineRunner) error {
+func (c *Coordinator) moveWithBatch(ctx context.Context, from, to Runner, id string, batch batchLookup) error {
 	source, target := from.Conn(), to.Conn()
 	if source.Drain != Draining || target.Drain != Serving || source.Kind != target.Kind {
 		return ErrMoving
@@ -208,7 +208,7 @@ func (c *Coordinator) transfer(ctx context.Context, id string, p *Pending, from,
 // host mutations via Moves.activeCalls/moving, captures target freshness before touching the predecessor, invokes
 // legacy runtime.release (which the predecessor refuses with agent_busy if any turn/command/card is active),
 // immediately journals a target-fenced Pending record, adopts with freshness checks, and commits durably before OnMoved.
-func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string, batch func(Runner) OfflineRunner) error {
+func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string, batch batchLookup) error {
 	source, target := from.Conn(), to.Conn()
 	curEpoch, tok, ok, busy := c.reserveLegacy(id, source, target)
 	if !ok {
@@ -223,7 +223,14 @@ func (c *Coordinator) moveLegacy(ctx context.Context, from, to Runner, id string
 	if batch == nil {
 		batch = newBatchPeers(ctx)
 	}
-	toBatch := batch(to)
+	var toBatch OfflineRunner
+	if !staleCopy {
+		var err error
+		toBatch, err = batch(to)
+		if err != nil {
+			return err
+		}
+	}
 	var before *string
 	var commitRetained bool
 	if !staleCopy && toBatch != nil {
@@ -338,11 +345,15 @@ func (c *Coordinator) finishLegacyAdoption(ctx context.Context, id string, curEp
 	}
 	pair := handoff{Kind: p.Kind, From: p.From, To: registration(cur)}
 	var err error
+	var preserved bool
 	if toBatch != nil && p.Before != nil {
 		var reply []OfflineMove
 		reply, err = offlineCall(ctx, toBatch.AdoptOffline, []OfflineMove{{ID: id, Epoch: curEpoch + 1, Record: p.Record, Before: p.Before}})
-		if err == nil && reply[0].Err != nil {
-			err = reply[0].Err
+		if err == nil {
+			preserved = reply[0].Preserved
+			if reply[0].Err != nil {
+				err = reply[0].Err
+			}
 		}
 	} else {
 		err = c.adopt(ctx, target, id, curEpoch+1, p.Record)
@@ -368,12 +379,18 @@ func (c *Coordinator) finishLegacyAdoption(ctx context.Context, id string, curEp
 			return err
 		}
 	}
-	// Commit durable epoch advancement BEFORE updating host routing (OnMoved) or releasing the move token.
+	// Commit durable epoch advancement BEFORE updating host routing (OnMoved/OnAbsent) or releasing the move token.
 	if saveErr := c.Moves.commitToken(id, pair.To); saveErr != nil {
 		return saveErr
 	}
-	if p.LegacySource && c.OnMoved != nil && source != nil && source.Conn().Serial != cur.Serial {
-		c.OnMoved(id, source, target)
+	if p.LegacySource && source != nil && source.Conn().Serial != cur.Serial {
+		if preserved {
+			if c.OnAbsent != nil {
+				c.OnAbsent(id, source)
+			}
+		} else if c.OnMoved != nil {
+			c.OnMoved(id, source, target)
+		}
 	}
 	if source != nil && source.Conn().Serial != cur.Serial {
 		c.logf("session %s moved from legacy runner %d to %d (epoch %d)", id, source.Conn().Serial, cur.Serial, curEpoch+1)

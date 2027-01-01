@@ -103,18 +103,21 @@ until one does the older generation serves. The host (`node/runnergen`) then:
   session without stopping it. The successor validates that snapshot. The host journals it, seals the
   unchanged source against native writes, commits the successor registration and epoch, and verifies
   adoption before releasing the predecessor. Pre-`ownership_epoch` predecessors lack non-destructive
-  live snapshot/seal RPCs (`runtime.prepare_release`/`runtime.seal`) and disable idle reaping while
-  draining: to drain their quiet sessions onto an `ownership_epoch` successor without leaving superseded
-  runners pinned, the host fences host-dispatched mutations and waits out in-flight legacy host calls,
-  snapshots the target's baseline freshness (`runtime.offline_records`), calls legacy `runtime.release`
-  (which the predecessor refuses with `agent_busy` if any turn, command, or card is active), immediately
-  journals a target-fenced `Pending` record, adopts with freshness checks (`runtime.adopt_batch` /
-  `runtime.adopt` plus `runtime.ownership` / `runtime.writer` reconciliation), and commits durable epoch
-  advancement before updating host routing. Because pre-epoch binaries delete the in-memory session inside
-  `runtime.release`, that legacy upgrade bridge has an unavoidable single-RPC `runtime.release` -> journal
-  crash window until all runners advertise `ownership_epoch`; the strict commit-before-release invariant
-  holds unconditionally for all `ownership_epoch` transfers. If the serving target lacks `ownership_epoch`,
-  live moves wait without retry storms; processless sessions can still move through the offline batch protocol.
+  live snapshot/seal RPCs (`runtime.prepare_release`/`runtime.seal`), while draining Codex/Claude
+  predecessors disable idle reaping and Antigravity keeps assistant/unstored servers live: to drain their
+  quiet sessions onto an `ownership_epoch` successor without leaving superseded runners pinned, the host
+  blocks new host-dispatched mutations while moving and refuses release while a tracked legacy host RPC is
+  in flight, queries the successor's capability and baseline freshness (`runtime.offline_records`, aborting
+  before release if either fails), calls legacy `runtime.release` (refused with `agent_busy` if a turn,
+  command, or card is active), journals a target-fenced `Pending` record, adopts with freshness checks
+  (`runtime.adopt_batch` / `runtime.adopt` plus `runtime.ownership` / `runtime.writer` reconciliation), and
+  commits durable epoch advancement before updating host routing (retiring only the stale predecessor row
+  when the successor preserved a newer record). Pre-epoch binaries still carry two inherent legacy boundaries
+  until replaced: `runtime.release` deletes the predecessor's in-memory session before journaling, and a
+  host RPC that times out locally cannot be epoch-fenced on the remote pre-epoch runner. The strict
+  commit-before-release invariant holds unconditionally for all `ownership_epoch` transfers. If the serving
+  target lacks `ownership_epoch`, live moves wait without retry storms; processless sessions can still move
+  through the offline batch protocol.
 - keeps each session's epoch and unfinished record in `run/runners/session-ownership.json`. The host
   imports `session-epochs.json` on first use. A legacy host can rewrite its own journal during rollback
   without erasing a transfer. An interrupted move resumes at its recorded phase on the same registration. A lost adoption

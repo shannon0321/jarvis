@@ -640,4 +640,15 @@ func TestPreEpochRunnerDrainsThroughRuntimeHostWithoutBlankErrors(t *testing.T) 
 	if rh.reg.ownerOf("ghost") != nil {
 		t.Fatal("not_found on legacy release left stale row in runtimeRegistry")
 	}
+
+	// moved must never overwrite a newer offline target row with a stale predecessor row.
+	newerAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	olderAt := newerAt.Add(-time.Hour)
+	rh.reg.setSessions(current, []proto.Session{{SessionID: "fresh", Status: proto.StatusOffline, Title: "newer-title", UpdatedAt: newerAt}})
+	rh.reg.setSessions(legacy, []proto.Session{{SessionID: "fresh", Status: proto.StatusIdle, Title: "stale-title", UpdatedAt: olderAt}})
+	rh.reg.moved("fresh", legacy, current)
+	row, owner, ok := rh.reg.rowOf("fresh")
+	if !ok || owner != current || row.Title != "newer-title" || !row.UpdatedAt.Equal(newerAt) {
+		t.Fatalf("moved overwrote newer offline target row: ok=%v owner_current=%v row=%+v", ok, owner == current, row)
+	}
 }

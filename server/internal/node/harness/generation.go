@@ -37,6 +37,7 @@ type OfflineTransfer struct {
 	Record    json.RawMessage `json:"record,omitempty"`
 	Error     *rpc.Error      `json:"error,omitempty"`
 	Before    *string         `json:"before,omitempty"`
+	Preserved bool            `json:"preserved,omitempty"`
 }
 
 // OfflineBatch prepares a release or removes records already kept in the host journal.

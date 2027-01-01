@@ -1158,3 +1158,137 @@ func (f *freshnessTarget) AdoptOffline(ctx context.Context, entries []OfflineMov
 	}
 	return f.batchFixture.AdoptOffline(ctx, entries)
 }
+
+type flakyCapTarget struct {
+	*batchFixture
+	failCap   bool
+	capChecks int
+	preserve  bool
+}
+
+func (f *flakyCapTarget) CheckOfflineBatch(context.Context) (bool, error) {
+	f.capChecks++
+	if f.failCap {
+		return false, context.DeadlineExceeded
+	}
+	return true, nil
+}
+
+func (f *flakyCapTarget) AdoptOffline(ctx context.Context, entries []OfflineMove) ([]OfflineMove, error) {
+	reply, err := f.batchFixture.AdoptOffline(ctx, entries)
+	if err == nil && f.preserve {
+		for i := range reply {
+			reply[i].Preserved = true
+		}
+	}
+	return reply, err
+}
+
+type legacyBatchSource struct {
+	*batchFixture
+}
+
+func (*legacyBatchSource) SupportsOwnershipEpoch() bool { return false }
+
+func TestRound2SurgicalFixes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("R2_1 failed capability RPC is never cached as false and aborts before legacy release", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true, Drain: Draining},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := &flakyCapTarget{batchFixture: &batchFixture{fakeRunner: fixtureRunner("codex", 2, false)}, failCap: true}
+		target.SetDrain(Serving)
+		c := &Coordinator{Moves: Open(filepath.Join(t.TempDir(), "epochs.json"))}
+		batch := newBatchPeers(t.Context())
+
+		// First attempt: capability RPC times out -> abort BEFORE calling runtime.release on legacy.
+		if err := c.moveWithBatch(t.Context(), legacy, target, "s", batch); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first move = %v, want DeadlineExceeded", err)
+		}
+		if len(legacy.calls) != 0 || !legacy.Owns("s") || target.capChecks != 1 {
+			t.Fatalf("after cap failure: legacy_calls=%v owns=%v capChecks=%d", legacy.calls, legacy.Owns("s"), target.capChecks)
+		}
+
+		// Recovery on the SAME batch lookup cache: CheckOfflineBatch must be re-queried (never cached false).
+		target.failCap = false
+		if err := c.moveWithBatch(t.Context(), legacy, target, "s", batch); err != nil {
+			t.Fatalf("second move after cap recovery: %v", err)
+		}
+		if target.capChecks != 2 || target.adopts != 1 || legacy.Owns("s") || !target.Owns("s") {
+			t.Fatalf("after recovery: capChecks=%d adopts=%d legacy=%v target=%v", target.capChecks, target.adopts, legacy.sessions, target.sessions)
+		}
+	})
+
+	t.Run("R2_2 pre-epoch moveOffline skips sessions with an active legacy host call", func(t *testing.T) {
+		legacy := &legacyBatchSource{batchFixture: &batchFixture{fakeRunner: fixtureRunner("codex", 1, true)}}
+		legacy.sessions["off"], legacy.offline["off"] = false, true
+		target := &batchFixture{fakeRunner: fixtureRunner("codex", 2, false)}
+		c := &Coordinator{Moves: Open("")}
+
+		_, done, err := c.Admit(t.Context(), "off", legacy)
+		if err != nil {
+			t.Fatalf("Admit: %v", err)
+		}
+		c.Pass(t.Context(), []Runner{legacy, target})
+		if legacy.releases != 0 || !legacy.Owns("off") || target.Owns("off") {
+			t.Fatalf("moveOffline ran during active legacy Admit: releases=%d legacy=%v target=%v", legacy.releases, legacy.sessions, target.sessions)
+		}
+		done()
+
+		c.Pass(t.Context(), []Runner{legacy, target})
+		if legacy.releases != 1 || legacy.Owns("off") || !target.Owns("off") || c.Moves.Epoch("off") != 1 {
+			t.Fatalf("after Admit done: releases=%d legacy=%v target=%v epoch=%d", legacy.releases, legacy.sessions, target.sessions, c.Moves.Epoch("off"))
+		}
+	})
+
+	t.Run("R2_3 preserved newer target record calls OnAbsent without OnMoved overwrite", func(t *testing.T) {
+		legacy := &legacyEpochRunner{fakeRunner: &fakeRunner{
+			conn:     Conn{Serial: 1, Born: time.Unix(1, 0), Kind: "codex", Outdated: true},
+			sessions: map[string]bool{"s": false},
+		}}
+		target := &flakyCapTarget{batchFixture: &batchFixture{fakeRunner: fixtureRunner("codex", 2, false)}, preserve: true}
+		target.sessions["s"], target.offline["s"] = false, true
+		var moved, absent int
+		c := &Coordinator{
+			Moves:    Open(filepath.Join(t.TempDir(), "epochs.json")),
+			OnMoved:  func(string, Runner, Runner) { moved++ },
+			OnAbsent: func(string, Runner) { absent++ },
+		}
+		c.Pass(t.Context(), []Runner{legacy, target})
+		if moved != 0 || absent != 1 || legacy.Owns("s") || !target.Owns("s") || c.Moves.Epoch("s") != 1 {
+			t.Fatalf("preserved target: moved=%d absent=%d legacy=%v target=%v epoch=%d", moved, absent, legacy.sessions, target.sessions, c.Moves.Epoch("s"))
+		}
+	})
+
+	t.Run("R2_4 persistent ApplyBatch journal save failure is bounded by moveAttempts", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "epochs.json")
+			old := &batchFixture{fakeRunner: fixtureRunner("codex", 1, true)}
+			target := &batchFixture{fakeRunner: fixtureRunner("codex", 2, false)}
+			m := Open(path)
+			p := &Pending{Kind: "codex", From: registration(old.Conn()), To: registration(target.Conn()), Offline: true, Record: json.RawMessage(`{"session":"s"}`)}
+			if err := m.storeLive("s", p, false); err != nil {
+				t.Fatal(err)
+			}
+			m.write = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
+			var paused int
+			c := &Coordinator{
+				Moves: m,
+				Logf: func(f string, args ...any) {
+					if strings.Contains(fmt.Sprintf(f, args...), "automatic handoff paused") {
+						paused++
+					}
+				},
+			}
+			for range moveAttempts + 4 {
+				c.Pass(t.Context(), []Runner{old, target})
+				time.Sleep(time.Minute)
+			}
+			if paused != 1 || target.adopts != moveAttempts {
+				t.Fatalf("persistent ApplyBatch failure: paused=%d adopts=%d (want 1/%d)", paused, target.adopts, moveAttempts)
+			}
+		})
+	})
+}

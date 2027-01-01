@@ -308,6 +308,8 @@ func (r *Runtime) AdoptOffline(entries []harness.OfflineTransfer) (err error) {
 			s.op.Unlock()
 			if installErr != nil {
 				e.Refuse(installErr)
+			} else {
+				e.Preserved = true
 			}
 		}
 	}

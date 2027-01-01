@@ -273,6 +273,8 @@ func (r *Runtime) adoptAndSave(entries []harness.OfflineTransfer, offline bool) 
 			accepted = true
 			if ok {
 				adopted[e.SessionID] = true
+			} else {
+				e.Preserved = true
 			}
 		}
 	}

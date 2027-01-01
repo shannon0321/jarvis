@@ -153,7 +153,14 @@ func (c *Coordinator) Pass(ctx context.Context, runners []Runner) {
 		if len(w.offline) == 0 {
 			continue
 		}
-		if from, to := batch(w.source), batch(w.target); from != nil && to != nil {
+		from, fromErr := batch(w.source)
+		to, toErr := batch(w.target)
+		if fromErr != nil || toErr != nil {
+			work[i].offline = nil
+			work[i].keepRunning = true
+			continue
+		}
+		if from != nil && to != nil {
 			work[i].keepRunning = c.moveOffline(ctx, w.source, w.target, from, to, w.offline, previous) || w.keepRunning
 			work[i].offline = nil
 		}
@@ -290,7 +297,7 @@ func quietSessions(ctx context.Context, r Runner) (live, offline []string) {
 	return live, offline
 }
 
-func (c *Coordinator) moveQuiet(ctx context.Context, source, target Runner, ids []string, previous map[retryKey]retry, batch func(Runner) OfflineRunner) (moved bool) {
+func (c *Coordinator) moveQuiet(ctx context.Context, source, target Runner, ids []string, previous map[retryKey]retry, batch batchLookup) (moved bool) {
 	from, to := source.Conn(), target.Conn()
 	pair := handoff{Kind: from.Kind, From: registration(from), To: registration(to)}
 	for _, id := range ids {
@@ -390,7 +397,7 @@ func recoveryPeers(p *Pending, conns []Conn, bySerial map[int]Runner) (Runner, R
 }
 
 // finish gives each move cut after its release (Moves.Unfinished) to the current runner of its kind.
-func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int]Runner, previous map[retryKey]retry, unfinished map[string]*Pending, batch func(Runner) OfflineRunner, offline bool) {
+func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int]Runner, previous map[retryKey]retry, unfinished map[string]*Pending, batch batchLookup, offline bool) {
 	groups := make(map[handoff][]string)
 	peers := make(map[handoff][2]Runner)
 	for _, id := range slices.Sorted(maps.Keys(unfinished)) {
@@ -413,10 +420,18 @@ func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int
 		if c.deferred(id, pair, previous, source, target) {
 			continue
 		}
-		if p.Offline && (p.To == 0 || p.To == pair.To) && batch(target) != nil {
-			groups[pair] = append(groups[pair], id)
-			peers[pair] = [2]Runner{source, target}
-			continue
+		if p.Offline && (p.To == 0 || p.To == pair.To) {
+			toBatch, berr := batch(target)
+			if berr != nil {
+				c.failed(id, pair, previous)
+				c.logf("finish the move of %s to runner %d: %v", id, cur.Serial, berr)
+				continue
+			}
+			if toBatch != nil {
+				groups[pair] = append(groups[pair], id)
+				peers[pair] = [2]Runner{source, target}
+				continue
+			}
 		}
 		if err := c.recoverWithBatch(ctx, id, p, source, target, batch); err != nil && !errors.Is(err, ErrMoving) {
 			c.failed(id, pair, previous)
@@ -432,9 +447,27 @@ func (c *Coordinator) finish(ctx context.Context, conns []Conn, bySerial map[int
 		source, target := peers[pair][0], peers[pair][1]
 		var from OfflineRunner
 		if source != nil {
-			from = batch(source)
+			var fromErr error
+			from, fromErr = batch(source)
+			if fromErr != nil {
+				for _, id := range groups[pair] {
+					c.failed(id, pair, previous)
+				}
+				c.logf("runner handoff (%s): query source offline capability: %v", pair.Kind, fromErr)
+				continue
+			}
 		}
-		c.resumeOffline(ctx, source, target, from, batch(target), groups[pair], unfinished, pair, previous)
+		toBatch, toErr := batch(target)
+		if toErr != nil || toBatch == nil {
+			if toErr != nil {
+				for _, id := range groups[pair] {
+					c.failed(id, pair, previous)
+				}
+				c.logf("runner handoff (%s): query target offline capability: %v", pair.Kind, toErr)
+			}
+			continue
+		}
+		c.resumeOffline(ctx, source, target, from, toBatch, groups[pair], unfinished, pair, previous)
 	}
 }
 
@@ -442,7 +475,7 @@ func (c *Coordinator) recover(ctx context.Context, id string, p *Pending, source
 	return c.recoverWithBatch(ctx, id, p, source, target, nil)
 }
 
-func (c *Coordinator) recoverWithBatch(ctx context.Context, id string, p *Pending, source, target Runner, batch func(Runner) OfflineRunner) error {
+func (c *Coordinator) recoverWithBatch(ctx context.Context, id string, p *Pending, source, target Runner, batch batchLookup) error {
 	if target.Conn().Drain != Serving {
 		return ErrMoving
 	}
@@ -475,14 +508,21 @@ func (c *Coordinator) recoverWithBatch(ctx context.Context, id string, p *Pendin
 		}
 		var from OfflineRunner
 		if source != nil && source.Conn().Serial != cur.Serial {
-			from = batch(source)
+			var fromErr error
+			from, fromErr = batch(source)
+			if fromErr != nil {
+				return fromErr
+			}
 		}
 		entries := []OfflineMove{{ID: id, Epoch: curEpoch + 1, Record: p.Record, Before: p.Before}}
 		released, changed, err := c.commitOffline(ctx, source, target, from, entries, pair)
 		var moved []string
 		var waits map[string]*adoptionWait
 		if len(released) != 0 {
-			if to := batch(target); to != nil {
+			to, toErr := batch(target)
+			if toErr != nil {
+				err = toErr
+			} else if to != nil {
 				reply, failure := offlineCall(ctx, to.AdoptOffline, released)
 				err = failure
 				if err == nil && c.retainedWriter(ctx, target, reply[0], pair) {
@@ -503,9 +543,12 @@ func (c *Coordinator) recoverWithBatch(ctx context.Context, id string, p *Pendin
 				waits = map[string]*adoptionWait{id: adoptionWaiting(id, pair, source, target, err)}
 			}
 		}
-		c.completeOffline(entries, moved, changed, waits, cur)
+		saveErr := c.completeOffline(entries, moved, changed, waits, cur, pair, nil, false)
 		if err != nil {
 			return err
+		}
+		if saveErr != nil {
+			return saveErr
 		}
 		if len(moved) != 0 {
 			return nil
@@ -529,7 +572,11 @@ func (c *Coordinator) recoverWithBatch(ctx context.Context, id string, p *Pendin
 	}
 	var toBatch OfflineRunner
 	if p.LegacySource || p.Before != nil {
-		toBatch = batch(target)
+		var berr error
+		toBatch, berr = batch(target)
+		if berr != nil {
+			return berr
+		}
 	}
 	if p.LegacySource && p.Before == nil && toBatch != nil {
 		before, retained, err := c.observeLegacyTarget(ctx, id, curEpoch, pair, source, target, toBatch)

@@ -12,11 +12,12 @@ import (
 
 // OfflineMove carries an individual receipt even though its RPC and disk writes are shared with other sessions.
 type OfflineMove struct {
-	ID     string
-	Epoch  int64
-	Record json.RawMessage
-	Err    *rpc.Error
-	Before *string
+	ID        string
+	Epoch     int64
+	Record    json.RawMessage
+	Err       *rpc.Error
+	Before    *string
+	Preserved bool
 }
 
 // OfflineRunner exposes the optional batch protocol. It releases only sessions without a live native process.
@@ -27,30 +28,56 @@ type OfflineRunner interface {
 	SnapshotOffline(context.Context, []OfflineMove) ([]OfflineMove, error)
 }
 
-func newBatchPeers(ctx context.Context) func(Runner) OfflineRunner {
+// checkedOfflineRunner distinguishes an RPC error during capability discovery from an authoritative false answer.
+type checkedOfflineRunner interface {
+	OfflineRunner
+	CheckOfflineBatch(context.Context) (bool, error)
+}
+
+type batchLookup func(Runner) (OfflineRunner, error)
+
+func newBatchPeers(ctx context.Context) batchLookup {
 	peers := make(map[int]OfflineRunner)
-	return func(r Runner) OfflineRunner {
+	return func(r Runner) (OfflineRunner, error) {
 		serial := r.Conn().Serial
 		if batch, checked := peers[serial]; checked {
-			return batch
+			return batch, nil
+		}
+		if checked, ok := r.(checkedOfflineRunner); ok {
+			probe, cancel := context.WithTimeout(ctx, CallWait)
+			supported, err := checked.CheckOfflineBatch(probe)
+			cancel()
+			if err != nil {
+				// Never cache a failed capability RPC as false.
+				return nil, err
+			}
+			if supported {
+				peers[serial] = checked
+			} else {
+				peers[serial] = nil
+			}
+			return peers[serial], nil
 		}
 		peers[serial] = nil
 		if batch, ok := r.(OfflineRunner); ok {
 			probe, cancel := context.WithTimeout(ctx, CallWait)
-			defer cancel()
-			if batch.SupportsOfflineBatch(probe) {
+			supported := batch.SupportsOfflineBatch(probe)
+			cancel()
+			if supported {
 				peers[serial] = batch
 			}
 		}
-		return peers[serial]
+		return peers[serial], nil
 	}
 }
 
 // moveOffline reports progress or a fresh admission on the source. Either clears its retirement timer.
-func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, ids []string, previous map[retryKey]retry) bool {
+func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, from, to OfflineRunner, ids []string, previous map[retryKey]retry) (progress bool) {
 	src, dst := source.Conn(), target.Conn()
 	pair := handoff{Kind: src.Kind, From: registration(src), To: registration(dst)}
 	entries := make([]OfflineMove, 0, len(ids))
+	legacySource := !supportsOwnershipEpoch(source)
+	var working bool
 	for _, id := range ids {
 		if c.Moves.confirmed(id, pair) && target.Owns(id) {
 			continue
@@ -58,16 +85,34 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 		if c.deferred(id, pair, previous, source, target) {
 			continue
 		}
-		if epoch, _, ok := c.reserve(id, src, dst); ok {
+		var (
+			epoch int64
+			ok    bool
+		)
+		if legacySource {
+			var busy bool
+			epoch, _, ok, busy = c.reserveLegacy(id, src, dst)
+			if busy {
+				working = true
+				continue
+			}
+		} else {
+			epoch, _, ok = c.reserve(id, src, dst)
+		}
+		if ok {
 			entries = append(entries, OfflineMove{ID: id, Epoch: epoch})
 		}
 	}
 	if len(entries) == 0 {
-		return false
+		return working
 	}
 	var moved, changed []string
 	var waits map[string]*adoptionWait
-	defer func() { c.completeOffline(entries, moved, changed, waits, dst) }()
+	defer func() {
+		if err := c.completeOffline(entries, moved, changed, waits, dst, pair, previous, true); err != nil {
+			progress = false
+		}
+	}()
 	reply, err := offlineCall(ctx, func(ctx context.Context, entries []OfflineMove) ([]OfflineMove, error) {
 		return from.ReleaseOffline(ctx, entries, false)
 	}, entries)
@@ -76,7 +121,6 @@ func (c *Coordinator) moveOffline(ctx context.Context, source, target Runner, fr
 		return true
 	}
 	released := reply[:0]
-	var working bool
 	for _, e := range reply {
 		switch {
 		case e.Err == nil && len(e.Record) != 0 && string(e.Record) != "null":
@@ -142,10 +186,9 @@ func (c *Coordinator) resumeOffline(ctx context.Context, source, target Runner, 
 		return
 	}
 	moved, changed, waits := c.transferOffline(ctx, source, target, from, to, entries, pair, previous)
-	if len(moved) != 0 || len(changed) != 0 {
+	if err := c.completeOffline(entries, moved, changed, waits, target.Conn(), pair, previous, true); err == nil && (len(moved) != 0 || len(changed) != 0) {
 		delete(c.wedged, pair.From)
 	}
-	c.completeOffline(entries, moved, changed, waits, target.Conn())
 }
 
 // retainedWriter reconciles a command admitted on the target between
@@ -248,10 +291,36 @@ func (c *Coordinator) commitOffline(ctx context.Context, source, target Runner, 
 	return released, changed, failed
 }
 
-func (c *Coordinator) completeOffline(entries []OfflineMove, moved, changed []string, waits map[string]*adoptionWait, target Conn) {
-	if err := c.Moves.ApplyBatch(entries, moved, changed, waits, registration(target)); err != nil {
-		c.logf("keep the epochs of %d offline sessions: %v", len(moved), err)
+func (c *Coordinator) completeOffline(entries []OfflineMove, moved, changed []string, waits map[string]*adoptionWait, target Conn, pair handoff, previous map[retryKey]retry, recordRetry bool) error {
+	err := c.Moves.ApplyBatch(entries, moved, changed, waits, registration(target))
+	if err == nil {
+		return nil
 	}
+	c.logf("keep the epochs of %d offline sessions: %v", len(moved), err)
+	if recordRetry {
+		recorded := make(map[string]bool, len(moved)+len(changed)+len(waits))
+		mark := func(id string) {
+			if !recorded[id] {
+				recorded[id] = true
+				c.failed(id, pair, previous)
+			}
+		}
+		for _, id := range moved {
+			mark(id)
+		}
+		for _, id := range changed {
+			mark(id)
+		}
+		for id := range waits {
+			mark(id)
+		}
+		if len(recorded) == 0 {
+			for _, e := range entries {
+				mark(e.ID)
+			}
+		}
+	}
+	return err
 }
 
 func (c *Coordinator) batchFailed(action string, pair handoff, entries []OfflineMove, previous map[retryKey]retry, err error) {
