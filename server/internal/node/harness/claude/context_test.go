@@ -94,6 +94,12 @@ func TestClaudeIdleStartReadsContextFromInitializeBeforeAnyTurn(t *testing.T) {
 		c.Spawner = child
 	})
 	_ = take(t, f.ctx, f.hello)
+	// The runtime lists sessions after hello returns. Finish that exchange before
+	// starting a session so the initial list cannot repeat its pre-summary row.
+	var initial struct{ Sessions []proto.Session }
+	if e := take(t, f.ctx, f.events); e.kind != "runtime.sessions" || json.Unmarshal(e.raw, &initial) != nil || len(initial.Sessions) != 0 {
+		t.Fatalf("expected an empty session list after hello, got %s: %s", e.kind, e.raw)
+	}
 	p := f.start(t, "", nil)
 	var catalog proto.RuntimeCatalog
 	f.call(t, proto.MethodSessionCatalog, map[string]string{"session_id": sid}, &catalog)
@@ -101,8 +107,9 @@ func TestClaudeIdleStartReadsContextFromInitializeBeforeAnyTurn(t *testing.T) {
 		t.Fatalf("commands before the first turn: %+v", catalog.Commands)
 	}
 	row := waitRow(t, f, func(row proto.Session) bool { return !row.Starting })
-	if got := contextpolicy.Project(row); got.ContextWindow != 512000 || got.LimitTokens != 0 || got.UsedTokens != nil {
-		t.Fatalf("declared window before the summary = %+v", got)
+	if got := contextpolicy.Project(row); row.Status != proto.StatusIdle || got.State != contextpolicy.AwaitingConfirmation ||
+		got.ContextWindow != 512000 || got.LimitTokens != 0 || got.UsedTokens != nil {
+		t.Fatalf("declared window before the summary: status %s, context %+v", row.Status, got)
 	}
 	p.summarize(t, f.ctx, 0, 400000, 367000)
 	f.confirmed(t, proto.StatusIdle, 0, 367000)
