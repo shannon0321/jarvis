@@ -123,13 +123,14 @@ describe("the phone composer", () => {
   it("closes on Back as its collapse button does, staying on the page; collapsed, it takes its entry back off (#11442)", async () => {
     narrow = true;
     const at = location.href;
+    const nextPop = () => new Promise<void>((resolve) => addEventListener("popstate", () => resolve(), { once: true }));
     act(() => root.render(<Composer draftKey="k-back" placeholder="" onSend={async () => true} />));
     type(lines(9));
     act(() => expandButton()!.click());
     expect(onOverlayEntry()).toBe(true);
     editor()!.querySelector("textarea")!.setSelectionRange(12, 12);
     await act(async () => {
-      const popped = new Promise((r) => addEventListener("popstate", r, { once: true }));
+      const popped = nextPop();
       history.back();
       await popped;
     });
@@ -141,10 +142,10 @@ describe("the phone composer", () => {
 
     act(() => expandButton()!.click());
     expect(onOverlayEntry()).toBe(true);
+    const collapsePop = nextPop();
     act(() => document.querySelector<HTMLButtonElement>('[data-testid="composer-collapse"]')!.click());
     expect(editor()).toBeNull();
-    // back-close's 0 ms timer, then the Back it causes
-    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    await act(() => collapsePop);
     expect(onOverlayEntry()).toBe(false);
     expect(location.href).toBe(at);
   });
