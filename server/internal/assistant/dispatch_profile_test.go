@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/taskleader"
+	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -207,17 +208,49 @@ func TestPairedSupervisorSharesFollowUpAndTakesItBackWithoutRestart(t *testing.T
 			synctest.Wait()
 			return mustTodo(t, s, title), answer
 		}
-		prior, initial := plan("Draft notes", map[string]any{"supervisor": true})
-		checkPlanSupervisor(t, initial, prior.ID, "You supervise this task")
+		// Hold both starts so the receipt precedes the worker binding, then let only the worker bind.
+		start := make(chan struct{}, 1)
+		f.mu.Lock()
+		f.beforeNodeCall = map[string]func(){DeviceSessionStart: func() { <-start }}
+		f.mu.Unlock()
+		queued, initial := plan("Draft notes", map[string]any{"supervisor": true})
+		started, err := s.loadPlan(t.Context(), queued.PlanID)
+		start <- struct{}{}
+		synctest.Wait()
+		prior := todoNow(s, queued.ID)
+		_, seated := supervisorAgentOf(s, root.ID)
+		close(start)
+		synctest.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPlanSupervisor(t, initial, queued.ID, "You supervise this task")
+		if len(queued.Agents) != 0 || supervisorOf(queued) != "conv1" || !strings.Contains(initial, "supervisor Agent is pending") ||
+			!strings.Contains(initial, "Main directly supervises 1 open piece") {
+			t.Fatalf("queued owner %q, agents %v: %s", supervisorOf(queued), queued.Agents, initial)
+		}
+		if len(prior.Agents) != 1 || seated || supervisorOf(prior) != "conv1" {
+			t.Fatalf("worker binding changed supervision: owner %q, seated %v, agents %v", supervisorOf(prior), seated, prior.Agents)
+		}
+		lead, active := supervisorAgentOf(s, root.ID)
+		ref := leaderRef(lead.MachineID, lead.SessionID)
+		if !active || supervisorOf(todoNow(s, prior.ID)) != ref {
+			t.Fatalf("paired supervisor %q did not take over the worker", ref)
+		}
+		// Project the same dispatch if its supervisor finished starting before the receipt.
+		receipt, _ := s.planReceipts(t.Context(), "conv1", started, nil, nil)
+		confirmed := prompts.RenderPlanReceipt(receipt)
+		checkPlanSupervisor(t, confirmed, prior.ID, "A supervisor Agent supervises this task")
+		if strings.Contains(confirmed, "pending") || !strings.Contains(confirmed, "Main directly supervises 0 open piece") {
+			t.Fatalf("confirmed handoff: %s", confirmed)
+		}
 		// The session inventory has not caught up with the successful start.
 		if err := s.startSeat(root.ID); err != nil {
 			t.Fatal(err)
 		}
-		lead, _ := supervisorAgentOf(s, root.ID)
-		ref := leaderRef(lead.MachineID, lead.SessionID)
-		starts := f.started()
-		if len(starts) != 2 || starts[1]["model"] != tiers["supervisor-project"].Model || supervisorOf(todoNow(s, prior.ID)) != ref {
-			t.Fatalf("initial worker did not get its paired supervisor: %q", ref)
+		starts, want := f.started(), tiers["supervisor-project"]
+		if len(starts) != 2 || starts[1]["launcher"] != want.Launcher || starts[1]["model"] != want.Model || starts[1]["effort"] != want.Effort || supervisorOf(todoNow(s, prior.ID)) != ref {
+			t.Fatalf("initial worker did not keep its paired supervisor: %q, starts %v", ref, starts)
 		}
 		row := boxAgent(lead.SessionID)
 		row.Launcher, row.Model, row.Effort = starts[1]["launcher"].(string), starts[1]["model"].(string), starts[1]["effort"].(string)
