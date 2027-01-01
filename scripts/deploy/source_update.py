@@ -291,8 +291,9 @@ class Live:
     def __init__(self, root, config, databases):
         self.root, self.config, self.databases = root, config, databases
 
-    def read(self, path, deadline):
-        body, headers = release_report.request(self.config, path, path.startswith("/api/"), min(1, remaining(deadline)))
+    def read(self, path, deadline, *, timeout=None):
+        cap = (4 if path.startswith("/api/v1/assistant/tasks") else 1) if timeout is None else timeout
+        body, headers = release_report.request(self.config, path, path.startswith("/api/"), min(cap, remaining(deadline)))
         return (json.loads(body) if path.startswith("/api/") else body), headers
 
     def fleet_platforms(self):
@@ -1134,12 +1135,13 @@ class Executor:
             for mid, _ in self.members(pending):
                 self.probe(pending, deadline, mid)
             self.observe_clients(generation, pending, joined, deadline, revision, released=True)
+        grace_until = (min(time.monotonic() + 0.25, deadline - 1.5)
+                       if allow_abandoned_held and pending["phase"] == "reverting" else None)
         for mid, member in self.members(pending):
-            if allow_abandoned_held and pending["phase"] == "reverting":
-                grace = min(time.monotonic() + 1.0, deadline - 1.0)
-                if grace > time.monotonic():
+            if grace_until is not None:
+                if any(r["state"] == "held" for r in member["manager_drain"]["receipts"]) and grace_until > time.monotonic():
                     try:
-                        self.drain_snapshot(pending, grace, mid)
+                        self.drain_snapshot(pending, grace_until, mid)
                         continue
                     except TimeoutError:
                         remaining(deadline)

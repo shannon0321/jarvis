@@ -208,9 +208,9 @@ authenticates with `manager_drain_v1` and a live control-socket generation befor
 Manager cut. When the serving local resident already advertises `manager_drain_v1`, validate the stored
 candidate node executable up front and defer replacing the installed local node executable until after
 Manager handover settlement is durable, while the resident itself defers binary reload while an unsettled
-Manager handover drain is active. Wrap read-only handover work observations (`observe_work`) in `observe()`
-so transient cold-start HTTP timeouts retry within the existing transaction deadline instead of aborting
-early. During recovery of a pre-watch withdrawal where the Manager executable
+Manager handover drain is active. Wrap read-only handover work observations (`observe_work`) in `observe()` and allow `/api/v1/assistant/tasks`
+reads up to 4 seconds within the remaining transaction deadline so slow cold-start schedule projections and
+transient HTTP errors recover within the existing deadline instead of aborting early at 1 second. During recovery of a pre-watch withdrawal where the Manager executable
 and live service remained untouched, zero local receipts were recorded, and the local resident already
 promoted to the verified candidate executable, recovery may re-pin the local drain to that promoted
 resident so `OpenHandover` proves zero unresolved sealed ledger entries and all remote peers settle

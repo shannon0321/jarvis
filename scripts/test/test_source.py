@@ -2146,9 +2146,35 @@ class SourceBridge(unittest.TestCase):
             self.executor.observe_work(pending, "rejoined", _time.monotonic() + 5)
             self.assertEqual(calls, 3)
 
+    def test_live_read_allows_slow_assistant_tasks_and_keeps_fast_probe_cap(self):
+        now = 200.0
+        seen = []
+        live = source.update.Live(self.base.root, {}, {})
+
+        def fake_request(config, path, token, timeout, payload=None):
+            seen.append((path, timeout))
+            if path.startswith("/api/v1/assistant/tasks") and timeout <= 1.0:
+                raise TimeoutError("timed out")
+            if path.startswith("/api/v1/assistant/tasks"):
+                return json.dumps(dict(tasks=[])).encode(), {}
+            return json.dumps(dict(ok=True)).encode(), {}
+
+        with patch.object(source.release_report, "request", side_effect=fake_request), \
+                patch.object(source.update.time, "monotonic", return_value=now):
+            # Slow >1s /api/v1/assistant/tasks read succeeds with min(4, remaining(deadline)).
+            tasks_view, _ = live.read("/api/v1/assistant/tasks?manager=assistant", now + 5.0)
+            self.assertEqual(tasks_view, dict(tasks=[]))
+            self.assertAlmostEqual(seen[-1][1], 4.0)
+            # Clamped to remaining(deadline) when < 4s remain.
+            live.read("/api/v1/assistant/tasks?manager=assistant", now + 2.5)
+            self.assertAlmostEqual(seen[-1][1], 2.5)
+            # Fast probes keep the 1s cap.
+            live.read("/api/v1/health?source_probe=1", now + 5.0)
+            self.assertAlmostEqual(seen[-1][1], 1.0)
+
     def test_recover_settles_abandoned_held_receipts_and_cycles_legacy_resident(self):
         import time as _time
-        for mode in ("new_resident", "legacy_resident", "uncertain_still_blocks"):
+        for mode in ("new_resident", "legacy_resident", "tight_budget", "uncertain_still_blocks"):
             with self.subTest(mode=mode):
                 self.events.clear()
                 self.pre_watch_rollback_blocked_state()
@@ -2168,6 +2194,7 @@ class SourceBridge(unittest.TestCase):
                 self.executor.persist()
                 local_state = dict(version="old", gen="wedged-old", conn="old1", cycles=[])
                 now = [100.0]
+                remote_timeouts = []
 
                 def fake_mono():
                     return now[0]
@@ -2195,7 +2222,7 @@ class SourceBridge(unittest.TestCase):
                         if pin and pin["resident_generation"] == local_state["gen"] and pin["version"] == local_state["version"]:
                             released = p.get("manager_release") == dict(
                                 resident_generation=local_state["gen"], manager_connection=local_state["conn"])
-                            settled_flag = (mode == "new_resident") and p.get("resident_settled", False) and released
+                            settled_flag = (mode in ("new_resident", "tight_budget")) and p.get("resident_settled", False) and released
                             reply.update(manager_drain_epoch=p["epoch"], settled=settled_flag,
                                          manager_drain=dict(epoch=p["epoch"], phase=p["phase"],
                                                             released=released, inventory_complete=True,
@@ -2217,6 +2244,8 @@ class SourceBridge(unittest.TestCase):
                     return data, headers
 
                 def relay(config, path, token, timeout, payload):
+                    if "/remote/node-update/drain" in path:
+                        remote_timeouts.append(timeout)
                     if "/local/node-update/sessions" in path:
                         return json.dumps(dict(sessions=[], update_busy=False)).encode(), {}
                     return orig_relay(config, path, token, timeout, payload)
@@ -2229,21 +2258,28 @@ class SourceBridge(unittest.TestCase):
                     budget_mock.return_value.__enter__.return_value = None
                     budget_mock.return_value.__exit__.return_value = False
                     self.base.control.side_effect = control
+                    budget_seconds = 1.4 if mode == "tight_budget" else 4.95
                     if mode == "uncertain_still_blocks":
                         with self.assertRaisesRegex(RuntimeError, "rollback_blocked"):
-                            self.executor.recover(now[0] + 4.95)
+                            self.executor.recover(now[0] + budget_seconds)
                         saved = json.loads(self.executor.receipt.read_bytes())["pending"]
                         self.assertEqual(saved["phase"], "rollback_blocked")
                         self.assertFalse(saved.get("resident_settled"))
                     else:
-                        self.executor.recover(now[0] + 4.95)
+                        self.executor.recover(now[0] + budget_seconds)
                         self.assertNotIn("pending", self.executor.state)
                         self.assertEqual(self.installed("personad"), "old")
-                        if mode == "new_resident":
+                        if mode == "tight_budget":
+                            self.assertAlmostEqual(now[0], 100.0)
+                        elif mode == "new_resident":
+                            self.assertLessEqual(now[0] - 100.0, 0.35)
                             self.assertEqual(local_state["cycles"], [])
+                            self.assertTrue(all(t >= 1.5 for t in remote_timeouts))
                         else:
+                            self.assertLessEqual(now[0] - 100.0, 0.35)
                             self.assertEqual(local_state["cycles"], ["old->next", "next->old"])
                             self.assertNotEqual(local_state["gen"], "wedged-old")
+                            self.assertTrue(all(t >= 1.5 for t in remote_timeouts))
 
 
 class SourceProbes(unittest.TestCase):
