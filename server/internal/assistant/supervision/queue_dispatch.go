@@ -15,7 +15,7 @@ type DigestEffects[S QueuedSignal[S]] interface {
 	ConversationDeliveryEffects[S]
 	Available(context.Context, string) bool
 	WithoutMain(context.Context, S, func(string) bool) bool
-	Prepare(context.Context, func(string) bool) DigestRoutes
+	Prepare(context.Context, func(string) bool) (routes DigestRoutes, main string)
 	DeliverLeader(context.Context, LeaderTarget, []S, time.Time)
 	// LeaderWaits: routine news for a supervisor Agent, the first of it raised at since, waits for more.
 	LeaderWaits(ctx context.Context, to LeaderTarget, since, now time.Time) bool
@@ -24,7 +24,7 @@ type DigestEffects[S QueuedSignal[S]] interface {
 }
 
 // Dispatch gathers one due batch, then routes it without holding the shared review lock.
-func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, machine, main string, p QueueTiming[S], effects DigestEffects[S]) {
+func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, machine, initialMain string, p QueueTiming[S], effects DigestEffects[S]) {
 	gating := p.Batch > 0 || p.Cooldown > 0 // a recipient's routine signals may be held (gateDigestBatches)
 	mu.Lock()
 	b.Timer, b.TimerAt = nil, time.Time{}
@@ -62,7 +62,7 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 	// (#10126): the rest goes there now.
 	waits := map[string]bool{}
 	for _, g := range list {
-		if g.Deliverable() && (machine == "" || main == "" && !effects.WithoutMain(ctx, g, there)) {
+		if g.Deliverable() && (machine == "" || initialMain == "" && !effects.WithoutMain(ctx, g, there)) {
 			waits[g.QueueID()] = true
 		}
 	}
@@ -99,7 +99,7 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 		mu.Unlock()
 		switch {
 		case away.IsZero():
-		case main != "":
+		case initialMain != "":
 			d.logf("supervise: main conversation found after %s; telling what waited", now.Sub(away).Round(time.Second))
 		default:
 			d.logf("supervise: what waited %s goes to the conversations that dispatched it", now.Sub(away).Round(time.Second))
@@ -153,7 +153,7 @@ func (b *Queue[S]) Dispatch(ctx context.Context, d *Domain, mu sync.Locker, mach
 	var leaderOrder []LeaderTarget
 	var wait []S     // with no main conversation, what nobody else can be told either (routeTo)
 	var absorbed []S // those that wake nobody (taskleader.Absorbed, DigestRoutes.Settled)
-	routes := effects.Prepare(ctx, there)
+	routes, main := effects.Prepare(ctx, there)
 	mu.Lock()
 	for _, g := range list {
 		b.Sent[g.QueueID()] = g.SignalValue().Key

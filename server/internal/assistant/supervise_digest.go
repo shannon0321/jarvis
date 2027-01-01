@@ -126,10 +126,13 @@ func (r *digestRun) Available(ctx context.Context, to string) bool {
 	return ok && c.Assistant && !c.IsSubagent && r.s.conversationAvailable(ctx, m, to) == nil && r.s.conversationIDAvailable(ctx, to) == nil
 }
 
-func (r *digestRun) Prepare(ctx context.Context, there func(string) bool) supervision.DigestRoutes {
+func (r *digestRun) Prepare(ctx context.Context, there func(string) bool) (supervision.DigestRoutes, string) {
 	r.web = r.s.webBase(ctx)
 	r.s.rehomeLeaderlessWorkers(ctx)
-	return digestRoutes{s: r.s, settings: r.settings, available: there}
+	// Handover can enqueue the successor's closeout after the initial availability
+	// check. Bind routing and delivery to the same Main after claiming the batch.
+	r.settings = r.s.settings(ctx)
+	return digestRoutes{digestRun: r, available: there}, r.settings.Main
 }
 
 func (r *digestRun) Retire(ctx context.Context, signals []superviseSignal, receipt supervision.DigestRetirement) {
@@ -153,8 +156,7 @@ func (r *digestRun) ScheduleLocked(now time.Time) { r.s.scheduleDigestLocked(now
 func (r *digestRun) RetryLocked()                 { r.s.retryDigestLocked(r.s.superviseTimings().urgent) }
 
 type digestRoutes struct {
-	s         *Service
-	settings  Settings
+	*digestRun
 	available func(string) bool
 }
 
