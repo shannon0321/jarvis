@@ -30,6 +30,13 @@ func (l *Launches) Track(id string) func() {
 	}
 }
 
+// Active reports whether the Manager is still settling a launch for this task.
+func (l *Launches) Active(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.active[id] > 0
+}
+
 func (l *Launches) State(id string, blockers []string, assigned bool, queue *TaskQueue) assistantwire.TodoLaunchState {
 	if len(blockers) > 0 {
 		return assistantwire.TodoLaunchWaiting
@@ -40,10 +47,7 @@ func (l *Launches) State(id string, blockers []string, assigned bool, queue *Tas
 	if queue != nil && !queue.Claimed {
 		return assistantwire.TodoLaunchQueued
 	}
-	l.mu.Lock()
-	active := l.active[id] > 0
-	l.mu.Unlock()
-	if active {
+	if l.Active(id) {
 		return assistantwire.TodoLaunchStarting
 	}
 	if queue != nil {

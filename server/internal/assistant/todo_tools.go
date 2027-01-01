@@ -1016,6 +1016,7 @@ func (s *Service) todoLineData(t Todo) todoread.LineData {
 	return todoread.LineData{ID: t.ID, Title: t.Title, Failed: t.StartError != "", Done: t.DoneAt != nil,
 		Concern: t.IsConcern(), Task: t.Origin != "" || t.Supervision != nil, Project: t.Project, Piece: pieceLine(t), Pinned: t.PinnedAt != nil,
 		RemindAt: t.RemindAt, Reminded: t.RemindedAt != nil, Live: live, LiveKnown: known, Stalled: s.supervise.stalls.Words(t.ID, time.Now()),
+		Starting:        pendingTodoStart(t) && s.tasks.launches.Active(t.ID),
 		ResponsibleKind: kind, ResponsibleName: name}
 }
 

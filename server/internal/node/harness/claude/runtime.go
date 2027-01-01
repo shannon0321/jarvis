@@ -25,9 +25,6 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// A cold wrapper can take longer to give its model catalog than a running CLI.
-const startupTimeout = 40 * time.Second
-
 type Clock interface{ Now() time.Time }
 
 type wallClock struct{}
@@ -991,7 +988,10 @@ func (c *connection) queryModels(ctx context.Context, l LauncherSpec, cwd string
 	}
 	defer w.stop()
 	go c.follow(nil, w)
-	raw, err := w.control(ctx, startupTimeout, map[string]any{"subtype": "initialize"})
+	raw, err := w.control(ctx, modelcatalog.ProbeTimeout, map[string]any{"subtype": "initialize"})
+	if errors.Is(err, io.EOF) && w.gone() {
+		return nil, harness.LaunchFailed(l.Name, w.ending(c.cfg.Clock.Now()))
+	}
 	if err != nil {
 		return nil, err
 	}

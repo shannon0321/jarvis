@@ -949,12 +949,11 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), taskStartTimeout)
 	defer cancel()
+	// Ordinary starts also have a gap between dispatch and the first worker binding.
+	// Register before claiming a queue entry and keep it visible until settlement.
+	done := s.tasks.launches.Track(t.TodoID)
 	push := func() {}
-	if prerequisites {
-		// Register before committing a queue claim so an explicit plan cannot see it as settled mid-launch.
-		done := s.tasks.launches.Track(t.TodoID)
-		defer func() { done(); push() }()
-	}
+	defer func() { done(); push() }()
 	if prerequisites && t.Queue != nil && !t.Queue.Claimed {
 		queued := t.Queue
 		if !s.claimRequestStart(ctx, &t) {

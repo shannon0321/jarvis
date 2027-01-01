@@ -133,6 +133,7 @@ type LineData struct {
 	// LiveKnown (the supervision watch looked at it); Stalled is why nothing moves it ("" when something does).
 	Live      int
 	LiveKnown bool
+	Starting  bool
 	Stalled   string
 }
 
@@ -166,6 +167,9 @@ func Line(d LineData, loc *time.Location, layout string) string {
 	}
 	if d.LiveKnown && !d.Done {
 		fmt.Fprintf(&b, " · worker_live=%d", d.Live)
+	}
+	if d.Starting {
+		b.WriteString(" · worker_starting=true")
 	}
 	if d.Stalled != "" && !d.Done {
 		fmt.Fprintf(&b, " · stalled: %s", d.Stalled)

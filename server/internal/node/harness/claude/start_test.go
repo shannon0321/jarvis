@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,15 +22,16 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/rpc"
 )
 
-// launcherFake plays a launcher. The launches up to ends take a second, in which their pipe takes what it is given, then
-// print prints and end before the CLI's first frame. A later one runs a CLI, which answers the driver's requests.
+// launcherFake accepts writes and exits before the first frame until the configured
+// failures run out. Later launches answer the driver's requests.
 type launcherFake struct {
 	mu       sync.Mutex
 	ends     int
-	prints   []string // on stderr and stdout, by a launch that ends
-	dies     string   // a frame that the CLI gives as it is asked anything, before it ends
-	prelude  string   // a frame emitted before stalling when silent is true
-	silent   bool     // the launcher neither ends nor runs a CLI
+	lifetime time.Duration // time before a failed launch exits, one second by default
+	prints   []string      // on stderr and stdout, by a launch that ends
+	dies     string        // a frame that the CLI gives as it is asked anything, before it ends
+	prelude  string        // a frame emitted before stalling when silent is true
+	silent   bool          // the launcher neither ends nor runs a CLI
 	launches int
 	given    []string // every line that any process was given
 	last     *launchedFake
@@ -61,7 +63,7 @@ func (l *launcherFake) Spawn(_ context.Context, spec LaunchSpec) (Process, error
 		p.exit = errors.New("exit status 1")
 	}
 	if fails {
-		time.AfterFunc(time.Second, func() {
+		time.AfterFunc(cmp.Or(l.lifetime, time.Second), func() {
 			for _, line := range prints {
 				_, _ = fmt.Fprintln(spec.Stderr, line)
 				_, _ = fmt.Fprintln(p.outW, line)
@@ -285,6 +287,31 @@ func messages(items []proto.Item, client string) (n int) {
 		}
 	}
 	return n
+}
+
+func TestSlowLauncherExitReportsItsFailureOnTheFirstAttempt(t *testing.T) {
+	for _, method := range []string{"launchers.models", "session.start"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const duration = 25 * time.Second
+				f := launchedBy(t, &launcherFake{ends: 4, lifetime: duration, prints: []string{"proxy connection failed for private.example"}})
+				params := map[string]string{"launcher": "wrapped"}
+				if method == "session.start" {
+					params = launchInputs[0].params
+				}
+				began := time.Now()
+				err := f.peer.Call(t.Context(), method, params, nil)
+				lines, launches := f.told(launchPrompt)
+				refused := rpc.ErrorFrom(err)
+				var data struct{ Delivered, Launcher, Detail string }
+				if refused == nil || refused.Code != proto.CodeLaunchFailed || json.Unmarshal(refused.Data, &data) != nil ||
+					data.Delivered != "none" || data.Launcher != "wrapped" || data.Detail != "exit status 1 after 25s: network check failed" ||
+					strings.Contains(refused.Message, "private.example") || lines != 0 || launches != 1 || time.Since(began) != duration {
+					t.Fatalf("%s: %v (%+v), %d launches in %s, sent %d times", method, err, data, launches, time.Since(began), lines)
+				}
+			})
+		})
+	}
 }
 
 func TestALauncherThatNeverComesUpFailsTheStartWithNothingDelivered(t *testing.T) {

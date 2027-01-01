@@ -19,6 +19,9 @@ const SessionOpenTimeout = 2 * time.Minute
 // makes before running it is refused. The headless chat starts its own again by
 // the same rule (node/assistant_start.go).
 const (
+	// EarlyExitWindow covers short failures such as a CLI being replaced during an update.
+	// It limits retries after an exit, never the time a live process has to answer.
+	EarlyExitWindow  = 8 * time.Second
 	LaunchRetries    = 3
 	LaunchRetryDelay = 2 * time.Second
 )

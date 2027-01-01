@@ -101,9 +101,10 @@ func (c *connection) answered(ctx context.Context, s *session, launcher string) 
 		w.stop()
 		return harness.LaunchTimedOut(launcher)
 	}
-	detail := w.ending(c.cfg.Clock.Now())
+	now := c.cfg.Clock.Now()
+	detail := w.ending(now)
 	failed := harness.LaunchFailed(launcher, detail)
-	if w.heard.Load() {
+	if w.heard.Load() || now.Sub(w.born) >= harness.EarlyExitWindow {
 		return failed
 	}
 	return &harness.FailedLaunch{Detail: detail, Err: failed}

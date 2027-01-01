@@ -31,7 +31,7 @@ const assistantShellReady = "__PERSONA_ASSISTANT_SHELL_READY__"
 // assistantStartWait: how long a send that started a fresh process waits for its first output before answering. A
 // launcher that cannot start (its node socket gone, a shell error) exits within a second or two; the message written
 // to it is lost, so the send fails with what it printed instead of leaving the message at "Delivering" for good.
-var assistantStartWait = 8 * time.Second
+const assistantStartWait = harness.EarlyExitWindow
 
 // A launcher whose command is missing for a moment is started again a few times before the send fails (#2581):
 // Claude Code's auto-updater reinstalls it with npm, which moves the old install away and writes the new one about
