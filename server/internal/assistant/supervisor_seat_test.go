@@ -368,6 +368,7 @@ func TestASupervisorsMachineExecReachesOnlyItsWorkersComputers(t *testing.T) {
 func TestAChoiceACutOffManagerSavedIsCompletedAfterARestart(t *testing.T) {
 	store := todoTestDB(t)
 	s, f, root, parts := seatRequest(t, store, "page", "tests")
+	requestTestIdle(t, s)
 	if _, err := s.editTodo(t.Context(), root.ID, managerstore.TodoEdit{SupervisorChoice: new(string(taskleader.ByAgent))}); err != nil {
 		t.Fatal(err)
 	}
