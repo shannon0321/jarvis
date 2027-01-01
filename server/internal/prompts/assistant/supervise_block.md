@@ -4,7 +4,7 @@
 {{chomp (indent "   " .Detail)}}{{end}}{{end}}{{end}}{{with .SpecChange}}
    Specification updated (rev {{.Seen}} → {{.Current}}): Main updated this to-do's goal, background or acceptance criteria since your last check. Call todo_get(id="{{.TodoID}}") first to read the current specification and align your review to it.
 {{- end}}{{with .Facts}}
-   spec_rev={{.Revision}}. Reports require independent checks. Recheck missing, conflicting, expired or live evidence.{{range .Lines}}{{if not .Unchanged}}
+   spec_rev={{.Revision}}.{{range .Lines}}{{if not .Unchanged}}
    #{{.Number}} [{{.State}}] source={{ctx (or .Source "ledger")}}{{if .Verifier}} observation={{.Result}} subject_fingerprint={{printf "%q" .Fingerprint | ctx}} verifier={{ctx .Verifier}} policy={{.Policy}} at={{.VerifiedAt}} ttl={{.TTL}} expired={{.Expired}}{{end}}{{with .Text}} · {{ctx .}}{{end}}{{with .Evidence}}
       {{ctx .}}{{end}}{{end}}{{end}}{{if .HasMissing}}
    Needs verification:{{range .Lines}}{{if .Missing}} #{{.Number}}{{end}}{{end}}{{end}}{{end}}{{if .ShowCriteria}}

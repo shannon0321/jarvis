@@ -1,7 +1,14 @@
-/** Give Han text its own shaping language when the system exposes CJK fonts only by locale.
- *  Other text inherits the interface language, including its digit forms. */
+const HAN = /\p{Script=Han}/u;
+const KANA_HANGUL_BOPOMOFO = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
+
+/** Keep Han in Japanese, Korean and phonetic phrases in the inherited language.
+ *  A separate quote or emoticon must not change the shaping of Chinese prose. */
 export function hanLang(text: unknown): "zh-Hans" | undefined {
-  return typeof text === "string" && /\p{Script=Han}/u.test(text) ? "zh-Hans" : undefined;
+  if (typeof text !== "string" || !HAN.test(text)) return;
+  if (!KANA_HANGUL_BOPOMOFO.test(text)) return "zh-Hans";
+  for (const [phrase] of text.matchAll(/[^\p{P}\p{S}\r\n]+/gu)) {
+    if (HAN.test(phrase) && !KANA_HANGUL_BOPOMOFO.test(phrase)) return "zh-Hans";
+  }
 }
 
 /** A docx page's text with no font of its own: the system's sans, with Chinese ones before the browser's serif default. */

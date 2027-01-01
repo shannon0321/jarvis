@@ -15,7 +15,7 @@ func (r *Runtime) compact(ctx context.Context, s *companionSession, thread strin
 	}
 	s.row.Compaction = progress
 	r.publishLocked()
-	r.mu.Unlock()
+	r.unlockAndSend()
 	err := s.process.wire.Call(ctx, "thread/compact/start", map[string]string{"threadId": thread}, nil)
 	if err != nil {
 		r.mu.Lock()
@@ -26,7 +26,7 @@ func (r *Runtime) compact(ctx context.Context, s *companionSession, thread strin
 			s.row.Compaction = nil
 			r.publishLocked()
 		}
-		r.mu.Unlock()
+		r.unlockAndSend()
 	}
 	return err
 }

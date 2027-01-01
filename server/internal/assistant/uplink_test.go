@@ -524,8 +524,8 @@ func TestMainReviewDeliveryStallBelongsToOpenParent(t *testing.T) {
 	failSends(f, nil)
 	now := g.Delivery.Since.Add(supervision.StallRecoverWithin)
 	s.stallWatch(ctx, todoNow(s, root.ID), nil, machineSessions{}, now, func() time.Duration { return 0 }, false, false)
-	if st, _ := s.supervise.stalls.Of(root.ID); st.Reason != supervision.StallSupervisorGone || !st.Escalated {
-		t.Fatalf("delivery failure was silent: %+v", st)
+	if st, shown := s.supervise.stalls.Of(root.ID); !shown || st.Reason != supervision.StallWaitOverdue || !st.Escalated {
+		t.Fatalf("expected an overdue handoff to the listed supervisor: %+v", st)
 	}
 	if _, waiting := s.waitsForSupervisor(root.ID); waiting {
 		t.Fatal("the failed handoff kept retrying after escalation")

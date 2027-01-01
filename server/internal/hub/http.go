@@ -1369,11 +1369,10 @@ func (h *Hub) broadcast(event map[string]any) {
 	if b == nil {
 		return
 	}
-	type form struct {
-		lang      i18n.Lang
-		canonical bool
-	}
-	forms := map[form][]byte{}
+	// A translation depends only on language and an alias only on the
+	// contract. Other events share the log body without reading client metadata.
+	localized := map[i18n.Lang][]byte{}
+	var legacy []byte
 	for c := range h.clients {
 		if c.role == roleScoped && typ != "sessions" {
 			continue
@@ -1381,11 +1380,24 @@ func (h *Hub) broadcast(event map[string]any) {
 		if elicitation && !c.has("elicitation") {
 			continue
 		}
-		f := form{c.lang(), c.canonical()}
-		if forms[f] == nil {
-			forms[f] = clientEvent(event, b, h.events.seq, f.lang, f.canonical)
+		frame := b
+		switch typ {
+		case "machines", "extension_auth", "extension_operation":
+			lang := c.lang()
+			frame = localized[lang]
+			if frame == nil {
+				frame = localizedEvent(event, b, h.events.seq, lang)
+				localized[lang] = frame
+			}
+		case "look", "interaction":
+			if !c.canonical() {
+				if legacy == nil {
+					legacy = legacyEvent(event, b, h.events.seq)
+				}
+				frame = legacy
+			}
 		}
-		c.queue(forms[f])
+		c.queue(frame)
 	}
 }
 

@@ -2,6 +2,7 @@ import { Fragment, lazy, Suspense, useContext, useMemo, type ReactNode } from "r
 import { t } from "../../i18n";
 import { briefCriteria } from "../../lib/brief";
 import { isMainSession } from "../../lib/conversation-role";
+import { hanLang } from "../../lib/fonts";
 import { clock } from "../../lib/format";
 import { jumpToDispatchMessage } from "../../lib/handoff";
 import { defaultManager } from "../../lib/manager-choice";
@@ -95,9 +96,9 @@ export function TodoDetail({ todo, supervisor, answered, owner, lookup, open, on
       aside={<span className="text-label text-ink-3 tabular-nums">{t("todos.related_progress", { done: subtasks.filter(isClosed).length, total: subtasks.length })}</span>}>
       <RelatedTodoCards peers={subtasks} onSelect={onOpenTodo} />
     </DetailSection>}
-    {parent && <button type="button" data-open-todo={parent.id} onClick={() => onOpenTodo(parent.id)}
+    {parent && <button type="button" lang={hanLang(parent.title)} data-open-todo={parent.id} onClick={() => onOpenTodo(parent.id)}
       className="min-h-8 pointer-coarse:min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("cockpit.back_to_task", { title: parent.title })}</button>}
-    {root && <button type="button" data-open-todo={root.id} onClick={() => onOpenTodo(root.id)}
+    {root && <button type="button" lang={hanLang(root.title)} data-open-todo={root.id} onClick={() => onOpenTodo(root.id)}
       className="min-h-8 pointer-coarse:min-h-11 text-left text-meta text-accent-ink [overflow-wrap:anywhere]">{t("todos.supervised_by", { title: root.title })}</button>}
     {hasNotes(todo) && !order && (
       <DetailSection title={t("todos.detail_notes")} testId="todo-section-notes">

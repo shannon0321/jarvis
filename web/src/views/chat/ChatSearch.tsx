@@ -4,6 +4,7 @@
 // closes the panel and goes to it (ChatView).
 // "Load earlier and keep searching" pages back through the history, up to 20 pages a go.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { hanLang } from "../../lib/fonts";
 import type { ChatSearchHit, ChatSearchResults, SearchCategory } from "../../lib/chat-search";
 import { groupHits, searchChat, snippetParts } from "../../lib/chat-search-match";
 import type { Item } from "../../lib/types";
@@ -164,6 +165,7 @@ export function ChatSearch({
               aria-controls={listed.length > 0 ? listId : undefined}
               aria-activedescendant={active ? optionId(active.index) : undefined}
               value={query}
+              lang={hanLang(query)}
               onChange={(e) => onQuery(e.target.value)}
               onKeyDown={(e) => {
                 if (composing(e.nativeEvent)) return;
@@ -226,7 +228,7 @@ export function ChatSearch({
                       data-search-result={category}
                     >
                       <Icon name="search" size={13} className="mt-[3px] shrink-0 text-ink-3" />
-                      <span className="line-clamp-3 min-w-0 text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]">
+                      <span lang={hanLang(hit.snippet)} className="line-clamp-3 min-w-0 text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]">
                         {snippetParts(hit).map(([text, match], k) => (match ? <mark key={k} className="rounded-[3px] bg-accent-tint text-ink">{text}</mark> : <span key={k}>{text}</span>))}
                       </span>
                     </button>

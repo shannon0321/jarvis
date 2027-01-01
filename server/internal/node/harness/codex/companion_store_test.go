@@ -531,6 +531,39 @@ func TestThreadNameAndFirstMessageTitleTheSession(t *testing.T) {
 	}
 }
 
+func TestRunnerInventoryPreservesTheCompleteOrderedFrame(t *testing.T) {
+	t.Parallel()
+	r := NewRuntime(Config{Clock: clockFixture{}})
+	r.Live(t.Context())
+	var got bytes.Buffer
+	r.attach(rpc.New("fixture", &got))
+	check := func(changed *companion, rows []listedSession) {
+		t.Helper()
+		r.mu.Lock()
+		r.publishChangedLocked(changed)
+		r.unlockAndSend()
+		want, err := json.Marshal(map[string]any{"event": "runtime.sessions", "params": map[string]any{"sessions": rows}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.Bytes(), append(want, '\n')) {
+			t.Fatalf("inventory = %s, want %s", got.Bytes(), want)
+		}
+		got.Reset()
+	}
+	check(nil, []listedSession{})
+	a := &companionSession{ready: true, row: proto.Session{SessionID: "a", SourceThreadID: `"},"other":"<&`}}
+	b := &companionSession{ready: true, row: proto.Session{SessionID: "b", Title: "line\n\u2028", IsSubagent: true}}
+	r.sessions["b"], r.sessions["a"] = b, a
+	r.sessions["starting"] = &companionSession{}
+	a.process, b.process = &companion{}, &companion{}
+	check(nil, []listedSession{a.listed(), b.listed()})
+	a.row.Title = "changed"
+	check(a.process, []listedSession{a.listed(), b.listed()})
+	delete(r.sessions, "a")
+	check(nil, []listedSession{b.listed()})
+}
+
 // Only the companion's own sessions name their thread: a spawned thread's row is its parent's subagent.
 func TestListedRowsNameTheirThread(t *testing.T) {
 	t.Parallel()

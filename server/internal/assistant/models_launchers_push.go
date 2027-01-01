@@ -138,64 +138,183 @@ type zshrcLaunchers struct {
 }
 
 // launcherSyncMetadata is the last persisted answer's shell, rc file and time, before a new answer's state is known.
-func launcherSyncMetadata(d Device, m launcherMeta) LauncherSync {
-	state := LauncherSync{Machine: d.ID, Name: d.Name, Shell: m.Shell, RCFile: cmp.Or(m.RCFile, defaultRCFile)}
+func launcherSyncMetadata(m launcherMeta) LauncherSync {
+	state := LauncherSync{Shell: m.Shell, RCFile: cmp.Or(m.RCFile, defaultRCFile)}
+	if m.Excluded {
+		state.scope = launcherExcluded
+	}
 	if at := m.SyncedAt; !at.IsZero() {
 		state.SyncedAt = &at
 	}
 	return state
 }
 
+func launcherMetadata(states map[string]LauncherSync) map[string]launcherMeta {
+	meta := make(map[string]launcherMeta, len(states))
+	for id, state := range states {
+		m := launcherMeta{Shell: state.Shell, RCFile: state.RCFile, Excluded: state.scope != launcherIncluded}
+		if state.SyncedAt != nil {
+			m.SyncedAt = *state.SyncedAt
+		} else if !m.Excluded {
+			continue
+		}
+		meta[id] = m
+	}
+	return meta
+}
+
+func (st *modelsState) cachedLaunchers() (map[string]launcherList, map[string]LauncherSync) {
+	st.zshrcMu.Lock()
+	defer st.zshrcMu.Unlock()
+	return st.zshrc, st.zshrcSync
+}
+
+// Restore both halves under the same writer lock used to commit refreshes.
+func (s *Service) restoreLauncherSnapshot(ctx context.Context) error {
+	st := &s.models
+	st.zshrcWrite.Lock()
+	defer st.zshrcWrite.Unlock()
+	if seen, states := st.cachedLaunchers(); seen != nil || states != nil {
+		return nil
+	}
+	store := s.store()
+	if store == nil {
+		return nil
+	}
+	seen := map[string]launcherList{}
+	found, err := store.Setting(ctx, launchersZshrcKey, &seen)
+	if err != nil {
+		return err
+	}
+	var meta map[string]launcherMeta
+	foundMeta, err := store.Setting(ctx, launchersMetaKey, &meta)
+	if err != nil || !found && !foundMeta {
+		return err
+	}
+	states := make(map[string]LauncherSync, len(meta))
+	for id, m := range meta {
+		states[id] = launcherSyncMetadata(m)
+	}
+	st.zshrcMu.Lock()
+	st.zshrc, st.zshrcSync = seen, states
+	st.zshrcMu.Unlock()
+	return nil
+}
+
+// A routing ID in hello may be an absorbed alias. Only a positive inventory entry
+// can reverse an explicit exclusion or absence from a complete inventory.
+func (s *Service) launcherDevices(ctx context.Context) []Device {
+	var listed struct {
+		Devices  []Device `json:"devices"`
+		Complete bool     `json:"complete"`
+		Others   []string `json:"others"`
+	}
+	if err := s.call(ctx, DeviceAll, DeviceDevicesList, map[string]any{}, &listed); err != nil {
+		s.logf("assistant: devices: %v", err)
+	}
+	seen, states := s.models.cachedLaunchers()
+	// Record membership before the first scan leaves. A complete inventory also
+	// covers in-flight machines and older lists saved without sync metadata.
+	members := make(map[string]launcherScope, len(listed.Devices)+len(listed.Others))
+	if listed.Complete {
+		for id := range states {
+			members[id] = launcherExcluded
+		}
+		for id := range seen {
+			members[id] = launcherExcluded
+		}
+	}
+	for _, d := range listed.Devices {
+		members[d.ID] = launcherIncluded
+	}
+	for _, id := range listed.Others {
+		members[id] = launcherExcluded
+	}
+	changes := map[string]launcherScope{}
+	for id, scope := range members {
+		state, known := states[id]
+		if !known && scope == launcherExcluded && seen[id] == nil {
+			continue // No local scan or cached list belongs to this ID.
+		}
+		if !known || state.scope != scope {
+			changes[id] = scope
+		}
+	}
+	if len(changes) > 0 {
+		s.recordLauncherScope(ctx, changes)
+	}
+	if listed.Complete || len(seen) == 0 {
+		return listed.Devices
+	}
+	for _, id := range s.hello(ctx).Assistant.Machines {
+		if _, reported := members[id]; !reported && seen[id] != nil {
+			listed.Devices = append(listed.Devices, Device{ID: id, Name: id})
+		}
+	}
+	return listed.Devices
+}
+
+func (s *Service) recordLauncherScope(ctx context.Context, changes map[string]launcherScope) {
+	st := &s.models
+	st.zshrcWrite.Lock()
+	defer st.zshrcWrite.Unlock()
+	_, current := st.cachedLaunchers()
+	states := make(map[string]LauncherSync, len(current))
+	maps.Copy(states, current)
+	persist := false
+	for id, scope := range changes {
+		state := states[id]
+		persist = persist || state.scope != scope
+		state.scope = scope
+		states[id] = state
+	}
+	if store := s.store(); persist && store != nil {
+		if err := store.PutSetting(ctx, launchersMetaKey, launcherMetadata(states)); err != nil {
+			s.logf("launchers: save inventory exclusions: %v", err)
+			// Keep denials effective but unacknowledged. An identical inventory
+			// must retry, and a failed re-entry cannot grant access.
+			for id, scope := range changes {
+				state := current[id]
+				if scope == launcherExcluded {
+					state.scope = launcherExclusionPending
+				}
+				states[id] = state
+			}
+		}
+	}
+	st.zshrcMu.Lock()
+	st.zshrcSync = states
+	st.zshrcMu.Unlock()
+}
+
 func zshrcLauncherSnapshot(devices []Device, seen map[string]launcherList, states map[string]LauncherSync) []zshrcLaunchers {
 	out := make([]zshrcLaunchers, 0, len(devices))
 	for _, d := range devices {
-		out = append(out, zshrcLaunchers{MachineID: d.ID, Launchers: seen[d.ID], Sync: states[d.ID], ClaudeVersion: d.ClaudeVersion})
+		state := states[d.ID]
+		if state.scope != launcherIncluded {
+			continue
+		}
+		state.Machine, state.Name = d.ID, d.Name
+		if !d.Online {
+			state.State, state.Error = "offline", ""
+		}
+		out = append(out, zshrcLaunchers{MachineID: d.ID, Launchers: seen[d.ID], Sync: state, ClaudeVersion: d.ClaudeVersion})
 	}
 	return out
 }
 
-// zshrcLaunchersLastSeen answers the persisted snapshot without asking a node, and whether one existed. Sync's state
-// stays empty until a refresh has one, while its persisted shell, rc file and time still describe the last answer.
+// zshrcLaunchersLastSeen answers the persisted snapshot without asking a node, and whether one existed.
+// The current roster supplies connectivity independently of the last successful scan.
 func (s *Service) zshrcLaunchersLastSeen(ctx context.Context) ([]zshrcLaunchers, bool) {
-	st := &s.models
-	st.zshrcMu.Lock()
-	seen, states := st.zshrc, st.zshrcSync
-	st.zshrcMu.Unlock()
-	cached := seen != nil
-	devices := s.devices(ctx)
-	if seen == nil {
-		seen = map[string]launcherList{}
-		meta := map[string]launcherMeta{}
-		if store := s.store(); store != nil {
-			found, _ := store.Setting(ctx, launchersZshrcKey, &seen)
-			foundMeta, _ := store.Setting(ctx, launchersMetaKey, &meta)
-			cached = found || foundMeta
+	if seen, _ := s.models.cachedLaunchers(); seen == nil {
+		if err := s.restoreLauncherSnapshot(ctx); err != nil {
+			s.logf("launchers: restore snapshot: %v", err)
+			return nil, false
 		}
-		states = map[string]LauncherSync{}
-		for _, d := range devices {
-			m, hasMeta := meta[d.ID]
-			if !hasMeta && d.Online {
-				continue
-			}
-			state := LauncherSync{Machine: d.ID, Name: d.Name}
-			if hasMeta {
-				state = launcherSyncMetadata(d, m)
-			}
-			if !d.Online {
-				state.State = "offline"
-			}
-			states[d.ID] = state
-		}
-		st.zshrcMu.Lock()
-		if st.zshrc != nil {
-			seen, states = st.zshrc, st.zshrcSync
-			cached = true
-		} else if cached {
-			st.zshrc, st.zshrcSync = seen, states
-		}
-		st.zshrcMu.Unlock()
 	}
-	return zshrcLauncherSnapshot(devices, seen, states), cached
+	devices := s.launcherDevices(ctx)
+	seen, states := s.models.cachedLaunchers()
+	return zshrcLauncherSnapshot(devices, seen, states), seen != nil
 }
 
 // refreshZshrcLaunchers runs one bounded refresh behind the request; its result is visible to a later read.
@@ -229,77 +348,84 @@ func (s *Service) refreshZshrcLaunchers(ctx context.Context, only ...string) {
 // (refresh, or nothing seen since the assistant started; the node caches a minute). Each machine gets
 // launcherSyncTimeout, and its Sync says whether its list came in now.
 func (s *Service) zshrcLaunchers(ctx context.Context, refresh bool, only ...string) []zshrcLaunchers {
-	st := &s.models
-	st.zshrcMu.Lock()
-	seen, states := st.zshrc, st.zshrcSync
-	st.zshrcMu.Unlock()
-	devices := s.devices(ctx)
-	selected := func(d Device) bool { return len(only) == 0 || only[0] == "" || d.ID == only[0] }
-	if seen == nil || refresh {
-		for _, d := range devices {
-			if selected(d) {
-				s.refreshExternalDirectory(ctx, d, false) // enabled sources do not queue behind a slow login shell
-			}
+	if seen, _ := s.models.cachedLaunchers(); seen == nil {
+		if err := s.restoreLauncherSnapshot(ctx); err != nil {
+			s.logf("launchers: restore snapshot: %v", err)
+			return nil
 		}
-		seen = map[string]launcherList{}
-		meta := map[string]launcherMeta{}
-		if store := s.store(); store != nil {
-			_, _ = store.Setting(ctx, launchersZshrcKey, &seen)
-			_, _ = store.Setting(ctx, launchersMetaKey, &meta)
-		}
-		if len(only) > 0 {
-			states = maps.Clone(states)
-		} else {
-			states = nil
-		}
-		if states == nil {
-			states = map[string]LauncherSync{}
-		}
-		var mu sync.Mutex
-		var wg sync.WaitGroup
-		changed := false
-		for _, d := range devices {
-			if !selected(d) {
-				continue
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				res, err := s.listLaunchers(ctx, d)
-				mu.Lock()
-				defer mu.Unlock()
-				state := LauncherSync{Machine: d.ID, Name: d.Name, State: "ok"}
-				if err != nil {
-					state.State, state.Error = pickercatalog.LauncherSyncState(ctx, err)
-				} else {
-					seen[d.ID] = mergeLauncherSource(seen[d.ID], res.Launchers, false)
-					meta[d.ID], changed = launcherMeta{Shell: res.Shell, RCFile: res.RCFile, SyncedAt: time.Now()}, true
-				}
-				if m, ok := meta[d.ID]; ok {
-					metadata := launcherSyncMetadata(d, m)
-					metadata.State, metadata.Error = state.State, state.Error
-					state = metadata
-				}
-				states[d.ID] = state
-			}()
-		}
-		wg.Wait()
-		st.zshrcWrite.Lock()
-		st.zshrcMu.Lock()
-		for _, d := range devices {
-			if current, ok := st.zshrc[d.ID]; ok {
-				seen[d.ID] = mergeLauncherSource(seen[d.ID], current, true)
-			}
-		}
-		st.zshrcMu.Unlock()
-		if store := s.store(); changed && store != nil {
-			_ = store.PutSetting(ctx, launchersZshrcKey, seen)
-			_ = store.PutSetting(ctx, launchersMetaKey, meta)
-		}
-		st.zshrcMu.Lock()
-		st.zshrc, st.zshrcSync = seen, states
-		st.zshrcMu.Unlock()
-		st.zshrcWrite.Unlock()
+		refresh = true
 	}
+	devices := s.launcherDevices(ctx)
+	if !refresh {
+		seen, states := s.models.cachedLaunchers()
+		return zshrcLauncherSnapshot(devices, seen, states)
+	}
+
+	var wg sync.WaitGroup
+	scans := make([]launcherScan, len(devices))
+	for i, d := range devices {
+		if len(only) > 0 && only[0] != "" && d.ID != only[0] {
+			continue
+		}
+		s.refreshExternalDirectory(ctx, d, false) // enabled sources do not queue behind a slow login shell
+		wg.Go(func() {
+			res, err := s.listLaunchers(ctx, d)
+			scans[i] = launcherScan{d.ID, res, time.Now(), err}
+		})
+	}
+	wg.Wait()
+	seen, states := s.commitLauncherScans(ctx, scans)
 	return zshrcLauncherSnapshot(devices, seen, states)
+}
+
+type launcherScan struct {
+	machine string
+	list    launcherListing
+	at      time.Time
+	err     error
+}
+
+// A scan owns only its machine's ordinary launchers. Merge after the node calls so
+// concurrent machines and external sources keep their latest committed answers.
+func (s *Service) commitLauncherScans(ctx context.Context, scans []launcherScan) (map[string]launcherList, map[string]LauncherSync) {
+	st := &s.models
+	st.zshrcWrite.Lock()
+	defer st.zshrcWrite.Unlock()
+
+	current, previous := st.cachedLaunchers()
+	seen := make(map[string]launcherList, len(current))
+	states := make(map[string]LauncherSync, len(previous))
+	maps.Copy(seen, current)
+	maps.Copy(states, previous)
+	changed := false
+	for _, scan := range scans {
+		id := scan.machine
+		if id == "" {
+			continue
+		}
+		state := states[id]
+		if state.scope != launcherIncluded {
+			continue // The inventory excluded this machine while its scan was in flight.
+		}
+		if scan.err != nil {
+			state.State, state.Error = pickercatalog.LauncherSyncState(ctx, scan.err)
+		} else {
+			seen[id] = mergeLauncherSource(seen[id], scan.list.Launchers, false)
+			state = launcherSyncMetadata(launcherMeta{Shell: scan.list.Shell, RCFile: scan.list.RCFile, SyncedAt: scan.at})
+			state.State = "ok"
+			changed = true
+		}
+		states[id] = state
+	}
+	if store := s.store(); changed && store != nil {
+		if err := putLauncherSettings(ctx, store, map[string]any{launchersZshrcKey: seen, launchersMetaKey: launcherMetadata(states)}); err != nil {
+			s.logf("launchers: save snapshot: %v", err)
+			// The caller can use the node replies, but the shared cache stays at the last commit.
+			return seen, states
+		}
+	}
+	st.zshrcMu.Lock()
+	st.zshrc, st.zshrcSync = seen, states
+	st.zshrcMu.Unlock()
+	return seen, states
 }

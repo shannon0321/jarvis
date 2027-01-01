@@ -617,8 +617,7 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 	if t.Supervision != nil {
 		e.Facts = digestfmt.Facts(v.SpecRev, managerstore.AlignTodoCriteria(v.DoneWhen, v.Criteria), criteria.ReadEvidence(v.CriterionEvidence, time.Now(), s.independentVerifier(t)))
 	}
-	switch g.Kind {
-	case sigWorkerStopped:
+	if g.Kind == sigWorkerStopped {
 		if supervision.StaleStop(t.ReviewState(), v.Parking(), v.Control.Covered, supervision.Signal(g)) {
 			return prompts.SuperviseEntry{}, false, false
 		}
@@ -630,7 +629,24 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 			e.Detail = handoffResultDetail(h)
 			return e, true, false
 		}
-		if !s.workerSignalCurrent(ctx, t, g) || t.Supervision != nil && s.stoppedToWait(ctx, t, g) {
+	}
+	if g.Kind == sigWorkerStopped || g.Kind == sigWorkerFault && g.FaultKind == "turn_error" {
+		if current, err := s.workerSignalCurrent(ctx, t, g); !current {
+			if err != nil && time.Since(g.At) < supervision.StallRecoverWithin {
+				return prompts.SuperviseEntry{}, false, true
+			}
+			if err != nil && g.Kind == sigWorkerStopped && v.State == reviewPending && v.PendingSince != nil && !v.LookedSince(*v.PendingSince) {
+				// Preserve the outbox event and binding, but report only the failed
+				// verification. The worker's unverified result cannot speak for it.
+				e.Kind, e.FaultKind, e.Detail = sigWorkerFault, supervision.FaultTaskStalled, DeviceSessionGet+": "+err.Error()
+				return e, true, false
+			}
+			return prompts.SuperviseEntry{}, false, false
+		}
+	}
+	switch g.Kind {
+	case sigWorkerStopped:
+		if t.Supervision != nil && s.stoppedToWait(ctx, t, g) {
 			return prompts.SuperviseEntry{}, false, false
 		}
 		e.Last, e.LastWhole, e.LastLink, e.Said, e.Evidence, e.Detail = g.Detail, g.Whole, g.ReplyLink, g.ReportSaid, g.Evidence, g.Hint
@@ -640,10 +656,6 @@ func (s *Service) digestEntryWithDeferral(ctx context.Context, g superviseSignal
 		e.Criteria = criterionReadings(v)
 	case sigWorkerFault:
 		switch g.FaultKind {
-		case "turn_error":
-			if !s.workerSignalCurrent(ctx, t, g) {
-				return prompts.SuperviseEntry{}, false, false
-			}
 		case supervision.StallWorkerOffline, supervision.FaultTaskStalled:
 			if current, retry := s.stallFaultCurrent(ctx, t, g); !current {
 				return prompts.SuperviseEntry{}, false, retry

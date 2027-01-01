@@ -1,3 +1,4 @@
+import { hanLang } from "../../lib/fonts";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { conversationDeletionRevision, conversationDeletionScope } from "../../lib/conversation-deleted";
 import { useStore } from "../../lib/store";
@@ -68,6 +69,7 @@ export function HistorySearch({ draftKey, textOnly, onPick, onClose }: {
         <input
           autoFocus
           value={query}
+          lang={hanLang(query)}
           onChange={(e) => setQuery(e.target.value)}
           onBlur={onClose}
           {...ime.handlers}
@@ -94,8 +96,9 @@ export function HistorySearch({ draftKey, textOnly, onPick, onClose }: {
         {results.length === 0 ? (
           <div role="status" className="px-2 py-3 text-center text-[12px] text-ink-3">{t("composer.history_empty")}</div>
         ) : (
-          results.map((text, i) => (
-            <button
+          results.map((text, i) => {
+            const label = historyLabel(text);
+            return <button
               key={text}
               ref={(el) => {
                 rows.current[i] = el;
@@ -104,15 +107,15 @@ export function HistorySearch({ draftKey, textOnly, onPick, onClose }: {
               type="button"
               role="option"
               aria-selected={i === active}
-              title={historyLabel(text)}
+              title={label}
               onMouseDown={(e) => e.preventDefault()}
               onMouseEnter={() => setActive(i)}
               onClick={() => pickAt(i)}
               className={cx("flex h-9 w-full items-center rounded-[6px] px-2 text-left text-[12.5px] text-ink", i === active && "bg-hover")}
             >
-              <span className="min-w-0 flex-1 truncate">{historyLabel(text).replace(/\s*\n\s*/g, " ⏎ ")}</span>
-            </button>
-          ))
+              <span lang={hanLang(label)} className="min-w-0 flex-1 truncate">{label.replace(/\s*\n\s*/g, " ⏎ ")}</span>
+            </button>;
+          })
         )}
       </div>
       <div className="mt-1 border-t border-line px-2 pt-1.5 pb-1 text-[11px] text-ink-3">{t("composer.history_footer")}</div>

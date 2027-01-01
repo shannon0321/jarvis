@@ -251,6 +251,9 @@ func TestTheBoardSendsOnlyItsChanges(t *testing.T) {
 	added := BoardRow{ID: "todo_added", Title: "A new one", Phase: assistantwire.TodoPhaseTodo, Actor: assistantwire.TodoNextActorMain, Since: boardNow}
 	next = append(next, added)
 	delta, rev2 := told(t, b, "main", next, "", false)
+	if strings.Contains(delta, "The newest board replaces") {
+		t.Fatalf("a delta tells Main to discard unchanged rows:\n%s", delta)
+	}
 	lines := boardLines(delta)
 	if rev2 == rev1 || !strings.Contains(delta, "[Board changes since rev "+rev1+"]") || len(lines) != 3 ||
 		!strings.HasPrefix(lines[0], "todo_added next=main todo since=12-15T10:05Z") ||

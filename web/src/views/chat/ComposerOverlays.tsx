@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { useCloseOnBack } from "../../lib/back-close";
 import { enterSends, hasFinePointer, NARROW, useMedia } from "../../lib/viewport";
 import { useComposition } from "../../lib/ime";
@@ -83,6 +84,7 @@ function ExpandedComposer({ editLabel, value, mentions, contexts = [], placehold
       <textarea
         ref={field}
         value={value}
+        lang={hanLang(value || placeholder)}
         onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
         {...ime.handlers}
         onBlur={ime.onBlur}
@@ -141,7 +143,7 @@ function SuggestionPill({ text, onFill, onSend }: SuggestionProps) {
         className="touch-hit flex min-w-0 flex-1 items-center gap-2 rounded-full py-1 pr-1 pl-2.5 text-left transition-colors hover:bg-hover"
       >
         <Icon name="sparkles" size={13} className="shrink-0 text-accent-ink" />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">{text}</span>
+        <span lang={hanLang(text)} className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">{text}</span>
         <span className="shrink-0 whitespace-nowrap text-[12px] font-medium text-accent-ink">{t("chat-composer.suggestion_use")}</span>
       </button>
       {onSend && (

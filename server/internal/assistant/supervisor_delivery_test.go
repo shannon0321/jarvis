@@ -237,6 +237,9 @@ func TestMainHearsOnceOfASupervisorThatTakesNothing(t *testing.T) {
 			o := newSupervisorOutbox(t)
 			o.answer = func(int) error { return fail }
 			began := o.now
+			// The supervisor stays listed and idle without any further activity.
+			o.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusIdle, UpdatedAt: began},
+				workerRow(o.worker.Agents[0], proto.StatusWorking, began))
 			told := func() (superviseSignal, bool) {
 				g, ok := pendingFaults(o.s, o.worker.ID)[supervision.FaultTaskStalled]
 				return g, ok
@@ -245,6 +248,9 @@ func TestMainHearsOnceOfASupervisorThatTakesNothing(t *testing.T) {
 				o.now = began.Add(after)
 				o.deliver(o.s)
 				o.s.superviseWatch(t.Context(), o.now)
+				if st, shown := o.s.supervise.stalls.Of(o.worker.ID); shown {
+					t.Fatalf("listed supervisor at %s: premature stall %+v", after, st)
+				}
 				if g, ok := told(); ok {
 					t.Fatalf("Main was told after %s: %+v", after, g)
 				}
@@ -253,15 +259,23 @@ func TestMainHearsOnceOfASupervisorThatTakesNothing(t *testing.T) {
 			o.now = began.Add(supervision.StallRecoverWithin + time.Second)
 			o.s.superviseWatch(t.Context(), o.now)
 			g, ok := told()
-			if !ok || !g.SupervisorUp || g.To != "conv1" || !strings.Contains(g.Detail, o.report.Detail) || !strings.Contains(g.Detail, "supervisor gone") {
+			if !ok || !g.SupervisorUp || g.To != "conv1" || !strings.Contains(g.Detail, o.report.Detail) || !strings.Contains(g.Detail, supervision.StallWords(supervision.StallWaitOverdue)) {
 				t.Fatalf("after five minutes and %d tries: %+v", tries, pendingFaults(o.s, o.worker.ID))
+			}
+			st, _ := listedTodos(t, o.s)[o.worker.ID]["stalled"].(map[string]any)
+			if st["reason"] != supervision.StallWaitOverdue || st["escalated"] != true || st["since"] != began.UTC().Format(time.RFC3339Nano) {
+				t.Fatalf("listed supervisor's delivery warning: %+v", st)
+			}
+			saved := storedSupervisePending(t, o.s)[o.report.id()]
+			if d := saved.Delivery; d == nil || d.ID == "" || d.ID != o.id(0) || d.To != "box/s1" || !d.Since.Equal(began) {
+				t.Fatalf("the warning changed the original delivery: %+v", saved.Delivery)
 			}
 			if v := todoNow(o.s, o.worker.ID).Supervision; v.Supervisor != "box/s1" {
 				t.Fatalf("a supervisor that is there lost its to-do to %q", v.Supervisor)
 			}
 			clearPending(o.s) // it went out
 			o.s.supervise.mu.Lock()
-			o.s.supervise.Pending[o.report.id()] = storedSupervisePending(t, o.s)[o.report.id()]
+			o.s.supervise.Pending[o.report.id()] = saved
 			o.s.supervise.mu.Unlock()
 			o.s.superviseWatch(t.Context(), o.now.Add(time.Hour))
 			if g, again := told(); again {

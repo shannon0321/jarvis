@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/mcptrace"
 
 	"golang.org/x/sync/semaphore"
+	"golang.org/x/sync/singleflight"
 )
 
 type Store struct {
@@ -53,8 +55,9 @@ type Options struct {
 }
 
 type Engine struct {
-	cacheMu sync.Mutex
-	cached  searchSnapshot
+	cacheMu   sync.Mutex
+	cached    atomic.Pointer[searchSnapshot]
+	documents singleflight.Group
 	// access admits one writer at a time in this process. Readers never take it.
 	access   *semaphore.Weighted
 	state    string
@@ -428,9 +431,6 @@ func (e *Engine) openIndex(ctx context.Context) (*knowledgeindex.Index, error) {
 // view reads the store. It takes no lock and waits for no writer: what it reads of the checkout
 // goes through repo.stable, repo.committed or Engine.indexed.
 func (e *Engine) view(ctx context.Context, f func(repo) error) error {
-	if _, err := os.Lstat(filepath.Join(e.state, "store.json")); errors.Is(err, os.ErrNotExist) {
-		return errors.New("knowledge store is not mounted")
-	}
 	s, err := e.load()
 	if err != nil {
 		return err
@@ -446,15 +446,19 @@ func (r repo) pendingLock() string {
 	return filepath.Join(filepath.Dir(r.lock), "persona-knowledge.pending.lock")
 }
 
-// stable runs f while no writer can be changing the checkout, or reports false without waiting.
-func (r repo) stable(f func() error) (bool, error) {
-	// A writer on its way in counts too. Looking does not hold it up.
+// tryRead admits a reader only while no writer is changing the checkout or on its way in.
+func (r repo) tryRead() (func(), bool, error) {
 	release, held, err := tryLock(r.pendingLock(), false)
 	if err != nil || !held {
-		return false, err
+		return nil, false, err
 	}
 	release()
-	release, held, err = tryLock(r.lock, false)
+	return tryLock(r.lock, false)
+}
+
+// stable runs f while no writer can be changing the checkout, or reports false without waiting.
+func (r repo) stable(f func() error) (bool, error) {
+	release, held, err := r.tryRead()
 	if err != nil || !held {
 		return false, err
 	}
@@ -597,6 +601,7 @@ func (w *writer) change(ctx context.Context, idx *knowledgeindex.Index, f func(c
 		return project(context.WithoutCancel(ctx), r, tx)
 	})
 	if changed {
+		w.engine.cached.Store(nil)
 		return nil // an index that could not follow names an older commit: readers see that, and the next write mends it
 	}
 	return err

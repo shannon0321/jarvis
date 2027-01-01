@@ -832,6 +832,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	lists, settle := machineSessions{}, sync.OnceValue(func() time.Duration { return s.settleDelay(ctx) })
 	asked := s.decisions.AskedAt(ctx, now.Add(-supervision.StallGrace))
 	history := s.planHistoryOnce()
+	reviews := sync.OnceValue(func() *reviewDeliveries { return s.reviewDeliveries(ctx) })
 	roomNews := s.roomNews(ctx, tasks, now)
 	for _, t := range tasks {
 		if t.Supervision == nil {
@@ -851,7 +852,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			if g, ok := s.orphanSignal(t); ok {
 				s.signal(g)
 			}
-			s.reviewFinishedExits(t, agents, now)
+			s.reviewFinishedWorkers(ctx, t, agents, lists, now, reviews)
 			s.watchTurn(ctx, t, agents)
 		}
 		s.stallWatch(ctx, t, agents, lists, now, settle, asked[t.ID], closing[t.ID])
@@ -1015,6 +1016,11 @@ func supervisionStopped(t Todo, now time.Time, workers func() []proto.Session) (
 	return supervision.Breaker{Runs: v.Runs, Progress: moments, Supervisors: supervisorSessions(t), Workers: workers, Now: now}.Stopped()
 }
 
+// A failed read cannot establish absence. A machine that no longer exists is conclusive.
+func (on machineList) incomplete() bool {
+	return on.unlisted || on.err != nil && !errors.Is(on.err, ErrNoDevice)
+}
+
 // stallWatch holds open task t to the zero-silent-stall invariant on every tick, whatever its control phase
 // (supervision.Stalled): its supervisor is woken at once, past its check; Main hears when the supervisor is gone,
 // changes nothing twice, or does not recover lost workers within five minutes (supervision.StallBook).
@@ -1055,7 +1061,7 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	// per connection: a worker that is gone for good is told on a computer that keeps reconnecting too, and once.
 	finding := s.supervise.stalls.LostFor(t.ID, f.Lost != "", now) < orphanReconnectWait && f.Lost != "" && s.devs != nil
 	f.Unlisted = !gone && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-		return bound(a) && (s.listIn(ctx, lists, a.MachineID).unlisted || finding && connectedJustNow(s.devs.ConnectedAt(a.MachineID), now))
+		return bound(a) && (s.listIn(ctx, lists, a.MachineID).incomplete() || finding && connectedJustNow(s.devs.ConnectedAt(a.MachineID), now))
 	})
 	hasParts := !slices.ContainsFunc(t.Agents, bound) && (closing || s.hasOpenParts(t.ID))
 	f.ExternalWait, f.Asked = hasParts, asked
@@ -1079,9 +1085,11 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 		}
 		on := s.listIn(ctx, lists, machine)
 		f.SupervisorSession = session
-		f.SupervisorWorks = !on.unlisted && supervision.SupervisorWorking(on.list, session)
+		row := supervision.SupervisorSession(on.list, session)
+		f.SupervisorWorks = row != nil && supervision.LiveSession(*row)
 		if agent { // wherever its own row is
-			f.SupervisorLive = on.unlisted || supervision.SupervisorAlive(on.list, session)
+			f.SupervisorUnlisted = on.incomplete()
+			f.SupervisorLive = row != nil
 			f.Busy = f.Busy || f.SupervisorWorks
 		}
 	}
@@ -1093,8 +1101,11 @@ func (s *Service) stallWatch(ctx context.Context, t Todo, agents []proto.Session
 	_, orphaned := s.orphanOf(t.ID)
 	g := superviseSignal{Todo: t.ID, Kind: sigWorkerFault, FaultKind: supervision.FaultTaskStalled, Detail: supervision.StallDetail(st, now), At: now,
 		Key: "stalled:" + st.Reason + "@" + st.Since.Format(time.RFC3339)}
-	if undelivered && st.Reason == supervision.StallSupervisorGone {
+	if undelivered && (st.Reason == supervision.StallSupervisorGone || st.Reason == supervision.StallWaitOverdue) {
 		g.Detail = supervision.UndeliveredDetail(st, supervision.Signal(waiting), now)
+		if st.Reason == supervision.StallWaitOverdue {
+			g.Key = "delivery@" + checkKey(st.Since) // a worker's progress cannot clear a delivery warning
+		}
 	}
 	s.supervise.mu.Lock()
 	faultSid := s.supervise.workerFaults[t.ID]
@@ -1152,6 +1163,10 @@ func (s *Service) hasOpenParts(id string) bool {
 // finishedExits are the done reports of t's workers whose process is gone since (offline, interrupted or no longer
 // listed), by session id: finished work, not a lost run (Todo.FinishedBy).
 func finishedExits(t Todo, agents []proto.Session) map[string]todorecord.DoneReport {
+	return finishedReports(t, agents, true)
+}
+
+func finishedReports(t Todo, agents []proto.Session, exitsOnly bool) map[string]todorecord.DoneReport {
 	out := map[string]todorecord.DoneReport{}
 	for _, a := range t.Agents {
 		if !a.Active() || isTodoSupervisorRow(t, a) || isTodoHelperRow(t, a, nil) {
@@ -1159,7 +1174,7 @@ func finishedExits(t Todo, agents []proto.Session) map[string]todorecord.DoneRep
 		}
 		var row proto.Session
 		if i := slices.IndexFunc(agents, func(c proto.Session) bool { return c.SessionID == a.SessionID }); i >= 0 {
-			if row = agents[i]; row.Status != proto.StatusOffline && row.Status != proto.StatusInterrupted {
+			if row = agents[i]; exitsOnly && row.Status != proto.StatusOffline && row.Status != proto.StatusInterrupted {
 				continue
 			}
 		}
@@ -1170,18 +1185,95 @@ func finishedExits(t Todo, agents []proto.Session) map[string]todorecord.DoneRep
 	return out
 }
 
-// reviewFinishedExits uses the same durable report and key as the settled stop.
-// The worker may exit before the Manager sees the turn close.
-func (s *Service) reviewFinishedExits(t Todo, agents []proto.Session, now time.Time) {
+type reviewDeliveries struct {
+	pending map[string]bool
+	sent    map[string]superviseFingerprint
+}
+
+// The digest releases its batch while session.send resumes an offline supervisor.
+// Read the outbox before the receipts, once per sweep. Confirmation records the
+// receipt before it clears the outbox, so a concurrent send appears in either.
+func (s *Service) reviewDeliveries(ctx context.Context) *reviewDeliveries {
+	d := &reviewDeliveries{pending: map[string]bool{}}
+	r := &s.relays
+	r.mu.Lock()
+	if !s.relayLocked(ctx) {
+		r.mu.Unlock()
+		return nil
+	}
+	for _, g := range r.st.SupervisePending {
+		if g.Kind == sigWorkerStopped {
+			d.pending[g.Todo] = true
+		}
+	}
+	r.mu.Unlock()
+	if _, err := (supervisionDigestLedger{s}).ReadFingerprints(ctx, &d.sent); err != nil {
+		s.logf("supervise: read review receipts: %v", err)
+		return nil
+	}
+	return d
+}
+
+func (d *reviewDeliveries) told(v *Supervision, g superviseSignal) bool {
+	key, _ := supervision.FingerprintKey(g.SignalValue())
+	last := d.sent[key]
+	if last.Delivery == nil || last.Delivery.Binding != v.Supervisor || last.Delivery.Revision != v.Revision {
+		return false
+	}
+	if g.Session == "" {
+		return last.Hash == g.Key // a pending review without a worker report has its own identity
+	}
+	if g.Key != "" {
+		return supervision.SameWorkerTurn(last.Hash, g.Key)
+	}
+	return v.PendingSince != nil && !last.At.Before(*v.PendingSince)
+}
+
+// reviewFinishedWorkers restores a finished worker's report under its original
+// turn key. A pending review can outlive its wake across a Manager handoff.
+func (s *Service) reviewFinishedWorkers(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, reviews func() *reviewDeliveries) {
 	v := t.Supervision
-	exits := finishedExits(t, agents)
+	resume := v.State == reviewPending
+	var deliveries *reviewDeliveries
+	if resume {
+		machine, id, assigned := supervisorRef(v)
+		if !assigned || s.reviewBusy(t) {
+			return
+		}
+		on := s.listIn(ctx, lists, machine)
+		row := supervision.SupervisorSession(on.list, id)
+		if on.incomplete() || row == nil || row.Status != proto.StatusOffline {
+			return
+		}
+		if deliveries = reviews(); deliveries == nil || deliveries.pending[t.ID] {
+			return
+		}
+	}
+	reports := finishedReports(t, agents, !resume)
+	maps.DeleteFunc(reports, func(_ string, r todorecord.DoneReport) bool { return v.LookedSince(r.At) })
+	needsReview := resume && len(reports) == 0 && v.PendingSince != nil && !v.LookedSince(*v.PendingSince)
 	for _, a := range t.Agents {
-		r, ok := exits[a.SessionID]
-		if !ok || !a.Active() || v.State == reviewPending || v.LookedSince(r.At) {
+		r, ok := reports[a.SessionID]
+		if !ok && !needsReview || !a.Active() || isTodoSupervisorRow(t, a) || isTodoHelperRow(t, a, nil) {
 			continue
 		}
-		s.signal(superviseSignal{Todo: t.ID, Machine: a.MachineID, Session: a.SessionID, Kind: sigWorkerStopped, EarlyReport: true,
-			Key: r.Turn, Epoch: v.Epoch(t), At: now, Members: true, ReportSaid: r.Text, ReportAt: r.At, Evidence: r.Evidence, Whole: true})
+		g := superviseSignal{Todo: t.ID, Machine: a.MachineID, Session: a.SessionID, Kind: sigWorkerStopped, EarlyReport: true,
+			Key: r.Turn, Epoch: v.Epoch(t), At: now, Members: true, ReportSaid: r.Text, ReportAt: r.At, Evidence: r.Evidence, Whole: true}
+		if resume && deliveries.told(v, g) {
+			if needsReview {
+				return // the real stop already delivered this review
+			}
+			continue
+		}
+		if ok {
+			s.signal(g)
+		}
+	}
+	if needsReview {
+		g := superviseSignal{Todo: t.ID, Kind: sigWorkerStopped, Key: "review@" + checkKey(*v.PendingSince), Epoch: v.Epoch(t), At: now}
+		if !deliveries.told(v, g) {
+			s.signal(g)
+		}
 	}
 }
 
@@ -1234,7 +1326,7 @@ func (s *Service) workerLostIf(machine string, was turnPrev, sess proto.Session,
 		s.inOrder(func() {
 			t, ok := s.openTodoOfAgent(s.canonical(machine), id)
 			if _, finished := t.FinishedBy(s.canonical(machine), id, sess); finished {
-				return // it reported done first: finishedExits
+				return // its done report owns the exit
 			}
 			if lead, led := todoSupervisorAgent(t); ok && t.Supervision != nil && !(led && lead.SessionID == id) && !s.isTodoHelperSession(t, machine, id) && s.supervise.lost.Allow(machine+"/"+id, now, supervision.LostCooldown) {
 				s.noteWorkerFault(t.ID, id)

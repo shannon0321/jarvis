@@ -166,19 +166,23 @@ func WorkerFacts(bound, pending int, sessions []proto.Session) (live int, lost s
 	return 0, ""
 }
 
-// SupervisorAlive reports whether supervisor Agent session id can still take a message as its computer lists it now
-// (sessions: nil when the computer does not answer): listed, not archived, not offline or interrupted.
+// SupervisorAlive reports whether a message can reach the assigned session.
 func SupervisorAlive(sessions []proto.Session, id string) bool {
-	i := slices.IndexFunc(sessions, func(c proto.Session) bool { return c.SessionID == id })
-	return i >= 0 && !sessions[i].Archived && sessions[i].Status != proto.StatusOffline && sessions[i].Status != proto.StatusInterrupted
+	return SupervisorSession(sessions, id) != nil
 }
 
-// SupervisorWorking reports whether supervisor Agent session id is running a turn now as its computer lists it:
-// listed, not archived, and StatusWorking. Across a manager restart that clears in-memory run timers, a working
-// supervisor keeps its supervised tasks busy so the stall watch does not fire a false task_stalled wake mid-review.
-func SupervisorWorking(sessions []proto.Session, id string) bool {
+// SupervisorSession retains a quiet runner handoff when the Node authorizes
+// session.send to resume it. A missing row grants no such authority.
+func SupervisorSession(sessions []proto.Session, id string) *proto.Session {
 	i := slices.IndexFunc(sessions, func(c proto.Session) bool { return c.SessionID == id })
-	return i >= 0 && !sessions[i].Archived && sessions[i].Status == proto.StatusWorking
+	if i < 0 || sessions[i].Archived || sessions[i].Status == proto.StatusInterrupted {
+		return nil
+	}
+	c := &sessions[i]
+	if c.Status == proto.StatusOffline && (c.Capabilities == nil || !c.Capabilities.Send || !c.Capabilities.ResumeBy.Has(proto.ActorSupervisor)) {
+		return nil
+	}
+	return c
 }
 
 // TrailingNoEffect counts the latest finished supervision runs in a row that changed nothing on the task.
@@ -217,9 +221,10 @@ type StallFacts struct {
 	// Unstarted: a dispatched task with no ledger, no Agent and no start queued: nobody has it.
 	Unstarted bool
 	// SupervisorLive: its supervisor can take a message now (Main always can; a supervisor Agent while listed).
-	SupervisorLive    bool
-	SupervisorWorks   bool   // it is in a turn now
-	SupervisorSession string // its supervisor's session id, so SupervisorTurnEnded can drop an asked hold on turn end
+	SupervisorLive     bool
+	SupervisorUnlisted bool   // the list cannot establish whether the supervisor is missing
+	SupervisorWorks    bool   // it is in a turn now
+	SupervisorSession  string // its supervisor's session id, so SupervisorTurnEnded can drop an asked hold on turn end
 	// Busy: something already carries it: a supervision run in progress, a signal pending for it or
 	// a close in progress. It is not stalled while busy, but what was done about the stall is remembered.
 	Busy       bool
@@ -255,13 +260,20 @@ func LastActive(sessions []proto.Session, now time.Time) time.Time {
 // Stalled says why open task f violates the invariant; "" when it holds. Busy is the watch's to weigh (StallBook).
 // A wait or a check counts only until WaitOverdueAfter past its time: one nothing answered by then holds nothing.
 func Stalled(f StallFacts) string {
+	supervisorGone := !f.SupervisorLive && !f.SupervisorUnlisted
 	switch {
 	case f.OwnerWait:
 		return ""
 	case !f.StoppedAt.IsZero():
 		return StallSupervisionStopped // a live worker does not matter: nothing wakes its supervisor any more
 	case !f.Undelivered.IsZero():
-		return StallSupervisorGone
+		if supervisorGone {
+			return StallSupervisorGone
+		}
+		if f.Now.Sub(f.Undelivered) < StallRecoverWithin {
+			return ""
+		}
+		return StallWaitOverdue // delivery timed out without proof the supervisor is gone
 	case f.Live > 0 || f.Unlisted:
 		return ""
 	}
@@ -276,7 +288,7 @@ func Stalled(f StallFacts) string {
 		return StallNoWorker
 	case !f.Supervised:
 		return "" // a stopped worker of an unsupervised task waits on its owner to look
-	case !f.SupervisorLive:
+	case supervisorGone:
 		return StallSupervisorGone
 	case f.ExternalWait:
 		return StallWaitOverdue // ahead of NextCheckAt, which its park set to the same time
@@ -371,11 +383,12 @@ func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
 	} else {
 		delete(b.asked, id)
 	}
-	f.Busy = f.Busy && f.Undelivered.IsZero() // a signal its supervisor could not be told carries nothing
+	waiting := !f.Undelivered.IsZero()
+	f.Busy = f.Busy && !waiting // a signal its supervisor could not be told carries nothing
 	reason := Stalled(f)
 	lost := reason == StallWorkerOffline || reason == StallWorkerInterrupted
 	// A worker's stop being settled: its worker_stopped may yet move the task (not a lost worker, nor a gone supervisor).
-	settling := !lost && reason != StallSupervisorGone && reason != StallSupervisionStopped && f.Now.Before(f.LastActive.Add(f.Settle+StallSettleGrace))
+	settling := !waiting && !lost && reason != StallSupervisorGone && reason != StallSupervisionStopped && f.Now.Before(f.LastActive.Add(f.Settle+StallSettleGrace))
 	busy := f.Busy || settling
 	if b.live[id] = f.Live; f.Unlisted {
 		delete(b.live, id)
@@ -385,18 +398,18 @@ func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
 		delete(b.now, id)
 		return Stall{}, StallHold
 	}
-	if !seen || st.Reason != reason && !busy {
+	if waiting && reason != StallSupervisionStopped {
+		// The same delivery can outlast a change in the supervisor's activity.
+		st = Stall{Reason: reason, Since: f.Undelivered.UTC(), Escalated: st.Escalated && st.Since.Equal(f.Undelivered)}
+	} else if !seen || st.Reason != reason && !busy {
 		st = Stall{Reason: reason, Since: f.Now.UTC()}
 		if settling && f.LastActive.Before(f.Now) {
 			st.Since = f.LastActive.UTC() // it stalled when its workers stopped
 		}
 	}
 	st.Live, st.busy = f.Live, busy
-	switch { // one stop, and one undelivered signal, keep one identity, across restarts too
-	case st.Reason == StallSupervisionStopped:
+	if st.Reason == StallSupervisionStopped {
 		st.Since = f.StoppedAt.UTC()
-	case st.Reason == StallSupervisorGone && !f.Undelivered.IsZero():
-		st.Since = f.Undelivered.UTC()
 	}
 	action, age, grace := StallHold, f.Now.Sub(st.Since), StallGrace
 	switch {
@@ -406,10 +419,10 @@ func (b *StallBook) Observe(id string, f StallFacts) (Stall, StallAction) {
 		grace = StallSettleGrace
 	}
 	switch {
-	case st.Escalated || busy || f.ReviewOwed && f.Undelivered.IsZero():
+	case st.Escalated || busy || f.ReviewOwed && !waiting:
 	case reason == StallSupervisionStopped: // the breaker's own stop: no more wakes, one line to Main at once
 		action, st.Escalated = StallEscalateMain, true
-	case reason == StallSupervisorGone: // alert Main once if the supervisor remains unreachable
+	case waiting || reason == StallSupervisorGone: // alert Main once if delivery or the supervisor stays unavailable
 		if age >= StallRecoverWithin {
 			action, st.Escalated = StallEscalateMain, true
 		}

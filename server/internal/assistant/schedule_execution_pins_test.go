@@ -8,8 +8,71 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/schedule"
 
+	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
+
+func TestFreshTaskAdmitsOnlyItsExactNamedModel(t *testing.T) {
+	const named = "example-pro"
+	const restricted = "assistant-models.err_selection_explicit"
+	for _, tc := range []struct {
+		name, purpose, model, refusal string
+	}{
+		{"inherited", "assistant", named, ""},
+		{"override", "task.job", named, ""},
+		{"resolved", "task.job", "example-large", ""},
+		{"alias", "task.job", "large", restricted},
+		{"inferred family", "task.job", "example", restricted},
+		{"unnamed", "task.job", "", restricted},
+		{"unrelated tier", "task.job", "", restricted},
+		{"locked", "task.job", named, "assistant-model_pick.err_locked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, f := mainChatFixture(t)
+			f.agentModels = map[string][]proto.AgentModel{"cx": {
+				{ID: named, Family: "example", Default: true, ExplicitOnly: true, Efforts: []string{"high"}},
+				{ID: "large", Resolved: "example-large", ExplicitOnly: true, Efforts: []string{"high"}},
+			}}
+			if tc.name == "locked" {
+				f.modelsLocked = map[string]string{"cx": "fixed"}
+			}
+			if tc.name == "unrelated tier" {
+				putTierProfiles(t, s, "economy", map[string]ModelTier{"review": {Launcher: "cx", Model: named}}, nil)
+			}
+			task := schedule.Task{ID: "job", Repeat: schedule.RepeatDaily, Time: "19:05", FreshEachRun: true, Prompt: "Check files"}
+			setTasks(s, task)
+			setModel(t, s, tc.purpose, ModelBinding{Provider: "launcher.cx", Model: tc.model, Effort: "high"})
+			task, binding, err := s.taskRunSnapshot(ctx, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ex, err := s.taskExecution(ctx, task, true, binding.effective)
+			if err == nil {
+				if ex.Launcher != "cx" || ex.Model != tc.model || ex.Effort != "high" {
+					t.Fatalf("resolved %+v", ex)
+				}
+				_, err = s.startConversation(ctx, taskStartParams(task, task.Prompt, ex))
+			} else if tc.name != "locked" {
+				t.Fatalf("execution: %v", err)
+			}
+			sends := scheduleSendCount(f)
+			if tc.refusal != "" {
+				var msg *i18n.Message
+				if !errors.As(err, &msg) || msg.Key != tc.refusal || sends != 0 {
+					t.Fatalf("want %s before dispatch, got %v, sends=%d", tc.refusal, err, sends)
+				}
+				return
+			}
+			if err != nil || sends != 1 {
+				t.Fatalf("resolved %s/%s, start: %v, sends=%d", ex.Launcher, ex.Model, err, sends)
+			}
+			if p := f.lastSend(t); p["launcher"] != "cx" || p["model"] != tc.model || p["effort"] != "high" || p["task_execution"] != true {
+				t.Fatalf("dispatch: %v", p)
+			}
+		})
+	}
+}
 
 func TestTaskExecutionOverridePinsAcrossRestart(t *testing.T) {
 	for _, moveComputer := range []bool{false, true} {

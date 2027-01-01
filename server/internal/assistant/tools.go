@@ -1397,48 +1397,24 @@ func (s *Service) readAgentPage(ctx context.Context, machine, session string, q 
 	if err != nil {
 		return "", err
 	}
-	var page readsize.Page
-	if err := s.call(ctx, machine, DeviceSessionItems, params, &page); err != nil {
+	read := func(out any) error {
+		return s.call(ctx, machine, DeviceSessionItems, params, out)
+	}
+	page, err := q.LoadPage(read)
+	if err != nil {
 		return "", err
 	}
+	path := sessionPath(machine, session, conversation)
 	link := func(id string) string {
 		if id == "" {
 			return ""
 		}
-		return deeplink.At(sessionPath(machine, session, conversation), id)
+		return deeplink.At(path, id)
 	}
-	if q.Since != nil && page.MoreAfter && !page.Partial && page.ToSeq != nil && *page.ToSeq > *q.Since && q.MatchesHistory(page.History, *page.ToSeq) {
-		budget := q.RenderBudget(len(head))
-		count, size := q.RenderedSize(page.Items, link)
-		for steps := 1; steps < readsize.MaxSinceSeqPages && page.MoreAfter && !page.Partial && page.ToSeq != nil; steps++ {
-			if count > 0 && size >= budget {
-				break
-			}
-			nextParams := map[string]any{
-				"session_id":  session,
-				"lazy_images": true,
-				"after_seq":   *page.ToSeq,
-				"limit":       readsize.SinceSeqPageLimit,
-			}
-			var next readsize.Page
-			if err := s.call(ctx, machine, DeviceSessionItems, nextParams, &next); err != nil {
-				break
-			}
-			if next.Partial || next.History != page.History || next.ToSeq == nil || *next.ToSeq <= *page.ToSeq {
-				break
-			}
-			combined := make([]proto.Item, 0, len(page.Items)+len(next.Items))
-			combined = append(combined, page.Items...)
-			combined = append(combined, next.Items...)
-			nextCount, nextSize := q.RenderedSize(combined, link)
-			if count > 0 && nextSize > budget {
-				break
-			}
-			page.Items, page.ToSeq, page.MoreAfter = combined, next.ToSeq, next.MoreAfter
-			count, size = nextCount, nextSize
-		}
-	}
-	return page.Render(q, head, observed, link), nil
+	return page.RenderPages(q, head, observed, link, func(after int) (readsize.Page, error) {
+		params["after_seq"] = after
+		return q.LoadPage(read)
+	}), nil
 }
 
 // permissionSummary is what an approval card asks and, when the agent said, why it asks.

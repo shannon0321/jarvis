@@ -17,7 +17,7 @@ func (r *Runtime) stageModel(s *companionSession, p runtimeParams) (any, error) 
 		return nil, &rpc.Error{Code: proto.CodeModesUnsupported}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	if s.row.Archived || s.row.Status == proto.StatusOffline || !canChangePermission(s.row.PermissionMode, p.Mode) {
 		return nil, &rpc.Error{Code: proto.CodeModesUnsupported}
 	}

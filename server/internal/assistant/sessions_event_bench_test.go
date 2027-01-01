@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -146,3 +148,55 @@ func TestDecoratedSessionDecoratesOneRow(t *testing.T) {
 
 // raceEnabled is set by race_test.go: the race detector's instrumentation allocates, so allocation budgets skip.
 var raceEnabled bool
+
+// BenchmarkSessionFanout measures one burst on a single node. RPC dispatches
+// requests concurrently while the node's event stream stays ordered.
+func BenchmarkSessionFanout(b *testing.B) {
+	for _, n := range []int{30, 60} {
+		b.Run(fmt.Sprintf("agents=%d", n), func(b *testing.B) {
+			st := todoTestDB(b)
+			d := newFleetDevs()
+			d.add("box", "Computer")
+			s := New(Options{Hub: newFakeHub(), Devices: d, Store: func() Store { return st }})
+			bus := &BusHub{svc: s}
+			requests, deltas := make([][]byte, n), make([][]byte, n)
+			rows := make([]proto.Session, n)
+			for i := range n {
+				rows[i] = proto.Session{SessionID: fmt.Sprintf("s%d", i), Status: proto.StatusWorking}
+				requests[i] = fmt.Appendf(nil, `{"session_id":"%s","leader_only":true}`, rows[i].SessionID)
+				deltas[i] = fmt.Appendf(nil, `{"session_id":"%s","text":"Checking the build"}`, rows[i].SessionID)
+			}
+			d.setSessions("box", rows)
+			before := st.ReaderStats()
+			var times []time.Duration
+			b.ReportAllocs()
+			for b.Loop() {
+				start := time.Now()
+				var wg sync.WaitGroup
+				for _, req := range requests {
+					wg.Go(func() {
+						out, ok, err := bus.HandleNodeRequest(b.Context(), s, "box", "mcp.tools", req)
+						reply, _ := out.(map[string]any)
+						tools, listed := reply["tools"].([]proto.Tool)
+						if err != nil || !ok || !listed || len(tools) != 0 {
+							b.Errorf("catalog: %v, handled=%v, err=%v", out, ok, err)
+						}
+					})
+				}
+				for _, event := range deltas {
+					if !s.NodeEvent("box", "session.delta", event) {
+						b.Error("delta was not forwarded")
+					}
+				}
+				wg.Wait()
+				times = append(times, time.Since(start))
+			}
+			after := st.ReaderStats()
+			slices.Sort(times)
+			b.ReportMetric(float64(times[len(times)/2].Nanoseconds()), "p50-ns/op")
+			b.ReportMetric(float64(times[len(times)*95/100].Nanoseconds()), "p95-ns/op")
+			b.ReportMetric(float64(after.MaxIdleClosed-before.MaxIdleClosed)/float64(b.N), "reader-closes/op")
+			b.ReportMetric(float64((after.WaitDuration-before.WaitDuration).Nanoseconds())/float64(n*b.N), "pool-wait-ns/agent")
+		})
+	}
+}

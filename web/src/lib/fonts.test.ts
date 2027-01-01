@@ -1,7 +1,19 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { SANS, SERIF, withFallback } from "./fonts";
+import { hanLang, SANS, SERIF, withFallback } from "./fonts";
+
+it("keeps Chinese shaping around quoted text, separate lines and emoticons", () => {
+  for (const text of ["Plan 123 骨直令返", "复盘「東京タワー」", "请检查“한글”内容", "中文「ㄅㄆㄇ」", "骨の形\n字形", "¯\\_(ツ)_/¯ 继续"]) {
+    expect(hanLang(text), text).toBe("zh-Hans");
+  }
+});
+
+it("leaves other scripts and Han used with kana, Hangul or Bopomofo in the inherited language", () => {
+  for (const text of ["Plan 123", "Résumé", "سلام", "東京タワー", "骨の形", "最新ニュース：表示を確認", "한국 漢字", "骨 ㄍㄨˇ"]) {
+    expect(hanLang(text)).toBeUndefined();
+  }
+});
 
 describe("withFallback", () => {
   it("puts the system sans after fonts this machine may lack", () => {

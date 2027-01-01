@@ -8,6 +8,7 @@
 import "./AgentInspector.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatList, formatNumber, t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { api, credentialOwner, errorText, sessionPath } from "../../lib/api";
 import { inspectorBackgroundItems, inspectorSubagents, type InspectorBackgroundItem, type InspectorSubagentItem } from "../../lib/agent-inspector";
 import { useBackgroundChat } from "../../lib/background-panel";
@@ -404,7 +405,7 @@ export function AgentInspector({ agent, task }: { agent: AgentRef; task?: TaskSt
             className="flex h-8 pointer-coarse:min-h-11 w-full items-center gap-2 rounded-control px-2 text-left text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-ring-inset"
           >
             <Icon name="todo" size={14} className="shrink-0 text-ink-3" />
-            <span className="min-w-0 flex-1 truncate">{t("chat-sessionoverview.open_task", { title: task.title || t("assistant-tasks.task_fallback") })}</span>
+            <span lang={hanLang(task.title)} className="min-w-0 flex-1 truncate">{t("chat-sessionoverview.open_task", { title: task.title || t("assistant-tasks.task_fallback") })}</span>
             <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
           </button>
         </div>
@@ -779,7 +780,7 @@ function BackgroundSection({ mid, sid, bg, topActive, settledEnded, heldDone, wa
                 : <Icon name={iconName} size={14} className="text-ink-3" />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span data-flip-title className="line-clamp-2 break-words text-meta text-ink" title={item.title}>{item.title}</span>
+          <span lang={hanLang(item.title)} data-flip-title className="line-clamp-2 break-words text-meta text-ink" title={item.title}>{item.title}</span>
           {showCommand && (
             <code data-flip-sub data-overview-command className="truncate font-mono text-submeta text-ink-3" title={item.command}>
               {`$ ${item.command}`}
@@ -970,7 +971,7 @@ function SubagentsSection({ subs, topRunning, settledEnded, heldDone, waitingOpe
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-baseline gap-1.5">
-              <span data-flip-title className={cx("min-w-0 flex-1 truncate text-meta", item.tier === "ended" ? "text-ink-2" : "text-ink")} title={item.title}>{item.title}</span>
+              <span lang={hanLang(item.title)} data-flip-title className={cx("min-w-0 flex-1 truncate text-meta", item.tier === "ended" ? "text-ink-2" : "text-ink")} title={item.title}>{item.title}</span>
               {item.model && <span data-subagent-model className="shrink-0 whitespace-nowrap text-submeta text-ink-3">{item.model}</span>}
             </span>
             {item.doing && <span data-flip-sub data-subagent-doing className="truncate text-submeta text-ink-3">{item.doing}</span>}

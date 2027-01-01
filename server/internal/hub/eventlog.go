@@ -614,32 +614,32 @@ func (e loggedEvent) forClient(c *client) []byte {
 	return body
 }
 
-func clientEvent(event map[string]any, body []byte, seq int64, lang i18n.Lang, canonical bool) []byte {
-	switch event["type"] {
-	case "extension_auth", "extension_operation":
+func localizedEvent(event map[string]any, body []byte, seq int64, lang i18n.Lang) []byte {
+	if event["type"] != "machines" {
 		return i18n.ExtensionEvent(lang, body)
-	case "machines":
-		if list, ok := event["machines"].([]proto.Machine); ok {
-			event = maps.Clone(event)
-			event["machines"] = localizedMachines(lang, list)
-			return stampEvent(event, seq)
-		}
-	case "look":
-		if !canonical {
-			event = maps.Clone(event)
-			for _, key := range []string{"id", "effective"} {
-				if id, ok := event[key].(string); ok {
-					event[key] = compat.LegacyLook(id)
-				}
-			}
-			return stampEvent(event, seq)
-		}
-	case "interaction":
-		if ix, ok := event["interaction"].(proto.Interaction); ok && !canonical {
-			event = maps.Clone(event)
-			event["interaction"] = interactionFor(ix, canonical)
-			return stampEvent(event, seq)
-		}
 	}
-	return body
+	list, ok := event["machines"].([]proto.Machine)
+	if !ok {
+		return body
+	}
+	event = maps.Clone(event)
+	event["machines"] = localizedMachines(lang, list)
+	return stampEvent(event, seq)
+}
+
+func legacyEvent(event map[string]any, body []byte, seq int64) []byte {
+	if event["type"] == "look" {
+		event = maps.Clone(event)
+		for _, key := range []string{"id", "effective"} {
+			if id, ok := event[key].(string); ok {
+				event[key] = compat.LegacyLook(id)
+			}
+		}
+	} else if ix, ok := event["interaction"].(proto.Interaction); ok {
+		event = maps.Clone(event)
+		event["interaction"] = interactionFor(ix, false)
+	} else {
+		return body
+	}
+	return stampEvent(event, seq)
 }

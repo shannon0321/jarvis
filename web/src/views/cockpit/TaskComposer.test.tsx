@@ -259,12 +259,17 @@ describe("the box", () => {
   });
 
   it("keeps words not sent, for each task", async () => {
-    await type("Later");
+    const draft = "Later 再检查";
+    await type(draft);
+    expect(box().lang).toBe("zh-Hans");
     await show({ ...todo, id: "t2" });
     expect(box().value).toBe("");
     await show();
-    expect(box().value).toBe("Later");
-    expect(box().selectionStart).toBe("Later".length);
+    expect(box().value).toBe(draft);
+    expect(box().selectionStart).toBe(draft.length);
+    expect(box().lang).toBe("zh-Hans");
+    await type("Later");
+    expect(box().lang).toBe("");
   });
 
   it("proposes nothing to say: with the keyboard in it there is the field and its one button", async () => {

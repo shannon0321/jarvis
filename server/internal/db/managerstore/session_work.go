@@ -221,49 +221,57 @@ func (d *Store) AppendLifecycle(ctx context.Context, machine string, events []pr
 	})
 }
 
-// LifecyclePage provides both a chronological resume cursor and backwards history pagination.
-func (d *Store) LifecyclePage(ctx context.Context, machine, session, todo string, cursor int64, forward bool, limit int, since time.Time) (proto.LifecyclePage, error) {
-	op, order := "<", "DESC"
+func lifecyclePageQuery(machine, session, todo string, cursor int64, forward bool, limit int, since time.Time) (string, []any) {
+	op, order, last, end := "<", "DESC", "min", int64(math.MinInt64)
 	if forward {
-		op, order = ">", "ASC"
+		op, order, last, end = ">", "ASC", "max", math.MaxInt64
 	} else if cursor == 0 {
 		cursor = math.MaxInt64
 	}
-	events := `SELECT e.revision, e.machine_id, e.session_id, e.incarnation, e.kind,
-	    e.occurred_at, e.received_at, e.source, e.source_ref, e.turn_id, e.outcome, e.duration_ms, e.confidence, e.space_ref, coalesce(e.activity, ''), e.todo_id
-	  FROM agent_lifecycle_events e WHERE e.occurred_at >= $3 AND e.revision ` + op + ` $2 AND `
-	var query string
-	var args []any
-	if todo == "" {
-		// Merge disjoint session-index scans so the page limit stops both reads.
-		query = events + `e.machine_id = $1 AND e.session_id = $5
-		  UNION ALL ` + events + `e.machine_id = $1 AND e.session_id = '' AND e.kind = 'coverage.gap' AND $5 <> ''`
-		args = []any{machine, cursor, since, limit + 1, session}
-	} else {
-		// Merge bounded indexed scans for direct-todo, linked-session, and machine-gap rows so SQLite stops
-		// after limit+1 rows per branch; UNION deduplicates rows matching both direct ownership and link windows.
-		cols := `SELECT e.revision, e.machine_id, e.session_id, e.incarnation, e.kind,
+	const events = `SELECT e.revision, e.machine_id, e.session_id, e.incarnation, e.kind,
 	    e.occurred_at, e.received_at, e.source, e.source_ref, e.turn_id, e.outcome, e.duration_ms, e.confidence, e.space_ref, coalesce(e.activity, ''), e.todo_id
 	  FROM agent_lifecycle_events e`
-		tail := ` ORDER BY e.revision ` + order + ` LIMIT $4`
-		query = `WITH links AS (
-		    SELECT machine_id, session_id, linked_at, released_at, dismissed_at FROM todo_agents WHERE todo_id = $1
-		  )
-		  SELECT * FROM (` + cols + ` WHERE e.todo_id = $1 AND e.occurred_at >= $3 AND e.revision ` + op + ` $2` + tail + `)
-		  UNION
-		  SELECT * FROM (` + cols + ` JOIN links a ON e.machine_id = a.machine_id AND e.session_id = a.session_id
-		    WHERE a.session_id <> '' AND e.todo_id = '' AND e.occurred_at >= $3 AND e.revision ` + op + ` $2
-		    AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
-		    AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at)` + tail + `)
-		  UNION
-		  SELECT * FROM (` + cols + ` JOIN (SELECT DISTINCT machine_id FROM links) m ON e.machine_id = m.machine_id
-		    WHERE e.session_id = '' AND e.kind = 'coverage.gap' AND e.occurred_at >= $3 AND e.revision ` + op + ` $2
-		    AND EXISTS (SELECT 1 FROM links a WHERE a.machine_id = e.machine_id
-		      AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
-		      AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at))` + tail + `)`
-		args = []any{todo, cursor, since, limit + 1}
+	window := `e.occurred_at >= $3 AND e.revision ` + op + ` $2`
+	tail := ` ORDER BY revision ` + order + ` LIMIT $4`
+	if todo == "" {
+		// Merge disjoint session-index scans so the page limit stops both reads.
+		sessionEvents := events + ` WHERE ` + window + ` AND e.machine_id = $1 AND e.session_id = `
+		return sessionEvents + `$5 UNION ALL ` + sessionEvents + `'' AND e.kind = 'coverage.gap' AND $5 <> ''` + tail,
+			[]any{machine, cursor, since, limit + 1, session}
 	}
-	rows, err := d.Query(ctx, query+" ORDER BY revision "+order+" LIMIT $4", args...)
+
+	// SQLite needs the nonempty predicate to use the partial to-do index. Once direct
+	// events fill the page (including lookahead), no later revision in scan order can
+	// enter it. A shorter page leaves the entire remaining range open to links and gaps.
+	linkedWindow := window + ` AND (SELECT revision FROM edge) ` + op + `= e.revision`
+	query := `WITH links AS (
+	    SELECT machine_id, session_id, linked_at, released_at, dismissed_at FROM todo_agents WHERE todo_id = $1
+	  ), direct AS (
+	    SELECT e.revision FROM agent_lifecycle_events e
+	    WHERE e.todo_id <> '' AND e.todo_id = $1 AND ` + window + tail + `
+	  ), edge AS (
+	    SELECT CASE WHEN count(*) = $4 THEN ` + last + `(revision) ELSE $5 END AS revision FROM direct
+	  ), page AS (
+	    SELECT revision FROM direct
+	    UNION
+	    SELECT e.revision FROM agent_lifecycle_events e JOIN links a ON e.machine_id = a.machine_id AND e.session_id = a.session_id
+	    WHERE a.session_id <> '' AND e.todo_id = '' AND ` + linkedWindow + `
+	      AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
+	      AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at)
+	    UNION
+	    SELECT e.revision FROM agent_lifecycle_events e JOIN (SELECT DISTINCT machine_id FROM links) m ON e.machine_id = m.machine_id
+	    WHERE e.session_id = '' AND e.kind = 'coverage.gap' AND ` + linkedWindow + `
+	      AND EXISTS (SELECT 1 FROM links a WHERE a.machine_id = e.machine_id
+	        AND a.linked_at <= e.occurred_at AND (a.released_at IS NULL OR a.released_at > e.occurred_at)
+	        AND (a.dismissed_at IS NULL OR a.dismissed_at > e.occurred_at))` + tail + `
+	  ) ` + events + ` JOIN page USING (revision) ORDER BY e.revision ` + order
+	return query, []any{todo, cursor, since, limit + 1, end}
+}
+
+// LifecyclePage provides both a chronological resume cursor and backwards history pagination.
+func (d *Store) LifecyclePage(ctx context.Context, machine, session, todo string, cursor int64, forward bool, limit int, since time.Time) (proto.LifecyclePage, error) {
+	query, args := lifecyclePageQuery(machine, session, todo, cursor, forward, limit, since)
+	rows, err := d.Query(ctx, query, args...)
 	if err != nil {
 		return proto.LifecyclePage{}, err
 	}

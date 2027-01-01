@@ -485,20 +485,27 @@ func (s *Service) openSubtaskReadings(ctx context.Context, parent Todo, visible 
 		return nil
 	}
 	slices.SortFunc(children, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
+	workers := map[string]func(string) (string, bool){}
 	out := make([]todoread.SubtaskReading, 0, len(children))
 	for _, child := range children {
-		vis := s.visibleTodoReferences(child)
 		var sessions []string
 		workerStatus := ""
-		for _, ag := range vis.Agents {
-			if ag.SessionID == "" || ag.Source == sourceLeader || !ag.Active() || s.isWorkMachine(ag.MachineID) {
+		for _, ag := range child.Agents {
+			if ag.SessionID == "" || ag.Source == sourceLeader || !ag.Active() {
+				continue
+			}
+			lookup, read := workers[ag.MachineID]
+			if !read {
+				lookup = s.subtaskWorkers(ctx, ag.MachineID)
+				workers[ag.MachineID] = lookup
+			}
+			status, visible := lookup(ag.SessionID)
+			if !visible {
 				continue
 			}
 			sessions = append(sessions, ag.MachineID+"/"+ag.SessionID)
-			if c, ok := s.session(ctx, ag.MachineID, ag.SessionID); ok && c.Status != "" {
-				if workerStatus == "" || c.Status == proto.StatusWorking {
-					workerStatus = string(c.Status)
-				}
+			if workerStatus == "" || status == proto.StatusWorking {
+				workerStatus = status
 			}
 		}
 		out = append(out, todoread.SubtaskReading{
@@ -509,6 +516,32 @@ func (s *Service) openSubtaskReadings(ctx context.Context, parent Todo, visible 
 		})
 	}
 	return out
+}
+
+// subtaskWorkers reads one machine once for the roster. Only the node's status
+// is needed, not the cards and unified state that session.get builds per call.
+// An unlisted worker still belongs to the task unless its session was deleted.
+func (s *Service) subtaskWorkers(ctx context.Context, machine string) func(string) (string, bool) {
+	if s.isWorkMachine(machine) {
+		return func(string) (string, bool) { return "", false }
+	}
+	var rows []proto.Session
+	if s.fleetOn() {
+		rows, _ = s.devs.Sessions(s.canonical(machine))
+	} else {
+		rows, _ = s.sessions(ctx, machine)
+	}
+	hidden := s.hiddenSessions(ctx, machine)
+	byID := make(map[string]*proto.Session, len(rows))
+	for i := range rows {
+		byID[rows[i].SessionID] = &rows[i]
+	}
+	return func(id string) (string, bool) {
+		if row := byID[id]; row != nil {
+			return row.Status, !hidden(*row)
+		}
+		return "", !hidden(proto.Session{SessionID: id})
+	}
 }
 
 func subtaskReadingState(child Todo, workerStatus string) string {

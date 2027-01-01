@@ -179,6 +179,7 @@ for d in ci deploy diag mock test; do (cd scripts/$d && python3 -I ../test/isola
 | Keep `-race` scoped to targeted `-run` tests on changed packages | Running `-race` across whole big packages (`assistant`, `node`, `hub`, `devices`, `extmgr`, `voice`) or `./...` is slow and unnecessary for routine checks |
 | A whole split package (`assistant`, `assistant/rooms`, `node`, `hub`, `devices`, `extmgr`, `voice`, and `db` under `-race`) only through `go_test_partitioned.py` | Their thousands of tests run one after another inside a process; the runner has go build and link as always (`go test -exec`) and shares each of these binaries' tests out among several processes. It takes every `go test` flag, and `-timeout` is the package's. A plain `go test ./...` waits almost two minutes for `assistant` alone |
 | `-p 16` for an explicit whole-module run | With `-p 1` the 180 small packages run one at a time |
+| Prioritize long packages that finish near the end of the race run in [`go_partitions.LONGEST`](../scripts/test/go_partitions.py) | Go starts test binaries in argument order. Reject changing partitions or race coverage to move a package earlier. |
 | `-count=1` | The test cache does not see inputs outside `server/` (fixtures, schemas, templates) |
 | Several runs at once are fine | Every storage fixture has its own temporary path |
 | A new `dbtest.Path` file opens as a byte copy of its migration set, migrated once per test process | `db.Open` then only checks the recorded migrations; `dbtest` sets `PERSONA_DBTEST_TEMPLATE` for this, never set it elsewhere |

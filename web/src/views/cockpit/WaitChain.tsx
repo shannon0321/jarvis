@@ -4,6 +4,7 @@
 // under way goes: the blue arc has said it.
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { runsOn } from "../../lib/agent-runs";
 import { ownTitle, useAgentTitle } from "../../lib/agent-title";
 import { openAgentBeside, openTask } from "../../lib/handoff";
@@ -65,7 +66,7 @@ function Context({ item }: { item: WaitUpstream }) {
   if (!logo && !words) return null;
   return (
     <span data-blocker-context className="mt-0.5 flex min-w-0 items-center gap-1.5 text-label leading-4 text-ink-3">
-      {logo}<span className={cx("min-w-0 truncate", tone)}>{words}</span>
+      {logo}<span lang={hanLang(words)} className={cx("min-w-0 truncate", tone)}>{words}</span>
     </span>
   );
 }
@@ -82,7 +83,7 @@ function Blocker({ item }: { item: WaitUpstream }) {
     <>
       <span {...spoken ? { role: "img", "aria-label": spoken } : { "aria-hidden": true }}><Mark task={item.kind === "task" ? item.todoId : undefined} state={item.state} calm={item.state !== "live"} /></span>
       <span className="min-w-0">
-        <span data-blocker-title className={cx("block truncate text-meta leading-5 font-medium", broken ? "text-ink-3 line-through" : "text-ink")}>{title}</span>
+        <span lang={hanLang(title)} data-blocker-title className={cx("block truncate text-meta leading-5 font-medium", broken ? "text-ink-3 line-through" : "text-ink")}>{title}</span>
         <Context item={item} />
       </span>
       {word && <span data-blocker-end aria-hidden={word.low} className={cx("ut-wait-end truncate text-label leading-5", word.tone)}>{word.text}</span>}

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { hanLang } from "../../lib/fonts";
 import { cliSlashRows, slashQuery, commandSource, type SlashTarget } from "../../lib/cli-slash-commands";
 import { useSkillCatalog } from "./useSkillCatalog";
 import { rankCommands } from "../../lib/composer-commands";
@@ -40,7 +41,7 @@ export function NewAgentSlashField({ target, input, value, onValue, onKeyDown, .
         </Suspense>
       )}
       <textarea
-        {...props} ref={input} value={value}
+        lang={hanLang(value || props.placeholder)} {...props} ref={input} value={value}
         onChange={(e) => { setDismissed(false); onValue(e.target.value); }}
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={() => setComposing(false)}

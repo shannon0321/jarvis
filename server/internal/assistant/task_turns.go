@@ -1113,6 +1113,40 @@ func workerTurn(row proto.Session) *proto.TurnState {
 	return row.Facets.Turn
 }
 
+// An inline first input can finish before session.start returns and the
+// Manager links the worker. A reused session already has an earlier owner.
+func (s *Service) assignedWorkerTurn(t Todo, machine string, row proto.Session) bool {
+	turn := workerTurn(row)
+	if turn == nil || turn.Open || turn.ID == "" {
+		return true
+	}
+	if turn.StartedAt.Before(t.CreatedAt) || t.ReopenedAt != nil && turn.StartedAt.Before(*t.ReopenedAt) {
+		return false
+	}
+	if t.HeldBy(machine, row.SessionID, turn.StartedAt) {
+		return true
+	}
+	created := row.CreationID()
+	if created != "" && created != t.ID {
+		return false
+	}
+	if started := row.StartedAt(); created == "" && (!row.StartedByPersona || !started.IsZero() && started.Before(t.CreatedAt)) {
+		return false
+	}
+	// Only a pre-link turn needs the history of this machine/session pair.
+	links := s.todos.Read()
+	defer links.Close()
+	if links.ActiveOwner([2]string{machine, row.SessionID}) != t.ID {
+		return false
+	}
+	for id, other := range links.Entries() {
+		if id != t.ID && other.AgentAborted(machine, row.SessionID) {
+			return false
+		}
+	}
+	return true
+}
+
 func workerTurnFinished(row proto.Session) bool {
 	return workerTurnFinishedAt(row, time.Now())
 }
@@ -1150,7 +1184,7 @@ func (s *Service) workerTurnSettledAtNow(ctx context.Context, machine string, ro
 		if _, ok := s.reportedTurn(t, row, key); !ok {
 			return false
 		}
-	} else if turn.StartedAt.Before(t.CreatedAt) || t.ReopenedAt != nil && turn.StartedAt.Before(*t.ReopenedAt) {
+	} else if !s.assignedWorkerTurn(t, machine, row) {
 		return false
 	}
 	if s.completionChildrenRunning(machine, row) {
@@ -1200,7 +1234,15 @@ func (s *Service) reportedTurn(t Todo, row proto.Session, key string) (todorecor
 
 func (s *Service) rememberDoneReport(ctx context.Context, t Todo, g superviseSignal, others bool) {
 	machine, session, now := s.canonical(g.Machine), g.Session, g.At
-	row, live := s.session(ctx, machine, session)
+	// Keep the report on its own work stretch until the node lists this assignment.
+	readWorker := func(task Todo) (proto.Session, bool) {
+		row, live := s.session(ctx, machine, session)
+		if !s.assignedWorkerTurn(task, machine, row) {
+			return proto.Session{}, false
+		}
+		return row, live
+	}
+	row, live := readWorker(t)
 	key := s.workerTurnKey(t, row)
 	s.keepDoneReport(ctx, t, machine, session, todorecord.DoneReport{
 		At: now.UTC(), Turn: key, Text: clip(g.Detail, 1200), Evidence: g.Evidence,
@@ -1221,7 +1263,7 @@ func (s *Service) rememberDoneReport(ctx context.Context, t Todo, g superviseSig
 			!current.Supervision.Control.Reported[s.sessionKey(machine, session)].At.Equal(now) {
 			return
 		}
-		row, live := s.session(ctx, machine, session)
+		row, live := readWorker(current)
 		if !live || row.PendingInteractions != 0 {
 			return
 		}
@@ -1310,26 +1352,43 @@ func (s *Service) routeFaultByClass(ctx context.Context, t Todo, g superviseSign
 	return g
 }
 
-func (s *Service) workerSignalCurrent(ctx context.Context, t Todo, g superviseSignal) bool {
+// A matching report proves its own turn across an inventory gap. An error
+// means the turn is unobserved, so the digest still owes a decision.
+func (s *Service) workerSignalCurrent(ctx context.Context, t Todo, g superviseSignal) (bool, error) {
 	if g.Session == "" {
-		return true
+		return true, nil
 	}
-	row, ok := s.session(ctx, g.Machine, g.Session)
-	if !ok { // its computer lists it no more: only a report it made before it exited still speaks for it
-		_, finished := t.FinishedBy(g.Machine, g.Session, proto.Session{})
-		return g.EarlyReport && finished
-	}
+	row, ok, err := s.sessionNow(ctx, g.Machine, g.Session)
 	turnID := ""
 	if turn := workerTurn(row); turn != nil {
+		// A node's clock can run ahead of the Manager. A matching causal
+		// turn anchors a fresh stop even when its reported start is later.
+		if !turn.StartedAt.IsZero() && !s.assignedWorkerTurn(t, g.Machine, row) ||
+			!g.At.IsZero() && turn.StartedAt.After(g.At) && g.WorkerTurn != s.workerCausalTurn(t, row) {
+			return false, nil
+		}
 		turnID = turn.ID
 	}
-	if !supervision.MatchWorkerTurn(g.Key, turnID, s.taskStretch(t), g.At) {
-		return false
+	if ok && !supervision.MatchWorkerTurn(g.Key, turnID, s.taskStretch(t), g.At) {
+		return false, nil
+	}
+	if errors.Is(err, ErrNoDevice) {
+		err = nil // the machine is known to be gone
+	}
+	if g.Kind == sigWorkerStopped && (!ok || row.Status == proto.StatusOffline || row.Status == proto.StatusInterrupted) {
+		r, finished := t.FinishedBy(g.Machine, g.Session, row)
+		if finished && supervision.SameWorkerTurn(g.Key, r.Turn) {
+			return row.PendingInteractions == 0, nil
+		}
+		return false, err
+	}
+	if !ok {
+		return false, err
 	}
 	if g.EarlyReport {
-		return row.PendingInteractions == 0
+		return row.PendingInteractions == 0, nil
 	}
-	return workerTurnFinished(row) && !s.completionChildrenRunning(g.Machine, row)
+	return workerTurnFinished(row) && !s.completionChildrenRunning(g.Machine, row), nil
 }
 
 // stoppedToWait reports whether stop g is only the end of the turn in which its worker asked the one question open on t,

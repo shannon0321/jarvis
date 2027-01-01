@@ -48,16 +48,11 @@ func newSnapshot(revision string, pages []Page) searchSnapshot {
 	return searchSnapshot{revision, pages, sync.OnceValue(func() preparedSearch { return prepareSearch(pages) })}
 }
 
-func (e *Engine) cachedSnapshot() searchSnapshot {
-	e.cacheMu.Lock()
-	defer e.cacheMu.Unlock()
-	return e.cached
-}
-
-func (e *Engine) keepSnapshot(snapshot searchSnapshot) {
-	e.cacheMu.Lock()
-	defer e.cacheMu.Unlock()
-	e.cached = snapshot
+func (e *Engine) snapshotFor(revision string) *searchSnapshot {
+	if cached := e.cached.Load(); cached != nil && cached.revision == revision {
+		return cached
+	}
+	return nil
 }
 
 // checkoutFiles is the Markdown and vocabulary of one state of the checkout, read in one pass so
@@ -253,70 +248,98 @@ func project(ctx context.Context, r repo, tx *knowledgeindex.Tx) error {
 // checkout only while no writer can be changing it. While one is, the index alone is the last
 // complete version.
 func (e *Engine) indexed(ctx context.Context, r repo) (searchSnapshot, error) {
+	snapshot, release, err := e.pinSnapshot(ctx, r)
+	if release != nil {
+		release()
+	}
+	return snapshot, err
+}
+
+// pinSnapshot returns a shared checkout lock only when the snapshot still names
+// the locked checkout. Cold reads release it before parsing or decoding pages.
+func (e *Engine) pinSnapshot(ctx context.Context, r repo) (searchSnapshot, func(), error) {
+	release, stable, err := r.tryRead()
+	if err != nil {
+		return searchSnapshot{}, nil, err
+	}
+	var generation string
+	if stable {
+		generation = r.generation(ctx)
+		if cached := e.snapshotFor(generation); cached != nil {
+			return *cached, release, nil
+		}
+		release = sync.OnceFunc(release)
+		defer release()
+	}
+	snapshot, err := e.loadSnapshot(ctx, r, generation, release)
+	return snapshot, nil, err
+}
+
+func (e *Engine) loadSnapshot(ctx context.Context, r repo, generation string, release func()) (searchSnapshot, error) {
 	idx, err := knowledgeindex.OpenReader(ctx, e.indexFile())
 	if err != nil {
 		return searchSnapshot{}, err
 	}
 	if idx == nil {
-		return e.readIndexed(ctx, r, nil)
+		return e.readIndexed(ctx, r, nil, generation, release)
 	}
 	defer idx.Close()
 	var snapshot searchSnapshot
 	err = idx.View(ctx, func(tx *knowledgeindex.Tx) (err error) {
-		snapshot, err = e.readIndexed(ctx, r, tx)
+		snapshot, err = e.readIndexed(ctx, r, tx, generation, release)
 		return err
 	})
 	return snapshot, err
 }
 
-// readIndexed is indexed inside its transaction; tx is nil while the index has not been built.
-func (e *Engine) readIndexed(ctx context.Context, r repo, tx *knowledgeindex.Tx) (searchSnapshot, error) {
-	var built string
-	var vocabulary []byte
-	var stamps map[string]string
-	pin := func() (err error) {
-		if tx == nil {
-			return nil
-		}
-		if built, vocabulary, err = tx.Generation(ctx); err == nil {
-			stamps, err = tx.Stamps(ctx)
-		}
-		return err
-	}
-	var files *checkoutFiles // what the index may lack; nil when it is all there is to read
-	stable, err := r.stable(func() error {
-		// The first read pins the index's generation while the checkout cannot move.
-		if err := pin(); err != nil || built != "" && built == r.generation(ctx) {
-			return err
-		}
-		scanned, err := scanCheckout(ctx, r)
-		files = &scanned
-		return err
-	})
-	if err == nil && !stable {
-		if err = pin(); err == nil && vocabulary == nil {
-			err = ErrBusy // nothing was ever committed to the index, and this is no time to read files
-		}
-	}
-	if err != nil {
-		return searchSnapshot{}, err
-	}
+// readIndexed pins the index and reads any overlay before letting a writer in.
+// Parsing and decoding happen after releasing the checkout.
+func (e *Engine) readIndexed(ctx context.Context, r repo, tx *knowledgeindex.Tx, generation string, release func()) (searchSnapshot, error) {
 	var revision string
-	if files != nil {
-		revision = "checkout:" + files.revision()
-	} else {
+	var vocabulary []byte
+	var err error
+	if tx != nil {
+		revision, vocabulary, err = tx.Generation(ctx)
+		if err != nil {
+			return searchSnapshot{}, err
+		}
+	}
+	var files *checkoutFiles
+	if release != nil {
+		if revision == "" || revision != generation {
+			scanned, err := scanCheckout(ctx, r)
+			if err != nil {
+				return searchSnapshot{}, err
+			}
+			files = &scanned
+			revision = "checkout:" + files.revision()
+		}
+		release()
+	} else if vocabulary == nil {
+		return searchSnapshot{}, ErrBusy
+	} else if revision == "" {
+		// A writer can be repairing a dirty checkout. In that case the committed
+		// index has no Git name, so only its stamps identify the complete version.
+		stamps, err := tx.Stamps(ctx)
+		if err != nil {
+			return searchSnapshot{}, err
+		}
 		digest := sha256.New()
 		for _, name := range sortedKeys(stamps) {
 			fmt.Fprintf(digest, "%s\x00%s\x00", name, stamps[name])
 		}
 		revision = "index:" + hex.EncodeToString(digest.Sum(nil))
 	}
-	if snapshot := e.cachedSnapshot(); snapshot.revision == revision {
-		return snapshot, nil
+
+	// Only one reader builds the snapshot and its lazy ranker on a cold miss.
+	e.cacheMu.Lock()
+	defer e.cacheMu.Unlock()
+	if cached := e.snapshotFor(revision); cached != nil {
+		return *cached, nil
 	}
 	var pages []Page
 	if files != nil {
-		pages, err = files.overlay(ctx, r, tx, stamps, vocabulary)
+		pages, err = files.overlay(ctx, r, tx, vocabulary)
 	} else {
 		pages, err = committedPages(ctx, r, tx, vocabulary)
 	}
@@ -324,12 +347,19 @@ func (e *Engine) readIndexed(ctx context.Context, r repo, tx *knowledgeindex.Tx)
 		return searchSnapshot{}, err
 	}
 	snapshot := newSnapshot(revision, pages)
-	e.keepSnapshot(snapshot)
+	e.cached.Store(&snapshot)
 	return snapshot, nil
 }
 
 // overlay is the checkout's pages: the indexed ones that still hold and the rest parsed in memory.
-func (f checkoutFiles) overlay(ctx context.Context, r repo, tx *knowledgeindex.Tx, stamps map[string]string, vocabulary []byte) ([]Page, error) {
+func (f checkoutFiles) overlay(ctx context.Context, r repo, tx *knowledgeindex.Tx, vocabulary []byte) ([]Page, error) {
+	var stamps map[string]string
+	if tx != nil {
+		var err error
+		if stamps, err = tx.Stamps(ctx); err != nil {
+			return nil, err
+		}
+	}
 	parsed, err := f.pages(ctx, r, stamps, vocabulary)
 	if err != nil {
 		return nil, err

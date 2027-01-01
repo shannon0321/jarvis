@@ -61,7 +61,7 @@ func JoinTranscriptWithCut(head string, blocks []string) (string, bool) {
 }
 
 // formatTextBlock is one message, cut to maxRunes (0: whole); cut reports whether it was.
-func formatTextBlock(it proto.Item, linkToItem func(string) string, maxRunes int) (block string, cut bool) {
+func formatTextBlock(it *proto.Item, linkToItem func(string) string, maxRunes int) (block string, cut bool) {
 	who := "Agent"
 	if it.Role == "user" {
 		who = "User"
@@ -82,26 +82,26 @@ func formatTextBlock(it proto.Item, linkToItem func(string) string, maxRunes int
 		clipped := Clip(text, maxRunes)
 		cut, text = clipped != text, clipped
 	}
-	return fmt.Sprintf("%s: %s\n\n", who, text), cut
+	return who + ": " + text + "\n\n", cut
 }
 
 // newestReply is the newest assistant reply in items, and the items before it. Blocks of one native message share a
 // sequence.
-func newestReply(items []proto.Item) (reply, earlier []proto.Item) {
-	isReply := func(it proto.Item) bool {
+func newestReply(items []proto.Item) (reply []*proto.Item, earlier []proto.Item) {
+	isReply := func(it *proto.Item) bool {
 		return it.Kind == proto.KindText && it.Role == "assistant" && !it.Narration && strings.TrimSpace(it.Text) != ""
 	}
 	for i := len(items) - 1; i >= 0; i-- {
-		if !isReply(items[i]) {
+		if !isReply(&items[i]) {
 			continue
 		}
 		start, seq := i, items[i].Seq
 		for start > 0 && seq > 0 && items[start-1].Seq == seq {
 			start--
 		}
-		for _, it := range items[start : i+1] {
-			if isReply(it) {
-				reply = append(reply, it)
+		for j := start; j <= i; j++ {
+			if isReply(&items[j]) {
+				reply = append(reply, &items[j])
 			}
 		}
 		return reply, items[:start]
@@ -161,13 +161,24 @@ func TranscriptBlocks(items []proto.Item, linkToItem func(string) string, maxRun
 // TranscriptBlocksWithOptions formats transcript items into blocks, optionally including bounded previews of
 // successful tool outputs and preserving image paths and item references.
 func TranscriptBlocksWithOptions(items []proto.Item, linkToItem func(string) string, opts TranscriptOptions) (blocks []string, cut int) {
+	var f TranscriptFormatter
+	return f.Blocks(items, linkToItem, opts)
+}
+
+// TranscriptFormatter associates images with tool calls across consecutive pages of one read.
+type TranscriptFormatter struct {
+	toolUses map[string]*proto.Item
+}
+
+// Blocks formats only this page. The input items must remain unchanged throughout the read.
+func (f *TranscriptFormatter) Blocks(items []proto.Item, linkToItem func(string) string, opts TranscriptOptions) (blocks []string, cut int) {
 	add := func(format string, args ...any) { blocks = append(blocks, fmt.Sprintf(format, args...)) }
-	var toolUses map[string]proto.Item
 	toolLimit := opts.ToolOutputRunes
 	if toolLimit <= 0 {
 		toolLimit = ToolOutputPreviewRunes
 	}
-	for _, it := range items {
+	for i := range items {
+		it := &items[i]
 		switch it.Kind {
 		case proto.KindText:
 			block, clipped := formatTextBlock(it, linkToItem, opts.MaxRunes)
@@ -179,10 +190,10 @@ func TranscriptBlocksWithOptions(items []proto.Item, linkToItem func(string) str
 			}
 		case proto.KindToolUse:
 			if it.ToolUseID != "" {
-				if toolUses == nil {
-					toolUses = make(map[string]proto.Item)
+				if f.toolUses == nil {
+					f.toolUses = make(map[string]*proto.Item)
 				}
-				toolUses[it.ToolUseID] = it
+				f.toolUses[it.ToolUseID] = it
 			}
 			add("→ %s %s\n", it.ToolName, Clip(OneLine(ToolSummary(it.ToolName, it.ToolInput)), 200))
 		case proto.KindToolResult:
@@ -198,17 +209,13 @@ func TranscriptBlocksWithOptions(items []proto.Item, linkToItem func(string) str
 				add("(%s)\n", Clip(OneLine(it.Text), 300))
 			}
 		case proto.KindImage:
-			var use proto.Item
-			if it.ToolUseID != "" && toolUses != nil {
-				use = toolUses[it.ToolUseID]
-			}
-			blocks = append(blocks, formatImageBlock(it, use, linkToItem))
+			blocks = append(blocks, formatImageBlock(it, f.toolUses[it.ToolUseID], linkToItem))
 		}
 	}
 	return blocks, cut
 }
 
-func formatToolResultBlock(it proto.Item, maxRunes int) string {
+func formatToolResultBlock(it *proto.Item, maxRunes int) string {
 	body := strings.TrimSpace(it.Text)
 	if it.Outcome != nil && it.Outcome.Tail != "" {
 		tail := strings.TrimSpace(it.Outcome.Tail)
@@ -267,13 +274,13 @@ func clipMultilineMiddle(s string, maxRunes int) string {
 	return strings.TrimRight(string(r[:head]), " \t\r\n") + sep + strings.TrimLeft(string(r[len(r)-tail:]), " \t\r\n")
 }
 
-func formatImageBlock(it, use proto.Item, linkToItem func(string) string) string {
+func formatImageBlock(it, use *proto.Item, linkToItem func(string) string) string {
 	var parts []string
 	if path := imagePathFromToolUse(use); path != "" {
 		parts = append(parts, Clip(OneLine(path), 200))
 	} else if t := strings.TrimSpace(it.Text); t != "" {
 		parts = append(parts, Clip(OneLine(t), 200))
-	} else if use.ToolName != "" {
+	} else if use != nil && use.ToolName != "" {
 		parts = append(parts, "via="+use.ToolName)
 	}
 	if it.Image != nil {
@@ -301,7 +308,10 @@ func formatImageBlock(it, use proto.Item, linkToItem func(string) string) string
 	return "[image " + strings.Join(parts, " ") + "]\n"
 }
 
-func imagePathFromToolUse(use proto.Item) string {
+func imagePathFromToolUse(use *proto.Item) string {
+	if use == nil {
+		return ""
+	}
 	if use.Facets != nil && use.Facets.Tool != nil && len(use.Facets.Tool.Locations) > 0 {
 		if p := strings.TrimSpace(use.Facets.Tool.Locations[0].Path); p != "" {
 			return p

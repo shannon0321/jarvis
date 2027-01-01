@@ -50,6 +50,6 @@ func (r *Runtime) setSpeed(ctx context.Context, s *companionSession, tier string
 		s.row.ServiceTier = tier
 		r.publishLocked()
 	}
-	r.mu.Unlock()
+	r.unlockAndSend()
 	return map[string]bool{"ok": true}, nil
 }

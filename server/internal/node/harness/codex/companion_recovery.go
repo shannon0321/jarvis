@@ -192,7 +192,7 @@ func (r *Runtime) rollbackFailedTurn(ctx context.Context, s *companionSession, a
 	r.upsertLocked(s, -1, assetrecovery.NoticeItem(r.cfg.Clock.Now(), r.cfg.Dialect, assetrecovery.StrategyRollback, snap.attempt, snap.maxRetries, len(snap.entities)))
 	r.keepLocked()
 	r.publishLocked()
-	r.mu.Unlock()
+	r.unlockAndSend()
 	for _, item := range unknown {
 		r.unhandled(s, "thread/rollback", item.Type, "unknown_or_malformed_item")
 	}
@@ -279,7 +279,7 @@ func (r *Runtime) startCleanRecoveryThread(ctx context.Context, s *companionSess
 	r.upsertLocked(s, -1, assetrecovery.NoticeItem(r.cfg.Clock.Now(), r.cfg.Dialect, assetrecovery.StrategyCleanThread, snap.attempt, snap.maxRetries, len(snap.entities)))
 	r.keepLocked()
 	r.publishLocked()
-	r.mu.Unlock()
+	r.unlockAndSend()
 	for _, item := range unknown {
 		r.unhandled(s, "thread/start", item.Type, "unknown_or_malformed_item")
 	}
@@ -348,7 +348,7 @@ func (r *Runtime) sendRecoveryTurn(ctx context.Context, s *companionSession, app
 		r.keepLocked()
 		r.publishLocked()
 	}
-	r.mu.Unlock()
+	r.unlockAndSend()
 	if cancelled {
 		if id != "" && app.ctx.Err() == nil {
 			stopCtx, stopCancel := context.WithTimeout(app.ctx, 5*time.Second)
@@ -388,12 +388,12 @@ func (r *Runtime) finishFailedRecovery(s *companionSession, rec *activeRecovery,
 		end := r.endTurn(s, rec.failedTurn)
 		r.keepLocked()
 		if end.Turn > 0 {
-			r.notify(proto.EventTurnEnded, end)
+			r.notifyLocked(proto.EventTurnEnded, end)
 		}
 		r.publishLocked()
 	}
 	sessionID := s.row.SessionID
-	r.mu.Unlock()
+	r.unlockAndSend()
 	if outcome != assetrecovery.OutcomeCancelled {
 		r.logf("%s: session %s: restricted asset recovery failed (%v); surfacing original turn error", r.cfg.Dialect, sessionID, err)
 	}

@@ -38,14 +38,15 @@ func sampleCatalog() Catalog {
 func TestLookupLevel1ReturnsSchemaCoreAndTopicIndex(t *testing.T) {
 	t.Parallel()
 	store := New(Options{})
-	out, isErr := store.Lookup(sampleCatalog(), Request{Name: "task_plan"})
+	cat := sampleCatalog()
+	out, isErr := store.Lookup(cat, Request{Name: "task_plan"})
 	if isErr {
 		t.Fatalf("unexpected error: %s", out)
 	}
 	for _, want := range []string{
 		"# task_plan",
 		"## Input Schema",
-		`"required": [`,
+		"```json\n" + string(cat.Tools[0].InputSchema) + "\n```",
 		"## Core Guide",
 		"When to use",
 		"## Topics",

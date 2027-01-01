@@ -182,9 +182,11 @@ func TestBoundedReadersKeepTheirSnapshotsAcrossWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	stats := d.pool.reader.Stats()
-	t.Logf("reader limit=%d idle=%d writer limit=%d", stats.MaxOpenConnections, stats.Idle, d.pool.writer.Stats().MaxOpenConnections)
-	if stats.MaxOpenConnections != 4 || stats.Idle != 2 || d.pool.writer.Stats().MaxOpenConnections != 1 {
+	if stats.MaxOpenConnections != 4 || d.pool.writer.Stats().MaxOpenConnections != 1 {
 		t.Fatal("unexpected connection budget")
+	}
+	if stats.Idle != stats.MaxOpenConnections || stats.MaxIdleClosed != 0 {
+		t.Fatalf("readers after burst: idle=%d, closed=%d", stats.Idle, stats.MaxIdleClosed)
 	}
 }
 

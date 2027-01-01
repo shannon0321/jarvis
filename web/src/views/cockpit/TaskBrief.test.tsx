@@ -286,6 +286,40 @@ describe("a goal", () => {
   const still = task("still", { part_of: "p", agents: [link("quiet")], updated_at: ago(44), view: todoView("rest") });
   const sessions = [session("work", "working", { activity: "npm run build" }), session("lead", "idle"), session("early", "idle"), session("asker", "needs_you"), session("quiet", "idle", { updated_at: ago(44) })];
 
+  it("tracks the language of each live title in the heading, pinned bar and nested rows", async () => {
+    await open([{ ...goal, title: "Review 骨直令返" }, busy], sessions);
+    const langs = () => [q("header span[aria-hidden]")!.lang, heading().querySelector("h2")!.lang, row("busy")!.querySelector<HTMLElement>("[data-flip-title]")!.lang];
+    expect(langs()).toEqual(["zh-Hans", "zh-Hans", ""]);
+    await act(async () => {
+      putTodo(goal);
+      putTodo({ ...busy, title: "Check 123 字形" });
+    });
+    expect(langs()).toEqual(["", "", "zh-Hans"]);
+  });
+
+  it("keeps a mixed question in the same language on its row and its task page", async () => {
+    const text = "检查「テスト」的字形吗？";
+    await open([goal, busy, asks], sessions, [{ ...question("check", "asker"), questions: [{ question: text }] }]);
+    const line = q('[data-task-parts] [data-baton="owner"] .ck-words')!;
+    expect(line.textContent).toContain(text);
+    expect(line.lang).toBe("zh-Hans");
+    await draw(asks.id);
+    const detail = q("[data-verdict-line]")!;
+    expect(detail.textContent).toBe(line.textContent);
+    expect(detail.lang).toBe(line.lang);
+  });
+
+  it("shapes the parent and supervisor titles in the task record independently", async () => {
+    const topic = task("topic", { title: "复盘（ツ）", part_of: goal.id });
+    const step = task("step", { part_of: topic.id, agents: [link("work", { source: "worker", via: goal.id })] });
+    await open([step, topic, { ...goal, title: "Review 骨直令返", agents: [lead] }], sessions);
+    await click(fold("todo-record"));
+    const parent = q('[data-open-todo="topic"]')!, supervisor = q('[data-open-todo="p"]')!;
+    expect([parent.lang, supervisor.lang]).toEqual(["zh-Hans", "zh-Hans"]);
+    await act(async () => putTodo({ ...topic, title: "Review 123" }));
+    expect([parent.lang, supervisor.lang]).toEqual(["", "zh-Hans"]);
+  });
+
   it("lists its parts as the list it was opened from does: who needs the owner, who is at work by what they run on, and behind the root's dots who waits and what is over", async () => {
     await open([goal, past, still, next, busy, asks], sessions, [question("one", "asker")]);
     expect([heading().querySelector("h2")!.textContent, q("[data-task-end]")!.textContent]).toEqual(["Collector", stateName("needs_you")]);

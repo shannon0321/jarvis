@@ -1,4 +1,5 @@
 import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { hanLang } from "../../lib/fonts";
 import { removeFile } from "../../lib/composer-files";
 import { dragHasEntry } from "../../lib/entry-drag";
 import { transferFiles, releaseAttachments } from "../../lib/attachments";
@@ -261,6 +262,7 @@ export const Composer = memo(function Composer({
   const roundVoice = voice?.mode === "start" && !canSend && !showStop && !sending && !blocked && !disabled;
   const pill = suggestion && suggestion !== spent && !editingLast && !blocked && !draft && !atts.length &&
     !contexts.length && !quote && !working && !needsYou && !disabled ? suggestion : null;
+  const fieldPlaceholder = pill && hasFinePointer() ? t("chat-composer.suggestion", { suggestion: pill }) : placeholder;
   const fillSuggestion = (text: string) => {
     setText(text);
     menus.dismiss();
@@ -421,6 +423,7 @@ export const Composer = memo(function Composer({
                   data-composer-input
                   rows={1}
                   value={draft}
+                  lang={hanLang(draft || fieldPlaceholder)}
                   disabled={disabled}
                   {...ime.handlers}
                   readOnly={loadingDraft}
@@ -441,7 +444,7 @@ export const Composer = memo(function Composer({
                     addFiles(files, true);
                   }}
                   onKeyDown={keys.onKeyDown}
-                  placeholder={pill && hasFinePointer() ? t("chat-composer.suggestion", { suggestion: pill }) : placeholder}
+                  placeholder={fieldPlaceholder}
                   aria-label={editor?.label ?? t("chat-composer.message")}
                   title={!editor && hasFinePointer() ? (onEditLastMessage ? t("composer.history_hint_edit") : t("composer.history_hint")) : undefined}
                   style={{ maxHeight: field.maxHeight }}

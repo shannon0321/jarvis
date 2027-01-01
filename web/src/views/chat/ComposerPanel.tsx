@@ -8,6 +8,7 @@
 // sessions. Picking a folder keeps browsing, a file types `@path `, a workspace or a session becomes a context chip
 // (Composer.tsx).
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { hanLang } from "../../lib/fonts";
 import { api, enc } from "../../lib/api";
 import { stampedHeaders } from "../../lib/manager-choice";
 import { PickerMenu, type PickerButton } from "./PickerMenu";
@@ -385,7 +386,7 @@ export function ComposerPanel({
     const r = e.row;
     if (r.kind === "address") return (
       <button key={r.id} {...common} data-room-address={r.id} data-address-kind={r.addressKind} className="relative flex h-8 w-full items-center gap-2 rounded-control px-2 text-meta text-ink pointer-coarse:h-11">
-        {r.mark}<span className="min-w-0 truncate font-medium">{highlightedName(r.name)}</span>
+        {r.mark}<span lang={hanLang(r.name)} className="min-w-0 truncate font-medium">{highlightedName(r.name)}</span>
         {r.detail && <span className="ml-auto max-w-[48%] shrink-0 truncate text-label text-ink-3">{r.detail}</span>}
       </button>
     );
@@ -396,7 +397,7 @@ export function ComposerPanel({
         <button key={r.id} {...common} aria-label={detail ? `${r.name} · ${detail}` : r.name} className="relative flex min-h-11 w-full items-center gap-2 rounded-control px-2.5 py-1 text-left text-sm text-ink">
           <Icon name={({ task: "todo", session: "chat", room: "users" } as const)[r.kind]} size={16} className="shrink-0 text-ink-3" />
           <span className="grid min-w-0 gap-px">
-            <span className="truncate">{highlightedName(r.name)}</span>
+            <span lang={hanLang(r.name)} className="truncate">{highlightedName(r.name)}</span>
             {detail && <span className="truncate text-xs text-ink-3">{detail}</span>}
           </span>
         </button>
@@ -405,7 +406,7 @@ export function ComposerPanel({
     return (
       <button key={r.id} {...common} title={r.detail ? `${r.name} · ${r.detail}` : r.name} className="relative flex h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-sm text-ink [@media(pointer:coarse)]:h-11">
         <Icon name={r.kind === "repository" ? "git" : r.kind === "workspace" || r.dir ? "folder" : "file"} size={16} className="shrink-0 text-ink-3" />
-        <span className="min-w-0 truncate">{r.name}</span>
+        <span lang={hanLang(r.name)} className="min-w-0 truncate">{r.name}</span>
         {r.detail && <span className="ml-auto max-w-[min(240px,50%)] shrink-0 truncate pl-2 text-[12px] text-ink-3">{r.detail}</span>}
       </button>
     );
@@ -425,6 +426,7 @@ export function ComposerPanel({
             ref={searchBox}
             type="text"
             value={search}
+            lang={hanLang(search || searchLabel)}
             data-composer-panel-search
             aria-label={searchLabel}
             placeholder={searchLabel}

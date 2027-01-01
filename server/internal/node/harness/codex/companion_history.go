@@ -106,7 +106,7 @@ func (p *companion) rewind(ctx context.Context, s *companionSession, thread stri
 	}
 	history := p.lockHistory(retained)
 	unknown := p.restoreLocked(s, history)
-	r.mu.Unlock()
+	r.unlockAndSend()
 	for _, item := range unknown {
 		r.unhandled(s, "session.rewind", item.Type, "unknown_or_malformed_item")
 	}
@@ -115,7 +115,7 @@ func (p *companion) rewind(ctx context.Context, s *companionSession, thread stri
 
 func (r *Runtime) read(s *companionSession, method string, p runtimeParams) (any, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	switch method {
 	case "session.info":
 		return s.snapshot(), nil
@@ -265,7 +265,7 @@ func (r *Runtime) replay(s *companionSession, start, end int, reset bool) {
 		for _, item := range s.items[from:to] {
 			items = append(items, transcript.LightItem(item))
 		}
-		r.notify("session.items", map[string]any{"session_id": s.row.SessionID, "items": items,
+		r.notifyLocked("session.items", map[string]any{"session_id": s.row.SessionID, "items": items,
 			"history": s.history, "from_seq": from, "to_seq": to, "more_after": final && to < end})
 		return to, true
 	})

@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"sort"
 	"sync"
 	"time"
 
@@ -347,11 +348,7 @@ func (f *File) before(beforeSeq int) int {
 	if beforeSeq <= 0 {
 		return len(f.items)
 	}
-	end := 0
-	for end < len(f.items) && f.items[end].Seq < beforeSeq {
-		end++
-	}
-	return end
+	return sort.Search(len(f.items), func(i int) bool { return f.items[i].Seq >= beforeSeq })
 }
 
 // pageSpan is the span of items[start:end] counted back from beforeSeq. Callers hold f.mu.
@@ -541,10 +538,7 @@ func (f *File) After(afterSeq, limit int) (items []proto.Item, more bool, span S
 	defer f.mu.Unlock()
 	f.ensureAfter(afterSeq)
 	span = Span{History: f.history(), From: afterSeq, To: max(f.lines, afterSeq)}
-	i := 0
-	for i < len(f.items) && f.items[i].Seq <= afterSeq {
-		i++
-	}
+	i := sort.Search(len(f.items), func(i int) bool { return f.items[i].Seq > afterSeq })
 	end := min(i+limit, len(f.items))
 	for end > i && end < len(f.items) && f.items[end].Seq == f.items[end-1].Seq {
 		end++

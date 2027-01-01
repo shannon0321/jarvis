@@ -327,7 +327,7 @@ func (r *Runtime) readStored(ctx context.Context, s *companionSession) error {
 		history := app.lockHistory(turns)
 		unknown := app.restoreLocked(s, history)
 		s.stored = false
-		r.mu.Unlock()
+		r.unlockAndSend()
 		for _, item := range unknown {
 			r.unhandled(s, "thread/turns/list", item.Type, "unknown_or_malformed_item")
 		}

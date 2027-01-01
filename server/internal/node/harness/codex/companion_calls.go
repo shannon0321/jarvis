@@ -163,7 +163,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 			return nil, err
 		}
 		r.mu.Lock()
-		defer r.mu.Unlock()
+		defer r.unlockAndSend()
 		if harness.AckTurns(&s.row, ack) {
 			r.keepLocked()
 			r.publishChangedLocked(s.process)
@@ -211,7 +211,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		r.mu.Lock()
 		r.keepLocked()
 		r.publishLocked()
-		r.mu.Unlock()
+		r.unlockAndSend()
 		return nil, err
 	}
 	if method == "session.archive" || method == "session.close" && !p.OnlyIdle {
@@ -274,7 +274,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 				r.keepLocked()
 				r.publishLocked()
 			}
-			r.mu.Unlock()
+			r.unlockAndSend()
 			return nil, nil
 		case "session.rewind", "session.compact":
 			return nil, &rpc.Error{Code: "unsupported", Data: notDelivered}
@@ -342,7 +342,7 @@ func (r *Runtime) request(ctx context.Context, method string, raw json.RawMessag
 		s.row.Archived = archive
 		r.keepLocked()
 		r.publishLocked()
-		r.mu.Unlock()
+		r.unlockAndSend()
 		return nil, nil
 	default:
 		return nil, &rpc.Error{Code: "unsupported"}
@@ -630,10 +630,10 @@ func (r *Runtime) start(ctx context.Context, p runtimeParams, forkOf string) (an
 	s.ready = true
 	s.row.SetStartPhase(proto.StartToolsReady)
 	attached = true
-	r.notify(proto.EventStartPhase, proto.StartPhaseEvent{SessionID: s.row.SessionID, Phase: s.row.StartPhase()})
+	r.notifyLocked(proto.EventStartPhase, proto.StartPhaseEvent{SessionID: s.row.SessionID, Phase: s.row.StartPhase()})
 	r.publishLocked()
 	row := s.snapshot()
-	r.mu.Unlock()
+	r.unlockAndSend()
 	for _, item := range unknown {
 		r.unhandled(s, method, item.Type, "unknown_or_malformed_item")
 	}
@@ -894,7 +894,7 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 	if s.row.StartPhase() == proto.StartToolsReady {
 		s.row.SetStartPhase(proto.StartFirstInput)
 	}
-	r.mu.Unlock()
+	r.unlockAndSend()
 	if id := response.Turn.ID; turn == "" && id != "" {
 		r.mu.Lock()
 		if s.row.Status != proto.StatusOffline && inputCtx.Err() == nil && !s.interrupted[id] {
@@ -918,7 +918,7 @@ func (r *Runtime) send(ctx context.Context, s *companionSession, p runtimeParams
 			r.keepLocked()
 			r.publishLocked()
 		}
-		r.mu.Unlock()
+		r.unlockAndSend()
 	}
 	return sendAccepted(), nil
 }

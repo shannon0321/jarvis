@@ -2,6 +2,7 @@
 // It reads the same mission as the rail, so nothing here counts for itself.
 import { useContext } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { partsOf } from "../../lib/baton";
 import { shownQuestion, useCockpit } from "../../lib/cockpit";
 import { useAway } from "../../lib/decision-echo";
@@ -70,7 +71,7 @@ function Strip() {
       <button type="button" data-rail-strip data-strip-message aria-haspopup="dialog" onClick={show}
         className="flex min-w-0 flex-1 items-center gap-2 px-4 text-left transition-colors duration-(--dur-touch) focus-ring-inset hover:bg-hover-2">
         <Mark state={state} task={row.id} />
-        <span className="min-w-0 truncate font-medium text-ink">{row.title}</span>
+        <span lang={hanLang(row.title)} className="min-w-0 truncate font-medium text-ink">{row.title}</span>
         {/* that it is under way its mark says, so only a screen reader hears it in words too */}
         {says && <span data-strip-state className={state === "live" ? "sr-only" : cx("shrink-0", state === "needs" && "font-medium text-attention")}>{says}</span>}
         {more > 0 && <span data-strip-more role="img" aria-label={t("cockpit.more_running", { count: more })} className="shrink-0 tabular-nums">+{more}</span>}

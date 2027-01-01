@@ -270,7 +270,7 @@ func formatSchema(raw json.RawMessage) string {
 		return `{"type":"object","properties":{}}`
 	}
 	var out bytes.Buffer
-	if err := json.Indent(&out, trimmed, "", "  "); err != nil {
+	if err := json.Compact(&out, trimmed); err != nil {
 		return string(trimmed)
 	}
 	return out.String()

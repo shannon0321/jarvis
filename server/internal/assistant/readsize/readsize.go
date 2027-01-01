@@ -96,15 +96,15 @@ func Transcript(head string, items []proto.Item, turns int, link func(id string)
 // Without full=true, output is always bounded by TranscriptPreview even when turns > 0, and each message by
 // textfmt.PreviewMessageRunes; full=true keeps whole messages.
 func TranscriptWithOptions(head string, items []proto.Item, opts Options, link func(id string) string) string {
-	blocks, cut := BlocksWithOptions(items, opts, link)
+	var formatter textfmt.TranscriptFormatter
+	blocks, cut := opts.blocks(&formatter, items, link)
 	if opts.Full {
 		return textfmt.JoinTranscript(head, blocks)
 	}
 	return Preview(head, "", blocks, cut)
 }
 
-// BlocksWithOptions renders transcript blocks using opts (mode, full message length, optional bounded tool outputs).
-func BlocksWithOptions(items []proto.Item, opts Options, link func(id string) string) (blocks []string, cut int) {
+func (opts Options) blocks(formatter *textfmt.TranscriptFormatter, items []proto.Item, link func(id string) string) (blocks []string, cut int) {
 	limit := textfmt.PreviewMessageRunes
 	if opts.Full {
 		limit = 0
@@ -112,7 +112,7 @@ func BlocksWithOptions(items []proto.Item, opts Options, link func(id string) st
 	if opts.Mode == textfmt.ModeFinalReply {
 		return textfmt.TranscriptFinalReplyBlocks(items, link, limit)
 	}
-	return textfmt.TranscriptBlocksWithOptions(items, link, textfmt.TranscriptOptions{
+	return formatter.Blocks(items, link, textfmt.TranscriptOptions{
 		MaxRunes:          limit,
 		IncludeToolOutput: opts.IncludeToolOutput,
 	})

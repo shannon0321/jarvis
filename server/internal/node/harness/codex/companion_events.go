@@ -194,7 +194,7 @@ func (p *companion) event(message Message) {
 		return
 	}
 	reason, recovery, exhausted := p.notificationWithRecoveryLocked(s, message.Method, event)
-	r.mu.Unlock()
+	r.unlockAndSend()
 	if recovery != nil {
 		go r.runRestrictedAssetRecovery(recovery.ctx, s, p, recovery)
 	}
@@ -235,11 +235,13 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 	// (archived, restored, unloaded, closed) is not: stamped, the manager took the echo of its own archive for new
 	// activity in the conversation and restored it at once, a live idle Codex session coming straight back.
 	changed, activity := true, true
+	progress := false
 	switch method {
 	case MethodSafetyBufferingUpdated:
 		// Both edges are activity for the current turn. The app-server owns
 		// buffering and resumes streaming through the ordinary item deltas.
 		changed = s.turn != "" && s.turn == e.TurnID && s.row.SourceThreadID == e.ThreadID
+		progress = true
 	case "thread/started":
 		if e.Thread.ID == "" {
 			return "malformed_thread", nil, nil
@@ -260,6 +262,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 			return "unlisted_thread", nil, nil
 		}
 	case "thread/status/changed":
+		status := s.row.Status
 		switch e.Status {
 		case "active":
 			if s.turn == "" && (s.interruption != nil || s.lastTurn != "" && s.interrupted[s.lastTurn]) {
@@ -288,6 +291,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		default:
 			return "unknown_thread_status", nil, nil
 		}
+		progress = status == s.row.Status && !s.row.IsSubagent
 	case "thread/goal/cleared":
 		s.row.Goal = nil
 	case "thread/goal/updated":
@@ -459,7 +463,7 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		}
 		r.keepLocked()
 		if end.Turn > 0 {
-			r.notify(proto.EventTurnEnded, end)
+			r.notifyLocked(proto.EventTurnEnded, end)
 		}
 		if changed && s.ready {
 			r.publishChangedLocked(p)
@@ -492,6 +496,8 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		if !p.projectLocked(s, e.TurnID, e.Item, method == "item/started") {
 			return "unknown_or_malformed_item", nil, nil
 		}
+		// Compaction edges and changes to the thread tree must reach the host in order.
+		progress = e.Item.Type != "contextCompaction" && !e.Item.collaboration()
 	case "item/agentMessage/delta", "item/plan/delta", "item/reasoning/summaryTextDelta",
 		"item/reasoning/textDelta", "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
 		if e.ItemID == "" {
@@ -501,9 +507,11 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		changed = false
 	case "turn/plan/updated":
 		p.planLocked(s, e)
+		progress = true
 	case "thread/tokenUsage/updated":
 		if s.contextEvents.Accept(s.turn, s.lastTurn, e.TurnID, e.TokenUsage.Total.Tokens) {
 			s.tokenUsage(e)
+			progress = true
 		} else {
 			changed = false
 		}
@@ -567,9 +575,42 @@ func (p *companion) notificationWithRecoveryLocked(s *companionSession, method s
 		if activity {
 			s.row.UpdatedAt = r.cfg.Clock.Now().UTC()
 		}
-		r.publishChangedLocked(p)
+		if progress {
+			r.publishProgressLocked(s)
+		} else {
+			r.publishChangedLocked(p)
+		}
 	}
 	return "", nil, nil
+}
+
+// publishProgressLocked shares one fixed window across all streams. The timer
+// pointer identifies the batch even if Stop races a callback waiting for mu.
+func (r *Runtime) publishProgressLocked(s *companionSession) {
+	s.summary = nil
+	if r.progress != nil {
+		return
+	}
+	life := r.lifetime()
+	if life == nil || life.Err() != nil {
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(100*time.Millisecond, func() {
+		r.mu.Lock()
+		defer r.unlockAndSend()
+		if r.progress == timer && life.Err() == nil {
+			r.publishChangedLocked(s.process)
+		}
+	})
+	r.progress = timer
+}
+
+func (r *Runtime) stopProgressLocked() {
+	if r.progress != nil {
+		r.progress.Stop()
+		r.progress = nil
+	}
 }
 
 func (s *companionSession) startForegroundTurn(id string) {
@@ -601,7 +642,7 @@ func (r *Runtime) deltaLocked(s *companionSession, text, phase string) {
 		if s.liveTurn.Turn > 0 {
 			s.liveTurn.Rev++
 		}
-		r.notify("session.delta", proto.SessionTextDelta{SessionID: s.row.SessionID, Text: text, Phase: phase, LiveAnchor: s.liveTurn})
+		r.notifyLocked("session.delta", proto.SessionTextDelta{SessionID: s.row.SessionID, Text: text, Phase: phase, LiveAnchor: s.liveTurn})
 	}
 }
 
@@ -812,13 +853,17 @@ func (p *companion) projectLocked(s *companionSession, turn string, item nativeI
 	return p.applyItemLocked(s, turn, item, itemCompleted)
 }
 
+func (item *nativeItem) collaboration() bool {
+	return item.Type == "collabAgentToolCall" || item.Type == "subAgentActivity"
+}
+
 func (p *companion) applyItemLocked(s *companionSession, turn string, item nativeItem, source itemSource) bool {
 	started := source == itemStarted
 	r := p.r
 	if item.ID == "" || !knownItem(item.Type) {
 		return false
 	}
-	if item.Type == "collabAgentToolCall" || item.Type == "subAgentActivity" {
+	if item.collaboration() {
 		p.collaborationLocked(s, turn, item)
 	}
 	if item.Type == "mcpToolCall" { // kept while it runs: its approval names no tool (companion_approvals.go)
@@ -895,7 +940,7 @@ func (p *companion) applyItemLocked(s *companionSession, turn string, item nativ
 			s.liveTurn = proto.LiveAnchor{Turn: seq, ClientMessageID: it.ClientMsgID}
 			s.liveInputTurn = turn
 			if source == itemCompleted {
-				r.notify(proto.EventTurnStarted, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: seq, InputSeq: seq, ClientMessageID: it.ClientMsgID})
+				r.notifyLocked(proto.EventTurnStarted, proto.TurnBoundary{SessionID: s.row.SessionID, Turn: seq, InputSeq: seq, ClientMessageID: it.ClientMsgID})
 			}
 		}
 		key := item.ID

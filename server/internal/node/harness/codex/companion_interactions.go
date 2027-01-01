@@ -96,7 +96,7 @@ func (p *companion) requestCard(s *companionSession, message Message) {
 			p.wire.Reply(message.ID, executionReply(message.Method, res.Allowed()))
 		}
 	})
-	r.mu.Unlock()
+	r.unlockAndSend()
 }
 
 func executionReply(method string, allow bool) map[string]string {
@@ -153,7 +153,7 @@ func (p *companion) startCardLocked(s *companionSession, key, turn string, card 
 		if s.ready && blocking {
 			r.publishLocked()
 		}
-		r.mu.Unlock()
+		r.unlockAndSend()
 		reply(ctx, res, err)
 	}()
 }
@@ -290,7 +290,7 @@ func (p *companion) cancelCardLocked(s *companionSession, key string) {
 	if card, ok := s.cards[key]; ok {
 		s.removeCard(key)
 		card.cancel()
-		p.r.notify("interaction.cancel", map[string]string{"id": card.id, "session_id": s.row.SessionID})
+		p.r.notifyLocked("interaction.cancel", map[string]string{"id": card.id, "session_id": s.row.SessionID})
 	}
 }
 

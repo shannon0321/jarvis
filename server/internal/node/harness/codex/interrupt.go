@@ -129,47 +129,32 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 		s.recovery = nil
 		recovery.cancel()
 	}
-	if app == nil || turn == "" && (input == nil || !input.start) {
-		if input != nil {
-			input.cancel()
+	var stop *companionInterrupt
+	var accepted <-chan string
+	if app != nil && (turn != "" || input != nil && input.start) {
+		stop = &companionInterrupt{done: make(chan struct{})}
+		s.interruption = stop
+		if turn == "" {
+			stop.accepted = make(chan string, 1)
+			accepted = stop.accepted
+			input.stop = stop
+		} else {
+			r.markInterrupted(s, turn)
 		}
-		if recovery != nil {
-			boundary := r.endTurn(s, recovery.failedTurn)
-			s.row.Status = proto.StatusIdle
-			s.row.TurnInterrupted = true
-			s.row.UpdatedAt, s.row.Compaction = r.cfg.Clock.Now().UTC(), nil
-			s.row.SetStartPhase("")
-			s.row.SetTurnPhase("", "")
-			s.toolsOver()
-			r.keepLocked()
-			r.mu.Unlock()
-			go func() {
-				r.mu.Lock()
-				defer r.mu.Unlock()
-				if s.turn == "" && s.recovery == nil && s.ready {
-					if boundary.Turn != 0 {
-						r.notify(proto.EventTurnEnded, boundary)
-					}
-					r.deltaLocked(s, "", "")
-				}
-				r.publishLocked()
-			}()
-			return ack, nil
-		}
-		r.mu.Unlock()
-		return ack, nil
-	}
-	stop := &companionInterrupt{done: make(chan struct{})}
-	s.interruption = stop
-	if turn == "" {
-		stop.accepted = make(chan string, 1)
-		input.stop = stop
-	} else {
-		r.markInterrupted(s, turn)
+		clear(s.deltas)
+		clear(s.reasoning)
+		app.turnStateLocked(s, nativeTurn{ID: turn}, false)
+	} else if recovery != nil {
+		turn = recovery.failedTurn
 	}
 	if input != nil {
 		input.cancel()
 	}
+	if stop == nil && recovery == nil {
+		r.mu.Unlock()
+		return ack, nil
+	}
+
 	boundary := r.endTurn(s, turn)
 	s.row.Status, s.turn = proto.StatusIdle, ""
 	s.row.TurnInterrupted = true
@@ -177,26 +162,17 @@ func (r *Runtime) interrupt(s *companionSession) (any, error) {
 	s.row.SetStartPhase("")
 	s.row.SetTurnPhase("", "")
 	s.toolsOver()
-
-	clear(s.deltas)
-	clear(s.reasoning)
-	app.turnStateLocked(s, nativeTurn{ID: turn}, false)
-	accepted := stop.accepted
 	r.keepLocked()
-	r.mu.Unlock()
-
-	go r.finishInterrupt(s, app, stop, accepted, thread, turn)
-	go func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if s.turn == "" && s.ready {
-			if boundary.Turn != 0 {
-				r.notify(proto.EventTurnEnded, boundary)
-			}
-			r.deltaLocked(s, "", "")
-		}
-		r.publishLocked()
-	}()
+	if s.ready && boundary.Turn != 0 {
+		r.notifyLocked(proto.EventTurnEnded, boundary)
+	}
+	r.deltaLocked(s, "", "")
+	r.publishLocked()
+	send := r.unlockForSend()
+	go send()
+	if stop != nil {
+		go r.finishInterrupt(s, app, stop, accepted, thread, turn)
+	}
 	return ack, nil
 }
 
@@ -233,7 +209,7 @@ func (r *Runtime) finishInterrupt(s *companionSession, app *companion, stop *com
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	if turn != "" {
 		app.cancelCardsLocked(s, turn)
 	}

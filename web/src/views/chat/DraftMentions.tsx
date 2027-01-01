@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, type RefObject } from "react";
 import { cx } from "../../ui/atoms";
+import { hanLang } from "../../lib/fonts";
 import { linkedMentionRanges } from "../../lib/inline-mentions";
 
 /** Paints the highlight beneath the native textarea, which keeps its text, caret, selection and IME. */
@@ -29,6 +30,7 @@ export function DraftMentions({ input, text, ranges, metrics, imeComposing = fal
     <div
       ref={layer}
       aria-hidden="true"
+      lang={hanLang(text)}
       data-composer-mirror
       className={cx(metrics, "composer-mirror pointer-events-none absolute inset-0", imeComposing ? "text-transparent" : "text-ink")}
     >

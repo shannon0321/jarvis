@@ -2,6 +2,7 @@
 // chunk of their own (SessionDialogs.tsx loads them with lazyDialog), so the first screen does not carry them (#10382).
 // The menu that offers one starts the chunk when it opens (preloadSessionDialogs), so the click draws the dialog at once.
 import { useEffect, useState } from "react";
+import { hanLang } from "../../lib/fonts";
 import { isUntouchedStart } from "../../lib/agent-archives";
 import { api, enc, errorText, sessionPath } from "../../lib/api";
 import { herdrTabName, sessionCan, sessionTitle } from "../../lib/format";
@@ -148,6 +149,7 @@ function Field({ label, value, onChange, autoFocus }: { label: string; value: st
       <span className="text-label text-ink-3">{label}</span>
       <input
         value={value}
+        lang={hanLang(value)}
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         className="h-9 rounded-control bg-surface px-3 text-meta text-ink shadow-btn outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)]"

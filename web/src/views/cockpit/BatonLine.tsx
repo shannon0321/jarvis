@@ -3,6 +3,7 @@
 // parts there. While a task waits on an upstream task or Agent, the line names that blocker and leads straight to it.
 import { useState, type CSSProperties, type MouseEvent } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { agentKey } from "../../lib/agent-role";
 import { runsOn } from "../../lib/agent-runs";
 import { ownTitle, useAgentTitle } from "../../lib/agent-title";
@@ -89,7 +90,7 @@ export function WaitBranch({ waits, baton = "outside", nudge }: { waits: readonl
     <>
       <span className="shrink-0">{t("cockpit.waits_for")}</span>
       <span role="img" aria-label={said} className="inline-flex shrink-0"><Mark task={first.kind === "task" ? first.todoId : undefined} state={first.state} inline calm /></span>
-      <span className="ck-wait-title" data-broken={broken || undefined}>{title}</span>
+      <span lang={hanLang(title)} className="ck-wait-title" data-broken={broken || undefined}>{title}</span>
       {more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}
       {clickable && <Icon name="chevronRight" size={10} className="ck-wait-go" />}
     </>
@@ -172,7 +173,7 @@ export function BatonLine({ row, look, baton, need, now }: { row: MissionRow; lo
         {checks === "main" ? <Icon name="main" size={14} /> : session(checks) ? <SessionMark s={session(checks)!} size={14} decorative /> : <AgentMark agent={checks.agent} size={14} decorative />}
       </span>}
       {turns && <span key={`turns ${has}`} data-fresh={was.fresh || undefined} role="img" aria-label={stateName("working")} className="ck-turns"><Spinner size={10} className="text-status-working" /></span>}
-      <span key={has} data-fresh={was.fresh || undefined} className={cx("ck-words", tone)} style={{ "--before": has === "owner" || has === "outside" ? "0px" : turns ? "36px" : "20px", "--after": has === "checks" ? "36px" : checks || (has === "owner" || has === "outside") && works ? "22px" : "0px" } as CSSProperties}>{words}</span>
+      <span key={has} lang={hanLang(words)} data-fresh={was.fresh || undefined} className={cx("ck-words", tone)} style={{ "--before": has === "owner" || has === "outside" ? "0px" : turns ? "36px" : "20px", "--after": has === "checks" ? "36px" : checks || (has === "owner" || has === "outside") && works ? "22px" : "0px" } as CSSProperties}>{words}</span>
     </button>
   );
 }

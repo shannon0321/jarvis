@@ -425,19 +425,23 @@ func (p preparedSearch) chunkScore(c searchChunk, q rankQuery, kind string, doma
 		status = ""
 	}
 	section := c.section
-	// Show the section where it has the query's most telling word.
-	text, offset, telling := sectionBody(section), 0, 0.0
-	lower := strings.ToLower(text)
-	for _, t := range q.words {
-		if at := strings.Index(lower, t.word); t.weight > telling && at >= 0 && at < len(text) {
-			offset, telling = at, t.weight
-		}
-	}
-	return ScoredHit{Score: score, Anchored: anchorInStructure, weak: weak, covers: covers, text: text, offset: offset, Coverage: coverage, EntityID: m.EntityID, Project: m.Project, RoutingTier: tier,
+	return ScoredHit{Score: score, Anchored: anchorInStructure, weak: weak, covers: covers, text: sectionBody(section), Coverage: coverage, EntityID: m.EntityID, Project: m.Project, RoutingTier: tier,
 		Hit: Hit{Path: c.page.Path, Title: m.Title, Heading: section.Heading, LineStart: section.Start, LineEnd: section.End,
-			Domain: m.Domain, Summary: m.Summary, Snippet: snippet(text, offset, 520), Confidence: confidence, MatchType: match,
+			Domain: m.Domain, Summary: m.Summary, Confidence: confidence, MatchType: match,
 			EntityType: m.EntityType, Role: m.Role, LastConfirmed: m.LastConfirmed, Source: m.Source,
 			Status: status, SupersededBy: m.SupersededBy, Stale: staleByDate(m, now, c.pageTier), Disputed: len(m.Disputed), Reasons: reasons}}
+}
+
+// setSnippet locates the query's most telling word only in sections that will be returned.
+func (h *ScoredHit) setSnippet(q rankQuery) {
+	lower := strings.ToLower(h.text)
+	var telling float64
+	for _, t := range q.words {
+		if at := strings.Index(lower, t.word); t.weight > telling && at >= 0 && at < len(h.text) {
+			h.offset, telling = at, t.weight
+		}
+	}
+	h.Snippet = snippet(h.text, h.offset, 520)
 }
 
 func (p preparedSearch) selectHits(q rankQuery, opts SearchOptions, domains []string, tier string, exact map[string]string, boost map[string]float64, now time.Time) []ScoredHit {
@@ -475,6 +479,7 @@ func (p preparedSearch) selectHits(q rankQuery, opts SearchOptions, domains []st
 			}
 			hit := doc.hits[index]
 			hit.DocScore = doc.score
+			hit.setSnippet(q)
 			result = append(result, hit)
 			if len(result) == opts.Top {
 				break

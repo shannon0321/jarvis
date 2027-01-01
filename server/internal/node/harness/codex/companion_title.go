@@ -56,6 +56,6 @@ func (r *Runtime) rename(ctx context.Context, s *companionSession, title string)
 	s.row.Title, s.row.TitleSource, s.row.TitleManual = title, proto.TitleSourceManual, true
 	r.keepLocked()
 	r.publishLocked()
-	r.mu.Unlock()
+	r.unlockAndSend()
 	return nil, nil
 }

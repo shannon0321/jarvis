@@ -221,6 +221,27 @@ func TestLifecyclePageOrdersOverlappingLinksAndMachineGapsByRevision(t *testing.
 	check("task", 9, false, 3, 0, overlap, legacy, direct)
 	check("", 0, true, 9, 13, direct, before, legacy, overlap, other, released, active, expired, both)
 	check("", 0, false, 8, 3, both, expired, active, released, other, overlap, legacy, before)
+
+	// Three direct events fill the page plus lookahead. Earlier links and gaps still displace them.
+	first := add(14, "n", "a", turn, "task", release)
+	linked := add(15, "n", "a", turn, "", release)
+	add(16, "n", "a", turn, "task", release)
+	missing := add(17, "n", "", gap, "", release)
+	last := add(18, "n", "a", turn, "task", release)
+	check("task", 13, true, 2, 15, first, linked)
+	check("task", 0, false, 2, 17, last, missing)
+}
+
+func TestTodoLifecyclePageLimitsLinkedScansToTheDirectRevisionRange(t *testing.T) {
+	t.Parallel()
+	d := open(t)
+	for _, forward := range []bool{true, false} {
+		query, args := lifecyclePageQuery("", "", "task", 0, forward, 50, time.Time{})
+		plan := strings.Join(queryPlan(t, d, query, args...), "\n")
+		if !strings.Contains(plan, "agent_lifecycle_todo") || strings.Count(plan, "revision>? AND revision<?") != 2 {
+			t.Fatalf("expected a to-do index seek and bounded session and gap scans (forward=%t):\n%s", forward, plan)
+		}
+	}
 }
 
 func TestLifecyclePersistsOnlyInteractionReferencesAndPrunesByOccurrence(t *testing.T) {

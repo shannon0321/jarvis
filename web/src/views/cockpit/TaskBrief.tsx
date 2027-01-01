@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { useTeamNames } from "../../lib/agent-title";
 import { credentialOwner, enc, subscribeCredentialOwner } from "../../lib/api";
 import { useScopedTodos } from "../../lib/current-assistant";
@@ -125,6 +126,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   }, [todos, todo.id]);
   // the bar takes the title over once that has scrolled away
   const title = useRef<HTMLHeadingElement>(null);
+  const titleLang = hanLang(todo.title);
   const [gone, setGone] = useState(false);
   useTaskSeen(state === "done" ? taskResult(todo) : undefined, title);
   // its code can come after the turn: until then its place has had the keyboard
@@ -160,7 +162,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
       <div data-task-heading className="flex items-start gap-2.5 px-4.5 pt-3.5 pb-3.5">
         <span data-trunk-anchor="" className="mt-0.5 shrink-0"><Mark state={failed ? "failed" : checkMark ?? state} /></span>
         <div className="min-w-0 flex-1">
-          <h2 ref={title} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
+          <h2 ref={title} lang={titleLang} tabIndex={-1} className="text-[16px] leading-[23px] font-semibold text-ink outline-none [overflow-wrap:anywhere]">{todo.title}</h2>
           {supervisor.shared && supervisor.status && !asks && <p data-task-check className="mt-1 text-meta text-ink-2 [overflow-wrap:anywhere]">
             {supervisor.checkMark === "live" ? t("todos.checking_by", { name: supervisor.name }) : supervisor.status}
           </p>}
@@ -185,7 +187,7 @@ function Flow({ todo, detail, owner, agent }: { todo: Todo; detail: ReturnType<t
   const headerKey = `wait:${waits}:${asked[0]?.key ?? ""}`;
 
   return <>
-    <PageHead><span aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>
+    <PageHead><span lang={titleLang} aria-hidden className={cx("min-w-0 flex-1 truncate text-meta font-semibold text-ink transition-opacity duration-(--dur-state)", !gone && "basis-0! opacity-0")}>{todo.title}</span></PageHead>
     {/* what scrolls away under the box fades out before it, and a row that takes the keyboard stops short of that */}
     <div className="relative min-h-0 flex-1 [--spacing-fade:calc(var(--spacing)*3)]">
     <div data-task-scroll className="h-full scroll-p-ring scroll-pb-fade-end overflow-x-clip overflow-y-auto overscroll-contain scrollbar-none"

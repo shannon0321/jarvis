@@ -12,6 +12,30 @@ func told(entries ...SuperviseEntry) map[string]string {
 	return map[string]string{"Main": RenderSupervise(Supervise{Entries: entries}), "a supervisor Agent": RenderWorkerSupervise(entries)}
 }
 
+func TestSupervisionSharesReviewInstructionsButKeepsEachTasksProof(t *testing.T) {
+	t.Parallel()
+	const rule = "Reports require independent checks. Recheck missing, conflicting, expired or live evidence."
+	notice := SuperviseEntry{ID: "todo_notice", Kind: "accepted"}
+	for reader, msg := range told(notice) {
+		if strings.Contains(msg, rule) {
+			t.Errorf("%s got review instructions without facts", reader)
+		}
+	}
+	stop := func(id string, rev int) SuperviseEntry {
+		return SuperviseEntry{ID: id, Kind: "worker_stopped", SpecFromTodo: true,
+			Facts: &ReviewFacts{Revision: rev, Lines: []ReviewFact{
+				{Number: 1, Text: "Export streams", State: "met", Evidence: id + " passed", Missing: true},
+			}}}
+	}
+	for reader, msg := range told(notice, stop("todo_a", 2), stop("todo_b", 3)) {
+		if strings.Count(msg, rule) != 1 || strings.Count(msg, "Needs verification: #1") != 2 ||
+			!strings.Contains(msg, "spec_rev=2") || !strings.Contains(msg, "todo_a passed") ||
+			!strings.Contains(msg, "spec_rev=3") || !strings.Contains(msg, "todo_b passed") {
+			t.Errorf("%s needs one review rule and both proofs:\n%s", reader, msg)
+		}
+	}
+}
+
 // Whoever is told of a stop acts on what the Agent said and on what is recorded of each criterion. Both come with the
 // message, so that nobody spends a round on reading what the message was about.
 func TestAStopComesWithAllItsAgentSaidAndEveryCriterion(t *testing.T) {

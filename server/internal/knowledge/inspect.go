@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 type Filter struct {
@@ -184,12 +185,11 @@ func (e *Engine) matches(ctx context.Context, pattern string, opts GrepOptions, 
 }
 
 func snippet(text string, offset, max int) string {
-	head := []rune(text[:offset])
-	runes := []rune(text)
-	if len(runes) <= max {
+	if utf8.RuneCountInString(text) <= max {
 		return strings.TrimSpace(text)
 	}
-	start := min(len(runes)-max, len(head)-max/3)
+	runes := []rune(text)
+	start := min(len(runes)-max, utf8.RuneCountInString(text[:offset])-max/3)
 	if start < 0 {
 		start = 0
 	}

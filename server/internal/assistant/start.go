@@ -673,6 +673,7 @@ func (s *Service) saveHandoff(ctx context.Context, h mainHandoff) error {
 }
 
 type legacyMainStartKey struct{}
+type ownerMainWordsKey struct{}
 
 // startMain starts a new main conversation with the user's first message: what the old one left goes before it
 // (prompts/assistant/main_handoff), once. Started without a message, it waits for the first one sent to it.
@@ -753,6 +754,9 @@ func (s *Service) startMain(ctx context.Context, p StartParams) (proto.Session, 
 		sess.ModelPick = carried.wire() // persisted before the node was called
 	} else if carried != nil {
 		s.keepStartPick(ctx, &sess, carried.Launcher, carried.Model, carried.Effort, true)
+	}
+	if words, _ := ctx.Value(ownerMainWordsKey{}).(string); words != "" {
+		s.knowledge.OwnerTyped(context.WithoutCancel(ctx), words) // record Turn-1 owner words before Main becomes active
 	}
 	if _, err := s.updateSettings(ctx, func(v *Settings) error {
 		*v = s.effective(ctx, *v)
@@ -984,6 +988,7 @@ func (s *Service) startRoutes() {
 		if in.Guest != nil {
 			guestTools, in.ReportTasks = in.Guest.Tools, false // it hands nothing out
 		}
+		rawPrompt := in.Prompt
 		origin, ref := requestOrigin(r, in.Purpose)
 		own := false // only the user's words in it, as filled in (workspace_mention.go fillMentions)
 		if in.Guest == nil && in.Via != "handoff" {
@@ -991,6 +996,9 @@ func (s *Service) startRoutes() {
 		}
 		// The main conversation is the assistant's, on its machine.
 		ctx, note := withLauncherNote(ctx)
+		if in.Main && in.Via == "" && assistantwire.HumanStartOf(r.Context()) && strings.TrimSpace(rawPrompt) != "" {
+			ctx = context.WithValue(ctx, ownerMainWordsKey{}, rawPrompt)
+		}
 		sess, err := s.Start(ctx, StartParams{Text: in.Prompt, Images: in.Images, Launcher: in.Launcher, Model: in.Model, PermissionMode: in.PermissionMode,
 			Effort: in.Effort, ServiceTier: in.ServiceTier, Purpose: in.Purpose, MachineID: in.MachineID, Main: in.Main, Space: in.Space, Origin: origin, OriginRef: ref,
 			OpenedBy: requestOpener(r), GuestTools: guestTools,
@@ -1394,9 +1402,17 @@ func (s *Service) resolveNewChatContext(ctx context.Context, machine string, par
 	if effort == "auto" {
 		effort = ""
 	}
+	namesDefault := s.namesChatDefault(ctx, chatPurpose(params))
+	if params["task_execution"] == true {
+		// A fresh run owns the binding validated for this occurrence. It names only that
+		// exact catalog model, with none of the permissions of a manual model pick.
+		namesDefault = func(launcher, model string) bool {
+			return configured.Provider == launcherProvider(launcher) && configured.Model == model
+		}
+	}
 	return s.resolveLaunchSelection(withLauncherPurpose(ctx, "assistant"), machine, models.SelectionRequest{
 		Launcher: launcher, Model: model, Effort: effort, ExplicitLauncher: explicitLauncher, ExplicitModel: explicitModel,
-		NamesDefault: s.namesChatDefault(ctx, chatPurpose(params)),
+		NamesDefault: namesDefault,
 	}, params)
 }
 

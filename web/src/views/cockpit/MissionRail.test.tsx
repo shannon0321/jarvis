@@ -144,6 +144,12 @@ describe("the rail beside the main conversation", () => {
     expect(getComputedStyle(row).display).toBe("flex");
     expect(parseFloat(getComputedStyle(task).minWidth)).toBe(0);
     expect(getComputedStyle(task.querySelector("[data-flip-title]")!).textOverflow).toBe("ellipsis");
+    await act(async () => putTodo({ ...todos[0], title: "Plan 123 骨直令返".repeat(8) }));
+    const title = task.querySelector<HTMLElement>("[data-flip-title]")!;
+    expect(title.lang).toBe("zh-Hans");
+    expect(getComputedStyle(title).textOverflow).toBe("ellipsis");
+    await act(async () => putTodo(todos[0]));
+    expect(title.lang).toBe("");
     expect(getComputedStyle(actions).position).not.toBe("absolute");
     expect(getComputedStyle(actions).flexShrink).toBe("0");
     expect([...actions.querySelectorAll("button")].map((b) => b.textContent))
@@ -279,6 +285,7 @@ describe("the rail beside the main conversation", () => {
       "BUTTON", "step_s54", "live", "① 实现 S5.4 入站接缝与钩子评估", `${t("cockpit.waits_for")}① 实现 S5.4 入站接缝与钩子评估+1`,
     ]);
     expect(crossWait.querySelector('[data-icon="chevronRight"]')).not.toBeNull();
+    expect(crossWait.querySelector<HTMLElement>(".ck-wait-title")!.lang).toBe("zh-Hans");
     // Clicking cross-Goal prerequisite opens it directly; mouse hover lights its parent goal row in the list
     await act(async () => {
       const ev = new MouseEvent("pointerover", { bubbles: true });

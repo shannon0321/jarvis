@@ -80,6 +80,15 @@ class CommandTests(unittest.TestCase):
         under_internal = gtp.longest_first(["./internal/..."])
         self.assertEqual(under_internal, [*longest, "./internal/..."])
 
+    def test_slow_packages_near_the_end_of_the_race_run_start_early_and_stay_unsplit(self):
+        flags = ["-count=1", "-timeout", "30m", "-race"]
+        slow = ["./internal/tzguard", "./internal/supervise", "./internal/rpc"]
+        others = ["./internal/i18n", "./internal/streams", "./internal/update"]
+        packages = sorted(["./internal/assistant", *slow, *others])
+        self.assertEqual(self.command(*flags, *packages)[4:], [*flags, "./internal/assistant", *slow, *others])
+        for package in slow:
+            self.assertFalse(go_partitions.is_partitioned(package))
+
 
 @unittest.skipIf(os.name == "nt", "the runner's exec and its signals need POSIX")
 class BinaryTests(unittest.TestCase):

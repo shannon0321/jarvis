@@ -27,7 +27,7 @@ func (r *Runtime) Drain(on bool) {
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	r.draining = on
 	for _, v := range list {
 		if r.sessions[v.Session] == nil {
@@ -54,7 +54,7 @@ func (r *Runtime) ReleaseOffline(entries []harness.OfflineTransfer, commit bool)
 	if len(ids) != 0 {
 		r.mu.Lock()
 		r.finishReleaseLocked(ids, nil)
-		r.mu.Unlock()
+		r.unlockAndSend()
 	}
 	return nil
 }
@@ -105,7 +105,7 @@ func (r *Runtime) release(id string, offline, commit bool, expected json.RawMess
 	if !offline {
 		r.finishReleaseLocked(map[string]bool{id: true}, app)
 	}
-	r.mu.Unlock()
+	r.unlockAndSend()
 	if app != nil {
 		_ = app.close()
 	}
@@ -141,7 +141,7 @@ func (r *Runtime) Adopt(id string, record json.RawMessage) error {
 		return err
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	if r.adoptionBusyLocked(id) {
 		return harness.ErrBusy
 	}
@@ -188,7 +188,7 @@ func (r *Runtime) AdoptOffline(entries []harness.OfflineTransfer) error {
 		batch[i] = s
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	if r.draining {
 		return &rpc.Error{Code: "generation_state"}
 	}

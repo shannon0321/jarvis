@@ -2,6 +2,7 @@
 // supervisor's report); this ties it to the task: it lights up with the task's row, both ways.
 import { useLayoutEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { useFeed } from "../../lib/feed";
 import { clock } from "../../lib/format";
 import { openTask } from "../../lib/handoff";
@@ -91,11 +92,12 @@ export function TaskAnchorLine({ id, name, verb, linked, plan, at }: DispatchAnc
   const reason = useFeed((s) => s.plans[plan ?? ""]?.tasks.find((task) => task.todo_id === id || task.reuse_todo === id)?.new_agent);
   const why = reason && t("assistant-tasks.new_agent_why", { why: reason });
   const anchor = useTaskAnchor(id, verb, at, linked);
+  const title = name ?? todo?.title ?? t("assistant-tasks.task_fallback");
   return (
     <button type="button" {...anchor} onClick={() => openTask(id)} className="touch-hit flex h-9 w-full min-w-0 items-center gap-2 px-2 text-left text-meta text-ink-3 focus-ring-inset hover:bg-hover">
       <span className="flex w-4 shrink-0 justify-center"><TaskMark id={id} /></span>
       <span className="shrink-0">{verb}</span>
-      <span className="min-w-0 truncate font-medium text-accent-ink">{name ?? todo?.title ?? t("assistant-tasks.task_fallback")}</span>
+      <span lang={hanLang(title)} className="min-w-0 truncate font-medium text-accent-ink">{title}</span>
       <span data-task-anchor-end title={why} className="ml-auto max-w-[35%] shrink-0 truncate text-label max-sm:hidden">{[why, where].filter(Boolean).join(" · ")}</span>
       <Icon name="chevronRight" size={13} className="shrink-0" />
     </button>

@@ -40,11 +40,13 @@ describe("SearchField", () => {
     root = createRoot(host);
     let value = "abc";
     act(() => root!.render(<SearchField value={value} onChange={(v) => (value = v)} placeholder="搜索" />));
+    expect(host.querySelector("input")!.lang).toBe("");
     const clear = host.querySelector<HTMLButtonElement>('button[aria-label="清除"]');
     expect(clear).not.toBeNull();
     act(() => clear!.click());
     expect(value).toBe("");
     act(() => root!.render(<SearchField value="" onChange={() => {}} placeholder="搜索" />));
+    expect(host.querySelector("input")!.lang).toBe("zh-Hans");
     expect(host.querySelector("button")).toBeNull();
   });
 

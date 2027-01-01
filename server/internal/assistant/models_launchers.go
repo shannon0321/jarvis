@@ -33,12 +33,22 @@ const (
 // it, so a slow rc file is there the next time); the page shows that machine as timed out with its last list.
 var launcherSyncTimeout = 10 * time.Second
 
-// launcherMeta is what is kept of a machine's last good launcher list besides the list.
+// launcherMeta keeps the last successful scan and the inventory's scope decision across handoffs.
 type launcherMeta struct {
 	Shell    string    `json:"shell,omitempty"`
 	RCFile   string    `json:"rc_file,omitempty"`
 	SyncedAt time.Time `json:"synced_at"`
+	Excluded bool      `json:"excluded,omitempty"`
 }
+
+// The inventory can revoke access before the store acknowledges the exclusion.
+type launcherScope uint8
+
+const (
+	launcherIncluded launcherScope = iota
+	launcherExcluded
+	launcherExclusionPending
+)
 
 // LauncherSync is how one machine's launchers came in this time, for Settings › Model providers (“Sync state”):
 // ok, offline (not connected: its last list shows, marked), timeout (no answer in launcherSyncTimeout) or error
@@ -51,6 +61,7 @@ type LauncherSync struct {
 	Shell    string     `json:"shell,omitempty"`
 	RCFile   string     `json:"rc_file,omitempty"`
 	SyncedAt *time.Time `json:"synced_at,omitempty"` // the last good list, also for one that did not answer now
+	scope    launcherScope
 }
 
 // defaultRCFile is where a node from before the rc_file field found its launchers: it only ran zsh scripts there.

@@ -74,6 +74,26 @@ const press = async (extra: KeyboardEventInit = {}) => {
 const settle = () => act(async () => vi.dynamicImportSettled());
 
 describe("an input method's Enter", () => {
+  it("shapes only the visible draft or placeholder without replacing the focused field", async () => {
+    mount({ placeholder: "输入消息" });
+    const field = box();
+    act(() => field.focus());
+    expect(field.lang).toBe("zh-Hans");
+    await type("Plan 123");
+    expect(field.lang).toBe("");
+    compose("compositionstart");
+    await type("Plan 123 骨");
+    expect(field.lang).toBe("zh-Hans");
+    compose("compositionend");
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(field.value.length);
+    await type("");
+    expect(field.lang).toBe("zh-Hans");
+    mount({ placeholder: "Message" });
+    expect(box()).toBe(field);
+    expect(field.lang).toBe("");
+  });
+
   it("is not a send when Safari fires it right after compositionend", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     mount({ onSend });

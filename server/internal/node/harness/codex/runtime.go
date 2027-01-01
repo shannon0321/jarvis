@@ -71,6 +71,10 @@ type Runtime struct {
 	mu       sync.Mutex
 	starts   map[string]*startFlight
 	sessions map[string]*companionSession
+	progress *time.Timer
+	pending  []func(*rpc.Peer) // notifications from the current update, under mu
+	sent     chan struct{}     // closed after that update reaches the writer
+	listBuf  []byte            // used only by the sender between consecutive receipts
 	notices  []proto.Item
 	draining bool // under mu: a runner's older generation, which writes no State (generation.go)
 }
@@ -197,8 +201,19 @@ func withProfileDefaults(profile Profile, dialect string) Profile {
 // app-servers, their turns and their sessions go on from one connection to the next.
 func (r *Runtime) Live(ctx context.Context) {
 	r.attachMu.Lock()
-	r.ctx, r.live = ctx, true
+	r.live = true
+	r.setLifetime(ctx)
 	r.attachMu.Unlock()
+}
+
+// setLifetime runs under attachMu. A runner's lifetime spans host reconnects.
+func (r *Runtime) setLifetime(ctx context.Context) {
+	r.ctx = ctx
+	context.AfterFunc(ctx, func() {
+		r.mu.Lock()
+		r.stopProgressLocked()
+		r.mu.Unlock()
+	})
 }
 
 // lifetime is the driver's lifetime; nil before Serve or Live.
@@ -279,7 +294,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	defer conn.Close()
 	r.attachMu.Lock()
 	if !r.live {
-		r.ctx = ctx // in the host the driver ends with its connection, as before
+		r.setLifetime(ctx)
 	}
 	r.attachMu.Unlock()
 	peer := rpc.New(r.cfg.Dialect, conn)
@@ -316,7 +331,7 @@ func (r *Runtime) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	}
 	r.mu.Lock()
 	r.publishLocked() // the sessions State kept, before any of them changes
-	r.mu.Unlock()
+	r.unlockAndSend()
 	select {
 	case err := <-done:
 		return err
@@ -454,10 +469,46 @@ func (r *Runtime) endTurn(s *companionSession, id string) proto.TerminalTurn {
 }
 
 func (r *Runtime) notify(method string, params any) {
-	p, life := r.peer.Load(), r.lifetime()
-	if p == nil || life == nil {
-		return // between a runner's connections: the next host lists the sessions afresh (Serve's publishLocked)
+	r.mu.Lock()
+	r.notifyLocked(method, params)
+	r.unlockAndSend()
+}
+
+func (r *Runtime) notifyLocked(method string, params any) {
+	r.pending = append(r.pending, func(peer *rpc.Peer) { r.notifyPeer(peer, method, params) })
+}
+
+func (r *Runtime) unlockAndSend() {
+	send := r.unlockForSend()
+	send()
+}
+
+// unlockForSend reserves the update's place before releasing mu. A caller
+// can then deliver it asynchronously without reordering later updates.
+func (r *Runtime) unlockForSend() func() {
+	batch := r.pending
+	r.pending = nil
+	peer := r.peer.Load()
+	if len(batch) == 0 || peer == nil {
+		r.mu.Unlock()
+		return func() {}
 	}
+	prev, sent := r.sent, make(chan struct{})
+	r.sent = sent
+	r.mu.Unlock()
+	return func() {
+		if prev != nil {
+			<-prev
+		}
+		for _, send := range batch {
+			send(peer)
+		}
+		close(sent)
+	}
+}
+
+func (r *Runtime) notifyPeer(p *rpc.Peer, method string, params any) {
+	life := r.lifetime()
 	if err := p.NotifyContext(life, method, params); err != nil && r.cfg.Logf != nil && life.Err() == nil {
 		r.cfg.Logf("%s: publish %s: %v", r.cfg.Dialect, method, err)
 	}
@@ -469,6 +520,7 @@ func (r *Runtime) publishLocked() { r.publishChangedLocked(nil) }
 // processes' encoded summaries, including their native thread identity.
 // Registry-wide changes and reconnects rebuild the full snapshot.
 func (r *Runtime) publishChangedLocked(changed *companion) {
+	r.stopProgressLocked()
 	ids := make([]string, 0, len(r.sessions))
 	for id, s := range r.sessions {
 		if !s.ready {
@@ -488,7 +540,24 @@ func (r *Runtime) publishChangedLocked(changed *companion) {
 	for _, id := range ids {
 		rows = append(rows, r.sessions[id].summary)
 	}
-	r.notify("runtime.sessions", map[string]any{"sessions": rows})
+
+	// Each summary is fresh json.Marshal output. Later updates replace it,
+	// so the ordered writer can join the captured rows without rescanning.
+	r.pending = append(r.pending, func(peer *rpc.Peer) {
+		r.sendInventory(peer, rows)
+	})
+}
+
+func (r *Runtime) sendInventory(peer *rpc.Peer, rows []json.RawMessage) {
+	buf := append(r.listBuf[:0], `{"sessions":[`...)
+	for i, row := range rows {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, row...)
+	}
+	r.listBuf = append(buf, ']', '}')
+	r.notifyPeer(peer, "runtime.sessions", rpc.Marshaled(r.listBuf))
 }
 
 func (r *Runtime) upsertLocked(s *companionSession, at int, item proto.Item) {
@@ -510,7 +579,7 @@ func (r *Runtime) upsertLocked(s *companionSession, at int, item proto.Item) {
 		if update {
 			from = s.sent
 		}
-		r.notify("session.items", map[string]any{"session_id": s.row.SessionID, "items": []proto.Item{item},
+		r.notifyLocked("session.items", map[string]any{"session_id": s.row.SessionID, "items": []proto.Item{item},
 			"history": s.history, "from_seq": from, "to_seq": len(s.items), "update": update})
 		s.sent = len(s.items)
 	}
@@ -540,7 +609,7 @@ func (r *Runtime) unhandledWithSeverity(s *companionSession, method, itemType, r
 		item.ID = "notice#" + strconv.Itoa(item.Seq)
 		r.notices = append(r.notices, item)
 	}
-	r.mu.Unlock()
+	r.unlockAndSend()
 	if fn := r.cfg.OnUnhandledEvent; fn != nil {
 		fn(event)
 	}
@@ -557,7 +626,7 @@ func (r *Runtime) Notices() []proto.Item {
 func (p *companion) ended(clean bool) {
 	r := p.r
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer r.unlockAndSend()
 	if p.retired {
 		return
 	}

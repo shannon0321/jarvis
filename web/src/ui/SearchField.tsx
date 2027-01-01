@@ -3,6 +3,7 @@
 // showed only a caret (to-dos, Terminal, Agents), so a new search box takes this one.
 import type { KeyboardEvent } from "react";
 import { t } from "../i18n";
+import { hanLang } from "../lib/fonts";
 import { composing } from "../lib/send-history";
 import { cx, IconButton } from "./atoms";
 import { Icon } from "./icons";
@@ -49,6 +50,7 @@ export function SearchField({
       {icon && <Icon name="search" size={13} className="shrink-0 text-ink-3" />}
       <input
         value={value}
+        lang={hanLang(value || placeholder)}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           onKeyDown?.(e);

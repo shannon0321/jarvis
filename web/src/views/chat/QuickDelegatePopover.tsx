@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { taskOfAgent } from "../../lib/agent-tasks";
 import { fullItem } from "../../lib/api";
 import { useAssistantName } from "../../lib/assistant-identity";
@@ -74,7 +75,7 @@ function QuickDelegatePopover({ reply, at, open, onClose }: { reply: HandedReply
   const body = (
     <div className="flex flex-col gap-2">
       <p className="truncate border-l-2 border-line pl-2 text-[12px] text-ink-3">{plainMarkdown(reply.text.slice(0, 300))}</p>
-      <textarea ref={field} rows={2} value={words} aria-label={t("palette.hand_to_main_hint")} placeholder={t("palette.hand_to_main_hint")}
+      <textarea ref={field} rows={2} value={words} lang={hanLang(words)} aria-label={t("palette.hand_to_main_hint")} placeholder={t("palette.hand_to_main_hint")}
         // a phone's keyboard comes up when the field is tapped, not as the sheet opens
         autoFocus={phone && hasFinePointer()} onChange={(e) => setWords(e.target.value)} {...ime.handlers} onBlur={ime.onBlur}
         onKeyDown={(e) => {

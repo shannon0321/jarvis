@@ -286,10 +286,12 @@ describe("keyboard", () => {
       const onSend = vi.fn(async () => true);
       const { model } = pickers();
       mount({ onSend });
-      await type("step\n".repeat(9));
+      await type("step 步骤\n".repeat(9));
       await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="composer-expand"]')!.click());
       expect(editor()).not.toBeNull();
+      expect(editor()!.querySelector("textarea")!.lang).toBe("zh-Hans");
       act(() => setValue(editor()!.querySelector("textarea")!, "/model"));
+      expect(editor()!.querySelector("textarea")!.lang).toBe("");
       await act(async () => editor()!.querySelector<HTMLButtonElement>('[data-testid="composer-expanded-send"]')!.click());
       expect(model).toHaveBeenCalledTimes(1);
       expect(onSend).not.toHaveBeenCalled();

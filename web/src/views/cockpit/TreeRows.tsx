@@ -6,6 +6,7 @@
 // owner's line (FoldDots): no row of the tree is there only to be pressed.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { agentLook } from "../../lib/agent-look";
 import { agentKey } from "../../lib/agent-role";
 import { runsOn } from "../../lib/agent-runs";
@@ -88,7 +89,7 @@ export function TaskQuestion({ asks, named }: { asks: readonly MissionNeed[]; na
     : action.kind === "decision" ? action.decision.card.source_label : undefined;
   return <button type="button" data-ask data-rail-stop onClick={() => revealNeed(need.key)}
     className="flex min-h-11 w-full flex-col justify-center rounded-control text-left text-meta text-attention [overflow-wrap:anywhere]">
-    <span data-verdict-line>{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need.ask })}</span>
+    <span lang={hanLang(need.ask)} data-verdict-line>{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need.ask })}</span>
     <span data-verdict-meta className="text-label text-ink-3">{dots([who, need.at > 0 && t("todos.verdict_asked", { time: clock(need.at) }), asks.length > 1 && t("todos.verdict_questions", { count: asks.length })])}</span>
   </button>;
 }
@@ -108,7 +109,7 @@ export function TreeRoot({ supervisor, busy, selected, lookup, children }: {
           agent ? <BrandSlot session={session} agent={agent.agent} /> : <Icon name="main" size={14} />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 [overflow-wrap:anywhere]">
-        <span data-flip-title className="text-reading leading-5 font-medium">{name}</span>
+        <span lang={hanLang(name)} data-flip-title className="text-reading leading-5 font-medium">{name}</span>
         <span data-verdict-meta className="text-meta leading-5 text-ink-3 tabular-nums">{meta}</span>
       </span>
     </SupervisorLink>
@@ -246,7 +247,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
           <span data-trunk-anchor={hasChildBranch ? "" : undefined} role={markWords && "img"} aria-label={markWords} className="ut-node-mark">
             <Mark state={drawn} task={part.id} calm={!turns} />
           </span>
-          <span data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
+          <span lang={hanLang(part.title)} data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
           <span className={cx("ck-end ut-trunc-text", part.place?.nudge && state === "waits" && "text-attention")}>{endText}</span>
         </span>
       </button>
@@ -254,7 +255,7 @@ export function TreePartRow({ part, parent, tier, now, agent, lookup, freshDone,
 
       {showMeta && (hasOwnerAsk ? (
         <button type="button" data-baton="owner" data-ask="" data-flip-sub="" onClick={() => revealNeed(need!.key)} className="ut-node-meta text-attention!">
-          <span className="ck-words ut-trunc-text min-w-0 flex-1">{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need!.ask })}</span>
+          <span lang={hanLang(need!.ask)} className="ck-words ut-trunc-text min-w-0 flex-1">{t("todos.verdict_line", { word: t("todos.verdict_asks_owner"), says: need!.ask })}</span>
         </button>
       ) : leads ? (
         <WaitRow waits={leads} baton={baton?.has ?? "outside"} nudge={part.place?.nudge} />
@@ -306,7 +307,7 @@ function WaitWords({ item }: { item: WaitUpstream }) {
     <>
       <span className="shrink-0">{t("cockpit.wait_row")}</span>
       <span role="img" aria-label={workMarkLabel(item.state)} className="inline-flex shrink-0"><Mark task={item.kind === "task" ? item.todoId : undefined} state={item.state} inline calm /></span>
-      <span className={cx("ck-words ut-trunc-text min-w-0", item.kind === "task" && item.broken ? "line-through" : "text-ink-2")}>{title}</span>
+      <span lang={hanLang(title)} className={cx("ck-words ut-trunc-text min-w-0", item.kind === "task" && item.broken ? "line-through" : "text-ink-2")}>{title}</span>
     </>
   );
 }
@@ -392,7 +393,7 @@ export function TreeGroupRow({ part, checker, parent, open, tier, counts, agent,
           <span data-trunk-anchor="" role={markWords && "img"} aria-label={markWords} className="ut-node-mark">
             <Mark state={drawn} task={part.id} calm />
           </span>
-          <span id={titled} data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
+          <span id={titled} lang={hanLang(part.title)} data-flip-title className="ck-title ut-trunc-text">{part.title}</span>
           <span className="ck-end ut-node-end">
             {end && <span className="ut-trunc-text">{end}</span>}
             <Chevron open={open} from="down" />
@@ -474,6 +475,7 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
   const machine = useStore((s) => s.machines.find((m) => m.id === mid)), away = machine?.online === false;
   const four = runsOn({ cwd: session?.cwd ?? "" }, session, machine?.name ?? "");
   const runs = staticRunsLine(four, false);
+  const title = ownTitle(name);
   const current = agent?.mid === mid && agent.sid === sid;
   const { branch } = placeOf({ cwd: "", ...session }, "");
 
@@ -484,7 +486,7 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
         data-rail-stop
         data-agent-row={`${mid}/${sid}`}
         aria-current={current ? "true" : undefined}
-        title={[ownTitle(name), dots(four), ...placePaths({ cwd: "", ...session }), branch, afterClose && t("cockpit.agent_goes_on")].filter(Boolean).join("\n")}
+        title={[title, dots(four), ...placePaths({ cwd: "", ...session }), branch, afterClose && t("cockpit.agent_goes_on")].filter(Boolean).join("\n")}
         onClick={() => openAgentBeside(mid, sid)}
         className="ut-node-btn ut-node-btn-stack"
       >
@@ -492,7 +494,7 @@ export function TreeRewokenAgentRow({ mid, sid, name, afterClose, agent }: { mid
           <span role="img" aria-label={away ? t("sidebar.offline") : stateName("working")} className="ut-node-mark">
             <Mark state={away ? "away" : "live"} calm={!online} />
           </span>
-          <span data-flip-title className="ck-title ut-trunc-text">{ownTitle(name)}</span>
+          <span lang={hanLang(title)} data-flip-title className="ck-title ut-trunc-text">{title}</span>
         </span>
         <span data-flip-sub="" className="ut-node-meta-line">
           <BrandSlot session={session} />
@@ -561,7 +563,7 @@ export function CollabMemberRow({ member, displayName, taskTitle, depthLevel, cu
         </span>
         <span className={cx("flex min-w-0 items-center", ended && "text-ink-3")}>
           {nestedDepth >= 1 && <span aria-hidden className="ut-tight-text mr-1 shrink-0 text-ink-3">↳</span>}
-          <span data-agent-name data-flip-title className="ck-title ut-trunc-text">{displayName}</span>
+          <span lang={hanLang(displayName)} data-agent-name data-flip-title className="ck-title ut-trunc-text">{displayName}</span>
         </span>
         {ended && who.released_at && <time dateTime={who.released_at} className="ck-end ut-tight-text">{clock(who.released_at)}</time>}
       </span>
@@ -603,7 +605,7 @@ export function SingleWorkerRow({ member, displayName, sole, taskTitle, current,
       <Mark state={shown} />
     </span>
     <span className="flex min-w-0 flex-col gap-0.5 text-meta leading-5 [overflow-wrap:anywhere]">
-      {name && <span data-agent-name data-flip-title className={cx("text-reading font-medium", ended && "text-ink-3")}>{(ended || !model) && brand}{name}</span>}
+      {name && <span lang={hanLang(name)} data-agent-name data-flip-title className={cx("text-reading font-medium", ended && "text-ink-3")}>{(ended || !model) && brand}{name}</span>}
       {!ended && <span data-agent-runs data-flip-title={!name || undefined} className="flex min-w-0 flex-col text-ink-2">
         {location && <span>{!name && !model && brand}{location}</span>}
         {model && <span className="flex items-start gap-2 text-ink-3">{brand}<span className="min-w-0">{model}</span></span>}

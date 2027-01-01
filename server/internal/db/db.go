@@ -204,7 +204,8 @@ func newPool(ctx context.Context, path, mode string, write bool, size int) (*sql
 		return nil, err
 	}
 	pool.SetMaxOpenConns(size)
-	pool.SetMaxIdleConns(min(size, 2))
+	// Keep each reader's schema and prepared statements warm between bursts.
+	pool.SetMaxIdleConns(size)
 	if err := pool.PingContext(ctx); err != nil {
 		_ = pool.Close()
 		return nil, fmt.Errorf("open SQLite: %w", err)

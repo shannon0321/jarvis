@@ -339,17 +339,21 @@ func (r repo) page(ctx context.Context, name string) ([]byte, error) {
 		return nil, errors.New("expected a repository-relative knowledge Markdown path")
 	}
 	data, err := r.committed(ctx, name, func() ([]byte, error) {
-		root, err := os.OpenRoot(r.Path)
-		if err != nil {
-			return nil, errors.New("could not open knowledge checkout")
-		}
-		defer root.Close()
-		return readPage(root, name)
+		return r.checkoutPage(name)
 	})
 	if err == nil && data == nil {
 		err = errors.New("knowledge document does not exist or is not a regular file")
 	}
 	return data, err
+}
+
+func (r repo) checkoutPage(name string) ([]byte, error) {
+	root, err := os.OpenRoot(r.Path)
+	if err != nil {
+		return nil, errors.New("could not open knowledge checkout")
+	}
+	defer root.Close()
+	return readPage(root, name)
 }
 
 // PageSummary is a current page's catalog metadata: its repo-relative path, logical entity ID, and title.
@@ -406,65 +410,107 @@ func resolveEntityPath(pages []Page, ref string) (string, bool) {
 	return fallback, fallback != ""
 }
 
+type documentSource struct {
+	name        string
+	data        []byte
+	pinnedPages []Page // validated under the checkout lock that covered the file read
+}
+
+func (e *Engine) readDocumentSource(ctx context.Context, r repo, name string) (documentSource, error) {
+	if !pagePath(name) && isEntityRef(name) {
+		snapshot, release, err := e.pinSnapshot(ctx, r)
+		if err != nil {
+			return documentSource{}, err
+		}
+		if release != nil {
+			defer release()
+		}
+		resolved, ok := resolveEntityPath(snapshot.pages, name)
+		if !ok {
+			return documentSource{}, fmt.Errorf("%w: %s", ErrPageNotFound, name)
+		}
+		name = resolved
+		if release != nil {
+			data, err := r.checkoutPage(name)
+			return documentSource{name, data, snapshot.pages}, err
+		}
+	}
+	data, err := r.page(ctx, name)
+	return documentSource{name: name, data: data}, err
+}
+
 func (e *Engine) readDocument(ctx context.Context, name, section string, raw, outline bool) (Document, error) {
 	var doc Document
 	err := e.view(ctx, func(r repo) error {
-		if !pagePath(name) && isEntityRef(name) {
-			pages, err := e.corpus(ctx, r)
-			if err != nil {
-				return err
-			}
-			resolved, ok := resolveEntityPath(pages, name)
-			if !ok {
-				return fmt.Errorf("%w: %s", ErrPageNotFound, name)
-			}
-			name = resolved
-		}
-		data, err := r.page(ctx, name)
+		source, err := e.readDocumentSource(ctx, r, name)
 		if err != nil {
 			return err
 		}
-		doc.Ref = revision(r.Store, name, data)
+		doc.Ref = revision(r.Store, source.name, source.data)
 		if raw {
-			doc.Text = redact(string(data), r.Path)
+			doc.Text = redact(string(source.data), r.Path)
 			return nil
 		}
-		p, err := parsePage(name, string(data))
+		// Share only the rendering of identical bytes. Name and freshness checks
+		// depend on live checkouts and the caller's clock.
+		key := doc.Ref + "\x00" + strconv.FormatBool(outline) + section
+		value, err, _ := e.documents.Do(key, func() (any, error) {
+			return r.renderDocument(doc, source.name, source.data, section, outline)
+		})
 		if err != nil {
 			return err
 		}
-		doc.Outline = redact(formatOutline(p), r.Path)
-		switch {
-		case outline:
-			doc.Text = doc.Outline
-		case section != "":
-			doc.Text, err = readSection(p.Sections, section)
-		default:
-			doc.Summary = redact(p.Metadata.Summary, r.Path)
-			doc.Text = strings.TrimSpace(p.body) + "\n"
-		}
-		if err == nil && !outline {
-			nc := e.checkDocumentNames(ctx, r, p)
-			check, needsUpdate := formatCheck(p, nc, e.now())
+		rendered := value.(renderedDocument)
+		doc = rendered.doc
+		if !outline {
+			nc := e.checkDocumentNames(ctx, r, rendered.page, source.pinnedPages)
+			check, needsUpdate := formatCheck(rendered.page, nc, e.now())
 			doc.Check = redact(check, r.Path)
 			doc.NeedsUpdate = needsUpdate
 		}
-		doc.Text = redact(doc.Text, r.Path)
-		return err
+		return nil
 	})
 	return doc, err
 }
 
-func (e *Engine) checkDocumentNames(ctx context.Context, r repo, p sourcePage) NameCheck {
+type renderedDocument struct {
+	doc  Document
+	page sourcePage
+}
+
+func (r repo) renderDocument(doc Document, name string, data []byte, section string, outline bool) (renderedDocument, error) {
+	p, err := parsePage(name, string(data))
+	if err != nil {
+		return renderedDocument{}, err
+	}
+	doc.Outline = redact(formatOutline(p), r.Path)
+	switch {
+	case outline:
+		doc.Text = doc.Outline
+	case section != "":
+		doc.Text, err = readSection(p.Sections, section)
+	default:
+		doc.Summary = redact(p.Metadata.Summary, r.Path)
+		doc.Text = strings.TrimSpace(p.body) + "\n"
+	}
+	doc.Text = redact(doc.Text, r.Path)
+	return renderedDocument{doc, p}, err
+}
+
+func (e *Engine) checkDocumentNames(ctx context.Context, r repo, p sourcePage, pages []Page) NameCheck {
 	if p.Metadata.Status != "current" || p.Metadata.EntityType == "incident" {
 		return NameCheck{}
 	}
 	if len(e.loadRawCheckouts(false)) == 0 {
 		return NameCheck{}
 	}
-	pages, err := e.corpus(ctx, r)
-	if err != nil {
-		return NameCheck{}
+	// An unpinned lookup may have resolved the path before a writer committed.
+	if pages == nil {
+		var err error
+		pages, err = e.corpus(ctx, r)
+		if err != nil {
+			return NameCheck{}
+		}
 	}
 	ns := e.newNameSession(pages, false, false)
 	return ns.checkPage(ctx, p.Page, p.body)

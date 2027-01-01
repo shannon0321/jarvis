@@ -189,7 +189,7 @@ func testEngine(state string, git *fakeGit) *Engine {
 }
 
 // newStore commits files, with a registry record for every entity page, and mounts the checkout.
-func newStore(t *testing.T, mode string, files map[string]string) store {
+func newStore(t testing.TB, mode string, files map[string]string) store {
 	t.Helper()
 	state := t.TempDir()
 	s := store{state: state, checkout: filepath.Join(state, "repo")}

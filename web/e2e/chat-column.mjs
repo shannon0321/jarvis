@@ -41,8 +41,21 @@ async function check(page, width, theme) {
   const shot = () => page.screenshot({ path: join(output, `chat-column-${width}-${theme}.png`) });
   if (width === 390) {
     assert.equal(await edges.count(), 0);
+    const field = page.locator("main [data-composer-input]");
+    const ime = await page.context().newCDPSession(page);
+    await field.fill("Plan 123 ");
+    assert.equal(await field.evaluate(locale), '"en"');
+    const han = "骨直令返";
+    await ime.send("Input.imeSetComposition", { text: han, selectionStart: han.length, selectionEnd: han.length });
+    assert.equal(await field.evaluate(locale), '"zh-Hans"');
+    await page.keyboard.insertText(han);
+    assert.equal(await field.inputValue(), "Plan 123 " + han);
+    assert.equal(await field.evaluate((el) => el.selectionStart), ("Plan 123 " + han).length);
     await shot();
-    console.log(`PASS ${theme} 390px no resize handles`);
+    await field.fill("");
+    assert.equal(await field.evaluate(locale), '"en"');
+    await ime.detach();
+    console.log(`PASS ${theme} 390px no resize handles, mixed IME draft and caret`);
     return;
   }
 

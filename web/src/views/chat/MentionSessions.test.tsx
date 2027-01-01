@@ -181,6 +181,8 @@ describe("@ other sessions on a paging hub (#12983)", () => {
     composition("compositionend");
     await act(async () => host.querySelector<HTMLButtonElement>('[role="option"]')!.click());
     expect(box().value).toBe(`@${TARGET_LABEL} `);
+    expect(box().lang).toBe("zh-Hans");
+    expect(host.querySelector<HTMLElement>("[data-composer-mirror]")!.lang).toBe(box().lang);
   });
 
   it("quotes a picked list row like an opened chat: its title, folder and last words", async () => {

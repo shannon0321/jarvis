@@ -2,6 +2,7 @@
 // page's name, and what can be done.
 import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { t } from "../i18n";
+import { hanLang } from "../lib/fonts";
 import { goBack } from "../lib/back-close";
 import { cx } from "./atoms/cx";
 import { IconButton } from "./atoms/IconButton";
@@ -31,7 +32,7 @@ export function BackButton({ to, onBack }: { to?: string; onBack?: () => void })
   return (
     <button type="button" data-page-back aria-label={t("cockpit.back_to_task", { title: under })} onClick={() => (onBack ?? page?.back ?? goBack)()}
       className="relative z-1 -ml-2 flex h-8 max-w-[38%] min-w-8 shrink-[99999] has-[+.opacity-0]:max-w-full flex-wrap items-center gap-x-0.5 overflow-hidden rounded-control pr-1.5 pl-1 text-meta text-ink-3 focus-ring-inset hover:bg-hover hover:text-ink active:bg-hover max-sm:h-11 max-sm:min-w-11 [@media(pointer:coarse)]:h-11">
-      <Icon name="chevronLeft" size={18} className="h-8! shrink-0 max-sm:h-11! [@media(pointer:coarse)]:h-11!" /><span className="max-w-max min-w-0 grow basis-[3.5em] truncate">{under}</span>
+      <Icon name="chevronLeft" size={18} className="h-8! shrink-0 max-sm:h-11! [@media(pointer:coarse)]:h-11!" /><span lang={hanLang(under)} className="max-w-max min-w-0 grow basis-[3.5em] truncate">{under}</span>
     </button>
   );
 }

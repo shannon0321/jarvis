@@ -2,6 +2,7 @@
 // becomes: pictures over the words, and these with the same padding, type and address line, so sending takes them from here to the chat.
 import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { hanLang } from "../../lib/fonts";
 import { releaseAttachments, transferFiles } from "../../lib/attachments";
 import { mainConversation } from "../../lib/conversation-role";
 import { storeDraftImages } from "../../lib/drafts";
@@ -49,6 +50,7 @@ export function TaskComposer({ todo }: { todo: Todo }) {
   const words = text.trim();
   const says = Boolean(words || images.length);
   const label = t(isClosed(todo) ? "cockpit.arrange_next" : "cockpit.arrange");
+  const placeholder = offline?.composer ?? `${label}…`;
 
   const change = (next: string) => {
     setText(next);
@@ -76,7 +78,7 @@ export function TaskComposer({ todo }: { todo: Todo }) {
       <div ref={note} className="ck-note bg-card">
         {images.length > 0 && <div className="mb-2"><AttachmentTray attachments={images} onRemove={removeImage} /></div>}
         {(text || images.length > 0) && <TaskRef id={todo.id} title={todo.title} still />}
-        <textarea ref={field} rows={1} aria-label={label} value={text} disabled={Boolean(offline)} placeholder={offline?.composer ?? `${label}…`}
+        <textarea ref={field} rows={1} aria-label={label} value={text} lang={hanLang(text || placeholder)} disabled={Boolean(offline)} placeholder={placeholder}
           onChange={(event) => change(event.target.value)} {...ime.handlers} onBlur={ime.onBlur}
           onPaste={(event) => {
             const files = transferFiles(event.clipboardData);

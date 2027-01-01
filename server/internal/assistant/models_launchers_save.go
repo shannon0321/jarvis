@@ -141,6 +141,16 @@ func (s *Service) storeManagedLaunchers(ctx context.Context, list []storedLaunch
 // errNoSettingsBatch: the store writes one setting at a time, so storeManagedAnd wrote nothing.
 var errNoSettingsBatch = errors.New("the store cannot write several settings in one transaction")
 
+func putLauncherSettings(ctx context.Context, store Store, writes map[string]any) error {
+	batch, ok := store.(interface {
+		PutSettings(context.Context, map[string]any) error
+	})
+	if !ok {
+		return errNoSettingsBatch
+	}
+	return batch.PutSettings(ctx, writes)
+}
+
 // storeManagedAnd is storeManagedLaunchers that also writes more (other settings) in the same transaction: all of it
 // or nothing. A store that cannot is errNoSettingsBatch, nothing written.
 func (s *Service) storeManagedAnd(ctx context.Context, list []storedLauncher, more map[string]any) error {
@@ -156,18 +166,12 @@ func (s *Service) storeManagedWithKeys(ctx context.Context, list []storedLaunche
 	var combined func(context.Context, models.LauncherWrites) error
 	if len(more) > 0 {
 		combined = func(ctx context.Context, changes models.LauncherWrites) error {
-			batch, ok := s.store().(interface {
-				PutSettings(context.Context, map[string]any) error
-			})
-			if !ok {
-				return errNoSettingsBatch
-			}
 			writes := maps.Clone(more)
 			writes[launchersManagedKey] = changes.Launchers
 			if changes.KeysChanged {
 				writes[launchersMachineKeysKey] = changes.Keys
 			}
-			return batch.PutSettings(ctx, writes)
+			return putLauncherSettings(ctx, s.store(), writes)
 		}
 	}
 	return s.catalog.CommitLaunchers(ctx, list, old, keys, combined)

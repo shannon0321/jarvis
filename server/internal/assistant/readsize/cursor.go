@@ -46,8 +46,7 @@ func (q Query) effective() Query {
 }
 
 func (q Query) options() Options {
-	eff := q.effective()
-	return Options{Turns: eff.Turns, Full: eff.Full, Mode: eff.Mode, IncludeToolOutput: eff.IncludeToolOutput}
+	return Options{Turns: q.Turns, Full: q.Full, Mode: q.Mode, IncludeToolOutput: q.IncludeToolOutput}
 }
 
 // SignedHistory returns the scope-bound history token for (rawHistory, seq).
@@ -70,25 +69,15 @@ func (q Query) MatchesHistory(rawHistory string, toSeq int) bool {
 	return q.History == "" || q.History == q.SignedHistory(rawHistory, *q.Since) || q.History == rawHistory
 }
 
-// RenderBudget returns the target rendered body byte budget for incremental page accumulation.
-func (q Query) RenderBudget(headLen int) int {
-	eff := q.effective()
-	if eff.Full {
-		if eff.MaxChars > 0 && eff.MaxChars < textfmt.TranscriptMaxBytes {
-			return eff.MaxChars
+// renderBudget returns the target rendered body byte budget for incremental page accumulation.
+func (q Query) renderBudget(headLen int) int {
+	if q.Full {
+		if q.MaxChars > 0 && q.MaxChars < textfmt.TranscriptMaxBytes {
+			return q.MaxChars
 		}
 		return textfmt.TranscriptMaxBytes - headLen - 256
 	}
 	return max(TranscriptPreview-headLen-2*NoticeMax-256, 256)
-}
-
-// RenderedSize returns how many non-empty transcript blocks and total bytes items render to under q.
-func (q Query) RenderedSize(items []proto.Item, link func(id string) string) (blocks, bytes int) {
-	rendered, _ := BlocksWithOptions(items, q.options(), link)
-	for _, b := range rendered {
-		bytes += len(b)
-	}
-	return len(rendered), bytes
 }
 
 func (q Query) Params(session string) (map[string]any, error) {
@@ -114,20 +103,65 @@ func (q Query) Params(session string) (map[string]any, error) {
 // Page is the subset of the canonical history page needed by agent_read.
 type Page struct {
 	Items     []proto.Item `json:"items"`
+	FromSeq   *int         `json:"from_seq,omitempty"`
 	ToSeq     *int         `json:"to_seq"`
 	History   string       `json:"history"`
 	MoreAfter bool         `json:"more_after"`
 	Partial   bool         `json:"partial"`
 }
 
-func (p Page) Render(q Query, head, observed string, link func(id string) string) string {
-	var prefix string
-	q = q.effective()
+// LoadPage decodes only the fields used by the final reply view. Preserve
+// positions, including non-text items, for native message boundaries and
+// the distinction between an empty page and a page with no visible reply.
+func (q Query) LoadPage(read func(any) error) (Page, error) {
+	if q.effective().Mode != textfmt.ModeFinalReply {
+		var p Page
+		err := read(&p)
+		return p, err
+	}
+	var reply struct {
+		Page
+		Items []struct {
+			ID        string `json:"id"`
+			Seq       int    `json:"seq"`
+			Role      string `json:"role"`
+			Kind      string `json:"kind"`
+			Text      string `json:"text"`
+			Narration bool   `json:"narration"`
+			FullSize  int    `json:"full_size"`
+		} `json:"items"`
+	}
+	if err := read(&reply); err != nil {
+		return Page{}, err
+	}
+	p := reply.Page
+	p.Items = make([]proto.Item, len(reply.Items))
+	for i, it := range reply.Items {
+		p.Items[i] = proto.Item{ID: it.ID, Seq: it.Seq, Role: it.Role, Kind: it.Kind, Text: it.Text, Narration: it.Narration, FullSize: it.FullSize}
+	}
+	return p, nil
+}
 
-	if p.ToSeq != nil && p.History != "" {
-		if q.Since != nil && !q.MatchesHistory(p.History, *p.ToSeq) {
+func (p Page) Render(q Query, head, observed string, link func(id string) string) string {
+	return p.RenderPages(q, head, observed, link, nil)
+}
+
+// RenderPages advances a cursor only over complete pages that fit the selected view.
+func (p Page) RenderPages(q Query, head, observed string, link func(string) string, next func(int) (Page, error)) string {
+	q = q.effective()
+	if p.ToSeq != nil && !q.MatchesHistory(p.History, *p.ToSeq) {
+		if p.History != "" {
 			return "history_changed: call agent_read again without since_seq"
 		}
+		next = nil
+	}
+	var blocks []string
+	var cut int
+	if q.Since != nil {
+		p, blocks, cut = p.incremental(q, len(head), link, next)
+	}
+	var prefix string
+	if p.ToSeq != nil && p.History != "" {
 		prefix = fmt.Sprintf("next_seq: %d\nhistory: %s\n", *p.ToSeq, q.SignedHistory(p.History, *p.ToSeq))
 		if p.MoreAfter {
 			prefix += "more_after: true\n"
@@ -143,13 +177,13 @@ func (p Page) Render(q Query, head, observed string, link func(id string) string
 	}
 	var whole string
 	if q.Since == nil && q.Mode == textfmt.ModeFinalReply && q.Scope.Bound() && !q.windowed() && !p.Partial && !p.MoreAfter && p.History != "" {
-		blocks, sourceCuts := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)
-		var cut bool
+		reply, sourceCuts := textfmt.TranscriptFinalReplyBlocks(p.Items, link, 0)
+		var truncated bool
 		if q.Full {
-			whole, cut = textfmt.JoinTranscriptWithCut(head, blocks)
+			whole, truncated = textfmt.JoinTranscriptWithCut(head, reply)
 		}
-		if len(blocks) > 0 && sourceCuts == 0 && !cut {
-			version := q.Scope.Sign("reply", p.History, Turns(q.Turns), blocks)
+		if len(reply) > 0 && sourceCuts == 0 && !truncated {
+			version := q.Scope.Sign("reply", p.History, Turns(q.Turns), reply)
 			prefix += "reply_version: " + version + "\n"
 			if !q.Full && q.ReplyVersion == version {
 				return "unchanged: true\n" + prefix + head + "\n" + observed
@@ -162,17 +196,78 @@ func (p Page) Render(q Query, head, observed string, link func(id string) string
 	if whole != "" {
 		return prefix + whole + observed
 	}
+	reserve := prefix
+	if q.Since == nil {
+		var formatter textfmt.TranscriptFormatter
+		blocks, cut = q.options().blocks(&formatter, p.Items, link)
+		reserve = ""
+	}
 	if q.windowed() {
-		blocks, _ := BlocksWithOptions(p.Items, Options{Mode: q.Mode, Full: true, IncludeToolOutput: q.IncludeToolOutput}, link)
 		return prefix + Window(head, blocks, q.Offset, q.MaxChars) + observed
 	}
+	if q.Full {
+		return prefix + textfmt.JoinTranscript(head, blocks) + observed
+	}
+	return prefix + Preview(head, reserve, blocks, cut) + observed
+}
+
+// resumeAfter keeps only the unread suffix of a continuation. The span covers
+// lines without items too. Older sources omit from_seq and honor after_seq.
+func (p *Page) resumeAfter(covered int) bool {
+	if p.FromSeq == nil || *p.FromSeq == covered {
+		return true
+	}
+	if *p.FromSeq > covered {
+		return false
+	}
+	for len(p.Items) > 0 && p.Items[0].Seq <= covered {
+		p.Items = p.Items[1:]
+	}
+	return true
+}
+
+// incremental formats each page once. Keep the last accepted cursor when a
+// speculative page fails, changes generation, stalls or exceeds the budget.
+func (p Page) incremental(q Query, headLen int, link func(string) string, next func(int) (Page, error)) (Page, []string, int) {
+	if !p.resumeAfter(*q.Since) {
+		return Page{Partial: true, History: q.SignedHistory(p.History, *q.Since)}, nil, 0
+	}
+	var formatter textfmt.TranscriptFormatter
 	opts := q.options()
-	if q.Since == nil {
-		return prefix + TranscriptWithOptions(head, p.Items, opts, link) + observed
+	blocks, cut := opts.blocks(&formatter, p.Items, link)
+	if next == nil || !p.MoreAfter || p.Partial || p.ToSeq == nil || *p.ToSeq <= *q.Since {
+		return p, blocks, cut
 	}
-	blocks, cut := BlocksWithOptions(p.Items, opts, link)
-	if !q.Full {
-		return prefix + Preview(head, prefix, blocks, cut) + observed
+	budget, size := q.renderBudget(headLen), blockBytes(blocks)
+	for steps := 1; steps < MaxSinceSeqPages && p.MoreAfter && (len(blocks) == 0 || size < budget); steps++ {
+		covered := *p.ToSeq
+		page, err := next(covered)
+		if err != nil || page.Partial || page.History != p.History || page.ToSeq == nil || *page.ToSeq <= covered {
+			break
+		}
+		if !page.resumeAfter(covered) {
+			break
+		}
+		more, cuts := opts.blocks(&formatter, page.Items, link)
+		// Pages contain whole native sequences. The final reply view
+		// keeps its last answer across pages containing only work.
+		total := blockBytes(more)
+		if opts.Mode != textfmt.ModeFinalReply || len(more) == 0 {
+			total += size
+			more, cuts = append(blocks, more...), cut+cuts
+		}
+		if len(blocks) > 0 && total > budget {
+			break
+		}
+		p, blocks, cut, size = page, more, cuts, total
 	}
-	return prefix + textfmt.JoinTranscript(head, blocks) + observed
+	return p, blocks, cut
+}
+
+func blockBytes(blocks []string) int {
+	n := 0
+	for _, block := range blocks {
+		n += len(block)
+	}
+	return n
 }

@@ -3,6 +3,9 @@ package hub
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
+	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/i18n"
@@ -18,7 +21,7 @@ func TestBroadcastPerLanguage(t *testing.T) {
 		for _, l := range langs {
 			c := &client{hub: h, out: make(chan []byte, 4), acceptLang: l}
 			c.meta.features = map[string]bool{"elicitation": i == 0}
-			c.canonicalContracts.Store(true)
+			c.canonicalContracts.Store(i == 0)
 			addTestClient(h, c)
 		}
 	}
@@ -127,5 +130,49 @@ func TestBroadcastPerLanguage(t *testing.T) {
 				t.Fatal("broadcast changed the input bytes")
 			}
 		})
+	}
+}
+
+func TestConcurrentBroadcastsShareFramesInReplayOrder(t *testing.T) {
+	const streams = 100
+	h := &Hub{clients: map[*client]struct{}{}}
+	current := &client{out: make(chan []byte, streams)}
+	current.canonicalContracts.Store(true)
+	en := &client{out: make(chan []byte, streams), acceptLang: i18n.En}
+	zh := &client{out: make(chan []byte, streams), acceptLang: i18n.ZhHans}
+	scoped := &client{out: make(chan []byte, streams), role: roleScoped}
+	slow := &client{out: make(chan []byte, 1)}
+	addTestClient(h, current, en, zh, scoped, slow)
+
+	var publishers sync.WaitGroup
+	for i := range streams {
+		publishers.Go(func() {
+			session := strconv.Itoa(i)
+			if i%2 == 0 {
+				h.broadcast(map[string]any{"type": "assistant_feed", "conversation": session})
+				return
+			}
+			ix := proto.Interaction{SessionID: session, ToolName: "persona_settings"}
+			h.broadcast(map[string]any{"type": "interaction", "interaction": ix})
+		})
+	}
+	publishers.Wait()
+	if len(scoped.out) != 0 || !slow.dropped.Load() {
+		t.Fatal("broadcast bypassed role or slow-client checks")
+	}
+	events, ok := h.events.since(h.events.stream, 0)
+	if !ok || len(events) != streams || len(current.out) != streams || len(en.out) != streams || len(zh.out) != streams {
+		t.Fatal("incomplete broadcast or replay")
+	}
+	for _, event := range events {
+		frame, first, second := <-current.out, <-en.out, <-zh.out
+		if &frame[0] != &event.Body[0] || &first[0] != &second[0] {
+			t.Fatalf("event %d was not shared in replay order", event.Seq)
+		}
+		live, liveErr := decodeEvent(first)
+		replay, replayErr := decodeEvent(event.forClient(en))
+		if liveErr != nil || replayErr != nil || !reflect.DeepEqual(live, replay) {
+			t.Fatalf("event %d differs on replay: %s", event.Seq, first)
+		}
 	}
 }

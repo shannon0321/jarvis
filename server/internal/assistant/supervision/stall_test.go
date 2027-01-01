@@ -146,12 +146,41 @@ func TestStalledInvariantHoldsWithAnyOfItsFourLegs(t *testing.T) {
 			f.Asked, f.NextCheckAt = true, &past
 		}, StallWaitOverdue},
 		{"its supervisor in some turn", func(f *StallFacts) { f.SupervisorWorks = true }, StallNoWorker},
+		{"delivery retry during a review", func(f *StallFacts) {
+			f.SupervisorWorks, f.Undelivered = true, now.Add(-time.Minute)
+		}, ""},
+		{"delivery outage across a long review", func(f *StallFacts) {
+			f.SupervisorWorks, f.Undelivered = true, now.Add(-StallRecoverWithin)
+		}, StallWaitOverdue},
+		{"delivery overdue without an inventory", func(f *StallFacts) {
+			f.SupervisorLive, f.SupervisorUnlisted, f.Undelivered = false, true, now.Add(-StallRecoverWithin)
+		}, StallWaitOverdue},
+		{"delivery overdue with a complete list missing the supervisor", func(f *StallFacts) {
+			f.SupervisorLive, f.Undelivered = false, now.Add(-StallRecoverWithin)
+		}, StallSupervisorGone},
 	} {
 		f := base
 		c.edit(&f)
 		if got := Stalled(f); got != c.want {
 			t.Errorf("%s: Stalled = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestDeliveryDeadlineSurvivesChangesInSupervisorActivity(t *testing.T) {
+	t.Parallel()
+	var book StallBook
+	since := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	f := StallFacts{Supervised: true, SupervisorLive: true, SupervisorWorks: true, Busy: true,
+		Live: 1, Undelivered: since, Now: since.Add(StallRecoverWithin)}
+	f.LastActive = f.Now
+	if st, action := book.Observe("task", f); action != StallEscalateMain || st.Reason != StallWaitOverdue || !st.Since.Equal(since) {
+		t.Fatalf("delivery deadline: %+v, action %v", st, action)
+	}
+	f.SupervisorWorks = false
+	f.Now = f.Now.Add(time.Second)
+	if st, action := book.Observe("task", f); action != StallHold || st.Reason != StallWaitOverdue || !st.Escalated || !st.Since.Equal(since) {
+		t.Fatalf("going idle changed the delivery warning: %+v, action %v", st, action)
 	}
 }
 
@@ -362,6 +391,23 @@ func TestSupervisorAliveReadsItsListedSession(t *testing.T) {
 	list := []proto.Session{{SessionID: "lead", Status: proto.StatusDone}, {SessionID: "gone", Status: proto.StatusOffline}}
 	if !SupervisorAlive(list, "lead") || SupervisorAlive(list, "gone") || SupervisorAlive(list, "other") || SupervisorAlive(nil, "lead") {
 		t.Fatal("SupervisorAlive")
+	}
+	for _, tc := range []struct {
+		cause                proto.StopCause
+		send, archived, want bool
+	}{
+		{proto.StopIdle, true, false, true},
+		{proto.StopRestart, true, false, true},
+		{proto.StopUser, true, false, false},
+		{proto.StopUnknown, true, false, false},
+		{proto.StopIdle, false, false, false},
+		{proto.StopIdle, true, true, false},
+	} {
+		row := proto.Session{SessionID: "lead", Status: proto.StatusOffline, Archived: tc.archived,
+			Capabilities: &proto.SessionCapabilities{Send: tc.send, StopCause: tc.cause, ResumeBy: proto.ResumeActors(tc.cause, true, true)}}
+		if got := SupervisorAlive([]proto.Session{row}, "lead"); got != tc.want {
+			t.Errorf("offline supervisor %+v: alive = %v", tc, got)
+		}
 	}
 }
 

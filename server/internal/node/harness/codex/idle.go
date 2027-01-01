@@ -146,7 +146,7 @@ func (r *Runtime) reapIdle(now time.Time, ttl time.Duration) {
 		r.mu.Lock()
 		r.keepLocked()
 		r.publishLocked()
-		r.mu.Unlock()
+		r.unlockAndSend()
 	}
 }
 
