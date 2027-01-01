@@ -1214,7 +1214,6 @@ class Executor:
         if actual != record["file_sha256"]:
             if actual != prior["file_sha256"]:
                 raise ValueError("unexpected node replacement")
-            check_target(target)
             pending["observer_retiring"] = True
             self.persist()
             with tempfile.TemporaryDirectory(dir=self.releases) as work:
@@ -1231,7 +1230,7 @@ class Executor:
         # Only valid when Manager cut never started and the exited resident recorded zero tool calls.
         if (had_release or pending.get("child") or "manager_drain" not in pending
                 or "node" not in pending.get("changed", ())
-                or pending.get("watch_armed") or "manager_watch" in pending or "rejoin_after" in pending
+                or pending.get("watch_armed") or "manager_watch" in pending
                 or pending.get("withdrawal_started") or "settlement" in pending
                 or pending.get("resident_settled")):
             return
@@ -1266,13 +1265,21 @@ class Executor:
         if (info is None or info.get("machine_uid") != pending["resident"]["uid"]
                 or peer_update.DRAIN not in (info.get("capabilities") or ())):
             return
-        # Re-pin to the promoted resident; OpenHandover on the Node still rejects if
-        # manager-tools.sealed retains any unresolved (held/uncertain) call from the exited generation.
-        pending["resident"] = dict(pending["resident"], version=candidate_node["version"])
+        # Re-pin to the promoted resident and immediately prove OpenHandover enrollment; restore
+        # the original pin if enrollment fails (e.g., unresolved sealed ledger or connection drift).
+        old_resident, old_drain = pending["resident"], pending["manager_drain"]
+        pending["resident"] = dict(old_resident, version=candidate_node["version"])
         pending["manager_drain"] = dict(resident_generation=reply["resident_generation"],
                                         manager_connection=reply["manager_connection"],
                                         version=candidate_node["version"], receipts=[])
         save(self.receipt, self.state)
+        try:
+            if self.drain_snapshot(pending, deadline) != reply["manager_connection"]:
+                raise ValueError("Manager connection changed during recovery enrollment")
+        except Exception:
+            pending["resident"], pending["manager_drain"] = old_resident, old_drain
+            save(self.receipt, self.state)
+            raise
 
     def restore_resident(self, active, pending, deadline):
         # Persist settlement before retiring the only host that can account
@@ -1519,7 +1526,8 @@ class Executor:
                 # A prior release can still be staged. Pin the serving host, not the file it is watching.
                 if info := self.live.resident_info(local[0], target, deadline):
                     pending["resident"] = dict(manager=local[0]["manager"], uid=local[0]["machine_uid"], version=info["version"])
-                    if (not rollback and service_cut and "node" in changes
+                    if (service_cut and "node" in changes
+                            and info["version"] != target["roles"]["node"]["version"]
                             and peer_update.DRAIN in (info.get("capabilities") or ())):
                         # Keep the live observer's executable unchanged until Manager handover settles.
                         self.live.verify_staged_node(target, deadline, self.stored(target["roles"]["node"]))

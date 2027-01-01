@@ -188,3 +188,30 @@ class PeerTransport(unittest.TestCase):
                     [dict(id="original", state="failed")]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 peers.client_receipts(done, dict(waiting=[], receipts=bad))
+
+    def test_transfer_waits_for_transient_local_reconnect_but_rejects_hub_change(self):
+        self.fleet.plan(self.new, [self.old], 2)
+        self.fleet.deploy()
+        # Transient local absence right after restore_resident() retries before starting reverse upload.
+        dropped = [True]
+        sleeps = []
+
+        def read_once(*args):
+            if args[1] == "/api/v1/health?source_probe=1" and dropped[0]:
+                dropped[0] = False
+                body = dict(self.body, source_peers={"remote": self.peer}, source_inventory={"remote": self.peer["version"]})
+                return json.dumps(body).encode(), {}
+            return self.relay(*args)
+
+        self.transport.side_effect = read_once
+        with patch.object(peers.time, "sleep", side_effect=lambda dt: sleeps.append(dt)), \
+                patch.object(update.time, "sleep", side_effect=lambda dt: sleeps.append(dt)):
+            self.fleet.deploy(reverse=True)
+        self.assertEqual(len(sleeps), 1)
+        self.assertEqual(self.peer["version"], "old")
+        # A ValueError (Hub identity change) fails immediately without sleeping or retrying.
+        self.transport.side_effect = self.relay
+        self.body["version"] = "other-hub"
+        with patch.object(update.time, "sleep", side_effect=AssertionError("must fail fast on ValueError")), \
+                self.assertRaisesRegex(ValueError, "transport Hub changed"):
+            self.fleet.deploy()

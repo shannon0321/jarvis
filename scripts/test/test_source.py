@@ -1912,7 +1912,8 @@ class SourceBridge(unittest.TestCase):
         self.assertEqual(self.events, ["hub next", "node next", "settled next"])
 
     def test_single_host_capable_resident_defers_binary_replacement_until_settled(self):
-        # Single-host activate() without remote peers also defers bin/personad until settled.
+        # Single-host activate() without remote peers also defers bin/personad until settled
+        # on both forward cuts and single-host rollbacks when serving != target.
         self.base.info = dict(program="personad", version="old",
                               capabilities=["node_update", "node_update_stage", "manager_drain_v1"])
         seen_installed = []
@@ -1922,21 +1923,42 @@ class SourceBridge(unittest.TestCase):
             if request == {"kind": "ping"}:
                 pending = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
                 if not pending.get("resident_settled"):
-                    seen_installed.append(self.installed("personad"))
+                    seen_installed.append((pending.get("rollback"), self.installed("personad")))
             return reply
 
+        def read(path, deadline):
+            data, headers = self.base.read(path, deadline)
+            if path.endswith("/machines"):
+                data["machines"][0]["node_version"] = self.base.serving
+            elif path.endswith("source_probe=1"):
+                data["source_inventory"]["local"] = self.base.serving
+            return data, headers
+
         self.base.control.side_effect = ping
-        with patch.object(self.executor.live, "read", side_effect=self.base.read), \
+        with patch.object(self.executor.live, "read", side_effect=read), \
                 patch.object(source.release_report, "request", side_effect=self.base.relay):
             self.executor.activate(self.base.after)
+            self.assertTrue(seen_installed)
+            self.assertEqual(set(seen_installed), {(False, "old")})
+            self.assertEqual(self.installed("personad"), "new")
+            self.assertEqual(self.executor.state["active"], self.base.after)
+            # Now simulate the resident having activated "new" and rolling back to "old".
+            seen_installed.clear()
+            self.base.serving = self.base.inventory = self.base.info["version"] = "new"
+            self.executor.activate(self.base.before, rollback=True)
         self.assertTrue(seen_installed)
-        self.assertEqual(set(seen_installed), {"old"})
-        self.assertEqual(self.installed("personad"), "new")
-        self.assertEqual(self.executor.state["active"], self.base.after)
+        self.assertEqual(set(seen_installed), {(True, "new")})
+        self.assertEqual(self.installed("personad"), "old")
+        self.assertEqual(self.executor.state["active"], self.base.before)
 
     def test_interrupted_deferred_resident_staging_finishes_without_rearming(self):
         replace = source.update.os.replace
         interrupted = []
+        fail_gate = [False]
+
+        def gate_check(target, refresh=False):
+            if fail_gate[0]:
+                raise ValueError("late background gate failure must not wedge post-settlement recovery")
 
         def fail_once(old, new):
             if new == self.root / "bin/personad" and Path(old).read_text() == "next" and not interrupted:
@@ -1947,12 +1969,15 @@ class SourceBridge(unittest.TestCase):
                 raise OSError("interrupted deferred node install")
             replace(old, new)
 
-        with patch.object(source.update.os, "replace", fail_once), self.assertRaisesRegex(OSError, "interrupted"):
+        with patch.object(source.update, "check_target", side_effect=gate_check), \
+                patch.object(source.update.os, "replace", fail_once), self.assertRaisesRegex(OSError, "interrupted"):
             self.executor.publish(self.target)
         self.assertEqual(interrupted, ["retiring"])
         self.assertEqual(self.installed("personad"), "old")
-        self.executor.recover()
-        self.executor.finish_migration()
+        fail_gate[0] = True
+        with patch.object(source.update, "check_target", side_effect=gate_check):
+            self.executor.recover()
+            self.executor.finish_migration()
         self.assertEqual(self.installed("personad"), "next")
         self.assertEqual(self.executor.state["active"], self.target)
         self.assertEqual(self.events.count("hub next"), 1)
@@ -2093,8 +2118,8 @@ class SourceBridge(unittest.TestCase):
                     self.executor.recover()
                 saved = json.loads(self.executor.receipt.read_bytes())["pending"]
                 self.assertEqual(saved["phase"], "rollback_blocked")
-                if kind != "unresolved_sealed_ledger":
-                    self.assertEqual(saved["manager_drain"]["resident_generation"], "exited-old")
+                self.assertEqual(saved["manager_drain"]["resident_generation"], "exited-old")
+                self.assertEqual(saved["resident"]["version"], "old")
                 # Restore manager file for next subtest.
                 self.install_role(self.base.before, "manager")
 
