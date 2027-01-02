@@ -1,7 +1,6 @@
 package modelproto
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 
@@ -67,20 +66,4 @@ func (anthropicMessagesDriver) BuildProbePayload(model string) map[string]any {
 func (anthropicMessagesDriver) VerifyProbeBody(body io.Reader) bool {
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64<<10))
 	return true
-}
-
-func (anthropicMessagesDriver) ParseModelsPage(raw []byte) ([]map[string]any, string, bool, bool) {
-	return parseDataModelsPage(raw)
-}
-
-func parseDataModelsPage(raw []byte) ([]map[string]any, string, bool, bool) {
-	var body struct {
-		Data    []map[string]any `json:"data"`
-		HasMore bool             `json:"has_more"`
-		LastID  string           `json:"last_id"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil || body.Data == nil {
-		return nil, "", false, false
-	}
-	return body.Data, body.LastID, body.HasMore, true
 }

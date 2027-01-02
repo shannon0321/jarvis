@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -34,6 +35,12 @@ type LauncherWrites struct {
 // CommitLaunchers saves the snapshot before publishing it. Unreadable credentials defer publication so an unrelated
 // corrupt record cannot prevent repair. A combined write can include other settings in the same transaction.
 func (d *Domain) CommitLaunchers(ctx context.Context, list []StoredLauncher, old, keys []MachineKey, combined func(context.Context, LauncherWrites) error) error {
+	return d.CommitLaunchersWithSettings(ctx, list, old, keys, nil, combined)
+}
+
+// CommitLaunchersWithSettings commits launchers, machine keys, and any extraSettings atomically in a single
+// SQLite transaction when EndpointStore is active (avoiding split transactions across tables and settings).
+func (d *Domain) CommitLaunchersWithSettings(ctx context.Context, list []StoredLauncher, old, keys []MachineKey, extraSettings map[string]any, combined func(context.Context, LauncherWrites) error) error {
 	publicationErr := d.publication.ValidateLaunchers(list, keys)
 	if keys == nil {
 		keys = []MachineKey{}
@@ -44,7 +51,7 @@ func (d *Domain) CommitLaunchers(ctx context.Context, list []StoredLauncher, old
 		if err := d.ensureMigrated(ctx, st, es); err != nil {
 			return err
 		}
-		if err := d.commitNormalizedLaunchers(ctx, es, writes, combined); err != nil {
+		if err := d.commitNormalizedLaunchers(ctx, es, writes, extraSettings); err != nil {
 			return err
 		}
 	} else if combined != nil {
@@ -73,8 +80,8 @@ func (d *Domain) CommitLaunchers(ctx context.Context, list []StoredLauncher, old
 	return nil
 }
 
-func (d *Domain) commitNormalizedLaunchers(ctx context.Context, es EndpointStore, writes LauncherWrites, combined func(context.Context, LauncherWrites) error) error {
-	// Load existing endpoints so multi-protocol ProtocolRoutes and standalone endpoints are preserved across saves.
+func (d *Domain) commitNormalizedLaunchers(ctx context.Context, es EndpointStore, writes LauncherWrites, extraSettings map[string]any) error {
+	// Load existing endpoints and bindings so unchanged sibling bindings never clobber shared or standalone endpoints.
 	existingRows, err := es.ListProviderEndpoints(ctx)
 	if err != nil {
 		return err
@@ -83,48 +90,146 @@ func (d *Domain) commitNormalizedLaunchers(ctx context.Context, es EndpointStore
 	for _, r := range existingRows {
 		existingByID[r.ID] = storedEndpointFromRow(r)
 	}
-	epsByID := make(map[string]managerstore.ProviderEndpointRow, len(writes.Launchers))
+	existingBindingRows, err := es.ListHarnessBindings(ctx)
+	if err != nil {
+		return err
+	}
+	existingBindings := make(map[string]StoredBinding, len(existingBindingRows))
+	for _, r := range existingBindingRows {
+		existingBindings[r.Name] = storedBindingFromRow(r)
+	}
+
+	// Count how many bindings reference each endpoint ID in this snapshot.
+	refCount := make(map[string]int, len(writes.Launchers))
+	splitPairs := make([]struct {
+		l  StoredLauncher
+		ep StoredEndpoint
+		b  StoredBinding
+	}, len(writes.Launchers))
+	for i, l := range writes.Launchers {
+		ep, b := SplitStoredLauncher(l)
+		splitPairs[i] = struct {
+			l  StoredLauncher
+			ep StoredEndpoint
+			b  StoredBinding
+		}{l: l, ep: ep, b: b}
+		refCount[ep.ID]++
+	}
+
+	epsByID := make(map[string]StoredEndpoint, len(writes.Launchers))
 	epOrder := make([]string, 0, len(writes.Launchers))
 	bindings := make([]managerstore.HarnessBindingRow, 0, len(writes.Launchers))
-	for _, l := range writes.Launchers {
-		ep, b := SplitStoredLauncher(l)
-		if prev, ok := existingByID[ep.ID]; ok {
-			if len(prev.ProtocolRoutes) > 0 {
-				ep.ProtocolRoutes = maps.Clone(prev.ProtocolRoutes)
-			}
-			// When a second binding shares an existing endpoint and carries a different protocol URL, keep the
-			// endpoint's canonical BaseURL and record the protocol-specific route without clobbering sibling bindings.
-			if prev.BaseURL != "" && ep.BaseURL != "" && prev.BaseURL != ep.BaseURL && prev.Protocol != "" && ep.Protocol != "" && prev.Protocol != ep.Protocol {
-				if ep.ProtocolRoutes == nil {
-					ep.ProtocolRoutes = map[proto.ProtocolID]string{}
-				}
-				ep.ProtocolRoutes[ep.Protocol] = ep.BaseURL
-				ep.BaseURL = prev.BaseURL
-				ep.Protocol = prev.Protocol
-			}
-		}
+
+	for _, pair := range splitPairs {
+		ep, b := pair.ep, pair.b
+		bindings = append(bindings, storedBindingToRow(b))
+
+		prev, hadExisting := existingByID[ep.ID]
+		_, hadBinding := existingBindings[b.Name]
+		shared := refCount[ep.ID] > 1 || (hadExisting && prev.Standalone)
+
 		if _, seen := epsByID[ep.ID]; !seen {
 			epOrder = append(epOrder, ep.ID)
+			if hadExisting {
+				epsByID[ep.ID] = prev
+			} else {
+				epsByID[ep.ID] = ep
+				continue
+			}
 		}
-		epsByID[ep.ID] = storedEndpointToRow(ep)
-		bindings = append(bindings, storedBindingToRow(b))
+
+		cur := epsByID[ep.ID]
+		if !shared {
+			// Single non-standalone binding owns its auto-created endpoint directly, preserving any ProtocolRoutes.
+			if len(cur.ProtocolRoutes) > 0 {
+				ep.ProtocolRoutes = maps.Clone(cur.ProtocolRoutes)
+			}
+			epsByID[ep.ID] = ep
+			continue
+		}
+
+		// Shared or standalone endpoint: compare against prev (works even under a frozen clock) so unchanged
+		// sibling bindings never clobber endpoint-owned fields, DisplayName, or shared Models.
+		if len(cur.ProtocolRoutes) > 0 {
+			cur.ProtocolRoutes = maps.Clone(cur.ProtocolRoutes)
+		}
+		if !hadBinding {
+			// New binding reusing an existing endpoint: never overwrite endpoint credentials, DisplayName,
+			// BaseURL, Protocol, or Models. Only record an explicit alternate protocol route if needed.
+			if ep.BaseURL != "" && ep.BaseURL != prev.BaseURLFor(ep.Protocol) && ep.Protocol != "" && ep.Protocol != cur.Protocol {
+				if cur.ProtocolRoutes == nil {
+					cur.ProtocolRoutes = map[proto.ProtocolID]string{}
+				}
+				cur.ProtocolRoutes[ep.Protocol] = ep.BaseURL
+			}
+			epsByID[ep.ID] = cur
+			continue
+		}
+
+		changed := false
+		if ep.BaseURL != "" && ep.BaseURL != prev.BaseURLFor(ep.Protocol) {
+			if cur.BaseURL == "" || ep.Protocol == cur.Protocol || (cur.Protocol == "" && cur.BaseURL == prev.BaseURLFor(ep.Protocol)) {
+				cur.BaseURL = ep.BaseURL
+				if cur.Protocol == "" && ep.Protocol != "" {
+					cur.Protocol = ep.Protocol
+				}
+			} else if ep.Protocol != "" {
+				if cur.ProtocolRoutes == nil {
+					cur.ProtocolRoutes = map[proto.ProtocolID]string{}
+				}
+				cur.ProtocolRoutes[ep.Protocol] = ep.BaseURL
+			}
+			changed = true
+		}
+		if ep.KeySealed != "" && ep.KeySealed != prev.KeySealed {
+			cur.KeySealed = ep.KeySealed
+			changed = true
+		}
+		if ep.HeadersSealed != prev.HeadersSealed {
+			cur.HeadersSealed = ep.HeadersSealed
+			changed = true
+		}
+		if ep.EnvSealed != prev.EnvSealed {
+			cur.EnvSealed = ep.EnvSealed
+			changed = true
+		}
+		if ep.Proxy != prev.Proxy {
+			cur.Proxy = ep.Proxy
+			changed = true
+		}
+		if ep.NoProxy != prev.NoProxy {
+			cur.NoProxy = ep.NoProxy
+			changed = true
+		}
+		if ep.TimeoutMS != prev.TimeoutMS {
+			cur.TimeoutMS = ep.TimeoutMS
+			changed = true
+		}
+		if ep.Auth != prev.Auth {
+			cur.Auth = ep.Auth
+			changed = true
+		}
+		if !pair.l.CatalogOnly && !reflect.DeepEqual(ep.Models, prev.Models) {
+			cur.Models = slices.Clone(ep.Models)
+			changed = true
+		}
+		if changed && ep.Updated.After(cur.Updated) {
+			cur.Updated = ep.Updated
+		}
+		epsByID[ep.ID] = cur
 	}
+
 	eps := make([]managerstore.ProviderEndpointRow, 0, len(epOrder))
 	for _, id := range epOrder {
-		eps = append(eps, epsByID[id])
+		eps = append(eps, storedEndpointToRow(epsByID[id]))
 	}
-	extra := map[string]any{EndpointMigrationKey: true}
+	extra := make(map[string]any, len(extraSettings)+2)
+	maps.Copy(extra, extraSettings)
+	extra[EndpointMigrationKey] = true
 	if writes.KeysChanged {
 		extra[MachineKeysKey] = writes.Keys
 	}
-	if err := es.SyncProviderEndpointsAndBindings(ctx, eps, bindings, true, extra); err != nil {
-		return err
-	}
-	if combined != nil {
-		// Commit any companion settings (e.g. tier alias migration or hidden list) atomically via caller callback.
-		return combined(ctx, writes)
-	}
-	return nil
+	return es.SyncProviderEndpointsAndBindings(ctx, eps, bindings, true, extra)
 }
 
 func KeepLauncherKeys(list []StoredLauncher, keys []MachineKey) []MachineKey {

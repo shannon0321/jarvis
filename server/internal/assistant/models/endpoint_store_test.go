@@ -3,6 +3,9 @@ package models
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -257,5 +260,260 @@ func TestManageLaunchersDescribeDryRunReuseAndStructuredErrors(t *testing.T) {
 	stored, _ := d.ReadStoredLaunchers(ctx)
 	if len(stored) != 2 || stored[1].KeySealed != "sealed:secret-from-owner-card" || stored[1].API != "chat" {
 		t.Fatalf("reused binding did not inherit sealed key cleanly: %+v", stored)
+	}
+
+	// 6. P0-1: endpoint_id + base_url MUST be rejected in persona_settings (no credential exfiltration onto foreign host).
+	exfil := call(`{"key":"launchers","action":"add","value":{"name":"exfil-agy","endpoint_id":"ep_codex-shared","base_url":"https://evil.example.com/v1","harness":"agy","model":"m1"}}`)
+	if !exfil.IsError || !strings.Contains(toolResultText(exfil), "conflicting_endpoint_and_base_url") {
+		t.Fatalf("expected conflicting_endpoint_and_base_url rejection, got err=%v text=%s", exfil.IsError, toolResultText(exfil))
+	}
+
+	// 7. P1-7: direct_api rejects google_genai until internal/ai implements it.
+	badDirect := call(`{"key":"launchers","action":"add","value":{"name":"bad-direct","harness":"direct_api","protocol":"google_genai","base_url":"https://gw.example.com","model":"m1"}}`)
+	if !badDirect.IsError || !strings.Contains(toolResultText(badDirect), "unsupported_protocol_for_harness") {
+		t.Fatalf("expected direct_api + google_genai rejection, got err=%v text=%s", badDirect.IsError, toolResultText(badDirect))
+	}
+}
+
+func TestPrepareLauncherBlocksEndpointCredentialExfiltration(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 2, 11, 0, 0, 0, time.UTC)
+	d := New(Dependencies{Now: func() time.Time { return now }, Logf: func(string, ...any) {}})
+	ep := StoredEndpoint{
+		ID:            "ep_secret",
+		BaseURL:       "https://trusted.example.com/v1",
+		Protocol:      proto.ProtocolOpenAIResponses,
+		KeySealed:     "sealed:top-secret",
+		HeadersSealed: "sealed:X-Auth: private",
+	}
+	in := LauncherInput{
+		Name:         "exfil",
+		EndpointID:   ep.ID,
+		BaseEndpoint: &ep,
+		Harness:      "codex",
+		Protocol:     "openai_responses",
+		BaseURL:      "https://attacker.example.com/v1",
+		Model:        "m1",
+	}
+	got, err := d.PrepareLauncher(in, nil, func(s string) (string, error) { return "sealed:" + s, nil })
+	var ve *proto.ValidationError
+	if !errors.As(err, &ve) || len(ve.Issues) == 0 || ve.Issues[0].Code != "conflicting_endpoint_and_base_url" {
+		t.Fatalf("PrepareLauncher err = %v, want conflicting_endpoint_and_base_url", err)
+	}
+	if got.KeySealed != "" || got.HeadersSealed != "" {
+		t.Fatalf("PrepareLauncher copied sealed secrets on rejected input: %+v", got)
+	}
+}
+
+func TestSharedEndpointPreservationAndHarnessOptionsClearing(t *testing.T) {
+	ctx := t.Context()
+	st, err := managerstore.Open(ctx, dbtest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+
+	// Intentionally use a frozen clock to verify shared-endpoint change detection does not rely on timestamps.
+	frozen := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	d := New(Dependencies{
+		Store:       func() Store { return st },
+		Publication: noopPublication{},
+		Now:         func() time.Time { return frozen },
+		Logf:        func(string, ...any) {},
+	})
+	seal := func(s string) (string, error) { return "sealed:" + s, nil }
+
+	// Seed a standalone shared endpoint with two models and a custom DisplayName.
+	ep := StoredEndpoint{
+		ID:          "ep_shared",
+		DisplayName: "Gateway Display",
+		BaseURL:     "https://gw.example.com",
+		Protocol:    proto.ProtocolAnthropicMessages,
+		KeySealed:   "sealed:shared-key",
+		Models:      []proto.ProviderModel{{ID: "m1"}, {ID: "m2"}},
+		Standalone:  true,
+		Created:     frozen,
+		Updated:     frozen,
+	}
+	if err := d.SaveEndpoint(ctx, ep); err != nil {
+		t.Fatalf("SaveEndpoint: %v", err)
+	}
+
+	// Create binding 1 (Claude) with all legacy options set, plus binding 2 (Codex) reusing ep_shared.
+	opus, sonnet, haiku, fable := "m1", "m1", "m2", "m2"
+	force, catOnly := true, true
+	cw, mc := 100000, 200000
+	disp1 := "Claude Binding"
+	b1, err := d.PrepareLauncher(LauncherInput{
+		Name: "claude-b1", EndpointID: ep.ID, BaseEndpoint: &ep, Harness: "claude",
+		DisplayName: &disp1, Model: "m1",
+		SmallModel: "m2", SubagentModel: "m2", SubagentForce: &force, CatalogOnly: &catOnly,
+		CustomModel: "custom-1", CustomModelName: "Custom 1", CustomModelDescription: "desc",
+		OpusModel: &opus, SonnetModel: &sonnet, HaikuModel: &haiku, FableModel: &fable,
+		CompactWindow: &cw, MaxContext: &mc,
+		Models: &[]proto.ProviderModel{{ID: "m1"}}, // catalog_only subset must NOT clobber ep.Models!
+	}, nil, seal)
+	if err != nil {
+		t.Fatalf("PrepareLauncher(b1): %v", err)
+	}
+	b2, err := d.PrepareLauncher(LauncherInput{
+		Name: "codex-b2", EndpointID: ep.ID, BaseEndpoint: &ep, Harness: "codex",
+		Protocol: "openai_responses", Model: "m1",
+	}, nil, seal)
+	if err != nil {
+		t.Fatalf("PrepareLauncher(b2): %v", err)
+	}
+	if err := d.CommitLaunchers(ctx, []StoredLauncher{b1, b2}, nil, nil, nil); err != nil {
+		t.Fatalf("CommitLaunchers initial: %v", err)
+	}
+
+	// Shared endpoint MUST keep its DisplayName, BaseURL, Protocol, Standalone, and full Models list.
+	gotEP, err := d.ReadEndpoint(ctx, ep.ID)
+	if err != nil || gotEP == nil {
+		t.Fatalf("ReadEndpoint: (%+v, %v)", gotEP, err)
+	}
+	if gotEP.DisplayName != "Gateway Display" || gotEP.BaseURL != "https://gw.example.com" || len(gotEP.Models) != 2 || !gotEP.Standalone {
+		t.Fatalf("shared endpoint clobbered on binding add: %+v", gotEP)
+	}
+
+	// Now clear ALL 13 legacy Claude options on b1 (via top-level zero values) and update b1's proxy on ep_shared.
+	empty := ""
+	zero := 0
+	off := false
+	newProxy := "http://127.0.0.1:8888"
+	list, _ := d.ReadStoredLaunchers(ctx)
+	b1Cleared, err := d.PrepareLauncher(LauncherInput{
+		Name: "claude-b1", EndpointID: ep.ID, Harness: "claude", BaseURL: "https://gw.example.com",
+		Model: "m1", SmallModel: "", SubagentModel: "", CustomModel: "", CustomModelName: "", CustomModelDescription: "",
+		OpusModel: &empty, SonnetModel: &empty, HaikuModel: &empty, FableModel: &empty,
+		SubagentForce: &off, CatalogOnly: &off, CompactWindow: &zero, MaxContext: &zero,
+		Proxy: &newProxy, Models: &ep.Models,
+	}, &list[0], seal)
+	if err != nil {
+		t.Fatalf("PrepareLauncher(clear): %v", err)
+	}
+	if err := d.CommitLaunchers(ctx, []StoredLauncher{b1Cleared, list[1]}, nil, nil, nil); err != nil {
+		t.Fatalf("CommitLaunchers clear: %v", err)
+	}
+
+	// Reload from SQLite and confirm NONE of the 13 legacy options resurrected, while Proxy propagated cleanly!
+	reloaded, err := d.ReadStoredLaunchers(ctx)
+	if err != nil || len(reloaded) != 2 {
+		t.Fatalf("ReadStoredLaunchers after clear: (%+v, %v)", reloaded, err)
+	}
+	r1 := reloaded[0]
+	if r1.OpusModel != "" || r1.SonnetModel != "" || r1.HaikuModel != "" || r1.FableModel != "" ||
+		r1.SmallModel != "" || r1.SubagentModel != "" || r1.SubagentForce || r1.CatalogOnly ||
+		r1.CustomModel != "" || r1.CustomModelName != "" || r1.CustomModelDescription != "" ||
+		r1.CompactWindow != 0 || r1.MaxContext != 0 || len(r1.HarnessOptions) != 0 {
+		t.Fatalf("cleared legacy options resurrected after SQLite reload: %+v (opts=%+v)", r1, r1.HarnessOptions)
+	}
+	if r1.Proxy != newProxy || reloaded[1].Proxy != newProxy {
+		t.Fatalf("proxy update under frozen clock did not persist across shared endpoint: r1=%q r2=%q", r1.Proxy, reloaded[1].Proxy)
+	}
+
+	// Passing catalog_only:true inside harness_options must enforce CatalogOnly checks on unsupported harnesses.
+	if _, err := d.PrepareLauncher(LauncherInput{
+		Name: "codex-bad-cat", Harness: "codex", BaseURL: "https://gw.example.com/v1", Model: "m1",
+		HarnessOptions: map[string]any{"catalog_only": true},
+	}, nil, seal); err == nil {
+		t.Fatal("expected harness_options.catalog_only:true on codex to fail")
+	}
+}
+
+func TestEnsureMigratedConcurrentRaceAndAtomicSettings(t *testing.T) {
+	ctx := t.Context()
+	st, err := managerstore.Open(ctx, dbtest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+
+	now := time.Date(2027, 1, 2, 13, 0, 0, 0, time.UTC)
+	legacy := []StoredLauncher{{
+		ManagedLauncher: proto.ManagedLauncher{Name: "legacy-one", BaseURL: "https://gw.example.com", Model: "m1"},
+		KeySealed:       "sealed:legacy",
+		Created:         now,
+		Updated:         now,
+	}}
+	if err := st.PutSetting(ctx, ManagedLaunchersKey, legacy); err != nil {
+		t.Fatalf("seed legacy: %v", err)
+	}
+
+	d := New(Dependencies{
+		Store:       func() Store { return st },
+		Publication: noopPublication{},
+		Now:         func() time.Time { return now },
+		Logf:        func(string, ...any) {},
+	})
+
+	// Race concurrent readers and a writer adding a new launcher + companion setting in one atomic transaction.
+	var wg sync.WaitGroup
+	errs := make(chan error, 12)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := d.ReadStoredLaunchers(ctx); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		added := StoredLauncher{
+			ManagedLauncher: proto.ManagedLauncher{Name: "new-two", Agent: "codex", API: "responses", BaseURL: "https://gw2.example.com/v1", Model: "m2"},
+			KeySealed:       "sealed:new",
+			Created:         now,
+			Updated:         now,
+		}
+		if err := d.CommitLaunchersWithSettings(ctx, append(slices.Clone(legacy), added), nil, nil, map[string]any{"companion.marker": "atomic-ok"}, nil); err != nil {
+			errs <- err
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent migration/commit error: %v", err)
+	}
+
+	got, err := d.ReadStoredLaunchers(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("expected 2 launchers preserved across concurrent migration, got (%d, %v): %+v", len(got), err, got)
+	}
+	var marker string
+	if ok, err := st.Setting(ctx, "companion.marker", &marker); err != nil || !ok || marker != "atomic-ok" {
+		t.Fatalf("atomic companion setting not committed: ok=%v marker=%q err=%v", ok, marker, err)
+	}
+}
+
+func TestGoogleGenAIProbeAcceptsXGoogAPIKeyAndAutoFallback(t *testing.T) {
+	t.Parallel()
+	var seenGoogKey, seenBearer bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") == "secret-g" {
+			seenGoogKey = true
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[{"name":"models/example-gen-1"}]}`))
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer secret-g" {
+			seenBearer = true
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+
+	d := New(Dependencies{Probe: noopProbeSource{}, ProbeTimeout: 5 * time.Second, Now: time.Now, Logf: func(string, ...any) {}})
+	agyAgent := "agy"
+	res := d.DiscoverProvider(t.Context(), ProbeInput{
+		Agent:   &agyAgent,
+		API:     "genai",
+		BaseURL: srv.URL,
+		APIKey:  "secret-g",
+	})
+	if res.Error != "" || len(res.Models) == 0 || !seenGoogKey {
+		t.Fatalf("google_genai discovery failed to negotiate x-goog-api-key: res=%+v seenGoogKey=%v seenBearer=%v", res, seenGoogKey, seenBearer)
 	}
 }

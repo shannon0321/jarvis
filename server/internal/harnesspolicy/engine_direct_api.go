@@ -11,7 +11,6 @@ var targetDirectAPI = Engine{
 			proto.ProtocolAnthropicMessages,
 			proto.ProtocolOpenAIResponses,
 			proto.ProtocolOpenAIChat,
-			proto.ProtocolGoogleGenAI,
 		},
 		DefaultProtocol:        proto.ProtocolAnthropicMessages,
 		AuthSchemes:            []proto.AuthScheme{proto.AuthBearer, proto.AuthAPIKey, proto.AuthAuto},

@@ -273,11 +273,15 @@ func TestChatProbeMultilineEvents(t *testing.T) {
 }
 
 func TestChatLauncherValidation(t *testing.T) {
-	for _, agent := range []string{"", "claude", "codex", "agy", "omp"} {
+	for _, agent := range []string{"", "claude", "codex", "omp"} {
 		in := launcherInput{Name: "sample", Kind: "launcher", API: "chat", Agent: agent, BaseURL: "https://api.example.com", Model: "m"}
 		if err := in.Check(); err == nil {
 			t.Fatalf("accepted chat launcher for %q", agent)
 		}
+	}
+	agyIn := launcherInput{Name: "sample", Kind: "launcher", API: "chat", Agent: "agy", BaseURL: "https://api.example.com/v1", Model: "m"}
+	if err := agyIn.Check(); err != nil {
+		t.Fatalf("chat agy launcher: %v", err)
 	}
 	in := launcherInput{Name: "sample", Kind: "api", API: "chat", BaseURL: "https://api.example.com", Model: "m"}
 	if err := in.Check(); err != nil {

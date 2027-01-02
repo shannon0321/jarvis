@@ -119,7 +119,3 @@ func (openAIChatDriver) VerifyProbeBody(body io.Reader) bool {
 	}
 	return sc.Err() == nil && finished && hasText
 }
-
-func (openAIChatDriver) ParseModelsPage(raw []byte) ([]map[string]any, string, bool, bool) {
-	return parseDataModelsPage(raw)
-}

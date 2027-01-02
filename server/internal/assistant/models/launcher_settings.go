@@ -280,6 +280,14 @@ func parseLauncherCall(raw []byte) (string, launcherPatch, bool, *proto.Validati
 			}
 		}
 		if req.Action == "add" {
+			if v.Base != nil && strings.TrimSpace(v.EndpointID) != "" {
+				issues = append(issues, proto.ValidationIssue{
+					Field:   "base_url",
+					Code:    "conflicting_endpoint_and_base_url",
+					Message: "base_url cannot be specified when reusing an existing endpoint_id.",
+					Hint:    "Omit base_url to use the endpoint's URL, or omit endpoint_id to create a new endpoint.",
+				})
+			}
 			if v.Base == nil && strings.TrimSpace(v.EndpointID) == "" {
 				issues = append(issues, proto.ValidationIssue{
 					Field: "base_url", Code: "required",
@@ -732,11 +740,11 @@ func (v launcherPatch) input(old *StoredLauncher, ep *StoredEndpoint) LauncherIn
 				in.Auth = string(ep.Auth)
 			}
 		}
-		if v.Catalog != nil && *v.Catalog {
+		if in.CatalogOnly != nil && *in.CatalogOnly && in.Models == nil {
 			in.Models = &[]proto.ProviderModel{{ID: v.Model}}
 		}
 	}
-	if v.Base != nil {
+	if v.Base != nil && ep == nil {
 		in.BaseURL = *v.Base
 	}
 	v.launcherFields.apply(&in, old)

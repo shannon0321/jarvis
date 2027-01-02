@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,13 +93,25 @@ type Profile struct {
 // value the node or the owner's shell holds.
 const AutoCompactOverrideEnv = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 
+//go:embed direct_env_vars.txt
+var directEnvVarsRaw string
+
+// agyNonManagedClearEnv returns the gateway and direct-BYOK env patterns stripped from non-managed
+// native Google-OAuth agy sessions so daemon environment variables never bleed into OAuth sessions.
+func agyNonManagedClearEnv() []string {
+	out := []string{"AGY_LLM_GATEWAY_*"}
+	for _, name := range strings.Fields(directEnvVarsRaw) {
+		out = append(out, name)
+	}
+	return out
+}
+
 // Launch holds the selected AGY invocation, the program that runs it, and optional isolated overlays.
 type Launch struct {
 	Binary          string         `json:",omitempty"`
 	Args            []string       `json:",omitempty"`
 	Invocation      string         `json:",omitempty"`
 	SettingsOverlay map[string]any `json:",omitempty"`
-	AdminSettings   []byte         `json:",omitempty"`
 }
 
 type launchSpec struct {
@@ -357,14 +370,6 @@ func (m *Manager) prepare(dir, workspace string, launch Launch, binding *Binding
 	}
 	if err := writeSettings(settingsPath(runtime.GOOS, dir), filepath.Join(m.config.Data, "settings.json"), profile, launch.SettingsOverlay); err != nil {
 		return err
-	}
-	adminPath := filepath.Join(dir, "admin_settings.json")
-	if len(launch.AdminSettings) > 0 {
-		if err := managerconf.WriteFileAtomic(adminPath, launch.AdminSettings, 0o600); err != nil {
-			return err
-		}
-	} else {
-		_ = os.Remove(adminPath)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "agy.log"), nil, 0o600); err != nil {
 		return err

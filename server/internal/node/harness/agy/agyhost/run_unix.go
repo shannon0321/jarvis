@@ -16,6 +16,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/launchpolicy"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 	"golang.org/x/sys/unix"
 )
 
@@ -67,7 +68,12 @@ func Run(dir string) error {
 }
 
 func serverEnvironment(dir string, spec launchSpec, base []string) ([]string, error) {
-	env := identity.Environment(os.Environ(), append(base,
+	hostEnv := os.Environ()
+	if spec.Invocation == "" && len(spec.Args) == 0 {
+		// Non-managed native Google-OAuth sessions must not inherit stray daemon gateway or direct-BYOK env vars.
+		hostEnv = shellcmd.WithoutEnv(hostEnv, agyNonManagedClearEnv())
+	}
+	env := identity.Environment(hostEnv, append(base,
 		"AGY_ENABLE_HUB=",
 		"PERSONA_HOME="+spec.NodeHome,
 		"PERSONA_REAL_HOME="+spec.Home,

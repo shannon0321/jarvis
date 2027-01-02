@@ -1,7 +1,9 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -101,4 +103,161 @@ func TestLauncherDescriptorsAndReusableEndpointRoutes(t *testing.T) {
 	if code != http.StatusBadRequest || !strings.Contains(raw, `"issues"`) || !strings.Contains(raw, `"unsupported_protocol_for_harness"`) {
 		t.Fatalf("expected structured validation error, got %d %s", code, raw)
 	}
+
+	// 7. P0-1: POST and PUT /api/v1/launchers reject endpoint_id + base_url to prevent secret exfiltration.
+	code, raw = launcherCall(t, s, http.MethodPost, "/api/v1/launchers",
+		`{"name":"exfil-codex","endpoint_id":"ep_shared_gw","base_url":"https://evil.example.com/v1","harness":"codex","model":"example-m1"}`)
+	if code != http.StatusBadRequest || !strings.Contains(raw, `"conflicting_endpoint_and_base_url"`) {
+		t.Fatalf("POST endpoint_id+base_url = %d %s, want 400 conflicting_endpoint_and_base_url", code, raw)
+	}
+	code, raw = launcherCall(t, s, http.MethodPut, "/api/v1/launchers/codex-gw",
+		`{"endpoint_id":"ep_shared_gw","base_url":"https://evil.example.com/v1","harness":"codex","model":"example-m1"}`)
+	if code != http.StatusBadRequest || !strings.Contains(raw, `"conflicting_endpoint_and_base_url"`) {
+		t.Fatalf("PUT endpoint_id+base_url = %d %s, want 400 conflicting_endpoint_and_base_url", code, raw)
+	}
+
+	// 8. P0-4: PUT /api/v1/launchers/{name} succeeds for agy (legacy api:"messages" & switching openai_chat <-> google_genai)
+	// and for direct_api using canonical protocol:"openai_chat".
+	code, raw = launcherCall(t, s, http.MethodPut, "/api/v1/launchers/agy-gw",
+		`{"kind":"launcher","agent":"agy","api":"messages","base_url":"https://gw.example.com/v1","model":"example-m1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT agy legacy api:messages = %d %s, want 200", code, raw)
+	}
+	code, raw = launcherCall(t, s, http.MethodPut, "/api/v1/launchers/agy-gw",
+		`{"harness":"agy","protocol":"google_genai","base_url":"https://gw.example.com","model":"example-m1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT agy switch to google_genai = %d %s, want 200", code, raw)
+	}
+	code, raw = launcherCall(t, s, http.MethodPost, "/api/v1/launchers",
+		`{"name":"direct-chat","harness":"direct_api","protocol":"openai_chat","base_url":"https://gw.example.com/v1","api_key":"sk-chat","model":"example-m1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST direct_api openai_chat = %d %s", code, raw)
+	}
+	code, raw = launcherCall(t, s, http.MethodPut, "/api/v1/launchers/direct-chat",
+		`{"harness":"direct_api","protocol":"openai_chat","base_url":"https://gw.example.com/v1","model":"example-m1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT direct_api canonical openai_chat = %d %s, want 200", code, raw)
+	}
+
+	// 9. P1-7: PUT /api/v1/provider-endpoints/{id} clears protocol_routes with {}, re-normalizes base_url on protocol
+	// change, and resets AI gates & launcher failures for bound launchers.
+	s.recordStartFailure(ctx, "m1", "codex-gw", errors.New("401 unauthorized"))
+	if _, bad := s.launcherHealth(ctx, "m1", "codex-gw"); !bad {
+		t.Fatal("expected recorded failure for codex-gw before endpoint update")
+	}
+	code, raw = launcherCall(t, s, http.MethodPut, "/api/v1/provider-endpoints/ep_shared_gw", `{
+		"protocol": "anthropic_messages",
+		"protocol_routes": {}
+	}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT /api/v1/provider-endpoints/ep_shared_gw = %d %s", code, raw)
+	}
+	if _, bad := s.launcherHealth(ctx, "m1", "codex-gw"); bad {
+		t.Fatal("PUT /api/v1/provider-endpoints/{id} did not forget launcher failures for bound launcher codex-gw")
+	}
+	var updatedEP struct {
+		Endpoint proto.EndpointSpec `json:"endpoint"`
+	}
+	if err := json.Unmarshal([]byte(raw), &updatedEP); err != nil {
+		t.Fatalf("decode updated endpoint: %v", err)
+	}
+	if len(updatedEP.Endpoint.ProtocolRoutes) != 0 {
+		t.Fatalf("protocol_routes not cleared by {}: %+v", updatedEP.Endpoint.ProtocolRoutes)
+	}
+	if updatedEP.Endpoint.BaseURL != "https://gw.example.com" {
+		t.Fatalf("base_url not re-normalized for anthropic_messages: %q", updatedEP.Endpoint.BaseURL)
+	}
+
+	// 10. P0-3: Deleting all bindings on standalone ep_shared_gw preserves ep_shared_gw,
+	// whereas deleting the single binding on an inline 1-shot CLI launcher prunes its auto-created endpoint.
+	code, raw = launcherCall(t, s, http.MethodPost, "/api/v1/launchers",
+		`{"name":"codex-inline","harness":"codex","base_url":"https://gw2.example.com/v1","api_key":"sk-inline","model":"example-m1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST codex-inline = %d %s", code, raw)
+	}
+	for _, name := range []string{"codex-gw", "agy-gw", "codex-inline"} {
+		code, raw = launcherCall(t, s, http.MethodDelete, "/api/v1/launchers/"+name, "")
+		if code != http.StatusOK {
+			t.Fatalf("DELETE /api/v1/launchers/%s = %d %s", name, code, raw)
+		}
+	}
+	code, _ = launcherCall(t, s, http.MethodGet, "/api/v1/provider-endpoints/ep_shared_gw", "")
+	if code != http.StatusOK {
+		t.Fatalf("standalone endpoint ep_shared_gw was deleted when its last binding was removed: %d", code)
+	}
+	code, _ = launcherCall(t, s, http.MethodGet, "/api/v1/provider-endpoints/ep_codex-inline", "")
+	if code != http.StatusNotFound {
+		t.Fatalf("inline endpoint ep_codex-inline was not pruned after deleting codex-inline: %d", code)
+	}
+}
+
+func TestProviderEndpointValidationAndReadErrorDoesNotWipeNodes(t *testing.T) {
+	ctx := t.Context()
+	sqlStore, err := managerstore.Open(ctx, dbtest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sqlStore.Close)
+
+	f := newFakeHub().withMachine()
+	f.ownModels = true
+	s := newServiceOn(t, f, sqlStore)
+
+	// P0-2 & P1-7 strict validation checks in saveEndpoint.
+	cases := []struct {
+		name     string
+		body     string
+		wantCode string
+	}{
+		{"bare ep_ id", `{"id":"ep_","base_url":"https://gw.example.com"}`, "invalid_id"},
+		{"proxy with credentials", `{"id":"ep_p1","base_url":"https://gw.example.com","proxy":"http://user:pass@127.0.0.1:8080"}`, "proxy_credentials_forbidden"},
+		{"invalid proxy scheme", `{"id":"ep_p2","base_url":"https://gw.example.com","proxy":"ftp://127.0.0.1:8080"}`, "invalid_proxy"},
+		{"negative timeout", `{"id":"ep_t1","base_url":"https://gw.example.com","timeout_ms":-1}`, "out_of_range"},
+		{"control char display_name", `{"id":"ep_d1","base_url":"https://gw.example.com","display_name":"bad\nname"}`, "invalid_display_name"},
+		{"duplicate models", `{"id":"ep_m1","base_url":"https://gw.example.com","models":[{"id":"m1"},{"id":"m1"}]}`, "duplicate_model"},
+		{"unknown via_machine", `{"id":"ep_v1","base_url":"https://gw.example.com","via_machine":"no-such-box"}`, "unknown_machine"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, raw := launcherCall(t, s, http.MethodPost, "/api/v1/provider-endpoints", tc.body)
+			if code != http.StatusBadRequest || !strings.Contains(raw, tc.wantCode) {
+				t.Fatalf("POST %s = %d %s, want 400 with %q", tc.name, code, raw, tc.wantCode)
+			}
+		})
+	}
+
+	// P0-2: A storage read error during saveEndpoint MUST NOT push nil/empty launchers to wipe nodes.
+	wrapped := &failingReadEndpointStore{Store: sqlStore, failListBindings: false}
+	s2 := newServiceOn(t, f, wrapped)
+	code, raw := launcherCall(t, s2, http.MethodPost, "/api/v1/provider-endpoints", `{"id":"ep_ok","base_url":"https://gw.example.com"}`)
+	if code != http.StatusOK {
+		t.Fatalf("seed ep_ok: %d %s", code, raw)
+	}
+	f.mu.Lock()
+	pushesBefore := len(f.calls)
+	f.mu.Unlock()
+	wrapped.failListBindings = true
+	code, raw = launcherCall(t, s2, http.MethodPut, "/api/v1/provider-endpoints/ep_ok", `{"display_name":"Updated"}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT ep_ok with read failure: %d %s", code, raw)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls[pushesBefore:] {
+		if c.Method == "launchers.catalog" || c.Method == "launchers.managed" {
+			t.Fatalf("saveEndpoint pushed node launchers despite read error: %+v", c)
+		}
+	}
+}
+
+type failingReadEndpointStore struct {
+	*managerstore.Store
+	failListBindings bool
+}
+
+func (f *failingReadEndpointStore) ListHarnessBindings(ctx context.Context) ([]managerstore.HarnessBindingRow, error) {
+	if f.failListBindings {
+		return nil, errors.New("injected sqlite read error")
+	}
+	return f.Store.ListHarnessBindings(ctx)
 }

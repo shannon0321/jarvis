@@ -14,6 +14,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 )
 
 func createLink(name, target string) error {
@@ -86,8 +87,12 @@ func Run(dir string) error {
 		return err
 	}
 	argv, profile := spec.command(dir, windowsProfileEnvironment(dir))
+	hostEnv := os.Environ()
+	if spec.Invocation == "" && len(spec.Args) == 0 {
+		hostEnv = shellcmd.WithoutEnv(hostEnv, agyNonManagedClearEnv())
+	}
 	env := append(spec.Env, profile...)
-	env = identity.Environment(os.Environ(), append(env,
+	env = identity.Environment(hostEnv, append(env,
 		"AGY_ENABLE_HUB=",
 		"PERSONA_HOME="+spec.NodeHome,
 		HostDirEnv+"="+dir,

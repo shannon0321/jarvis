@@ -31,15 +31,6 @@ func execArgs(dir string, spec launchSpec, args []string) ([]string, error) {
 			return nil, fmt.Errorf("bind Antigravity profile at %s: %w", mount.target, err)
 		}
 	}
-	// Best-effort bind mount for isolated per-launcher admin_settings.json (e.g. models.list[].maxOutputTokens).
-	if len(spec.AdminSettings) > 0 {
-		const target = "/etc/antigravity/admin_settings.json"
-		if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() {
-			if err := unix.Mount(filepath.Join(dir, "admin_settings.json"), target, "", unix.MS_BIND, ""); err != nil {
-				fmt.Fprintf(os.Stderr, "bind Antigravity admin settings at %s: %v\n", target, err)
-			}
-		}
-	}
 	// A skill folder that cannot be hidden stays: the server starts with the user's skills rather than not at all.
 	for _, target := range spec.Mask {
 		if err := unix.Mount(emptySkills(dir), target, "", unix.MS_BIND, ""); err != nil {

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -49,7 +50,7 @@ func (s *Service) saveLauncher(ctx context.Context, in launcherInput, old *store
 		return storedLauncher{}, i18n.Err("external-adapter.purpose_unsupported")
 	}
 	in = in.Normalized()
-	if in.EndpointID != "" && in.BaseEndpoint == nil {
+	if in.EndpointID != "" && in.BaseEndpoint == nil && (old == nil || in.EndpointID != cmp.Or(old.EndpointID, models.DefaultEndpointID(old.Name))) {
 		ep, err := s.catalog.ReadEndpoint(ctx, in.EndpointID)
 		if err != nil {
 			return storedLauncher{}, err
@@ -118,7 +119,7 @@ func (s *Service) saveLauncher(ctx context.Context, in launcherInput, old *store
 		return storedLauncher{}, err
 	}
 	var migrated map[string]any
-	if old != nil && l.API == "chat" {
+	if old != nil && l.Kind == "api" && proto.NormalizeProtocolID(l.API) == proto.ProtocolOpenAIChat {
 		// This save can change the fallback provider. Clone so old still points at the pre-save list.
 		candidate := slices.Clone(list)
 		i := slices.IndexFunc(candidate, func(x storedLauncher) bool { return x.Name == old.Name })
@@ -185,16 +186,14 @@ func (s *Service) storeManagedWithKeys(ctx context.Context, list []storedLaunche
 	if len(more) > 0 {
 		combined = func(ctx context.Context, changes models.LauncherWrites) error {
 			writes := maps.Clone(more)
-			if _, normalized := s.store().(models.EndpointStore); !normalized {
-				writes[launchersManagedKey] = changes.Launchers
-				if changes.KeysChanged {
-					writes[launchersMachineKeysKey] = changes.Keys
-				}
+			writes[launchersManagedKey] = changes.Launchers
+			if changes.KeysChanged {
+				writes[launchersMachineKeysKey] = changes.Keys
 			}
 			return putLauncherSettings(ctx, s.store(), writes)
 		}
 	}
-	return s.catalog.CommitLaunchers(ctx, list, old, keys, combined)
+	return s.catalog.CommitLaunchersWithSettings(ctx, list, old, keys, more, combined)
 }
 
 type launcherPublication struct{ s *Service }

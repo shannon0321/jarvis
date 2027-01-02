@@ -28,8 +28,6 @@ type Driver interface {
 	ProbePath(model string) string
 	BuildProbePayload(model string) map[string]any
 	VerifyProbeBody(body io.Reader) bool
-	// ParseModelsPage parses one /models response page into raw model metadata rows plus pagination state.
-	ParseModelsPage(raw []byte) (entries []map[string]any, nextCursor string, hasMore bool, ok bool)
 }
 
 // Summary is the wire-safe protocol descriptor returned alongside HarnessDescriptors for Web UI and describe.

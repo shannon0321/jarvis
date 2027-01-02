@@ -19,7 +19,7 @@ import (
 
 // OverlayFile is an isolated configuration file produced by a binder for a launch or host process.
 type OverlayFile struct {
-	Kind    string      // e.g. "agy_settings", "agy_admin_settings"
+	Kind    string      // e.g. "agy_settings"
 	RelPath string      // relative path inside the session/host private directory
 	Content []byte      // JSON/TOML payload
 	Mode    os.FileMode // file permissions (0o600 default)
@@ -187,13 +187,22 @@ func FromManagedLauncher(l proto.ManagedLauncher) proto.LaunchBundle {
 	if l.MaxContext != 0 {
 		setOpt("max_context", l.MaxContext)
 	}
+	isLegacyDirectAgy := harnessID == "agy" && l.API == "" && l.Model == "" && len(l.Models) == 0 && l.Headers == "" && len(l.HarnessOptions) == 0
+	if isLegacyDirectAgy {
+		setOpt("gateway_mode", "direct_byok")
+	}
+	baseURL := proto.APIBaseURL(l.BaseURL, string(protocol))
+	if isLegacyDirectAgy {
+		baseURL = strings.TrimRight(strings.TrimSpace(l.BaseURL), "/")
+	}
 	return proto.LaunchBundle{
 		BindingID:            l.Name,
 		EndpointID:           l.EndpointID,
 		Rev:                  l.Rev,
+		Kind:                 l.Kind,
 		Harness:              harnessID,
 		Protocol:             protocol,
-		BaseURL:              proto.APIBaseURL(l.BaseURL, string(protocol)),
+		BaseURL:              baseURL,
 		Auth:                 proto.AuthScheme(l.Auth),
 		APIKey:               l.APIKey,
 		Headers:              l.Headers,
@@ -253,7 +262,7 @@ func ToManagedLauncher(b proto.LaunchBundle) proto.ManagedLauncher {
 		ContextPolicy:          b.ContextPolicy,
 		ModelContextPolicies:   maps.Clone(b.ModelContextPolicies),
 		Catalog:                b.Catalog,
-		Kind:                   "launcher",
+		Kind:                   b.Kind,
 		Agent:                  agent,
 		API:                    proto.LegacyAPIString(b.Protocol),
 		Name:                   b.BindingID,

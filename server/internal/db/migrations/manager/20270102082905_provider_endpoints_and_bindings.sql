@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS provider_endpoints (
     preset TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT '',
     via_machine TEXT NOT NULL DEFAULT '',
+    standalone INTEGER NOT NULL DEFAULT 0 CHECK (standalone IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT (persona_now()),
     updated_at TEXT NOT NULL DEFAULT (persona_now())
 ) STRICT;

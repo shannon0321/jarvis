@@ -335,7 +335,171 @@ func onlyHost(list, host string) bool {
 	return host != "" && len(hosts) == 1 && hosts[0] == host
 }
 
-// Normalized reconciles additive Model A fields (Harness, Protocol) with legacy (Kind, Agent, API) fields.
+// claudeLegacyOptionKeys enumerates the 13 Claude harness options that mirror legacy top-level fields on
+// StoredLauncher. Keeping them strictly synchronized prevents cleared values from resurrecting on SQLite reload.
+var claudeLegacyOptionKeys = []string{
+	"opus_model", "sonnet_model", "haiku_model", "fable_model",
+	"small_model", "subagent_model", "subagent_force", "catalog_only",
+	"custom_model", "custom_model_name", "custom_model_description",
+	"compact_window", "max_context",
+}
+
+func harnessOptString(opts map[string]any, key string) (string, bool) {
+	if opts == nil {
+		return "", false
+	}
+	raw, ok := opts[key]
+	if !ok {
+		return "", false
+	}
+	s, ok := raw.(string)
+	return s, ok
+}
+
+func harnessOptBool(opts map[string]any, key string) (bool, bool) {
+	if opts == nil {
+		return false, false
+	}
+	raw, ok := opts[key]
+	if !ok {
+		return false, false
+	}
+	b, ok := raw.(bool)
+	return b, ok
+}
+
+func harnessOptInt(opts map[string]any, key string) (int, bool) {
+	if opts == nil {
+		return 0, false
+	}
+	raw, ok := opts[key]
+	if !ok {
+		return 0, false
+	}
+	switch n := raw.(type) {
+	case int:
+		return n, true
+	case float64:
+		if n == float64(int(n)) {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+// applyClaudeHarnessOptionsToInput synchronizes legacy Claude option keys supplied in in.HarnessOptions into the
+// corresponding top-level LauncherInput fields when the top-level field was not explicitly supplied.
+func applyClaudeHarnessOptionsToInput(in *LauncherInput, old *StoredLauncher) {
+	if len(in.HarnessOptions) == 0 {
+		return
+	}
+	setPtrStr := func(dst **string, key string) {
+		if *dst == nil {
+			if s, ok := harnessOptString(in.HarnessOptions, key); ok {
+				*dst = &s
+			}
+		}
+	}
+	setPtrBool := func(dst **bool, key string) {
+		if *dst == nil {
+			if b, ok := harnessOptBool(in.HarnessOptions, key); ok {
+				*dst = &b
+			}
+		}
+	}
+	setPtrInt := func(dst **int, key string) {
+		if *dst == nil {
+			if n, ok := harnessOptInt(in.HarnessOptions, key); ok {
+				*dst = &n
+			}
+		}
+	}
+	setStr := func(dst *string, oldVal, key string) {
+		if s, ok := harnessOptString(in.HarnessOptions, key); ok {
+			if *dst == "" || (old != nil && *dst == oldVal) {
+				*dst = s
+			}
+		}
+	}
+	setPtrStr(&in.OpusModel, "opus_model")
+	setPtrStr(&in.SonnetModel, "sonnet_model")
+	setPtrStr(&in.HaikuModel, "haiku_model")
+	setPtrStr(&in.FableModel, "fable_model")
+	setPtrBool(&in.SubagentForce, "subagent_force")
+	setPtrBool(&in.CatalogOnly, "catalog_only")
+	setPtrInt(&in.CompactWindow, "compact_window")
+	setPtrInt(&in.MaxContext, "max_context")
+	var oldSmall, oldSub, oldCustom, oldCustomName, oldCustomDesc string
+	if old != nil {
+		oldSmall, oldSub = old.SmallModel, old.SubagentModel
+		oldCustom, oldCustomName, oldCustomDesc = old.CustomModel, old.CustomModelName, old.CustomModelDescription
+	}
+	setStr(&in.SmallModel, oldSmall, "small_model")
+	setStr(&in.SubagentModel, oldSub, "subagent_model")
+	setStr(&in.CustomModel, oldCustom, "custom_model")
+	setStr(&in.CustomModelName, oldCustomName, "custom_model_name")
+	setStr(&in.CustomModelDescription, oldCustomDesc, "custom_model_description")
+}
+
+// syncClaudeHarnessOptions rebuilds the 13 legacy Claude keys inside l.HarnessOptions from l's final top-level
+// fields, deleting any cleared or zeroed keys so they never resurrect across SQLite round-trips.
+func syncClaudeHarnessOptions(l *StoredLauncher) {
+	if l.HarnessOptions != nil {
+		for _, k := range claudeLegacyOptionKeys {
+			delete(l.HarnessOptions, k)
+		}
+	}
+	set := func(k string, v any) {
+		if l.HarnessOptions == nil {
+			l.HarnessOptions = map[string]any{}
+		}
+		l.HarnessOptions[k] = v
+	}
+	if l.OpusModel != "" {
+		set("opus_model", l.OpusModel)
+	}
+	if l.SonnetModel != "" {
+		set("sonnet_model", l.SonnetModel)
+	}
+	if l.HaikuModel != "" {
+		set("haiku_model", l.HaikuModel)
+	}
+	if l.FableModel != "" {
+		set("fable_model", l.FableModel)
+	}
+	if l.SmallModel != "" {
+		set("small_model", l.SmallModel)
+	}
+	if l.SubagentModel != "" {
+		set("subagent_model", l.SubagentModel)
+	}
+	if l.SubagentForce {
+		set("subagent_force", true)
+	}
+	if l.CatalogOnly {
+		set("catalog_only", true)
+	}
+	if l.CustomModel != "" {
+		set("custom_model", l.CustomModel)
+	}
+	if l.CustomModelName != "" {
+		set("custom_model_name", l.CustomModelName)
+	}
+	if l.CustomModelDescription != "" {
+		set("custom_model_description", l.CustomModelDescription)
+	}
+	if l.CompactWindow != 0 {
+		set("compact_window", l.CompactWindow)
+	}
+	if l.MaxContext != 0 {
+		set("max_context", l.MaxContext)
+	}
+	if len(l.HarnessOptions) == 0 {
+		l.HarnessOptions = nil
+	}
+}
+
+// Normalized reconciles additive Model A fields (Harness, Protocol, HarnessOptions) with legacy fields.
 func (in LauncherInput) Normalized() LauncherInput {
 	in.EndpointID = strings.TrimSpace(in.EndpointID)
 	in.Harness = strings.ToLower(strings.TrimSpace(in.Harness))
@@ -356,6 +520,7 @@ func (in LauncherInput) Normalized() LauncherInput {
 	if in.Protocol != "" && in.API == "" {
 		in.API = in.Protocol
 	}
+	applyClaudeHarnessOptionsToInput(&in, nil)
 	return in
 }
 
@@ -460,9 +625,18 @@ func ValidManagedLauncherName(name string) bool {
 	return managedLauncherName.MatchString(name) && !ReservedLauncherName(name)
 }
 
+// ValidEndpointID validates a ProviderEndpoint identifier (non-empty ASCII identifier, rejecting bare "ep_" and >128 chars).
+func ValidEndpointID(id string) bool {
+	if id == "" || len(id) > 128 || id == "ep_" {
+		return false
+	}
+	return managedLauncherName.MatchString(id)
+}
+
 // PrepareLauncher applies the editor's changes while keeping omitted fields and never storing plaintext credentials.
 func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal func(string) (string, error)) (StoredLauncher, error) {
 	in = in.Normalized()
+	applyClaudeHarnessOptionsToInput(&in, old)
 	if in.Kind == "api" || proto.NormalizeProtocolID(in.API) == proto.ProtocolOpenAIChat && in.Kind == "api" {
 		var proxy, noProxy string
 		if old != nil {
@@ -486,6 +660,25 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 	}
 	if in.BaseEndpoint != nil {
 		ep := *in.BaseEndpoint
+		p := proto.NormalizeProtocolID(in.API)
+		if p == "" {
+			if desc, ok := harnesspolicy.ResolveHarness(in.Kind, in.Agent); ok {
+				p = harnesspolicy.DefaultProtocolOf(desc.ID, ep.BaseURL)
+			}
+		}
+		epBase := ep.BaseURLFor(p)
+		if rawBase := strings.TrimSpace(in.BaseURL); rawBase != "" &&
+			modelproto.NormalizeBaseURL(string(p), rawBase) != modelproto.NormalizeBaseURL(string(p), epBase) {
+			return StoredLauncher{}, &proto.ValidationError{
+				Code: "validation_failed",
+				Issues: []proto.ValidationIssue{{
+					Field:   "base_url",
+					Code:    "conflicting_endpoint_and_base_url",
+					Message: "base_url cannot be combined with endpoint_id; endpoint credentials are bound to the endpoint's own URL.",
+					Hint:    "Omit base_url to reuse the endpoint's URL, or omit endpoint_id to create a new endpoint.",
+				}},
+			}
+		}
 		l.EndpointID = ep.ID
 		if l.KeySealed == "" {
 			l.KeySealed = ep.KeySealed
@@ -496,15 +689,7 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		if l.EnvSealed == "" {
 			l.EnvSealed = ep.EnvSealed
 		}
-		if strings.TrimSpace(in.BaseURL) == "" {
-			p := proto.NormalizeProtocolID(in.API)
-			if p == "" {
-				if desc, ok := harnesspolicy.ResolveHarness(in.Kind, in.Agent); ok {
-					p = harnesspolicy.DefaultProtocolOf(desc.ID, ep.BaseURL)
-				}
-			}
-			in.BaseURL = ep.BaseURLFor(p)
-		}
+		in.BaseURL = epBase
 		if in.Auth == "" && ep.Auth != "" {
 			in.Auth = string(ep.Auth)
 		}
@@ -533,11 +718,20 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 	if in.EndpointID != "" {
 		l.EndpointID = in.EndpointID
 	}
+	if l.HarnessOptions != nil {
+		l.HarnessOptions = maps.Clone(l.HarnessOptions)
+	}
 	if len(in.HarnessOptions) > 0 {
 		if l.HarnessOptions == nil {
 			l.HarnessOptions = map[string]any{}
 		}
-		maps.Copy(l.HarnessOptions, in.HarnessOptions)
+		for k, val := range in.HarnessOptions {
+			if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {
+				delete(l.HarnessOptions, k)
+			} else {
+				l.HarnessOptions[k] = val
+			}
+		}
 	}
 	l.Name, l.BaseURL, l.Model, l.SmallModel = in.Name, strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
 		strings.TrimSpace(in.Model), strings.TrimSpace(in.SmallModel)
@@ -561,7 +755,11 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 	if in.API != "" {
 		if drv, ok := modelproto.Resolve(in.API); ok {
 			if descOK && desc.Kind == "cli" && !harnesspolicy.SupportsProtocol(desc.ID, drv.ID()) && in.Protocol == "" {
-				l.API = proto.LegacyAPIString(harnesspolicy.DefaultProtocolOf(desc.ID, l.BaseURL))
+				if old != nil && old.AgentType() == desc.ID && harnesspolicy.SupportsProtocol(desc.ID, proto.NormalizeProtocolID(old.API)) {
+					l.API = old.API
+				} else {
+					l.API = proto.LegacyAPIString(harnesspolicy.DefaultProtocolOf(desc.ID, l.BaseURL))
+				}
 			} else {
 				l.API = proto.LegacyAPIString(drv.ID())
 			}
@@ -601,6 +799,7 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		l.KeySealed = in.KeyRefSealed
 	}
 	in.applyProvider(&l)
+	syncClaudeHarnessOptions(&l)
 	if l.CatalogOnly {
 		if !descOK || !desc.SupportsCatalogOnly {
 			return StoredLauncher{}, &proto.ValidationError{Code: "validation_failed", Issues: []proto.ValidationIssue{{
@@ -672,11 +871,23 @@ func (in LauncherInput) EditsContext() bool {
 	return in.ContextPolicy != nil || in.ModelContextPolicies != nil || in.ContextModels != nil
 }
 
+func (l StoredLauncher) effectiveProtocol() proto.ProtocolID {
+	desc, ok := harnesspolicy.ResolveHarness(l.Kind, l.Agent)
+	p := proto.NormalizeProtocolID(l.API)
+	if ok && p != "" && harnesspolicy.SupportsProtocol(desc.ID, p) {
+		return p
+	}
+	if ok {
+		return harnesspolicy.DefaultProtocolOf(desc.ID, l.BaseURL)
+	}
+	return cmp.Or(p, proto.ProtocolAnthropicMessages)
+}
+
 // SameContextCatalog reports whether the saved launcher can supply catalog evidence for the proposed settings.
 // Scope is checked separately for each computer.
 func (l StoredLauncher) SameContextCatalog(old StoredLauncher) bool {
 	if l.Name != old.Name || l.AgentType() != old.AgentType() || !slices.Equal(l.Args, old.Args) ||
-		cmp.Or(l.Kind, "launcher") != cmp.Or(old.Kind, "launcher") || cmp.Or(l.API, "messages") != cmp.Or(old.API, "messages") ||
+		cmp.Or(l.Kind, "launcher") != cmp.Or(old.Kind, "launcher") || l.effectiveProtocol() != old.effectiveProtocol() ||
 		l.LaunchBaseURL() != old.LaunchBaseURL() || l.Proxy != old.Proxy || l.NoProxy != old.NoProxy ||
 		l.BearerAuth() != old.BearerAuth() || l.KeySealed != old.KeySealed || l.HeadersSealed != old.HeadersSealed || l.EnvSealed != old.EnvSealed ||
 		l.CatalogOnly != old.CatalogOnly || l.CustomModel != old.CustomModel || l.SmallModel != old.SmallModel ||
@@ -784,6 +995,7 @@ func EnvValue(env, name string) (string, bool) {
 // Previous resolves an update under the save lock. Approval cards and
 // gateway discovery pin their original revision across the wait.
 func (in LauncherInput) Previous(list []StoredLauncher, update bool) (*StoredLauncher, error) {
+	in = in.Normalized()
 	i := slices.IndexFunc(list, func(l StoredLauncher) bool { return l.Name == in.Name })
 	if !update {
 		if i >= 0 {
@@ -798,7 +1010,7 @@ func (in LauncherInput) Previous(list []StoredLauncher, update bool) (*StoredLau
 	if in.ExpectedRevision != "" && old.Revision() != in.ExpectedRevision {
 		return nil, approval.ErrStale
 	}
-	if old.API == "chat" && in.API != "chat" {
+	if old.Kind == "api" && proto.NormalizeProtocolID(old.API) == proto.ProtocolOpenAIChat && proto.NormalizeProtocolID(in.API) != proto.ProtocolOpenAIChat {
 		return nil, ErrChatProtocolChange
 	}
 	return &old, nil

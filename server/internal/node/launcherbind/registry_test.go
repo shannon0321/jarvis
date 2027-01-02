@@ -2,7 +2,6 @@ package launcherbind
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -34,7 +33,11 @@ func TestAgyNativeGatewayOpenAIChatAndGenAI(t *testing.T) {
 			{ID: "custom-model-a", Name: "Custom A", ContextWindow: 131072, MaxOutputTokens: 16384},
 			{ID: "custom-model-b"},
 		},
-		HarnessOptions: map[string]any{"tier_pro": "custom-model-a"},
+		HarnessOptions: map[string]any{
+			"tier_pro":        "custom-model-a",
+			"tier_flash":      "custom-model-b",
+			"tier_flash_lite": "custom-model-c",
+		},
 	}
 	env, clear := b.Environment(bundle)
 	if got := shellcmd.EnvValue(env, "AGY_LLM_GATEWAY_URL"); got != "https://gw.example.com/v1" {
@@ -49,14 +52,25 @@ func TestAgyNativeGatewayOpenAIChatAndGenAI(t *testing.T) {
 	if got := shellcmd.EnvValue(env, "AGY_LLM_GATEWAY_HEADERS"); !strings.Contains(got, "X-Team: core") || !strings.Contains(got, "X-Route: fast") {
 		t.Fatalf("AGY_LLM_GATEWAY_HEADERS = %q", got)
 	}
-	if got := shellcmd.EnvValue(env, "AGY_LLM_GATEWAY_MODELS"); got != "custom-model-a,custom-model-b" {
-		t.Fatalf("AGY_LLM_GATEWAY_MODELS = %q", got)
+	// Uses AGY_LLM_GATEWAY_EXTRA_MODELS (never AGY_LLM_GATEWAY_MODELS) so agy lifts the 4096-token cap natively.
+	if got := shellcmd.EnvValue(env, "AGY_LLM_GATEWAY_EXTRA_MODELS"); got != "custom-model-a,custom-model-b" {
+		t.Fatalf("AGY_LLM_GATEWAY_EXTRA_MODELS = %q", got)
 	}
-	if got := shellcmd.EnvValue(env, "AGY_LLM_GATEWAY_TIER_PRO"); got != "custom-model-a" {
-		t.Fatalf("AGY_LLM_GATEWAY_TIER_PRO = %q", got)
+	if got := shellcmd.EnvValue(env, "AGY_LLM_GATEWAY_MODELS"); got != "" {
+		t.Fatalf("AGY_LLM_GATEWAY_MODELS should not be set, got %q", got)
 	}
-	if !slices.Contains(clear, "AGY_LLM_GATEWAY_*") {
-		t.Fatalf("clear missing AGY_LLM_GATEWAY_*: %v", clear)
+	// Tier env variables must be emitted in deterministic order (pro, flash, flash_lite).
+	proIdx := slices.Index(env, "AGY_LLM_GATEWAY_TIER_PRO=custom-model-a")
+	flashIdx := slices.Index(env, "AGY_LLM_GATEWAY_TIER_FLASH=custom-model-b")
+	liteIdx := slices.Index(env, "AGY_LLM_GATEWAY_TIER_FLASH_LITE=custom-model-c")
+	if proIdx < 0 || flashIdx <= proIdx || liteIdx <= flashIdx {
+		t.Fatalf("tier env vars not deterministic: %v", env)
+	}
+	// Clear list must strip gateway vars and all proxy spellings including ALL_PROXY/all_proxy.
+	for _, wantClear := range []string{"AGY_LLM_GATEWAY_*", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		if !slices.Contains(clear, wantClear) {
+			t.Fatalf("clear missing %q: %v", wantClear, clear)
+		}
 	}
 
 	// ACP subcommand must NOT receive --model or --settings before acp!
@@ -64,25 +78,25 @@ func TestAgyNativeGatewayOpenAIChatAndGenAI(t *testing.T) {
 	if !slices.Equal(acpArgv, []string{"agy", "acp", "--log-file", "/tmp/agy.log"}) {
 		t.Fatalf("acp argv = %v", acpArgv)
 	}
+	// Leading option with value before acp must still recognize acp as a subcommand.
+	acpWithFlagArgv := b.BuildArgv(bundle, BindContext{CallerArgs: []string{"--log-file", "/tmp/agy.log", "acp"}}, env, "high")
+	if !slices.Equal(acpWithFlagArgv, []string{"agy", "--log-file", "/tmp/agy.log", "acp"}) {
+		t.Fatalf("acp with leading flag argv = %v", acpWithFlagArgv)
+	}
+	// Prompt value that happens to equal a subcommand name ("-p models") must NOT be misclassified as subcommand!
+	promptModelsArgv := b.BuildArgv(bundle, BindContext{CallerArgs: []string{"-p", "models"}}, env, "high")
+	if !slices.Equal(promptModelsArgv, []string{"agy", "--model", "custom-model-a", "--effort", "high", "-p", "models"}) {
+		t.Fatalf("-p models argv = %v", promptModelsArgv)
+	}
 	// Interactive/print invocation gets --model and --effort.
 	cliArgv := b.BuildArgv(bundle, BindContext{CallerArgs: []string{"-p", "hi"}}, env, "high")
 	if !slices.Equal(cliArgv, []string{"agy", "--model", "custom-model-a", "--effort", "high", "-p", "hi"}) {
 		t.Fatalf("cli argv = %v", cliArgv)
 	}
 
-	// Overlay emits isolated admin_settings.json with maxOutputTokens to lift the 4096 cap.
-	_, files := b.Overlays(bundle)
-	if len(files) != 1 || files[0].RelPath != "admin_settings.json" {
-		t.Fatalf("Overlays files = %+v", files)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(files[0].Content, &doc); err != nil {
-		t.Fatalf("admin_settings.json invalid JSON: %v", err)
-	}
-	modelsObj, _ := doc["models"].(map[string]any)
-	list, _ := modelsObj["list"].([]any)
-	if len(list) != 2 || list[0].(map[string]any)["maxOutputTokens"] != float64(16384) {
-		t.Fatalf("admin_settings models.list = %+v", list)
+	// Gateway mode requires no admin_settings.json filesystem overlay.
+	if overlay, files := b.Overlays(bundle); overlay != nil || len(files) != 0 {
+		t.Fatalf("gateway mode Overlays = (%+v, %+v), want nil, nil", overlay, files)
 	}
 
 	// Google GenAI gateway mode strips /v1beta so agy constructs /v1beta/models/... cleanly.
@@ -100,6 +114,26 @@ func TestAgyNativeGatewayOpenAIChatAndGenAI(t *testing.T) {
 	}
 	if got := shellcmd.EnvValue(genv, "AGY_LLM_GATEWAY_WIRE_PROTOCOL"); got != "genai" {
 		t.Fatalf("genai wire protocol = %q", got)
+	}
+}
+
+func TestAgyLegacyBareLauncherPreservesDirectBaseURL(t *testing.T) {
+	t.Parallel()
+	reg := NewRegistry(Dependencies{})
+	b, _ := reg.For("agy")
+	bundle := FromManagedLauncher(proto.ManagedLauncher{
+		Name:    "legacy-agy",
+		Agent:   "agy",
+		BaseURL: "https://gw.example.com/v1",
+		Env:     "HTTP_PROXY=http://127.0.0.1:8080",
+	})
+	env, clear := b.Environment(bundle)
+	baseEnv, _, _ := agyDirectVars()
+	if got := shellcmd.EnvValue(env, baseEnv); got != "https://gw.example.com/v1" {
+		t.Fatalf("%s = %q, want https://gw.example.com/v1", baseEnv, got)
+	}
+	if !slices.Contains(clear, "HTTP_PROXY") || !slices.Contains(clear, "http_proxy") {
+		t.Fatalf("custom env proxy spelling not cleared: %v", clear)
 	}
 }
 

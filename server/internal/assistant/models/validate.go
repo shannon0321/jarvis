@@ -129,6 +129,17 @@ func ValidateLauncherInput(in LauncherInput, endpointExists func(string) bool, k
 	if in.EndpointID != "" && endpointExists != nil && !endpointExists(in.EndpointID) {
 		add("endpoint_id", "endpoint_not_found", fmt.Sprintf("Provider endpoint %q does not exist.", in.EndpointID), nil, "Run action \"list\" or \"endpoints\" to inspect available endpoint_id values.")
 	}
+	if in.BaseEndpoint != nil && strings.TrimSpace(in.BaseURL) != "" {
+		p := resolvedProto
+		if p == "" && harnessOK {
+			p = harnesspolicy.DefaultProtocolOf(desc.ID, in.BaseEndpoint.BaseURL)
+		}
+		if modelproto.NormalizeBaseURL(string(p), in.BaseURL) != modelproto.NormalizeBaseURL(string(p), in.BaseEndpoint.BaseURLFor(p)) {
+			add("base_url", "conflicting_endpoint_and_base_url",
+				"base_url cannot be combined with endpoint_id; endpoint credentials are bound to the endpoint's own URL.",
+				nil, "Omit base_url to reuse the endpoint's URL, or omit endpoint_id to create a new endpoint.")
+		}
+	}
 
 	if in.Auth != "" && in.Auth != string(proto.AuthAPIKey) && in.Auth != string(proto.AuthBearer) {
 		add("auth", "invalid_auth", "Unknown auth scheme.", []string{string(proto.AuthAPIKey), string(proto.AuthBearer)}, "")

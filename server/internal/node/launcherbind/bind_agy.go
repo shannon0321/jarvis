@@ -103,13 +103,27 @@ func (agyBinder) Environment(bundle proto.LaunchBundle) ([]string, []string) {
 		clear = append(clear, keyEnv)
 	}
 
+	if bundle.Proxy != "" {
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+			if !slices.Contains(clear, k) {
+				clear = append(clear, k)
+			}
+		}
+	} else if bundle.NoProxy != "" {
+		for _, k := range []string{"NO_PROXY", "no_proxy"} {
+			if !slices.Contains(clear, k) {
+				clear = append(clear, k)
+			}
+		}
+	}
+
 	protocol := agyEffectiveProtocol(bundle)
 	normBase := modelproto.NormalizeBaseURL(string(protocol), bundle.BaseURL)
 	var env []string
 
 	if agyGatewayMode(bundle) == "direct_byok" {
-		if normBase != "" && baseEnv != "" {
-			env = append(env, baseEnv+"="+normBase)
+		if rawBase := strings.TrimRight(strings.TrimSpace(bundle.BaseURL), "/"); rawBase != "" && baseEnv != "" {
+			env = append(env, baseEnv+"="+rawBase)
 		}
 		if bundle.APIKey != "" && keyEnv != "" {
 			env = append(env, keyEnv+"="+bundle.APIKey)
@@ -120,6 +134,8 @@ func (agyBinder) Environment(bundle proto.LaunchBundle) ([]string, []string) {
 	}
 
 	// Native AGY_LLM_GATEWAY_* mode: works identically in agy models, agy -p, and agy acp.
+	// Using AGY_LLM_GATEWAY_EXTRA_MODELS (instead of AGY_LLM_GATEWAY_MODELS) enables live gateway discovery
+	// while making all declared custom models selectable with full output token limits (no 4096-token cap).
 	if normBase != "" {
 		env = append(env, "AGY_LLM_GATEWAY_URL="+normBase)
 		env = append(env, "AGY_LLM_GATEWAY_WIRE_PROTOCOL="+agyWireProtocol(protocol))
@@ -134,15 +150,18 @@ func (agyBinder) Environment(bundle proto.LaunchBundle) ([]string, []string) {
 		env = append(env, "AGY_LLM_GATEWAY_PROXY_URL="+bundle.Proxy)
 	}
 	if models := agyDeclaredModelIDs(bundle); len(models) > 0 {
-		env = append(env, "AGY_LLM_GATEWAY_MODELS="+strings.Join(models, ","))
+		env = append(env, "AGY_LLM_GATEWAY_EXTRA_MODELS="+strings.Join(models, ","))
 	}
-	for optKey, envKey := range map[string]string{
-		"tier_pro":        "AGY_LLM_GATEWAY_TIER_PRO",
-		"tier_flash":      "AGY_LLM_GATEWAY_TIER_FLASH",
-		"tier_flash_lite": "AGY_LLM_GATEWAY_TIER_FLASH_LITE",
+	for _, tier := range []struct {
+		opt string
+		env string
+	}{
+		{"tier_pro", "AGY_LLM_GATEWAY_TIER_PRO"},
+		{"tier_flash", "AGY_LLM_GATEWAY_TIER_FLASH"},
+		{"tier_flash_lite", "AGY_LLM_GATEWAY_TIER_FLASH_LITE"},
 	} {
-		if v := optionString(bundle.HarnessOptions, optKey); v != "" {
-			env = append(env, envKey+"="+v)
+		if v := optionString(bundle.HarnessOptions, tier.opt); v != "" {
+			env = append(env, tier.env+"="+v)
 		}
 	}
 	env = withProxyEnv(env, bundle.Proxy, bundle.NoProxy)
@@ -172,32 +191,81 @@ func clearWithCustomEnv(clear []string, rawEnv string) []string {
 		if !slices.Contains(clear, kv[0]) {
 			clear = append(clear, kv[0])
 		}
+		for _, other := range shellcmd.ProxySpellings(kv[0]) {
+			if !slices.Contains(clear, other) {
+				clear = append(clear, other)
+			}
+		}
 	}
 	return clear
 }
 
-var agySubcommands = []string{"acp", "models", "agent", "agents", "agentview", "changelog", "conversations", "help", "install", "login", "logout", "mcp", "plugin", "plugins", "remote-control", "server", "update", "usage"}
+var agySubcommands = []string{"acp", "models", "agent", "agents", "agentview", "changelog", "conversations", "help", "install", "login", "logout", "mcp", "mic-serve", "plugin", "plugins", "remote-control", "server", "update", "usage"}
 
-func isAgySubcommand(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		return slices.Contains(agySubcommands, a)
-	}
-	return false
+var agyValueFlags = map[string]bool{
+	"--add-dir":            true,
+	"--agent":              true,
+	"--conversation":       true,
+	"-r":                   true,
+	"--resume":             true,
+	"--effort":             true,
+	"--hub-port":           true,
+	"-i":                   true,
+	"--prompt-interactive": true,
+	"--input-format":       true,
+	"--json-schema":        true,
+	"--log-file":           true,
+	"--log-level":          true,
+	"--mode":               true,
+	"-m":                   true,
+	"--model":              true,
+	"--output-format":      true,
+	"-p":                   true,
+	"--print":              true,
+	"--prompt":             true,
+	"--print-timeout":      true,
+	"--project":            true,
+	"--settings":           true,
 }
 
-// BuildArgv constructs clean agy arguments: never passes broken --settings before acp, and omits --model/--effort
-// before subcommands such as acp or models (acp selects models via session/set_model).
-func (agyBinder) BuildArgv(bundle proto.LaunchBundle, bc BindContext, _ []string, resolvedEffort string) []string {
+func agySubcommand(args []string) (string, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return "", false
+		}
+		if strings.HasPrefix(a, "-") {
+			if !strings.Contains(a, "=") && agyValueFlags[a] {
+				i++
+			}
+			continue
+		}
+		if slices.Contains(agySubcommands, a) {
+			return a, true
+		}
+		return "", false
+	}
+	return "", false
+}
+
+// BuildArgv constructs clean agy arguments: never passes broken --settings before acp, omits --model/--effort
+// before subcommands such as acp or models (acp selects models via session/set_model), and keeps legacy
+// --settings modelProvider injection strictly for direct BYOK models discovery and non-subcommand invocations.
+func (agyBinder) BuildArgv(bundle proto.LaunchBundle, bc BindContext, resolvedEnv []string, resolvedEffort string) []string {
 	cleanRespArgs := slices.Clone(bundle.Args)
-	if isAgySubcommand(bc.CallerArgs) {
+	if subcmd, ok := agySubcommand(bc.CallerArgs); ok {
 		cleanRespArgs = withoutModelArgs(cleanRespArgs)
-		return append(append([]string{"agy"}, cleanRespArgs...), bc.CallerArgs...)
+		argv := append([]string{"agy"}, cleanRespArgs...)
+		if subcmd == "models" && !hasFlagBeforeDashDash(bc.CallerArgs, "--settings") && !hasFlagBeforeDashDash(cleanRespArgs, "--settings") {
+			_, keyEnv, providerName := agyDirectVars()
+			useDirectSettings := agyGatewayMode(bundle) == "direct_byok" ||
+				(keyEnv != "" && shellcmd.EnvValue(resolvedEnv, keyEnv) != "" && shellcmd.EnvValue(resolvedEnv, "AGY_LLM_GATEWAY_URL") == "")
+			if useDirectSettings && providerName != "" {
+				raw, _ := json.Marshal(map[string]any{"modelProvider": providerName})
+				argv = append(argv, "--settings", string(raw))
+			}
+		}
+		return append(argv, bc.CallerArgs...)
 	}
 	hasModel := hasFlagBeforeDashDash(bc.CallerArgs, "-m", "--model")
 	if hasModel {
@@ -225,91 +293,39 @@ func (agyBinder) BuildArgv(bundle proto.LaunchBundle, bc BindContext, _ []string
 	return append(argv, bc.CallerArgs...)
 }
 
-// Overlays produces isolated settings.json and optional admin_settings.json overlays for agyhost so that:
-//   - direct_byok writes modelProvider and customModels into the host's private settings.json (working in agy acp);
-//   - gateway mode supplies models.list[].maxOutputTokens in an isolated admin_settings.json overlay when declared
-//     models specify MaxOutputTokens > 0 (preventing agy's 4096-token default cap on unrecognized model families).
+// Overlays produces an isolated settings.json overlay for agyhost in direct_byok mode so modelProvider and
+// customModels apply inside agy acp without mutating the owner's settings.json. Native AGY_LLM_GATEWAY_* mode
+// uses AGY_LLM_GATEWAY_EXTRA_MODELS and requires no filesystem overlay.
 func (agyBinder) Overlays(bundle proto.LaunchBundle) (map[string]any, []OverlayFile) {
+	if agyGatewayMode(bundle) != "direct_byok" {
+		return nil, nil
+	}
 	_, _, providerName := agyDirectVars()
-	var settingsOverlay map[string]any
-	var files []OverlayFile
-
-	if agyGatewayMode(bundle) == "direct_byok" {
-		settingsOverlay = map[string]any{}
-		if providerName != "" {
-			settingsOverlay["modelProvider"] = providerName
-		}
-		if len(bundle.Models) > 0 {
-			custom := make([]map[string]any, 0, len(bundle.Models))
-			for _, m := range bundle.Models {
-				entry := map[string]any{"id": m.ID}
-				if m.Name != "" {
-					entry["label"] = m.Name
-				}
-				if m.ContextWindow > 0 {
-					entry["maxTokens"] = m.ContextWindow
-				}
-				if m.MaxOutputTokens > 0 {
-					entry["maxOutputTokens"] = m.MaxOutputTokens
-				}
-				if m.DefaultEffort != "" {
-					entry["thinkingLevel"] = m.DefaultEffort
-				}
-				custom = append(custom, entry)
+	settingsOverlay := map[string]any{}
+	if providerName != "" {
+		settingsOverlay["modelProvider"] = providerName
+	}
+	if len(bundle.Models) > 0 {
+		custom := make([]map[string]any, 0, len(bundle.Models))
+		for _, m := range bundle.Models {
+			entry := map[string]any{"id": m.ID}
+			if m.Name != "" {
+				entry["label"] = m.Name
 			}
-			settingsOverlay["customModels"] = custom
+			if m.ContextWindow > 0 {
+				entry["maxTokens"] = m.ContextWindow
+			}
+			if m.MaxOutputTokens > 0 {
+				entry["maxOutputTokens"] = m.MaxOutputTokens
+			}
+			if m.DefaultEffort != "" {
+				entry["thinkingLevel"] = m.DefaultEffort
+			}
+			custom = append(custom, entry)
 		}
-		return settingsOverlay, nil
+		settingsOverlay["customModels"] = custom
 	}
-
-	// Gateway mode: build isolated admin_settings.json overlay when any declared model sets MaxOutputTokens or ContextWindow.
-	protocol := agyEffectiveProtocol(bundle)
-	normBase := modelproto.NormalizeBaseURL(string(protocol), bundle.BaseURL)
-	if normBase == "" {
-		return nil, nil
-	}
-	hasLimits := false
-	list := make([]map[string]any, 0, len(bundle.Models))
-	for _, m := range bundle.Models {
-		if m.ID == "" {
-			continue
-		}
-		entry := map[string]any{"modelId": m.ID}
-		if m.Name != "" {
-			entry["displayName"] = m.Name
-		}
-		if m.MaxOutputTokens > 0 {
-			entry["maxOutputTokens"] = m.MaxOutputTokens
-			hasLimits = true
-		}
-		if m.ContextWindow > 0 {
-			entry["maxContextTokens"] = m.ContextWindow
-			hasLimits = true
-		}
-		list = append(list, entry)
-	}
-	if !hasLimits {
-		return nil, nil
-	}
-	doc := map[string]any{
-		"gateway": map[string]any{
-			"enabled":      true,
-			"url":          normBase,
-			"wireProtocol": agyWireProtocol(protocol),
-		},
-		"models": map[string]any{
-			"list": list,
-		},
-	}
-	if raw, err := json.MarshalIndent(doc, "", "  "); err == nil {
-		files = append(files, OverlayFile{
-			Kind:    "agy_admin_settings",
-			RelPath: "admin_settings.json",
-			Content: append(raw, '\n'),
-			Mode:    0o600,
-		})
-	}
-	return nil, files
+	return settingsOverlay, nil
 }
 
 func (agyBinder) SandboxInnerCheck(_ []string, _ []string, _, _ string) *sandbox.StatusReason {

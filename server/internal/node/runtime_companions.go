@@ -106,13 +106,8 @@ func (rh *RuntimeHost) agyLaunch(launcher string) (agyhost.Launch, error) {
 		launch := agyhost.Launch{Binary: n.bin, Args: []string{"launch", launcher}}
 		if l, ok := n.managedLauncher(launcher); ok {
 			if binder, ok := newLauncherBinders().For(l.AgentType()); ok {
-				overlay, files := binder.Overlays(launcherbind.FromManagedLauncher(l))
+				overlay, _ := binder.Overlays(launcherbind.FromManagedLauncher(l))
 				launch.SettingsOverlay = overlay
-				for _, f := range files {
-					if f.Kind == "agy_admin_settings" {
-						launch.AdminSettings = f.Content
-					}
-				}
 			}
 		}
 		return launch, nil

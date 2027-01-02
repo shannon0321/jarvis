@@ -124,8 +124,9 @@ func TestProviderTestManagedHeaderSupport(t *testing.T) {
 	}{
 		{name: "claude messages", agent: "claude", api: "messages", model: "claude-x", headers: true, wantOK: true, wantCalls: 1},
 		{name: "codex responses", agent: "codex", api: "responses", model: "gpt-x", headers: true, wantOK: true, wantCalls: 1},
-		{name: "antigravity rejects arbitrary headers", agent: "agy", api: "messages", model: "gemini-x", headers: true, wantOK: false, wantCalls: 0},
-		{name: "antigravity no headers remains testable", agent: "agy", api: "messages", model: "gemini-x", wantOK: true, wantCalls: 1},
+		{name: "antigravity gateway supports headers", agent: "agy", api: "chat", model: "custom-x", headers: true, wantOK: true, wantCalls: 1},
+		{name: "antigravity no headers remains testable", agent: "agy", api: "messages", model: "custom-x", wantOK: true, wantCalls: 1},
+		{name: "unsupported runtime rejects arbitrary headers", agent: "unsupported-cli", api: "messages", model: "custom-x", headers: true, wantOK: false, wantCalls: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -133,6 +134,10 @@ func TestProviderTestManagedHeaderSupport(t *testing.T) {
 				calls.Add(1)
 				if tc.headers && r.Header.Get("X-Custom-Header") != ac3ManagerHeaderValue {
 					http.Error(w, "required provider header missing", http.StatusUnauthorized)
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+					_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
 					return
 				}
 				if tc.api == "responses" {

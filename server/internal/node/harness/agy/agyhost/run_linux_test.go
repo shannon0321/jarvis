@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/identity"
+	"github.com/shannon0321/jarvis/server/internal/shellcmd"
 	"golang.org/x/sys/unix"
 )
 
@@ -178,5 +179,45 @@ func TestLinuxHostPreservesRefreshedTokenBeforeRestoringSharedLink(t *testing.T)
 	}
 	if got, err := os.ReadFile(sharedToken); err != nil || string(got) != "linux-token-newest" {
 		t.Fatalf("shared token clobbered by older private file: %q (%v)", got, err)
+	}
+}
+
+func TestServerEnvironmentStripsGatewayVarsForNonManagedOAuth(t *testing.T) {
+	t.Setenv("AGY_LLM_GATEWAY_URL", "https://gw.example.com/v1")
+	t.Setenv("AGY_LLM_GATEWAY_API_KEY", "sk-leak")
+	directVars := strings.Fields(directEnvVarsRaw)
+	for _, k := range directVars {
+		t.Setenv(k, "stray-value")
+	}
+
+	dir := t.TempDir()
+	nodeHome := t.TempDir()
+
+	// Non-managed native OAuth launch (Invocation == "" && len(Args) == 0) strips gateway & direct-BYOK env vars.
+	oauthEnv, err := serverEnvironment(dir, launchSpec{
+		Launch:   Launch{Binary: "/example/agy"},
+		Home:     t.TempDir(),
+		NodeHome: nodeHome,
+	}, nil)
+	if err != nil {
+		t.Fatalf("serverEnvironment(oauth): %v", err)
+	}
+	for _, k := range append([]string{"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_API_KEY"}, directVars...) {
+		if got := shellcmd.EnvValue(oauthEnv, k); got != "" {
+			t.Errorf("non-managed OAuth env leaked %s=%q", k, got)
+		}
+	}
+
+	// Managed personad launch (len(Args) > 0) does NOT strip before personad launch resolves its own clear/env.
+	managedEnv, err := serverEnvironment(dir, launchSpec{
+		Launch:   Launch{Binary: "/example/personad", Args: []string{"launch", "agy-gw"}},
+		Home:     t.TempDir(),
+		NodeHome: nodeHome,
+	}, nil)
+	if err != nil {
+		t.Fatalf("serverEnvironment(managed): %v", err)
+	}
+	if got := shellcmd.EnvValue(managedEnv, "AGY_LLM_GATEWAY_URL"); got != "https://gw.example.com/v1" {
+		t.Errorf("managed launch env unexpectedly stripped AGY_LLM_GATEWAY_URL: %q", got)
 	}
 }

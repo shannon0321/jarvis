@@ -65,9 +65,10 @@ func TestGoogleGenAIProbeAndDiscovery(t *testing.T) {
 	if h.Get("authorization") != "Bearer sk-key" || h.Get("x-goog-api-key") != "" {
 		t.Fatalf("Bearer headers = %+v", h)
 	}
-	entries, next, more, ok := d.ParseModelsPage([]byte(`{"models":[{"name":"models/example-m1","displayName":"Example M1","inputTokenLimit":1048576,"outputTokenLimit":65536}],"nextPageToken":"tok2"}`))
-	if !ok || !more || next != "tok2" || len(entries) != 1 || entries[0]["id"] != "example-m1" || entries[0]["display_name"] != "Example M1" {
-		t.Fatalf("ParseModelsPage = (%+v, %q, %v, %v)", entries, next, more, ok)
+	h = http.Header{}
+	d.ApplyHeaders(h, "", "sk-key", true)
+	if h.Get("authorization") != "Bearer sk-key" || h.Get("x-goog-api-key") != "sk-key" {
+		t.Fatalf("empty scheme headers = %+v", h)
 	}
 	if !d.VerifyProbeBody(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"pong"}]}}]}`)) {
 		t.Fatal("expected valid GenAI probe response to verify")

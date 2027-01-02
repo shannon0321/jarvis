@@ -82,11 +82,34 @@ func TestProviderEndpointsAndHarnessBindingsCRUD(t *testing.T) {
 		t.Fatalf("shared endpoint unexpectedly pruned: (%+v, %v)", got, err)
 	}
 
-	// Deleting the last binding with pruneOrphanEndpoint=true cleans up the endpoint too.
+	// Deleting the last binding with pruneOrphanEndpoint=true cleans up the non-standalone endpoint too.
 	if deleted, err := store.DeleteHarnessBinding(ctx, "agy-shared", true); err != nil || !deleted {
 		t.Fatalf("DeleteHarnessBinding(agy-shared) = (%v, %v)", deleted, err)
 	}
 	if got, err := store.ProviderEndpoint(ctx, ep.ID); err != nil || got != nil {
 		t.Fatalf("orphan endpoint not pruned: (%+v, %v)", got, err)
+	}
+
+	// Standalone endpoints (Standalone: true) MUST survive deleting their last binding.
+	standalone := ep
+	standalone.ID = "ep_standalone"
+	standalone.Standalone = true
+	b3 := b1
+	b3.Name = "codex-standalone"
+	b3.EndpointID = standalone.ID
+	if err := store.SaveEndpointAndBinding(ctx, &standalone, b3); err != nil {
+		t.Fatalf("SaveEndpointAndBinding(standalone): %v", err)
+	}
+	if deleted, err := store.DeleteHarnessBinding(ctx, b3.Name, true); err != nil || !deleted {
+		t.Fatalf("DeleteHarnessBinding(standalone) = (%v, %v)", deleted, err)
+	}
+	if got, err := store.ProviderEndpoint(ctx, standalone.ID); err != nil || got == nil || !got.Standalone {
+		t.Fatalf("standalone endpoint was pruned on last binding delete: (%+v, %v)", got, err)
+	}
+	if err := store.SyncProviderEndpointsAndBindings(ctx, nil, nil, true, nil); err != nil {
+		t.Fatalf("SyncProviderEndpointsAndBindings(empty): %v", err)
+	}
+	if got, err := store.ProviderEndpoint(ctx, standalone.ID); err != nil || got == nil {
+		t.Fatalf("standalone endpoint was pruned on empty sync: (%+v, %v)", got, err)
 	}
 }

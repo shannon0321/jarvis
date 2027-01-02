@@ -70,3 +70,11 @@ func New(deps Dependencies) *Domain {
 		historyTimeout: deps.HistoryTimeout, startTransportError: deps.StartTransportError, missingCode: deps.MissingCode,
 	}
 }
+
+// Now returns the current UTC time from the domain clock (falling back to time.Now if unset).
+func (d *Domain) Now() time.Time {
+	if d != nil && d.now != nil {
+		return d.now().UTC()
+	}
+	return time.Now().UTC()
+}

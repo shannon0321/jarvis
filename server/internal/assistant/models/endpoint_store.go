@@ -35,6 +35,7 @@ type EndpointStore interface {
 	SaveEndpointAndBinding(context.Context, *managerstore.ProviderEndpointRow, managerstore.HarnessBindingRow) error
 	DeleteHarnessBinding(context.Context, string, bool) (bool, error)
 	SyncProviderEndpointsAndBindings(context.Context, []managerstore.ProviderEndpointRow, []managerstore.HarnessBindingRow, bool, map[string]any) error
+	MigrateLegacyLaunchers(context.Context, string, string, func(json.RawMessage) ([]managerstore.ProviderEndpointRow, []managerstore.HarnessBindingRow, error)) error
 }
 
 // StoredEndpoint is a reusable provider endpoint record with sealed credentials.
@@ -55,6 +56,7 @@ type StoredEndpoint struct {
 	Preset         string                      `json:"preset,omitempty"`
 	Source         string                      `json:"source,omitempty"`
 	ViaMachine     string                      `json:"via_machine,omitempty"`
+	Standalone     bool                        `json:"standalone,omitempty"`
 	Created        time.Time                   `json:"created"`
 	Updated        time.Time                   `json:"updated"`
 }
@@ -146,6 +148,7 @@ func storedEndpointToRow(e StoredEndpoint) managerstore.ProviderEndpointRow {
 		Preset:         e.Preset,
 		Source:         e.Source,
 		ViaMachine:     e.ViaMachine,
+		Standalone:     e.Standalone,
 		CreatedAt:      e.Created,
 		UpdatedAt:      e.Updated,
 	}
@@ -167,6 +170,7 @@ func storedEndpointFromRow(r managerstore.ProviderEndpointRow) StoredEndpoint {
 		Preset:        r.Preset,
 		Source:        r.Source,
 		ViaMachine:    r.ViaMachine,
+		Standalone:    r.Standalone,
 		Created:       r.CreatedAt,
 		Updated:       r.UpdatedAt,
 	}
@@ -288,6 +292,9 @@ func SplitStoredLauncher(l StoredLauncher) (StoredEndpoint, StoredBinding) {
 		protocol = harnesspolicy.DefaultProtocolOf(harnessID, l.BaseURL)
 	}
 	opts := maps.Clone(l.HarnessOptions)
+	for _, k := range claudeLegacyOptionKeys {
+		delete(opts, k)
+	}
 	setStr := func(k, v string) {
 		if v != "" {
 			if opts == nil {
@@ -325,6 +332,9 @@ func SplitStoredLauncher(l StoredLauncher) (StoredEndpoint, StoredBinding) {
 	setStr("custom_model_description", l.CustomModelDescription)
 	setInt("compact_window", l.CompactWindow)
 	setInt("max_context", l.MaxContext)
+	if len(opts) == 0 {
+		opts = nil
+	}
 
 	ep := StoredEndpoint{
 		ID:            epID,
@@ -508,47 +518,26 @@ func (d *Domain) endpointStore() EndpointStore {
 	return es
 }
 
-// ensureMigrated performs an idempotent one-time backfill from legacy settings["launchers.managed"]
-// into the provider_endpoints and harness_bindings SQLite tables.
-func (d *Domain) ensureMigrated(ctx context.Context, st Store, es EndpointStore) error {
-	var migrated bool
-	if found, err := st.Setting(ctx, EndpointMigrationKey, &migrated); err != nil {
-		return err
-	} else if found && migrated {
-		return nil
-	}
-	existingBindings, err := es.ListHarnessBindings(ctx)
-	if err != nil {
-		return err
-	}
-	existingEndpoints, err := es.ListProviderEndpoints(ctx)
-	if err != nil {
-		return err
-	}
-	if len(existingBindings) > 0 || len(existingEndpoints) > 0 {
-		return st.PutSetting(ctx, EndpointMigrationKey, true)
-	}
-	var legacy []StoredLauncher
-	found, err := st.Setting(ctx, ManagedLaunchersKey, &legacy)
-	if err != nil {
-		return err
-	}
-	if !found || len(legacy) == 0 {
-		return st.PutSetting(ctx, EndpointMigrationKey, true)
-	}
-	eps := make([]managerstore.ProviderEndpointRow, 0, len(legacy))
-	bindings := make([]managerstore.HarnessBindingRow, 0, len(legacy))
-	seenEP := map[string]bool{}
-	for _, l := range legacy {
-		ep, b := SplitStoredLauncher(l)
-		if !seenEP[ep.ID] {
-			seenEP[ep.ID] = true
-			eps = append(eps, storedEndpointToRow(ep))
+// ensureMigrated performs an idempotent, transactionally atomic one-time backfill from legacy
+// settings["launchers.managed"] into the provider_endpoints and harness_bindings SQLite tables.
+func (d *Domain) ensureMigrated(ctx context.Context, _ Store, es EndpointStore) error {
+	return es.MigrateLegacyLaunchers(ctx, ManagedLaunchersKey, EndpointMigrationKey, func(raw json.RawMessage) ([]managerstore.ProviderEndpointRow, []managerstore.HarnessBindingRow, error) {
+		var legacy []StoredLauncher
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			return nil, nil, err
 		}
-		bindings = append(bindings, storedBindingToRow(b))
-	}
-	return es.SyncProviderEndpointsAndBindings(ctx, eps, bindings, false, map[string]any{
-		EndpointMigrationKey: true,
+		eps := make([]managerstore.ProviderEndpointRow, 0, len(legacy))
+		bindings := make([]managerstore.HarnessBindingRow, 0, len(legacy))
+		seenEP := map[string]bool{}
+		for _, l := range legacy {
+			ep, b := SplitStoredLauncher(l)
+			if !seenEP[ep.ID] {
+				seenEP[ep.ID] = true
+				eps = append(eps, storedEndpointToRow(ep))
+			}
+			bindings = append(bindings, storedBindingToRow(b))
+		}
+		return eps, bindings, nil
 	})
 }
 

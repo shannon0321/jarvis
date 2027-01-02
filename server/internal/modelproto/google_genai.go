@@ -21,7 +21,7 @@ func (googleGenAIDriver) NormalizeBaseURL(raw string) string {
 }
 
 func (googleGenAIDriver) SupportedAuth() []proto.AuthScheme {
-	return []proto.AuthScheme{proto.AuthBearer, proto.AuthAPIKey}
+	return []proto.AuthScheme{proto.AuthBearer, proto.AuthAPIKey, proto.AuthAuto}
 }
 
 func (googleGenAIDriver) DefaultAuth() proto.AuthScheme { return proto.AuthBearer }
@@ -36,8 +36,11 @@ func (googleGenAIDriver) ApplyHeaders(h http.Header, scheme proto.AuthScheme, ap
 	switch scheme {
 	case proto.AuthAPIKey:
 		h.Set("x-goog-api-key", apiKey)
+	case proto.AuthBearer:
+		h.Set("authorization", "Bearer "+apiKey)
 	default:
 		h.Set("authorization", "Bearer "+apiKey)
+		h.Set("x-goog-api-key", apiKey)
 	}
 }
 
@@ -76,37 +79,4 @@ func (googleGenAIDriver) VerifyProbeBody(body io.Reader) bool {
 		return false
 	}
 	return (len(resp.Error) == 0 || string(resp.Error) == "null") && len(resp.Candidates) > 0
-}
-
-// ParseModelsPage decodes Google GenAI's {"models":[{"name":"models/<id>","displayName":...,"inputTokenLimit":...,"outputTokenLimit":...}],"nextPageToken":...}
-// into normalized maps matching Persona's model discovery field names.
-func (googleGenAIDriver) ParseModelsPage(raw []byte) ([]map[string]any, string, bool, bool) {
-	var body struct {
-		Models        []map[string]any `json:"models"`
-		NextPageToken string           `json:"nextPageToken"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil || body.Models == nil {
-		return nil, "", false, false
-	}
-	out := make([]map[string]any, 0, len(body.Models))
-	for _, entry := range body.Models {
-		row := make(map[string]any, len(entry)+2)
-		for k, v := range entry {
-			row[k] = v
-		}
-		if name, _ := entry["name"].(string); name != "" {
-			row["id"] = strings.TrimPrefix(name, "models/")
-		}
-		if display, _ := entry["displayName"].(string); display != "" {
-			row["display_name"] = display
-		}
-		if inLimit, ok := entry["inputTokenLimit"]; ok {
-			row["context_window"] = inLimit
-		}
-		if outLimit, ok := entry["outputTokenLimit"]; ok {
-			row["max_output_tokens"] = outLimit
-		}
-		out = append(out, row)
-	}
-	return out, body.NextPageToken, body.NextPageToken != "", true
 }

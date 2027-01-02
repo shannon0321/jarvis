@@ -4,14 +4,19 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/shannon0321/jarvis/server/internal/ai"
 	"github.com/shannon0321/jarvis/server/internal/apierr"
 	approvalops "github.com/shannon0321/jarvis/server/internal/approval"
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
@@ -149,6 +154,19 @@ func (s *Service) launcherRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
+		in = in.Normalized()
+		if in.EndpointID != "" && strings.TrimSpace(in.BaseURL) != "" {
+			writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+				Code: "validation_failed",
+				Issues: []proto.ValidationIssue{{
+					Field:   "base_url",
+					Code:    "conflicting_endpoint_and_base_url",
+					Message: "base_url cannot be combined with endpoint_id; endpoint credentials are bound to the endpoint's own URL.",
+					Hint:    "Omit base_url to reuse the endpoint's URL, or omit endpoint_id to create a new endpoint.",
+				}},
+			})
+			return
+		}
 		for _, id := range in.Assign {
 			if !slices.Contains(assignablePurposes, id) {
 				apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-models_launchers.err_assign", i18n.Args{"purpose": strconv.Quote(id)}))
@@ -253,6 +271,7 @@ func (s *Service) launcherRoutes() {
 			return
 		}
 		in.Name = r.PathValue("name")
+		in = in.Normalized()
 		stored, err := s.readStoredLaunchers(r.Context())
 		if err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
@@ -268,6 +287,30 @@ func (s *Service) launcherRoutes() {
 		}
 		if old != nil && in.Agent == "" && in.Kind != "api" {
 			in.Agent = old.Agent
+		}
+		if in.EndpointID != "" && strings.TrimSpace(in.BaseURL) != "" {
+			rebindConflict := old == nil || in.EndpointID != cmp.Or(old.EndpointID, models.DefaultEndpointID(old.Name))
+			if !rebindConflict {
+				p := proto.NormalizeProtocolID(cmp.Or(in.API, old.API))
+				if p == "" {
+					if desc, ok := harnesspolicy.ResolveHarness(in.Kind, in.Agent); ok {
+						p = harnesspolicy.DefaultProtocolOf(desc.ID, old.BaseURL)
+					}
+				}
+				rebindConflict = modelproto.NormalizeBaseURL(string(p), in.BaseURL) != modelproto.NormalizeBaseURL(string(p), old.BaseURL)
+			}
+			if rebindConflict {
+				writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+					Code: "validation_failed",
+					Issues: []proto.ValidationIssue{{
+						Field:   "base_url",
+						Code:    "conflicting_endpoint_and_base_url",
+						Message: "base_url cannot be combined with endpoint_id; update the provider endpoint directly or omit endpoint_id.",
+						Hint:    "Use PUT /api/v1/provider-endpoints/{id} to change a shared endpoint's URL.",
+					}},
+				})
+				return
+			}
 		}
 		if err := s.validateLauncher(r.Context(), in); err != nil {
 			writeModelSettingsError(w, http.StatusBadRequest, err)
@@ -377,20 +420,20 @@ func (s *Service) endpointSpecView(ep models.StoredEndpoint, bindings []string) 
 }
 
 type endpointInput struct {
-	ID             string                      `json:"id"`
-	DisplayName    *string                     `json:"display_name"`
-	BaseURL        *string                     `json:"base_url"`
-	Protocol       *string                     `json:"protocol"`
-	ProtocolRoutes map[proto.ProtocolID]string `json:"protocol_routes"`
-	Auth           *string                     `json:"auth"`
-	APIKey         *string                     `json:"api_key"`
-	Headers        *string                     `json:"headers"`
-	Env            *string                     `json:"env"`
-	Proxy          *string                     `json:"proxy"`
-	NoProxy        *string                     `json:"no_proxy"`
-	TimeoutMS      *int                        `json:"timeout_ms"`
-	Models         *[]proto.ProviderModel      `json:"models"`
-	ViaMachine     *string                     `json:"via_machine"`
+	ID             string                       `json:"id"`
+	DisplayName    *string                      `json:"display_name"`
+	BaseURL        *string                      `json:"base_url"`
+	Protocol       *string                      `json:"protocol"`
+	ProtocolRoutes *map[proto.ProtocolID]string `json:"protocol_routes"`
+	Auth           *string                      `json:"auth"`
+	APIKey         *string                      `json:"api_key"`
+	Headers        *string                      `json:"headers"`
+	Env            *string                      `json:"env"`
+	Proxy          *string                      `json:"proxy"`
+	NoProxy        *string                      `json:"no_proxy"`
+	TimeoutMS      *int                         `json:"timeout_ms"`
+	Models         *[]proto.ProviderModel       `json:"models"`
+	ViaMachine     *string                      `json:"via_machine"`
 }
 
 func (s *Service) endpointRoutes() {
@@ -438,44 +481,62 @@ func (s *Service) endpointRoutes() {
 				}
 			}
 		}
-		if !models.ValidManagedLauncherName(strings.TrimPrefix(in.ID, "ep_")) && !models.ValidManagedLauncherName(in.ID) {
+		if !models.ValidEndpointID(in.ID) {
 			writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
 				Code:   "validation_failed",
-				Issues: []proto.ValidationIssue{{Field: "id", Code: "invalid_id", Message: "Endpoint id must be a valid ASCII identifier."}},
+				Issues: []proto.ValidationIssue{{Field: "id", Code: "invalid_id", Message: "Endpoint id must be a non-empty ASCII identifier up to 128 characters."}},
 			})
 			return
 		}
 		s.models.mu.Lock()
+		locked := true
+		defer func() {
+			if locked {
+				s.models.mu.Unlock()
+			}
+		}()
 		existing, err := s.catalog.ReadEndpoint(ctx, in.ID)
 		if err != nil {
-			s.models.mu.Unlock()
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
 		}
 		if isUpdate && existing == nil {
-			s.models.mu.Unlock()
 			apierr.Write(w, http.StatusNotFound, errors.New("no such endpoint"))
 			return
 		}
 		if !isUpdate && existing != nil {
-			s.models.mu.Unlock()
 			apierr.Write(w, http.StatusConflict, errors.New("endpoint already exists"))
 			return
 		}
-		now := time.Now().UTC()
-		ep := models.StoredEndpoint{ID: in.ID, Created: now, Updated: now}
+		var prevBase string
+		var prevProto proto.ProtocolID
+		var prevRoutes map[proto.ProtocolID]string
+		now := s.catalog.Now().UTC()
+		ep := models.StoredEndpoint{ID: in.ID, Standalone: true, Created: now, Updated: now}
 		if existing != nil {
 			ep = *existing
 			ep.Updated = now
+			prevBase, prevProto = existing.BaseURL, existing.Protocol
+			prevRoutes = maps.Clone(existing.ProtocolRoutes)
 		}
 		if in.DisplayName != nil {
-			ep.DisplayName = strings.TrimSpace(*in.DisplayName)
+			d := strings.TrimSpace(*in.DisplayName)
+			if utf8.RuneCountInString(d) > models.MaxDisplayName || strings.IndexFunc(d, unicode.IsControl) >= 0 {
+				writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+					Code: "validation_failed",
+					Issues: []proto.ValidationIssue{{
+						Field: "display_name", Code: "invalid_display_name",
+						Message: fmt.Sprintf("display_name must be at most %d printable characters.", models.MaxDisplayName),
+					}},
+				})
+				return
+			}
+			ep.DisplayName = d
 		}
 		if in.Protocol != nil {
 			if p := strings.TrimSpace(*in.Protocol); p != "" {
 				drv, ok := modelproto.Resolve(p)
 				if !ok {
-					s.models.mu.Unlock()
 					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
 						Code: "validation_failed",
 						Issues: []proto.ValidationIssue{{
@@ -486,48 +547,51 @@ func (s *Service) endpointRoutes() {
 					return
 				}
 				ep.Protocol = drv.ID()
+			} else {
+				ep.Protocol = ""
 			}
 		}
 		if in.BaseURL != nil {
 			if err := models.CheckGateway(*in.BaseURL); err != nil {
-				s.models.mu.Unlock()
 				writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "base_url", "invalid_base_url"))
 				return
 			}
 			ep.BaseURL = modelproto.NormalizeBaseURL(string(ep.Protocol), *in.BaseURL)
 		} else if !isUpdate {
-			s.models.mu.Unlock()
 			writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
 				Code:   "validation_failed",
 				Issues: []proto.ValidationIssue{{Field: "base_url", Code: "required", Message: "base_url is required."}},
 			})
 			return
+		} else if in.Protocol != nil && ep.BaseURL != "" {
+			ep.BaseURL = modelproto.NormalizeBaseURL(string(ep.Protocol), ep.BaseURL)
 		}
-		if len(in.ProtocolRoutes) > 0 {
-			routes := map[proto.ProtocolID]string{}
-			for k, u := range in.ProtocolRoutes {
-				drv, ok := modelproto.Resolve(string(k))
-				if !ok {
-					s.models.mu.Unlock()
-					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
-						Code:   "validation_failed",
-						Issues: []proto.ValidationIssue{{Field: "protocol_routes." + string(k), Code: "unknown_protocol", Message: "Unknown protocol in protocol_routes.", AllowedValues: modelproto.IDStrings()}},
-					})
-					return
+		if in.ProtocolRoutes != nil {
+			if len(*in.ProtocolRoutes) == 0 {
+				ep.ProtocolRoutes = nil
+			} else {
+				routes := map[proto.ProtocolID]string{}
+				for k, u := range *in.ProtocolRoutes {
+					drv, ok := modelproto.Resolve(string(k))
+					if !ok {
+						writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+							Code:   "validation_failed",
+							Issues: []proto.ValidationIssue{{Field: "protocol_routes." + string(k), Code: "unknown_protocol", Message: "Unknown protocol in protocol_routes.", AllowedValues: modelproto.IDStrings()}},
+						})
+						return
+					}
+					if err := models.CheckGateway(u); err != nil {
+						writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "protocol_routes."+string(drv.ID()), "invalid_base_url"))
+						return
+					}
+					routes[drv.ID()] = drv.NormalizeBaseURL(u)
 				}
-				if err := models.CheckGateway(u); err != nil {
-					s.models.mu.Unlock()
-					writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "protocol_routes."+string(drv.ID()), "invalid_base_url"))
-					return
-				}
-				routes[drv.ID()] = drv.NormalizeBaseURL(u)
+				ep.ProtocolRoutes = routes
 			}
-			ep.ProtocolRoutes = routes
 		}
 		if in.Auth != nil {
 			a := strings.TrimSpace(*in.Auth)
 			if a != "" && a != string(proto.AuthAPIKey) && a != string(proto.AuthBearer) {
-				s.models.mu.Unlock()
 				writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
 					Code:   "validation_failed",
 					Issues: []proto.ValidationIssue{{Field: "auth", Code: "invalid_auth", Message: "Invalid auth scheme.", AllowedValues: []string{string(proto.AuthAPIKey), string(proto.AuthBearer)}}},
@@ -539,7 +603,6 @@ func (s *Service) endpointRoutes() {
 		if in.APIKey != nil && strings.TrimSpace(*in.APIKey) != "" {
 			sealed, err := s.sealKey(strings.TrimSpace(*in.APIKey))
 			if err != nil {
-				s.models.mu.Unlock()
 				apierr.Write(w, http.StatusInternalServerError, err)
 				return
 			}
@@ -547,7 +610,6 @@ func (s *Service) endpointRoutes() {
 		}
 		if in.Headers != nil {
 			if err := models.CheckHeaders(*in.Headers); err != nil {
-				s.models.mu.Unlock()
 				writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "headers", "invalid_headers"))
 				return
 			}
@@ -555,7 +617,6 @@ func (s *Service) endpointRoutes() {
 			if hd := strings.TrimSpace(*in.Headers); hd != "" {
 				sealed, err := s.sealKey(hd)
 				if err != nil {
-					s.models.mu.Unlock()
 					apierr.Write(w, http.StatusInternalServerError, err)
 					return
 				}
@@ -564,7 +625,6 @@ func (s *Service) endpointRoutes() {
 		}
 		if in.Env != nil {
 			if err := models.CheckEnv(*in.Env); err != nil {
-				s.models.mu.Unlock()
 				writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "env", "invalid_env"))
 				return
 			}
@@ -572,7 +632,6 @@ func (s *Service) endpointRoutes() {
 			if ev := strings.TrimSpace(*in.Env); ev != "" {
 				sealed, err := s.sealKey(ev)
 				if err != nil {
-					s.models.mu.Unlock()
 					apierr.Write(w, http.StatusInternalServerError, err)
 					return
 				}
@@ -580,31 +639,142 @@ func (s *Service) endpointRoutes() {
 			}
 		}
 		if in.Proxy != nil {
-			ep.Proxy = strings.TrimSpace(*in.Proxy)
+			rawProxy := strings.TrimSpace(*in.Proxy)
+			if rawProxy != "" {
+				u, err := url.Parse(rawProxy)
+				if err != nil || u.Host == "" || !slices.Contains([]string{"http", "https", "socks5", "socks5h"}, u.Scheme) {
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: "proxy", Code: "invalid_proxy", Message: "proxy must be an http, https, socks5, or socks5h URL with a host."}},
+					})
+					return
+				}
+				if u.User != nil {
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: "proxy", Code: "proxy_credentials_forbidden", Message: "proxy URL must not embed credentials."}},
+					})
+					return
+				}
+			}
+			ep.Proxy = rawProxy
 		}
 		if in.NoProxy != nil {
 			ep.NoProxy = strings.TrimSpace(*in.NoProxy)
 		}
-		if in.TimeoutMS != nil && *in.TimeoutMS >= 0 {
+		if in.TimeoutMS != nil {
+			if *in.TimeoutMS < 0 {
+				writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+					Code:   "validation_failed",
+					Issues: []proto.ValidationIssue{{Field: "timeout_ms", Code: "out_of_range", Message: "timeout_ms must be non-negative."}},
+				})
+				return
+			}
 			ep.TimeoutMS = *in.TimeoutMS
 		}
 		if in.Models != nil {
-			ep.Models = slices.Clone(*in.Models)
+			seen := make(map[string]bool, len(*in.Models))
+			cleaned := make([]proto.ProviderModel, 0, len(*in.Models))
+			for idx, m := range *in.Models {
+				prefix := fmt.Sprintf("models[%d]", idx)
+				id := strings.TrimSpace(m.ID)
+				if id == "" {
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: prefix + ".id", Code: "required", Message: "Each model entry requires a non-empty id."}},
+					})
+					return
+				}
+				if seen[id] {
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: prefix + ".id", Code: "duplicate_model", Message: fmt.Sprintf("Model %q is listed more than once.", id)}},
+					})
+					return
+				}
+				if m.ContextWindow < 0 {
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: prefix + ".context_window", Code: "out_of_range", Message: "context_window must be non-negative."}},
+					})
+					return
+				}
+				if m.MaxOutputTokens < 0 {
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: prefix + ".max_output_tokens", Code: "out_of_range", Message: "max_output_tokens must be non-negative."}},
+					})
+					return
+				}
+				seen[id] = true
+				m.ID, m.Name = id, strings.TrimSpace(m.Name)
+				cleaned = append(cleaned, m)
+			}
+			ep.Models = cleaned
 		}
 		if in.ViaMachine != nil {
-			ep.ViaMachine = strings.TrimSpace(*in.ViaMachine)
+			via := strings.TrimSpace(*in.ViaMachine)
+			if via != "" && (s.devs == nil || !s.devs.Has(via)) {
+				writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+					Code:   "validation_failed",
+					Issues: []proto.ValidationIssue{{Field: "via_machine", Code: "unknown_machine", Message: "Unknown machine ID " + strconv.Quote(via) + "."}},
+				})
+				return
+			}
+			ep.ViaMachine = via
 		}
 		if err := s.catalog.SaveEndpoint(ctx, ep); err != nil {
-			s.models.mu.Unlock()
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
 		}
-		stored, _ := s.readStoredLaunchers(ctx)
-		keys, _ := s.readMachineKeys(ctx)
-		s.pushNodeLaunchers(ctx, "", stored, keys)
-		_, byEP, _ := s.catalog.ReadEndpoints(ctx)
+		stored, readErr := s.readStoredLaunchers(ctx)
+		var keys []machineKey
+		var keyErr, pubErr error
+		if readErr == nil {
+			keys, keyErr = s.readMachineKeys(ctx)
+		}
+		if readErr == nil && keyErr == nil {
+			pubErr = launcherPublication{s}.ValidateLaunchers(stored, keys)
+		}
+		if readErr != nil || keyErr != nil || pubErr != nil {
+			s.logf("provider-endpoints: saved %s; node publication deferred: read=%v keys=%v validate=%v", ep.ID, readErr, keyErr, pubErr)
+		} else {
+			s.pushNodeLaunchers(ctx, "", stored, keys)
+		}
+		var boundNames []string
+		if isUpdate {
+			ai.ResetGatesForBase(proto.LegacyAPIString(ep.Protocol), ep.BaseURL)
+			if prevBase != "" {
+				ai.ResetGatesForBase(proto.LegacyAPIString(prevProto), prevBase)
+			}
+			for p, u := range prevRoutes {
+				ai.ResetGatesForBase(proto.LegacyAPIString(p), u)
+			}
+			for p, u := range ep.ProtocolRoutes {
+				ai.ResetGatesForBase(proto.LegacyAPIString(p), u)
+			}
+			if readErr == nil {
+				for _, l := range stored {
+					if l.EndpointID == ep.ID {
+						ai.ResetGatesForBase(l.API, l.BaseURL)
+						ai.ResetGatesForLauncher(l.Name)
+						boundNames = append(boundNames, l.Name)
+					}
+				}
+			}
+		}
+		var bindings []string
+		if _, byEP, epErr := s.catalog.ReadEndpoints(ctx); epErr == nil {
+			bindings = byEP[ep.ID]
+		} else if len(boundNames) > 0 {
+			bindings = boundNames
+		}
 		s.models.mu.Unlock()
-		apierr.WriteJSON(w, map[string]any{"endpoint": s.endpointSpecView(ep, byEP[ep.ID])})
+		locked = false
+		for _, name := range boundNames {
+			s.forgetLauncherFailures(ctx, name)
+		}
+		apierr.WriteJSON(w, map[string]any{"endpoint": s.endpointSpecView(ep, bindings)})
 	}
 	s.handle("POST /api/v1/provider-endpoints", func(w http.ResponseWriter, r *http.Request) { saveEndpoint(w, r, false) })
 	s.handle("PUT /api/v1/provider-endpoints/{id}", func(w http.ResponseWriter, r *http.Request) { saveEndpoint(w, r, true) })

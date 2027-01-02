@@ -33,6 +33,7 @@ type ProviderEndpointRow struct {
 	Preset         string
 	Source         string
 	ViaMachine     string
+	Standalone     bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
@@ -62,7 +63,7 @@ type HarnessBindingRow struct {
 
 const providerEndpointCols = `id, display_name, base_url, protocol, protocol_routes_json, auth,
 	key_sealed, headers_sealed, env_sealed, proxy, no_proxy, timeout_ms, models_json,
-	preset, source, via_machine, created_at, updated_at`
+	preset, source, via_machine, standalone, created_at, updated_at`
 
 const harnessBindingCols = `name, display_name, endpoint_id, harness, protocol, default_model, default_effort,
 	default_speed, args_json, context_policy_json, model_context_policies_json, catalog_json,
@@ -71,10 +72,11 @@ const harnessBindingCols = `name, display_name, endpoint_id, harness, protocol, 
 func scanProviderEndpoint(row db.Row) (ProviderEndpointRow, bool, error) {
 	var r ProviderEndpointRow
 	var routes, models string
+	var standalone int
 	err := row.Scan(
 		&r.ID, &r.DisplayName, &r.BaseURL, &r.Protocol, &routes, &r.Auth,
 		&r.KeySealed, &r.HeadersSealed, &r.EnvSealed, &r.Proxy, &r.NoProxy, &r.TimeoutMS, &models,
-		&r.Preset, &r.Source, &r.ViaMachine, &r.CreatedAt, &r.UpdatedAt,
+		&r.Preset, &r.Source, &r.ViaMachine, &standalone, &r.CreatedAt, &r.UpdatedAt,
 	)
 	if errors.Is(err, db.ErrNoRows) {
 		return ProviderEndpointRow{}, false, nil
@@ -82,6 +84,7 @@ func scanProviderEndpoint(row db.Row) (ProviderEndpointRow, bool, error) {
 	if err != nil {
 		return ProviderEndpointRow{}, false, err
 	}
+	r.Standalone = standalone != 0
 	r.ProtocolRoutes = json.RawMessage(routes)
 	r.ModelsJSON = json.RawMessage(models)
 	return r, true, nil
@@ -111,8 +114,12 @@ func scanHarnessBinding(row db.Row) (HarnessBindingRow, bool, error) {
 }
 
 func upsertProviderEndpointTx(ctx context.Context, tx *db.Tx, r ProviderEndpointRow) error {
+	standalone := 0
+	if r.Standalone {
+		standalone = 1
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO provider_endpoints (`+providerEndpointCols+`) VALUES (
-		$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
+		$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
 	) ON CONFLICT (id) DO UPDATE SET
 		display_name = excluded.display_name,
 		base_url = excluded.base_url,
@@ -129,10 +136,11 @@ func upsertProviderEndpointTx(ctx context.Context, tx *db.Tx, r ProviderEndpoint
 		preset = excluded.preset,
 		source = excluded.source,
 		via_machine = excluded.via_machine,
+		standalone = MAX(provider_endpoints.standalone, excluded.standalone),
 		updated_at = excluded.updated_at`,
 		r.ID, r.DisplayName, r.BaseURL, r.Protocol, jsonText(r.ProtocolRoutes, "{}"), r.Auth,
 		r.KeySealed, r.HeadersSealed, r.EnvSealed, r.Proxy, r.NoProxy, r.TimeoutMS, jsonText(r.ModelsJSON, "[]"),
-		r.Preset, r.Source, r.ViaMachine, r.CreatedAt.UTC(), r.UpdatedAt.UTC(),
+		r.Preset, r.Source, r.ViaMachine, standalone, r.CreatedAt.UTC(), r.UpdatedAt.UTC(),
 	)
 	return err
 }
@@ -284,7 +292,7 @@ func (d *Store) DeleteHarnessBinding(ctx context.Context, name string, pruneOrph
 				return err
 			}
 			if refs == 0 {
-				if _, err := tx.Exec(ctx, `DELETE FROM provider_endpoints WHERE id = $1`, epID); err != nil {
+				if _, err := tx.Exec(ctx, `DELETE FROM provider_endpoints WHERE id = $1 AND standalone = 0`, epID); err != nil {
 					return err
 				}
 			}
@@ -352,7 +360,7 @@ func (d *Store) SyncProviderEndpointsAndBindings(ctx context.Context, endpoints 
 					return err
 				}
 				if refs == 0 {
-					if _, err := tx.Exec(ctx, `DELETE FROM provider_endpoints WHERE id = $1`, epID); err != nil {
+					if _, err := tx.Exec(ctx, `DELETE FROM provider_endpoints WHERE id = $1 AND standalone = 0`, epID); err != nil {
 						return err
 					}
 				}
@@ -370,5 +378,62 @@ func (d *Store) SyncProviderEndpointsAndBindings(ctx context.Context, endpoints 
 			}
 		}
 		return nil
+	})
+}
+
+// MigrateLegacyLaunchers atomically checks the migration flag, existing normalized rows, and legacy JSON setting
+// inside a single immediate write transaction so concurrent readers and writers can never race or overwrite newer saves.
+func (d *Store) MigrateLegacyLaunchers(ctx context.Context, legacyKey, migratedKey string, convert func(raw json.RawMessage) ([]ProviderEndpointRow, []HarnessBindingRow, error)) error {
+	return d.Transaction(ctx, func(tx *db.Tx) error {
+		table := d.SettingsTable()
+		var migratedRaw []byte
+		err := tx.QueryRow(ctx, `SELECT value FROM `+table+` WHERE key = $1`, migratedKey).Scan(&migratedRaw)
+		if err != nil && !errors.Is(err, db.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			var migrated bool
+			if json.Unmarshal(migratedRaw, &migrated) == nil && migrated {
+				return nil
+			}
+		}
+		var epCount, bCount int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM provider_endpoints`).Scan(&epCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM harness_bindings`).Scan(&bCount); err != nil {
+			return err
+		}
+		markMigrated := func() error {
+			_, err := tx.Exec(ctx, `INSERT INTO `+table+` (key, value, updated_at) VALUES ($1, 'true', persona_now())
+				ON CONFLICT (key) DO UPDATE SET value = 'true', updated_at = persona_now()`, migratedKey)
+			return err
+		}
+		if epCount > 0 || bCount > 0 {
+			return markMigrated()
+		}
+		var legacyRaw []byte
+		err = tx.QueryRow(ctx, `SELECT value FROM `+table+` WHERE key = $1`, legacyKey).Scan(&legacyRaw)
+		if errors.Is(err, db.ErrNoRows) {
+			return markMigrated()
+		}
+		if err != nil {
+			return err
+		}
+		eps, bindings, err := convert(json.RawMessage(legacyRaw))
+		if err != nil {
+			return err
+		}
+		for _, ep := range eps {
+			if err := upsertProviderEndpointTx(ctx, tx, ep); err != nil {
+				return err
+			}
+		}
+		for _, b := range bindings {
+			if err := upsertHarnessBindingTx(ctx, tx, b); err != nil {
+				return err
+			}
+		}
+		return markMigrated()
 	})
 }

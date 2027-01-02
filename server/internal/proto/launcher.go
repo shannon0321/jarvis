@@ -647,6 +647,7 @@ type LaunchBundle struct {
 	BindingID            string                   `json:"binding_id"`
 	EndpointID           string                   `json:"endpoint_id,omitempty"`
 	Rev                  string                   `json:"rev,omitempty"`
+	Kind                 string                   `json:"kind,omitempty"`
 	Harness              string                   `json:"harness"`
 	Protocol             ProtocolID               `json:"protocol"`
 	BaseURL              string                   `json:"base_url"`

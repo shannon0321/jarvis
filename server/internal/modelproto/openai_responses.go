@@ -113,7 +113,3 @@ func (openAIResponsesDriver) VerifyProbeBody(body io.Reader) bool {
 	_, ok := flush()
 	return sc.Err() == nil && ok
 }
-
-func (openAIResponsesDriver) ParseModelsPage(raw []byte) ([]map[string]any, string, bool, bool) {
-	return parseDataModelsPage(raw)
-}

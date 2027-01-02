@@ -299,17 +299,13 @@ func (d *Domain) probeTarget(ctx context.Context, in ProbeInput) (probeTarget, e
 		return t, err
 	}
 	// Resolve auth via the protocol driver: Bearer-only protocols (OpenAI Responses, OpenAI Chat) always send Bearer
-	// alone; Google GenAI sends Bearer by default or x-goog-api-key when api_key is chosen; Anthropic Messages keeps
-	// its x-api-key / Bearer / auto negotiation.
+	// alone; Anthropic Messages and Google GenAI support Bearer, API-key header (x-api-key / x-goog-api-key), and
+	// auto negotiation (Bearer first, falling back to API-key header on 401/403).
 	driver := t.driver()
 	t.auth = auth
 	supportedAuth := driver.SupportedAuth()
 	if len(supportedAuth) == 1 && supportedAuth[0] == proto.AuthBearer {
 		t.auth = probeAuthBearer
-	} else if t.protocol == proto.ProtocolGoogleGenAI {
-		if t.auth == "" || t.auth == probeAuthAuto {
-			t.auth = string(driver.DefaultAuth())
-		}
 	}
 	t.key = strings.TrimSpace(strings.TrimPrefix(t.key, "Bearer "))
 	if t.key == "" && t.auth == probeAuthAuto {
@@ -899,6 +895,9 @@ func mergeDiscoveredMetadata(first, next proto.ProviderModel) proto.ProviderMode
 // thinking levels it reported (settleDiscoveredEfforts), its output limit and what it takes.
 func (d *Domain) EnrichDiscoveredModel(m proto.ProviderModel) proto.ProviderModel {
 	m = settleDiscoveredEfforts(m)
+	if d.metadata == nil {
+		return m
+	}
 	if c, ok := d.metadata.Model(m.ID); ok && c.InheritedFrom == "" && c.ContextWindow > 0 {
 		m.ContextWindow = c.ContextWindow
 	}
