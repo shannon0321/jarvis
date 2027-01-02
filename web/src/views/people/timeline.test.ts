@@ -101,6 +101,89 @@ describe("the owner's private conversation", () => {
     const blocks = privateBlocks(chatLines(items, { role: "assistant" }));
     expect(blocks.map((block) => block.id)).toEqual(["i4", "i5"]);
   });
+
+  it("keeps live working and settled private replies attached to their owner prompt across an interleaved public reply", () => {
+    seq = 0;
+    const call = line(0, BOB, { body: { text: "@Friday investigate" } });
+    const publicReply = bot(2, ME, { body: { text: "Public investigation reply", answers: call.id } });
+    const privateItems = [
+      item(0, "user", "text", { text: "Room call", source: { kind: "room", turn_id: `room:test:${call.id}` } as Item["source"] }),
+      item(1, "assistant", "text", { text: "Public investigation reply" }),
+      // Owner sent this private follow-up at minute 1 before the public reply landed at minute 2.
+      item(2, "user", "text", { ts: at(1), text: "Report this to Main chat too" }),
+    ];
+
+    const liveRows = timeline([call, publicReply], privateBlocks(chatLines(privateItems, { live: true, role: "assistant" })), ME, false);
+    expect(shape(liveRows)).toEqual([
+      "@Friday investigate",
+      "private(Report this to Main chat too,working)",
+      "Public investigation reply",
+    ]);
+
+    const settledItems = [
+      ...privateItems,
+      item(3, "assistant", "text", { ts: at(3), text: "Reported to Main chat." }),
+    ];
+    const settledRows = timeline([call, publicReply], privateBlocks(chatLines(settledItems, { live: false, role: "assistant" })), ME, false);
+    expect(shape(settledRows)).toEqual([
+      "@Friday investigate",
+      "private(Report this to Main chat too,Reported to Main chat.)",
+      "Public investigation reply",
+    ]);
+  });
+
+  it("keeps queued exchanges paired in order and tolerates earlier reply timestamps or unread dividers", () => {
+    seq = 0;
+    const lines = [line(0, BOB), line(4, BOB)];
+    const queuedItems = [
+      item(1, "user", "text", { ts: at(1), text: "First question" }),
+      item(2, "assistant", "text", { ts: at(5), text: "First answer" }),
+      item(3, "user", "text", { ts: at(2), text: "Second question" }),
+      item(4, "assistant", "text", { ts: at(6), text: "Second answer" }),
+    ];
+    const queuedRows = timeline(lines, privateBlocks(chatLines(queuedItems, { role: "assistant" })), ME, false, false, lines[1].id);
+    expect(shape(queuedRows)).toEqual([
+      "t1",
+      "private(First question,First answer,Second question,Second answer)",
+      "unread",
+      "t2",
+    ]);
+
+    const skewedItems = [
+      item(1, "user", "text", { ts: at(3), text: "Skewed question" }),
+      item(2, "assistant", "text", { ts: at(2), text: "Skewed answer" }),
+    ];
+    const skewedRows = timeline([line(0, BOB), line(4, BOB)], privateBlocks(chatLines(skewedItems, { role: "assistant" })), ME, false);
+    expect(shape(skewedRows)).toEqual(["t3", "private(Skewed question,Skewed answer)", "t4"]);
+  });
+
+  it("keeps separate private exchanges across a public line in separate boxes and preserves pagination boundaries", () => {
+    seq = 0;
+    const lines = [line(0, BOB), line(3, BOB)];
+    const twoExchanges = [
+      item(1, "user", "text", { ts: at(1), text: "Before update" }),
+      item(2, "assistant", "text", { ts: at(4), text: "Reply to first" }),
+      item(3, "user", "text", { ts: at(5), text: "After update" }),
+      item(4, "assistant", "text", { ts: at(6), text: "Reply to second" }),
+    ];
+    expect(shape(timeline(lines, privateBlocks(chatLines(twoExchanges, { role: "assistant" })), ME, false))).toEqual([
+      "t1",
+      "private(Before update,Reply to first)",
+      "t2",
+      "private(After update,Reply to second)",
+    ]);
+
+    // When older room lines are not loaded yet, an exchange whose owner prompt predates the loaded window
+    // still shows its reply that falls inside the loaded window.
+    const paged = [
+      item(1, "user", "text", { ts: at(1), text: "Older question" }),
+      item(2, "assistant", "text", { ts: at(5), text: "Newer answer" }),
+    ];
+    expect(shape(timeline([line(3, BOB)], privateBlocks(chatLines(paged, { role: "assistant" })), ME, true))).toEqual([
+      "t3",
+      "private(Newer answer)",
+    ]);
+  });
 });
 
 describe("the chat's rows", () => {

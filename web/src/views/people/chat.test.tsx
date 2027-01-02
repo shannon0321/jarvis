@@ -1309,9 +1309,9 @@ describe("the private side of a shared chat", () => {
         await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "working", state: "working" } }));
         await settle();
         const frames = () => [...host.querySelectorAll("[data-private]")];
-        // the question where it was asked, and at the end, where its answer will come, that it is worked on
+        // the working mark stays in the same private frame as the question it answers, even when a public line follows
         const works = () => [...host.querySelectorAll("[data-private] [data-spinner]")].map((mark) => mark.closest("[data-private-words]")?.textContent);
-        expect([frames().length, works(), atWork()]).toEqual([2, [`Friday${stateName("working")}`], []]);
+        expect([frames().length, works(), atWork()]).toEqual([1, [`Friday${stateName("working")}`], []]);
         // once the room has the assistant everybody sees it, and it is not said twice
         const push = (base: string, digest: string, patch: Partial<RoomRow>) => act(async () => Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base, digest, rows: [{ id: ID, row: open(patch) }] }));
         await push("d1", "d2", { now: [{ side: ME, doing: "checking" }] });
@@ -1319,7 +1319,7 @@ describe("the private side of a shared chat", () => {
         expect([frames().length, works(), atWork()]).toEqual([1, [], [ME]]);
         await push("d2", "d3", {});
         await settle(200);
-        expect(atWork()).toEqual([]);
+        expect([frames().length, works(), atWork()]).toEqual([1, [`Friday${stateName("working")}`], []]);
         const [frame] = frames();
         expect(frame.textContent).toContain(heading);
         expect(frame.querySelector('[data-private-words="owner"]')?.textContent).toContain("Can we ship today?");
@@ -1342,12 +1342,14 @@ describe("the private side of a shared chat", () => {
           { id: "next", seq: 5, role: "user", kind: "text", ts: at(6), text: "Let me know when." },
           { id: "next-reply", seq: 6, role: "assistant", kind: "text", ts: at(7), text: "At nine." },
           { id: "notice", seq: 7, role: "assistant", kind: "text", ts: at(9), text: "I will be here." },
+          { id: "after", seq: 8, role: "user", kind: "text", ts: at(10), text: "Anything else?" },
+          { id: "after-reply", seq: 9, role: "assistant", kind: "text", ts: at(11), text: "All clear." },
         ];
         items.push(...completed);
         await act(async () => {
           mission.publish({ ...mission.read(), needs: [] });
           endInteraction("check", { ix: interaction, resolution: { allow: true } });
-          Socket.last.push({ type: "items", machine_id: "server", session_id: "s1", items: completed, from_seq: 3, to_seq: 7 });
+          Socket.last.push({ type: "items", machine_id: "server", session_id: "s1", items: completed, from_seq: 3, to_seq: 9 });
           Socket.last.push({ type: "session", session: { ...conversation, status: "done", state: "idle" } });
         });
         await settle();
@@ -1358,18 +1360,92 @@ describe("the private side of a shared chat", () => {
         expect(frame.querySelector('[data-answered="check"]')).not.toBeNull();
         expect(frame.querySelector("[data-open-need]")).toBeNull();
         expect([...frame.querySelectorAll("[data-private-words]")].map((row) => row.querySelector(".prose-j")?.textContent)).toEqual([
-          "Can we ship today?", "Yes, this evening.", "Let me know when.", "At nine.",
+          "Can we ship today?", "Yes, this evening.", "Let me know when.", "At nine.", "I will be here.",
         ]);
-        expect([...frame.querySelectorAll("time[datetime]")].map((stamp) => stamp.getAttribute("datetime"))).toEqual([at(1), at(5), at(6), at(7)]);
+        expect([...frame.querySelectorAll("time[datetime]")].map((stamp) => stamp.getAttribute("datetime"))).toEqual([at(1), at(5), at(6), at(7), at(9)]);
         const shared = host.querySelector('[data-line="line_2"]')!;
         expect(frame.nextElementSibling).toBe(shared);
         expect(shared.nextElementSibling).toBe(frames()[1]);
-        expect(frames()[1].textContent).toContain("I will be here.");
+        expect([...frames()[1].querySelectorAll("[data-private-words]")].map((row) => row.querySelector(".prose-j")?.textContent)).toEqual([
+          "Anything else?", "All clear.",
+        ]);
       } finally {
         await initI18n("zh-Hans");
       }
     },
   );
+
+  it("keeps a queued private reply paired with the owner message above an interleaved public reply across live work, completion and reload", async () => {
+    const at = (sec: number) => new Date(Date.UTC(2030, 0, 1, 16, 1, sec)).toISOString();
+    const conversation = { machine_id: "server", session_id: "s1", title: "Room", cwd: "", origin: "room", assistant: true };
+    lines = [
+      said(1, BOB, "@Friday check the gateway issue", { at: at(0) }),
+    ];
+    items = [
+      { id: "room-in", seq: 1, role: "user", kind: "text", ts: at(1), text: "Room call", source: { kind: "room", turn_id: `room:${ID}:line_1` } },
+      { id: "priv-in", seq: 2, role: "user", kind: "text", ts: at(5), text: "Report this to Main chat too" },
+    ];
+    await show(open({ now: [{ side: ME, doing: "checking", answers: "line_1" }] }));
+    await act(async () => Socket.last.push({ type: "session", session: { ...conversation, status: "working", state: "working" } }));
+    await settle();
+
+    // While Friday is still finishing Bob's public turn, the public Working bubble is active and the private box holds only the owner's prompt.
+    const frames = () => [...host.querySelectorAll("[data-private]")];
+    expect(frames()).toHaveLength(1);
+    expect(atWork()).toEqual([ME]);
+    expect(frames()[0].querySelector("[data-spinner]")).toBeNull();
+
+    // Friday finishes Bob's public reply at t=20s, then starts processing the owner's queued private message.
+    lines.push(said(2, ME, "", { at: at(20), assistant: true, body: { text: "Started a read-only investigation.", answers: "line_1" } }));
+    items = [
+      { id: "room-in", seq: 1, role: "user", kind: "text", ts: at(1), text: "Room call", source: { kind: "room", turn_id: `room:${ID}:line_1` } },
+      { id: "room-out", seq: 2, role: "assistant", kind: "text", ts: at(20), text: "Started a read-only investigation." },
+      { id: "priv-in", seq: 3, role: "user", kind: "text", ts: at(5), text: "Report this to Main chat too" },
+    ];
+    await act(async () => {
+      Socket.last.push({ type: "items", ...conversation, items: items.slice(1), from_seq: 2, to_seq: 3 });
+      Socket.last.push({ type: "rows", kind: "room", scope: "assistant", base: "d1", digest: "d2", rows: [{ id: ID, row: open({ rev: 2 }) }] });
+    });
+    await settle(200);
+
+    // Working renders inside the SAME dashed box under the owner's message above, with no disconnected second box below the public reply.
+    expect(atWork()).toEqual([]);
+    expect(frames()).toHaveLength(1);
+    expect(frames()[0].querySelector('[data-private-words="owner"]')?.textContent).toContain("Report this to Main chat too");
+    expect(frames()[0].querySelector('[data-private-words="assistant"] [data-spinner]')).not.toBeNull();
+    const publicReply = host.querySelector('[data-line="line_2"]')!;
+    expect(frames()[0].nextElementSibling).toBe(publicReply);
+
+    // Friday finishes its private reply at t=35s -> replaces Working in place inside the same dashed box.
+    const replyItem: Item = { id: "priv-out", seq: 4, role: "assistant", kind: "text", ts: at(35), text: "Reported to Main chat." };
+    items.push(replyItem);
+    await act(async () => {
+      Socket.last.push({ type: "items", ...conversation, items: [replyItem], from_seq: 4, to_seq: 4 });
+      Socket.last.push({ type: "session", session: { ...conversation, status: "done", state: "idle" } });
+    });
+    await settle();
+
+    const verifySettled = () => {
+      const boxes = frames();
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0].querySelector("[data-spinner]")).toBeNull();
+      expect([...boxes[0].querySelectorAll("[data-private-words]")].map((row) => [
+        row.getAttribute("data-private-words"),
+        row.querySelector(".prose-j")?.textContent,
+      ])).toEqual([
+        ["owner", "Report this to Main chat too"],
+        ["assistant", "Reported to Main chat."],
+      ]);
+      expect(boxes[0].nextElementSibling).toBe(host.querySelector('[data-line="line_2"]'));
+    };
+    verifySettled();
+
+    // Reload preserves the exact paired private box with zero fragmentation.
+    await act(async () => root.render(null));
+    await act(async () => root.render(createElement(MissionContext.Provider, { value: mission }, createElement(SharedChat, { id: ID }))));
+    await settle();
+    verifySettled();
+  });
 
   it("folds a new room question while typing and scopes its keys", async () => {
     const askedAt = "2030-01-01T11:12:00Z";

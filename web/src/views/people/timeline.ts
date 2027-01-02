@@ -20,7 +20,7 @@ const KEPT = new Set(["for_assistant", "private", "secret"]);
 
 /** Words only the owner sees: their own, their assistant's, or a notice or an error of that conversation. */
 export interface Words { by: "owner" | "assistant" | "note"; text: string; images?: Item[] }
-export type Block = { id: string; ts?: string } & (
+export type Block = { id: string; ts?: string; exchange?: string } & (
   | { kind: "words"; words: Words }
   /** The assistant is at the owner's private question. */
   | { kind: "working" }
@@ -53,10 +53,10 @@ export function privateBlocks(lines: readonly ChatLine[]): Block[] {
     const out: Block[] = [{ kind: "words", id: user.id, ts: user.ts, words: { by: "owner", text: user.text, images: user.images } }];
     const steps = exchangeSteps(seg);
     for (const step of steps) {
-      if (step.kind === "text" && step.item.text && !isTransparentAnswer(step.item)) out.push({ kind: "words", id: step.id, ts: step.item.ts, words: { by: "assistant", text: step.item.text } });
+      if (step.kind === "text" && step.item.text && !isTransparentAnswer(step.item)) out.push({ kind: "words", id: step.id, ts: step.item.ts, exchange: user.id, words: { by: "assistant", text: step.item.text } });
     }
     // words that are being written say it themselves
-    if (line.live && out.at(-1)!.id !== steps.at(-1)?.id) out.push({ kind: "working", id: `${user.id}:working` });
+    if (line.live && out.at(-1)!.id !== steps.at(-1)?.id) out.push({ kind: "working", id: `${user.id}:working`, exchange: user.id });
     return out;
   });
 }
@@ -124,23 +124,54 @@ function joined(rows: Row[]): Row[] {
   });
 }
 
+const startsExchange = (block: Block) =>
+  block.kind === "kept" || block.kind === "unsent" || (block.kind === "words" && block.words.by === "owner");
+
 /** The chat's rows: the lines of the room, and the owner's private ones where their time puts them. `older`: the room has lines
  *  before these, so what came before the first of them waits with them. */
 export function timeline(lines: readonly TalkLine[], blocks: readonly Block[], me: string, older: boolean, group = false, unread?: string): Row[] {
   const from = older && lines.length ? Date.parse(lines[0].at) : -Infinity;
   const at = (block: Block) => Date.parse(block.ts ?? "") || Infinity;
-  const waiting = blocks.filter((block) => at(block) >= from || block.kind === "question" || block.kind === "unsent").sort((a, b) => at(a) - at(b));
+  const visible = blocks.filter((block) => at(block) >= from || block.kind === "question" || block.kind === "unsent");
+  const anchorAt = new Map<string, number>();
+  for (const block of visible) {
+    if (block.kind === "words" && block.words.by === "owner") anchorAt.set(block.id, at(block));
+  }
+  const sortAt = (block: Block) => {
+    const t = at(block);
+    const ownerAt = block.exchange ? anchorAt.get(block.exchange) : undefined;
+    return ownerAt === undefined ? t : Math.max(t, ownerAt);
+  };
+  const waiting = visible.sort((a, b) => sortAt(a) - sortAt(b) || (a.exchange ? 1 : 0) - (b.exchange ? 1 : 0));
   const rows: Row[] = [];
+  const exchanges = new Map<string, Extract<Row, { kind: "private" }>>();
   let next = 0;
   const place = (block: Block) => {
+    const owner = block.exchange ? exchanges.get(block.exchange) : undefined;
+    if (owner) {
+      const start = owner.blocks.findIndex((item) => item.id === block.exchange);
+      let insert = owner.blocks.length;
+      if (start >= 0) {
+        for (let i = start + 1; i < owner.blocks.length; i++) {
+          if (startsExchange(owner.blocks[i])) { insert = i; break; }
+        }
+      }
+      owner.blocks.splice(insert, 0, block);
+      return;
+    }
     const last = rows.at(-1);
-    if (last?.kind === "private") last.blocks.push(block);
-    else rows.push({ kind: "private", key: `private:${block.id}`, blocks: [block] });
+    const box = last?.kind === "private" ? last : (() => {
+      const created: Extract<Row, { kind: "private" }> = { kind: "private", key: `private:${block.id}`, blocks: [] };
+      rows.push(created);
+      return created;
+    })();
+    box.blocks.push(block);
+    if (block.kind === "words" && block.words.by === "owner") exchanges.set(block.id, box);
   };
   for (const line of foldCards(lines)) {
     const row = rowOf(line, me);
     if (!row) continue;
-    for (; next < waiting.length && at(waiting[next]) <= Date.parse(line.at); next++) place(waiting[next]);
+    for (; next < waiting.length && sortAt(waiting[next]) <= Date.parse(line.at); next++) place(waiting[next]);
     // Break both the speaker run and the private group before the first unread line.
     if (line.id === unread) rows.push({ kind: "unread", key: `unread:${line.id}` });
     if (row.kind === "kept") place(row);
