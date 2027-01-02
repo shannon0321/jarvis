@@ -116,39 +116,58 @@ func TestAssistantStartSpeedRequiresNativeAcknowledgement(t *testing.T) {
 }
 
 func TestCodexAssistantStartSkipsOrDefersModelList(t *testing.T) {
-	t.Run("null serviceTier skips model/list completely", func(t *testing.T) {
+	t.Run("omitted serviceTier skips model/list completely", func(t *testing.T) {
 		n := codexTestNode(t)
 		p, c, f := newFakeCodex(t, n, t.TempDir())
 		f.results["thread/start"] = map[string]any{
 			"thread": map[string]any{"id": testThread},
-			"model":  "custom-gateway-model", "serviceTier": nil,
+			"model":  "custom-gateway-model",
 		}
 		if err := c.start(t.Context(), "", p.cwd, false); err != nil {
 			t.Fatal(err)
 		}
 		if got := f.sent("model/list"); len(got) != 0 {
-			t.Fatalf("custom gateway start called model/list %d times, want 0", len(got))
+			t.Fatalf("start without serviceTier called model/list %d times, want 0", len(got))
 		}
 	})
 
-	t.Run("default serviceTier loads model/list asynchronously without blocking start", func(t *testing.T) {
-		n := codexTestNode(t)
-		p, c, f := newFakeCodex(t, n, t.TempDir())
-		f.results["thread/start"] = map[string]any{
-			"thread": map[string]any{"id": testThread},
-			"model":  "example", "serviceTier": "default",
-		}
-		f.results["model/list"] = map[string]any{"data": []any{map[string]any{
-			"model": "example", "serviceTiers": []proto.ServiceTier{{ID: "priority", Name: "Fast"}},
-		}}}
-		if err := c.start(t.Context(), "", p.cwd, false); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "async speed tiers populate", func() bool {
-			var row proto.Session
-			row.Model = "example"
-			c.speedRow(&row)
-			return len(row.ServiceTiers) == 2
+	for _, tc := range []struct {
+		name string
+		tier any
+	}{
+		{name: "null serviceTier (Standard) loads model/list asynchronously without blocking start", tier: nil},
+		{name: "default serviceTier loads model/list asynchronously without blocking start", tier: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := codexTestNode(t)
+			p, c, f := newFakeCodex(t, n, t.TempDir())
+			release := make(chan struct{})
+			t.Cleanup(func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			})
+			f.wait = map[string]<-chan struct{}{"model/list": release}
+			f.results["thread/start"] = map[string]any{
+				"thread": map[string]any{"id": testThread},
+				"model":  "example", "serviceTier": tc.tier,
+			}
+			f.results["model/list"] = map[string]any{"data": []any{map[string]any{
+				"model": "example", "serviceTiers": []proto.ServiceTier{{ID: "priority", Name: "Fast"}},
+			}}}
+			// c.start must return immediately even while model/list is still blocked.
+			if err := c.start(t.Context(), "", p.cwd, false); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			waitFor(t, "async speed tiers populate", func() bool {
+				var row proto.Session
+				row.Model = "example"
+				c.speedRow(&row)
+				return row.ServiceTier == "default" && len(row.ServiceTiers) == 2
+			})
 		})
-	})
+	}
 }

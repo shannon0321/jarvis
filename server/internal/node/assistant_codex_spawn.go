@@ -153,7 +153,8 @@ func (n *Node) spawnCodexWithMode(id, cwd, launcher string, resume bool, mode st
 	started = true
 	p := &assistantProc{id: id, agent: "codex", launcher: launcher, cwd: cwd, cmd: cmd, stdin: pipes.Stdin, exited: make(chan struct{}),
 		born: time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution),
-		instructions: instructions, personaMCPOnly: personaMCPOnly, origin: execution.Origin}
+		processFingerprint: n.codexProcessFingerprint(launcher, execution),
+		instructions:       instructions, personaMCPOnly: personaMCPOnly, origin: execution.Origin}
 	c := &codexConn{n: n, p: p, key: key, memDir: memDir, asks: map[string]context.CancelFunc{}, files: map[string][]string{},
 		nameGates: nameGates}
 	p.cx = c

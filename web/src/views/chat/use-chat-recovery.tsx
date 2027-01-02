@@ -10,7 +10,7 @@ import { sessionCan, uuid } from "../../lib/format";
 import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallback";
 import { getSession, hubHas, useStore } from "../../lib/store";
 import { openRecap } from "../../lib/chat-lines";
-import { type ChatLine } from "../../lib/timeline-types";
+import { isRoundLine, type ChatLine, type Segment } from "../../lib/timeline-types";
 import type { Item, Session } from "../../lib/types";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { toast, useNow } from "../../ui/atoms";
@@ -18,6 +18,76 @@ import { closedRecap, closeRecap, dismissedError, dismissError, ErrorBanner, err
 import { useAssistantTurnFix } from "./conversation-model";
 import type { useChatDelivery } from "./use-chat-delivery";
 import type { useChatTurn } from "./use-chat-turn";
+
+type APIErrorLine = Extract<ChatLine, { kind: "apiError" }>;
+
+function isLocalCommandSegment(seg: Segment): boolean {
+  if (seg.answer || seg.thoughts > 0 || !seg.user || seg.user.images.length > 0 || (seg.user.files?.length ?? 0) > 0) {
+    return false;
+  }
+  const cmd = seg.user.text.trim();
+  if (cmd.startsWith("/")) return seg.steps.every((s) => s.kind === "notice");
+  if (cmd.startsWith("!")) return seg.steps.every((s) => s.kind === "notice" || (s.kind === "tool" && s.use.tool_name === "Bash"));
+  return false;
+}
+
+function normalizeErrorText(text?: string): string {
+  const raw = (text ?? "").trim();
+  const stripped = raw.startsWith("API Error:") ? raw.slice("API Error:".length)
+    : raw.startsWith("API 错误：") ? raw.slice("API 错误：".length) // i18n-ignore: legacy Hub wire text
+    : raw;
+  return stripped.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function errorTextMatches(shown: string | undefined, rawError: string): boolean {
+  const a = normalizeErrorText(shown);
+  const b = normalizeErrorText(rawError);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return Math.min(a.length, b.length) >= 8 && (a.includes(b) || b.includes(a));
+}
+
+/** Whether the chat already displays the current failed turn's error — including before trailing local commands
+ *  (/model, /usage, ! cmd) or as a plain-text Claude usage-limit reply. */
+function turnErrorAlreadyShown(lines: readonly ChatLine[], rawError: string): boolean {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.kind === "apiError") return true;
+    if (line.kind === "compact" || line.kind === "recaps") continue;
+    if (line.kind === "notice") {
+      if (errorTextMatches(line.item.text, rawError)) return true;
+      continue;
+    }
+    if (line.kind === "segment") {
+      if (errorTextMatches(line.seg.answer?.text, rawError)) return true;
+      if (line.seg.steps.some((s) => s.kind === "notice" && errorTextMatches(s.item.text, rawError))) return true;
+      if (isLocalCommandSegment(line.seg)) continue;
+      return false;
+    }
+    return false;
+  }
+  return false;
+}
+
+/** Stable identity of the last real turn preceding a tail error (never using state_since, which resets on read/restart). */
+function turnErrorAnchor(lines: readonly ChatLine[]): string {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.kind === "segment" && !isLocalCommandSegment(line.seg)) return line.id;
+    if (isRoundLine(line)) return line.id;
+  }
+  return "start";
+}
+
+function withTurnErrorKind(line: APIErrorLine, kind?: string): APIErrorLine {
+  if (kind === "user" && line.info.transient !== false) {
+    return { ...line, info: { ...line.info, transient: false } };
+  }
+  if (kind === "transient" && line.info.transient === undefined) {
+    return { ...line, info: { ...line.info, transient: true } };
+  }
+  return line;
+}
 
 type RecoveryOptions = {
   mid: string;
@@ -27,6 +97,7 @@ type RecoveryOptions = {
   lines: ChatLine[];
   items: React.RefObject<Item[]>;
   transcriptItems: Item[];
+  historyLoaded?: boolean;
   focusComposer: () => void;
   onEditLastMessage?: () => void;
   turn: Pick<ReturnType<typeof useChatTurn>, "state" | "working">;
@@ -35,7 +106,7 @@ type RecoveryOptions = {
   outgoing: number;
 };
 
-export function useChatRecovery({ mid, sid, session, isMain, lines, items, transcriptItems, focusComposer,
+export function useChatRecovery({ mid, sid, session, isMain, lines, items, transcriptItems, historyLoaded = true, focusComposer,
   onEditLastMessage, turn: { state, working }, delivery: { deliver, sendCurrent, deliveredPayloads, internalCompactIds },
   composerAccess: { canCompose, disabled: composerDisabled, stopped: stoppedLine, offline, blocked }, outgoing }: RecoveryOptions) {
   const draftKey = `${mid}/${sid}`;
@@ -50,28 +121,30 @@ export function useChatRecovery({ mid, sid, session, isMain, lines, items, trans
   // "Retry" on the error banner: sends "continue" alone, not what is in the box. Whether it went:
   // deliver can refuse without leaving a bubble (the setup gate, a row that cannot send, a refused launcher switch)
   const retry = useCallback(() => deliver({ text: t("chat-chatview.continue_text"), images: [] }, uuid()), [deliver]);
-  // When the transcript has not written a terminal apiError item (e.g. a Codex UnretriedError before rollout flush or
-  // an early start failure), surface session.turn_error through the same ErrorBanner until the transcript line lands.
-  const sessionTailError = useMemo((): Extract<ChatLine, { kind: "apiError" }> | undefined => {
-    if (lastLine?.kind === "apiError") return undefined;
+  // When the first history page has loaded and the transcript does not already show this failed turn's error
+  // (e.g. a Codex UnretriedError before rollout flush or an early start failure), surface session.turn_error through
+  // the same ErrorBanner keyed stably on the last real turn until the transcript notice lands.
+  const sessionTailError = useMemo((): APIErrorLine | undefined => {
+    if (!historyLoaded) return undefined;
     const raw = session?.turn_error?.trim();
     if (!raw || session?.turn_error_kind === "no_output" || session?.turn_error_kind === "stopped") return undefined;
+    if (turnErrorAlreadyShown(lines, raw)) return undefined;
     const parsed = parseRetryAPIError(raw);
     if (!parsed) return undefined;
-    const info =
-      session?.turn_error_kind === "user" && parsed.transient === undefined ? { ...parsed, transient: false } :
-      session?.turn_error_kind === "transient" && parsed.transient === undefined ? { ...parsed, transient: true } :
-      parsed;
-    const id = `turn-error-${lastLine?.id ?? "start"}-${session?.state_since ?? ""}`;
-    return {
+    const id = `turn-error:${turnErrorAnchor(lines)}`;
+    return withTurnErrorKind({
       kind: "apiError",
       id,
       item: { id, seq: 0, role: "system", kind: "notice", text: raw, ts: session?.state_since },
-      info,
+      info: parsed,
       count: 1,
-    };
-  }, [lastLine?.id, lastLine?.kind, session?.turn_error, session?.turn_error_kind, session?.state_since]);
-  const tailError = lastLine?.kind === "apiError" ? lastLine : sessionTailError;
+    }, session?.turn_error_kind);
+  }, [historyLoaded, lines, session?.turn_error, session?.turn_error_kind, session?.state_since]);
+  const landedTailError = useMemo(
+    () => (lastLine?.kind === "apiError" ? withTurnErrorKind(lastLine, session?.turn_error_kind) : undefined),
+    [lastLine, session?.turn_error_kind],
+  );
+  const tailError = landedTailError ?? sessionTailError;
   // a turn that failed on the refusal fallback's missing model: "Continue" would send it to the same model; the
   // main conversation's setup gate would only open its missing step, as it does for every send while it holds (`deliver`)
   const canRetry =
@@ -90,9 +163,24 @@ export function useChatRecovery({ mid, sid, session, isMain, lines, items, trans
   const errorChat = `${BASE}/${mid}/${sid}`;
   const [errorClosed, setErrorClosed] = useState(() => dismissedError(errorChat));
   const [errorRetried, setErrorRetried] = useState<string>();
+  // When the fallback banner was dismissed and the real transcript notice later lands for the same turn, carry
+  // dismissal over so the dismissed banner never comes back.
+  const landedFallbackKey = useMemo(
+    () => (landedTailError && landedTailError.count === 1 ? `turn-error:${turnErrorAnchor(lines.slice(0, -1))}#1` : undefined),
+    [landedTailError, lines],
+  );
+  useEffect(() => {
+    if (!landedTailError || !landedFallbackKey || errorClosed !== landedFallbackKey) return;
+    const canonical = errorKey(landedTailError);
+    dismissError(errorChat, canonical);
+    setErrorClosed(canonical);
+  }, [errorChat, errorClosed, landedFallbackKey, landedTailError]);
+  const isDismissed = Boolean(
+    tailError && (errorKey(tailError) === errorClosed || (landedFallbackKey !== undefined && errorClosed === landedFallbackKey)),
+  );
   const tailKey = tailError ? `${errorChat}|${errorKey(tailError)}` : "";
   const bannerError =
-    tailError && !working && canCompose && !stoppedLine && errorKey(tailError) !== errorClosed && tailKey !== errorRetried ? tailError : undefined;
+    tailError && !working && canCompose && !stoppedLine && !isDismissed && tailKey !== errorRetried ? tailError : undefined;
 
   // gone at once; a retry that did not go brings it back, as nothing else on the page could retry then
   const retryError = () => {
@@ -126,7 +214,7 @@ export function useChatRecovery({ mid, sid, session, isMain, lines, items, trans
     if (up < 0) box.scrollTop += up;
     else if (down > 0) box.scrollTop += Math.min(down, up);
   }, [bannerKey]);
-  const limitOn = limitLine ? (lines.findLast((line) => line.kind === "apiError")?.id ?? sessionTailError?.id) : undefined;
+  const limitOn = limitLine ? (sessionTailError?.id ?? lines.findLast((line) => line.kind === "apiError")?.id) : undefined;
   const compactResendCtl = useRef<AbortController | null>(null);
   const [compactingToResend, setCompactingToResend] = useState(false);
   const itemsListeners = useRef(new Set<() => void>());

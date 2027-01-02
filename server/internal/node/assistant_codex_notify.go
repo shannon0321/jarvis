@@ -43,6 +43,9 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	case appserver.ThreadSettings:
 		c.mu.Lock()
 		c.speedModel = firstNonEmpty(ev.Settings.Model, c.speedModel)
+		if ev.Settings.Effort != "" {
+			c.appliedEffort = ev.Settings.Effort
+		}
 		if tier := codex.ServiceTier(ev.Settings.ServiceTier); tier != "" {
 			c.serviceTier = tier
 			c.serviceTierRevision++

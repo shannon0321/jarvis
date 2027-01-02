@@ -135,18 +135,29 @@ func (n *Node) codexCanUpdateInPlace(p *assistantProc, launcher string, executio
 	}
 	p.mu.Lock()
 	prev := p.model
-	prevFP := p.fingerprint
+	procFP := p.processFingerprint
 	cwd := p.cwd
 	p.mu.Unlock()
-	// Verify the running process's own provider/env fingerprint still matches before reusing it.
-	if prevFP != n.executionFingerprint(launcher, prev) {
+	// Compare against the immutable spawn-time process fingerprint so composer effort updates
+	// (modes.go) never drift it while provider/env/binding changes still force a restart.
+	if procFP == "" || procFP != n.codexProcessFingerprint(launcher, execution) {
 		return false
 	}
 	// Clearing an explicit model back to the launcher default restarts so the thread does not keep the old model.
 	if execution.Model == "" && prev.Model != "" {
 		return false
 	}
-	if n.codexProcessFingerprint(launcher, prev) != n.codexProcessFingerprint(launcher, execution) {
+	// Clearing an explicit effort back to ""/"auto" restarts because turn/start omits effort on auto,
+	// which would otherwise leave the previous explicit effort sticky on the Codex thread.
+	p.cx.mu.Lock()
+	appliedEffort := p.cx.appliedEffort
+	p.cx.mu.Unlock()
+	isExplicitEffort := func(e string) bool { return e != "" && e != effortAuto }
+	nextEffort := execution.Effort
+	if !execution.UseEffort && nextEffort == "" {
+		_, nextEffort = n.modesOf(p.id)
+	}
+	if (isExplicitEffort(prev.Effort) || isExplicitEffort(appliedEffort)) && !isExplicitEffort(nextEffort) {
 		return false
 	}
 	if prev.Model != execution.Model {

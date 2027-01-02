@@ -59,6 +59,7 @@ type codexConn struct {
 	speedModel          string
 	serviceTier         string
 	serviceTierRevision uint64
+	appliedEffort       string // last non-auto effort sent to turn/start or reported on thread/settings/updated
 	models              map[string]codex.ModelEfforts
 	contextEvents       codex.ContextEvents
 	contextConfig       codex.ThreadContext

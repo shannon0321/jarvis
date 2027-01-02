@@ -99,12 +99,13 @@ type assistantProc struct {
 
 	settingsMu sync.Mutex // serializes settings until their control responses arrive
 
-	mu          sync.Mutex
-	commands    []proto.SlashCommand
-	mode        string // permission mode / effort level acknowledged by Claude (modes.go)
-	effort      string
-	model       modelExecution
-	fingerprint string
+	mu                 sync.Mutex
+	commands           []proto.SlashCommand
+	mode               string // permission mode / effort level acknowledged by Claude (modes.go)
+	effort             string
+	model              modelExecution
+	fingerprint        string
+	processFingerprint string // immutable spawn-time process-level fingerprint (codexProcessFingerprint)
 	// turnRecovery belongs to the turn currently answering on this process. A newer request may cancel the
 	// conversation-map entry, but must not rewrite this older turn's retry budget before its result arrives.
 	turnRecovery *assistantTurnRecovery

@@ -42,10 +42,10 @@ export function imageLimitError(text?: string): boolean {
   return IMAGE_LIMIT_MARKERS.some((m) => s.includes(m));
 }
 
-function fixCode(s: string): string | undefined {
+function fixCode(s: string, status?: number): string | undefined {
   if (s.includes("direct_owner_input_required")) return "direct_owner_input_required";
   if (s.includes("safeguards flagged this message") || s.includes("[frontier_llm]")) return "safeguards";
-  if ((STATUS_400.test(s) || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
+  if ((STATUS_400.test(s) || status === 400 || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
   if (imageLimitError(s)) return IMAGE_LIMIT_CODE;
   if (s.trimStart().startsWith("not logged in")) return "not_logged_in";
   if (s.includes("issue with the selected model")) return "model_route";
@@ -54,7 +54,7 @@ function fixCode(s: string): string | undefined {
 }
 
 const STATUS_RE = /^\s*(\d{3})\b/;
-const HTTP_STATUS_RE = /\bHTTP\s+(\d{3})\b/i;
+const HTTP_STATUS_RE = /\b(?:HTTP|unexpected\s+status)\s+(\d{3})\b/i;
 const RETRY_ATTEMPT_RE = /^API\s+error\s*\(\s*attempt\s+(\d+)\s*\)\s*:\s*([\s\S]*)$/i;
 const REQUEST_RE = /\b(?:req(?:uest)?(?:[ _-]?id)?)[:=\s"]+([A-Za-z0-9_-]{8,})/i;
 const SESSION_RE = /\bsession(?:[ _-]?id)?[:=\s"]+([A-Za-z0-9_:-]{6,})/i;
@@ -132,7 +132,7 @@ function describeAPIError(body: string, raw: string): APIErrorInfo {
   const m = STATUS_RE.exec(body) ?? HTTP_STATUS_RE.exec(body);
   const status = m ? Number(m[1]) : undefined;
   const normalized = body.toLowerCase();
-  const code = fixCode(normalized);
+  const code = fixCode(normalized, status);
   const [reason, transient] = explain(normalized, status, code);
   return {
     status,

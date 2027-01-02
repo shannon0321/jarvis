@@ -131,6 +131,7 @@ beforeEach(() => {
   media.fine = false;
   reply = () => json({});
   vi.mocked(toast).mockClear();
+  transcript.firstRead = true;
   transcript.items = failedTurn;
   bodies = [];
   compactCalls = [];
@@ -631,8 +632,10 @@ describe("image-limit Compact and send again (#13045)", () => {
 });
 
 describe("Codex main-chat API and turn errors", () => {
-  it("renders a Codex task_complete api_error notice in ErrorBanner without Retry on HTTP 400 and preserves it in chat on dismiss", async () => {
-    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: "400 Bad Request: invalid model", turn_error_kind: "user" };
+  const CODEX_400 = "unexpected status 400 Bad Request: invalid model parameter";
+
+  it("renders a real Codex 'unexpected status 400' api_error notice in ErrorBanner without Retry and preserves it in chat on dismiss", async () => {
+    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: CODEX_400, turn_error_kind: "user" };
     transcript.items = [
       msg("u1", 1, "user", "帮我检查一下"),
       {
@@ -640,9 +643,9 @@ describe("Codex main-chat API and turn errors", () => {
         seq: 2,
         role: "system",
         kind: "notice",
-        text: "API 错误：400 Bad Request: invalid model",
+        text: `API 错误：${CODEX_400}`,
         ts: "2026-11-12T08:00:01Z",
-        facets: { notice: { code: "api_error", severity: "error", args: { error: "400 Bad Request: invalid model" } } },
+        facets: { notice: { code: "api_error", severity: "error", args: { error: CODEX_400 } } },
       } as Item,
     ];
     await draw(true);
@@ -658,8 +661,55 @@ describe("Codex main-chat API and turn errors", () => {
     expect(inChat()!.textContent).toContain(t("lib-api-errors.bad_request"));
   });
 
-  it("falls back to session.turn_error in ErrorBanner when no apiError transcript item has landed yet, and deduplicates once it lands", async () => {
-    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: "400 Bad Request: invalid model", turn_error_kind: "user", state_since: "2026-11-12T08:00:01Z" };
+  it("applies turn_error_kind=user to landed notices without status codes while preserving Retry for tool_search_unsupported", async () => {
+    // Opaque Codex user-class error (no HTTP status in body) must not offer Retry when turn_error_kind is "user".
+    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: "model context exceeded", turn_error_kind: "user" };
+    transcript.items = [
+      msg("u1", 1, "user", "帮我分析"),
+      {
+        id: "line2#0",
+        seq: 2,
+        role: "system",
+        kind: "notice",
+        text: "API 错误：model context exceeded",
+        ts: "2026-11-12T08:00:01Z",
+        facets: { notice: { code: "api_error", severity: "error", args: { error: "model context exceeded" } } },
+      } as Item,
+    ];
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(button(banner(), "重试")).toBeUndefined();
+
+    // tool_search_unsupported still offers Retry even with HTTP 400 and turn_error_kind="user".
+    act(() => root.unmount());
+    root = createRoot(host);
+    localStorage.clear();
+    captured.session = {
+      ...IDLE,
+      assistant: true,
+      turn_error: "unexpected status 400 tools.3.defer_loading: Extra inputs are not permitted",
+      turn_error_kind: "user",
+      turn_error_code: "tool_search_unsupported",
+    };
+    transcript.items = [
+      msg("u2", 1, "user", "帮我分析"),
+      msg("e2", 2, "assistant", "API Error: 400 tools.3.defer_loading: Extra inputs are not permitted"),
+    ];
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(button(banner(), "重试")).toBeDefined();
+  });
+
+  it("waits for first history load before showing session.turn_error fallback and keeps dismissal across state_since changes and notice arrival", async () => {
+    // Cold open before initial history page finishes: must not flash the fallback banner.
+    transcript.firstRead = false;
+    transcript.items = [];
+    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: CODEX_400, turn_error_kind: "user", state_since: "2026-11-12T08:00:01Z" };
+    await draw(true);
+    expect(banner()).toBeNull();
+
+    // Once the first history page finishes (without the rollout notice yet), the fallback banner appears.
+    transcript.firstRead = true;
     transcript.items = [msg("u1", 1, "user", "帮我检查一下")];
     await draw(true);
     expect(banner()).not.toBeNull();
@@ -667,7 +717,16 @@ describe("Codex main-chat API and turn errors", () => {
     expect(button(banner(), "重试")).toBeUndefined();
     expect(inChat()).toBeNull();
 
-    // Once the rollout's api_error notice lands, there is still exactly one ErrorBanner (zero duplication).
+    // Dismissing the fallback persists stably even when state_since resets (unread->idle / hub restart).
+    act(() => banner()!.querySelector<HTMLButtonElement>('[aria-label="关闭错误提示"]')!.click());
+    await flush();
+    expect(banner()).toBeNull();
+
+    captured.session = { ...captured.session, state_since: "2026-11-12T08:05:00Z" };
+    await draw(true);
+    expect(banner()).toBeNull();
+
+    // When the real rollout api_error notice later lands for the same turn, dismissal carries over so the banner does not come back.
     transcript.items = [
       msg("u1", 1, "user", "帮我检查一下"),
       {
@@ -675,13 +734,68 @@ describe("Codex main-chat API and turn errors", () => {
         seq: 2,
         role: "system",
         kind: "notice",
-        text: "API 错误：400 Bad Request: invalid model",
+        text: `API 错误：${CODEX_400}`,
         ts: "2026-11-12T08:00:01Z",
-        facets: { notice: { code: "api_error", severity: "error", args: { error: "400 Bad Request: invalid model" } } },
+        facets: { notice: { code: "api_error", severity: "error", args: { error: CODEX_400 } } },
       } as Item,
     ];
     await draw(true);
-    expect(host.querySelectorAll("[data-chat-dock] [data-error-banner]")).toHaveLength(1);
-    expect(inChat()).toBeNull();
+    expect(banner()).toBeNull();
+    expect(inChat()).not.toBeNull();
+    expect(inChat()!.textContent).toContain(t("lib-api-errors.bad_request"));
+  });
+
+  it("suppresses the session.turn_error fallback when the chat already displays the error before local commands or as a plain-text Claude limit", async () => {
+    // 1. Failed turn followed by local commands (/usage, /model, ! git status): error card is already in chat; no duplicate banner.
+    captured.session = { ...IDLE, assistant: true, turn_error: OVERLOADED, turn_error_kind: "transient" };
+    transcript.items = [
+      msg("u1", 1, "user", "帮我看看"),
+      msg("e1", 2, "assistant", OVERLOADED),
+      msg("u2", 3, "user", "/usage"),
+      { id: "n2", seq: 4, role: "system", kind: "notice", text: "Session usage: 42%", ts: "2026-11-12T08:00:05Z" } as Item,
+      msg("u3", 5, "user", "/model opus"),
+      { id: "n3", seq: 6, role: "system", kind: "notice", text: "Set model to Opus", ts: "2026-11-12T08:00:06Z" } as Item,
+      msg("u4", 7, "user", "! git status"),
+      { id: "t4", seq: 8, role: "assistant", kind: "tool_use", tool_use_id: "b1", tool_name: "Bash", tool_input: { command: "git status" }, ts: "2026-11-12T08:00:07Z" } as Item,
+      { id: "r4", seq: 9, role: "user", kind: "tool_result", tool_use_id: "b1", text: "clean", ts: "2026-11-12T08:00:08Z" } as Item,
+    ];
+    await draw(true);
+    expect(banner()).toBeNull();
+    expect(host.querySelectorAll("[data-chat-content] [data-error-notice]")).toHaveLength(1);
+
+    // 2. Plain-text Claude session limit reply already shown as an assistant bubble: no duplicate banner.
+    const claudeLimit = "You've hit your session limit · resets 4:20pm (UTC)";
+    captured.session = { ...IDLE, assistant: true, turn_error: claudeLimit, turn_error_kind: "usage_limit" };
+    transcript.items = [
+      msg("u5", 1, "user", "继续做"),
+      msg("a5", 2, "assistant", claudeLimit),
+    ];
+    await draw(true);
+    expect(banner()).toBeNull();
+  });
+
+  it("assigns usage-limit countdown to the fallback banner rather than an older apiError line", async () => {
+    const resetsAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    captured.session = {
+      ...IDLE,
+      assistant: true,
+      agent: "codex",
+      turn_error: "You've hit your usage limit.",
+      turn_error_kind: "usage_limit",
+      turn_error_resets_at: resetsAt,
+    };
+    transcript.items = [
+      msg("u1", 1, "user", "先看下第一轮"),
+      msg("e1", 2, "assistant", OVERLOADED),
+      msg("u2", 3, "user", "再看下第二轮"),
+      msg("a2", 4, "assistant", "完成了。"),
+      msg("u3", 5, "user", "第三轮触发限额"),
+    ];
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(banner()!.textContent).toContain("额度");
+    // The older 529 error card in the chat must keep its own overloaded text, not be replaced by the usage limit line.
+    expect(inChat()).not.toBeNull();
+    expect(inChat()!.textContent).toContain(t("lib-api-errors.overloaded"));
   });
 });

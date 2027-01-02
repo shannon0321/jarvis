@@ -123,8 +123,6 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		n.pathsAt[res.Thread.ID] = time.Now()
 	}
 	n.mu.Unlock()
-	serviceTierRaw := strings.TrimSpace(string(res.ServiceTier))
-	hasServiceTier := serviceTierRaw != "" && serviceTierRaw != "null"
 	if tier != "" && !resume {
 		c.loadSpeedModels(ctx)
 		c.mu.Lock()
@@ -133,8 +131,9 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		if !applied {
 			return serviceTierRefusal(ctx, "assistant_service_tier_refused")
 		}
-	} else if hasServiceTier {
-		// Load speed tiers asynchronously so cold start and resume never block on model/list.
+	} else if len(res.ServiceTier) != 0 {
+		// Load speed tiers asynchronously so cold start and resume never block on model/list
+		// while Standard-tier ("serviceTier": null) Codex threads still advertise service_tiers.
 		go c.loadSpeedModelsAsync()
 	}
 	if c.nameGates != nil { // larkCheck records what it confirmed under this id (p.id): the addresses stand for it from now on
@@ -278,6 +277,9 @@ func (c *codexConn) deliver(ctx context.Context, turnPrefix, text string, images
 		return err
 	}
 	c.mu.Lock()
+	if effort != "" && effort != effortAuto {
+		c.appliedEffort = effort
+	}
 	// Native events may have completed this turn or started its successor
 	// while the request was waiting for its response.
 	if res.Turn.ID != "" && c.lastTurnID == last && c.lastTurnID != res.Turn.ID && (c.turnID == turn || c.turnID == "") {

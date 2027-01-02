@@ -33,8 +33,9 @@ type fakeAppServer struct {
 	replies map[string]codexMessage
 	waiting map[string]chan codexMessage
 	ended   chan struct{}
-	results map[string]any    // method → result
-	errors  map[string]string // method → error message, instead of a result
+	results map[string]any             // method → result
+	errors  map[string]string          // method → error message, instead of a result
+	wait    map[string]<-chan struct{} // optional gate held before answering a method
 }
 
 func (f *fakeAppServer) serve(r io.Reader) {
@@ -61,7 +62,11 @@ func (f *fakeAppServer) serve(r io.Reader) {
 		f.got = append(f.got, m)
 		res, ok := f.results[m.Method]
 		fail, failing := f.errors[m.Method]
+		gate := f.wait[m.Method]
 		f.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		if len(m.ID) > 0 && failing {
 			f.push(map[string]any{"id": m.ID, "error": map[string]any{"code": -32000, "message": fail}})
 			continue
@@ -1216,9 +1221,15 @@ func TestAssistantCodexInPlaceModelSwitchSkipsRestart(t *testing.T) {
 	initial := modelExecution{Model: "model-a", Effort: "medium", UseEffort: true, Fingerprint: "fp-a"}
 	p.model = initial
 	p.fingerprint = n.executionFingerprint("cx_test", initial)
+	p.processFingerprint = n.codexProcessFingerprint("cx_test", initial)
 	n.procs[testThread] = p
 	n.state.Put(testThread, sessions.Record{Launcher: "cx_test", Cwd: cwd, OriginKnown: true, Model: "model-a", ModelEffort: "medium", ModelFingerprint: "fp-a"})
 
+	// Composer effort updates (modes.go) mutate p.model.Effort without updating p.fingerprint;
+	// immutable processFingerprint keeps codexCanUpdateInPlace working on the next model switch.
+	if err := n.setModes(t.Context(), testThread, "", "high"); err != nil {
+		t.Fatalf("setModes: %v", err)
+	}
 	switched := modelExecution{Model: "model-b", Effort: "high", UseEffort: true, Fingerprint: "fp-b"}
 	id, err := n.assistantSend(t.Context(), testThread, cwd, "cx_test", "hello on model b", nil, proto.ModeBypass, "high", switched)
 	if err != nil || id != testThread {
@@ -1244,9 +1255,28 @@ func TestAssistantCodexInPlaceModelSwitchSkipsRestart(t *testing.T) {
 	if turn["model"] != "model-b" || turn["effort"] != "high" {
 		t.Fatalf("turn/start did not carry switched selection: %v", turn)
 	}
+	// Clearing an explicit effort back to "" or "auto" must force a restart so sticky thread effort is not retained.
+	for _, clearEffort := range []string{"", effortAuto} {
+		cleared := modelExecution{Model: "model-b", Effort: clearEffort, UseEffort: true, Fingerprint: "fp-clear"}
+		if n.codexCanUpdateInPlace(p, "cx_test", cleared) {
+			t.Fatalf("clearing explicit effort to %q must not reuse the live Codex thread", clearEffort)
+		}
+	}
+	// Even after setModes overwrites p.model.Effort to "auto", appliedEffort from the prior turn still forces a restart.
+	if err := n.setModes(t.Context(), testThread, "", effortAuto); err != nil {
+		t.Fatalf("setModes auto: %v", err)
+	}
+	clearedAuto := modelExecution{Model: "model-b", Effort: effortAuto, UseEffort: true, Fingerprint: "fp-auto"}
+	if n.codexCanUpdateInPlace(p, "cx_test", clearedAuto) {
+		t.Fatal("setModes(auto) after explicit effort turn must still force a restart")
+	}
 	// Changing managed provider credentials still requires a process restart.
 	n.setManaged([]proto.ManagedLauncher{{Name: "cx_test", Agent: "codex", BaseURL: "https://a.example.com/v1", APIKey: "k1"}})
+	p.mu.Lock()
+	p.model = switched
 	p.fingerprint = n.executionFingerprint("cx_test", switched)
+	p.processFingerprint = n.codexProcessFingerprint("cx_test", switched)
+	p.mu.Unlock()
 	n.setManaged([]proto.ManagedLauncher{{Name: "cx_test", Agent: "codex", BaseURL: "https://b.example.com/v1", APIKey: "k2"}})
 	if n.codexCanUpdateInPlace(p, "cx_test", switched) {
 		t.Fatal("managed provider change must not reuse the old Codex process")

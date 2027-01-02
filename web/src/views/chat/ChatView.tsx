@@ -129,7 +129,8 @@ function Conversation({ mid, sid, starting: launching, inPage, embedded,
     isMain, embedded, clears: chat.clears, session, named: chat.gone ? archivedHere : named, away, items: tailItems,
   });
   const recovery = useChatRecovery({
-    mid, sid, session, isMain, lines: projection.latestLines, items: tailItems, transcriptItems: latest.items, focusComposer: focus.focusComposer,
+    mid, sid, session, isMain, lines: projection.latestLines, items: tailItems, transcriptItems: latest.items,
+    historyLoaded: latest.firstRead, focusComposer: focus.focusComposer,
     onEditLastMessage: messageActions.onEditLastMessage, turn, delivery, outgoing,
     composerAccess: { canCompose: chat.canCompose, disabled: chat.composerDisabled, stopped, offline: Boolean(offlineLine), blocked: Boolean(gate.blocked) },
   });
