@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/modelproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -222,17 +224,9 @@ func projectedDefault(def string, efforts []string) string {
 	return p[0]
 }
 
-// providerEffortVocab is the thinking levels a provider's agent or API takes: a direct API connection none and
-// Claude Code's (purposes send "off" / "none" as no thinking; ai.ApplyReasoningEffort), a Codex launcher Codex's
-// (proto.CodexEffortLevels), every other launcher Claude Code's (proto.EffortLevels).
+// providerEffortVocab is the thinking levels a provider's agent or API takes, read directly from harnesspolicy.
 func providerEffortVocab(kind, agent string) []string {
-	switch {
-	case kind == "api":
-		return append([]string{"none"}, proto.EffortLevels...)
-	case agent == "codex":
-		return proto.CodexEffortLevels
-	}
-	return proto.EffortLevels
+	return harnesspolicy.EffortVocabOf(kind, agent)
 }
 
 // settleSavedEfforts keeps m's levels in the words vocab takes (providerEffortVocab) as a provider is saved:
@@ -307,14 +301,11 @@ func mergeModelMeta(first, next proto.ProviderModel) proto.ProviderModel {
 	return first
 }
 
-// capabilityProtocol is the protocol a gateway's capability report is asked about: the one the provider's
-// requests go on (a Codex launcher's Responses whatever its stored api).
+// capabilityProtocol is the protocol a gateway's capability report is asked about, resolved through modelproto
+// and harnesspolicy (zero per-CLI special cases).
 func (t probeTarget) capabilityProtocol() string {
-	switch {
-	case t.agent == "codex" || t.api == "responses":
-		return "responses"
-	case t.api == "chat":
-		return "chat_completions"
+	if d, ok := modelproto.Resolve(t.effectiveProtocol()); ok {
+		return d.CapabilityProtocol()
 	}
 	return "messages"
 }

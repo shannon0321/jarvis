@@ -102,9 +102,7 @@ func TestManageLaunchersSetsEditorFieldsDirectly(t *testing.T) {
 		t.Fatalf("get = %s", get)
 	}
 	for _, bad := range []string{`"proxy":"http://user:pass@proxy.example.com"`, `"timeout_ms":-1`, `"effort":"loud"`, `"models":[{"id":"a"},{"id":"a"}]`} {
-		if res := call(`{"key":"launchers","action":"set","value":{"name":"gw",` + bad + `}}`); !res.IsError || toolResultText(res) != "invalid_launcher_settings" {
-			t.Fatalf("set %s: %v %s", bad, res.IsError, toolResultText(res))
-		}
+		assertStructuredValidationError(t, "set "+bad, call(`{"key":"launchers","action":"set","value":{"name":"gw",`+bad+`}}`), "validation_failed")
 	}
 }
 
@@ -205,13 +203,15 @@ func TestManageLaunchersOwnerTypesHeaderEnvAndComputerKeysOnTheCard(t *testing.T
 	// Names are checked before any card: a reserved header, a bad variable name, an unknown computer.
 	shown = proto.Interaction{}
 	for _, bad := range []string{`"header_names":["Authorization"]`, `"env_names":["1BAD"]`, `"machine_key_modes":{"elsewhere":"owner"}`} {
-		if res := call(`{"key":"launchers","action":"set","value":{"name":"gw",` + bad + `}}`); toolResultText(res) != "invalid_launcher_settings" || shown.ID != "" {
-			t.Fatalf("%s: %s", bad, toolResultText(res))
+		assertStructuredValidationError(t, bad, call(`{"key":"launchers","action":"set","value":{"name":"gw",`+bad+`}}`), "validation_failed")
+		if shown.ID != "" {
+			t.Fatalf("%s opened card %q", bad, shown.ID)
 		}
 	}
 	for _, bad := range []string{`"header_names":["X-A","x-a"]`, `"env_names":["A","A"]`} {
-		if res := call(`{"key":"launchers","action":"set","value":{"name":"gw",` + bad + `}}`); toolResultText(res) != "invalid_launcher_request" || shown.ID != "" {
-			t.Fatalf("%s: %s", bad, toolResultText(res))
+		assertStructuredValidationError(t, bad, call(`{"key":"launchers","action":"set","value":{"name":"gw",`+bad+`}}`), "validation_failed")
+		if shown.ID != "" {
+			t.Fatalf("%s opened card %q", bad, shown.ID)
 		}
 	}
 }
@@ -245,9 +245,7 @@ func TestManageLaunchersRestoresAHiddenLauncher(t *testing.T) {
 		t.Fatalf("hidden after hiding = %v", hidden)
 	}
 	for _, bad := range []string{`{"key":"launchers","action":"restore"}`, `{"key":"launchers","action":"restore","value":{"name":"fast","display_name":"x"}}`} {
-		if res := call(bad); toolResultText(res) != "invalid_launcher_request" {
-			t.Fatalf("%s: %s", bad, toolResultText(res))
-		}
+		assertStructuredValidationError(t, bad, call(bad), "invalid_request")
 	}
 }
 
@@ -310,14 +308,18 @@ func TestManageLaunchersImportsAShellAliasOnTheOwnersCard(t *testing.T) {
 	}
 	for raw, want := range map[string]string{
 		`{"key":"launchers","action":"import","value":{"machine":"box","alias":"plain"}}`:         "import_alias_not_found",
-		`{"key":"launchers","action":"import","value":{"machine":"box","hide_aliases":true}}`:     "invalid_launcher_request",
-		`{"key":"launchers","action":"import","value":{"alias":"glm"}}`:                           "invalid_launcher_request",
-		`{"key":"launchers","action":"import","value":{"machine":"box","providers":["glm"]}}`:     "invalid_launcher_request",
 		`{"key":"launchers","action":"import","value":{"machine":"box","api_key":"example-key"}}`: "secret_in_arguments",
 	} {
 		if res := call(raw); !res.IsError || toolResultText(res) != want {
 			t.Fatalf("%s: %s, want %s", raw, toolResultText(res), want)
 		}
+	}
+	for _, bad := range []string{
+		`{"key":"launchers","action":"import","value":{"machine":"box","hide_aliases":true}}`,
+		`{"key":"launchers","action":"import","value":{"alias":"glm"}}`,
+		`{"key":"launchers","action":"import","value":{"machine":"box","providers":["glm"]}}`,
+	} {
+		assertStructuredValidationError(t, bad, call(bad), "invalid_request")
 	}
 	unavailable = true
 	if res := call(`{"key":"launchers","action":"import","value":{"machine":"box"}}`); toolResultText(res) != "launcher_import_unavailable" {

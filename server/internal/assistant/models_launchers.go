@@ -10,6 +10,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/extwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -74,6 +75,11 @@ type LauncherView struct {
 	ContextPolicy        *proto.ContextPolicy                    `json:"context_policy,omitempty"`
 	ModelContextPolicies map[string]proto.ContextPolicy          `json:"model_context_policies,omitempty"`
 	ContextModels        map[string]proto.ModelContextCapability `json:"context_models,omitempty"`
+
+	EndpointID     string         `json:"endpoint_id,omitempty"`
+	Harness        string         `json:"harness,omitempty"`
+	Protocol       string         `json:"protocol,omitempty"`
+	HarnessOptions map[string]any `json:"harness_options,omitempty"`
 
 	Kind                   string                  `json:"kind,omitempty"`
 	Agent                  string                  `json:"agent,omitempty"`
@@ -155,7 +161,20 @@ func launcherView(l storedLauncher) LauncherView {
 	if l.Catalog != nil {
 		contextModels = l.Catalog.ContextModels
 	}
-	return LauncherView{ContextPolicy: l.ContextPolicy, ModelContextPolicies: l.ModelContextPolicies, ContextModels: contextModels, Kind: l.Kind, Agent: l.Agent, AgentType: l.AgentType(), API: l.API, Name: l.Name, DisplayName: l.DisplayName, Source: "persona", BaseURL: l.BaseURL, Model: l.Model, SmallModel: l.SmallModel,
+	desc, _ := harnesspolicy.ResolveHarness(l.Kind, l.Agent)
+	harnessID := desc.ID
+	if harnessID == "" {
+		harnessID = l.AgentType()
+	}
+	protocol := proto.NormalizeProtocolID(l.API)
+	if protocol == "" {
+		protocol = harnesspolicy.DefaultProtocolOf(harnessID, l.BaseURL)
+	}
+	epID := l.EndpointID
+	if epID == "" && l.Name != "" {
+		epID = models.DefaultEndpointID(l.Name)
+	}
+	return LauncherView{ContextPolicy: l.ContextPolicy, ModelContextPolicies: l.ModelContextPolicies, ContextModels: contextModels, EndpointID: epID, Harness: harnessID, Protocol: string(protocol), HarnessOptions: l.HarnessOptions, Kind: l.Kind, Agent: l.Agent, AgentType: l.AgentType(), API: l.API, Name: l.Name, DisplayName: l.DisplayName, Source: "persona", BaseURL: l.BaseURL, Model: l.Model, SmallModel: l.SmallModel,
 		SubagentModel: l.SubagentModel, CustomModel: l.CustomModel, CustomModelName: l.CustomModelName,
 		CustomModelDescription: l.CustomModelDescription, Args: l.Args, HasKey: l.KeySealed != "", Auth: l.Auth,
 		Models: l.Models, OpusModel: l.OpusModel, SonnetModel: l.SonnetModel, HaikuModel: l.HaikuModel, FableModel: l.FableModel,
@@ -265,6 +284,32 @@ func (s *Service) storedLaunchersKnown(ctx context.Context) ([]storedLauncher, b
 	st := s.store()
 	if st == nil {
 		return nil, true // no database configured: no managed launchers, as before
+	}
+	if _, ok := st.(models.EndpointStore); ok {
+		if m, hasMemo := ctx.Value(settingsMemoKey{}).(*settingsMemo); hasMemo {
+			m.mu.Lock()
+			v, hit := m.vals[launchersManagedKey]
+			m.mu.Unlock()
+			if hit {
+				var cached []storedLauncher
+				if !v.found {
+					return nil, true
+				}
+				return cached, json.Unmarshal(v.raw, &cached) == nil
+			}
+		}
+		list, err := s.catalog.ReadStoredLaunchers(ctx)
+		if err != nil {
+			return nil, false
+		}
+		if m, hasMemo := ctx.Value(settingsMemoKey{}).(*settingsMemo); hasMemo {
+			if raw, err := json.Marshal(list); err == nil {
+				m.mu.Lock()
+				m.vals[launchersManagedKey] = memoVal{raw: raw, found: true}
+				m.mu.Unlock()
+			}
+		}
+		return list, true
 	}
 	var list []storedLauncher
 	if _, err := memoSetting(ctx, st, launchersManagedKey, &list); err != nil {

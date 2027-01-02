@@ -92,11 +92,13 @@ type Profile struct {
 // value the node or the owner's shell holds.
 const AutoCompactOverrideEnv = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 
-// Launch holds the selected AGY invocation and the program that runs it.
+// Launch holds the selected AGY invocation, the program that runs it, and optional isolated overlays.
 type Launch struct {
-	Binary     string
-	Args       []string `json:",omitempty"`
-	Invocation string   `json:",omitempty"`
+	Binary          string         `json:",omitempty"`
+	Args            []string       `json:",omitempty"`
+	Invocation      string         `json:",omitempty"`
+	SettingsOverlay map[string]any `json:",omitempty"`
+	AdminSettings   []byte         `json:",omitempty"`
 }
 
 type launchSpec struct {
@@ -353,8 +355,16 @@ func (m *Manager) prepare(dir, workspace string, launch Launch, binding *Binding
 	if err := writeJSON(config, map[string]any{"mcpServers": servers}); err != nil {
 		return err
 	}
-	if err := writeSettings(settingsPath(runtime.GOOS, dir), filepath.Join(m.config.Data, "settings.json"), profile); err != nil {
+	if err := writeSettings(settingsPath(runtime.GOOS, dir), filepath.Join(m.config.Data, "settings.json"), profile, launch.SettingsOverlay); err != nil {
 		return err
+	}
+	adminPath := filepath.Join(dir, "admin_settings.json")
+	if len(launch.AdminSettings) > 0 {
+		if err := managerconf.WriteFileAtomic(adminPath, launch.AdminSettings, 0o600); err != nil {
+			return err
+		}
+	} else {
+		_ = os.Remove(adminPath)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "agy.log"), nil, 0o600); err != nil {
 		return err
@@ -393,7 +403,7 @@ const personaToolGrant = "mcp(persona/*)"
 // writeSettings gives the server the owner's settings with the session's
 // permission policy: approvals go through Persona, as with the native preset
 // that asks before edits and commands.
-func writeSettings(path, owner string, profile Profile) error {
+func writeSettings(path, owner string, profile Profile, overlays ...map[string]any) error {
 	settings := map[string]any{}
 	raw, err := os.ReadFile(owner)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -402,6 +412,11 @@ func writeSettings(path, owner string, profile Profile) error {
 	if trimmed := strings.TrimSpace(string(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))); trimmed != "" {
 		if err := json.Unmarshal([]byte(trimmed), &settings); err != nil {
 			return fmt.Errorf("read Antigravity settings: %w", err)
+		}
+	}
+	for _, overlay := range overlays {
+		for k, v := range overlay {
+			settings[k] = v
 		}
 	}
 	settings["agentMode"] = ""

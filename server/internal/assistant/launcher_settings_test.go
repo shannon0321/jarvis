@@ -179,7 +179,7 @@ func TestManagedLauncherSettingsNativeOwnerAndDiscovery(t *testing.T) {
 	for _, args := range []string{`{"key":"launchers","action":"list"}`, `{"key":"launchers","action":"get","value":{"name":"sample"}}`} {
 		read := call(args)
 		text := modelGroupResultText(read)
-		if read.IsError || !strings.Contains(text, `"api_key":"set"`) || !strings.Contains(text, `"model_count":2`) || !strings.Contains(text, `"own_service":"skip"`) {
+		if read.IsError || !strings.Contains(text, `"api_key":"set"`) || !strings.Contains(text, `"model_count":2`) || !strings.Contains(text, `"own_service":"use"`) {
 			t.Fatal("missing safe fields")
 		}
 		for _, v := range []string{testPassword, l.KeySealed, "key_sealed", "headers_sealed"} {
@@ -400,9 +400,9 @@ func TestManagedLauncherSettingsOwnServiceSelectedDefaultAndToggle(t *testing.T)
 		}
 	}
 
-	// Invalid own_service on set is refused cleanly without mutating state.
+	// Invalid own_service on set is refused cleanly with a structured validation error without mutating state.
 	bad := call(`{"key":"launchers","action":"set","value":{"name":"selected-skip","own_service":"invalid"}}`)
-	if !bad.IsError || modelGroupResultText(bad) != "invalid_launcher_settings" {
+	if !bad.IsError || !strings.Contains(modelGroupResultText(bad), `"invalid_own_service"`) {
 		t.Fatalf("invalid set own_service: err=%v text=%q", bad.IsError, modelGroupResultText(bad))
 	}
 	if l, ok := ft.s.managedNamed(ctx, "selected-skip"); !ok || l.OwnService != proto.OwnServiceUse {

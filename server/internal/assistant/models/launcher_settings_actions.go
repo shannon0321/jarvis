@@ -24,13 +24,27 @@ func (d *Domain) launcherExtras(ctx context.Context, call assistantwire.ToolCall
 	}
 	if req, isImport, ok := parseImport(raw); isImport {
 		if !ok {
-			return proto.TextResult("invalid_launcher_request", true), true
+			return ValidationToolResult(&proto.ValidationError{
+				Code: "invalid_request",
+				Issues: []proto.ValidationIssue{{
+					Field:   "value",
+					Code:    "invalid_import_request",
+					Message: "import requires {\"machine\":\"<id>\",\"alias\"?:...,\"hide_aliases\"?:bool} (hide_aliases requires alias).",
+				}},
+			}), true
 		}
 		return d.importShellAlias(ctx, call, req, c, lang), true
 	}
 	if name, isRestore, ok := parseRestore(raw); isRestore {
 		if !ok {
-			return proto.TextResult("invalid_launcher_request", true), true
+			return ValidationToolResult(&proto.ValidationError{
+				Code: "invalid_request",
+				Issues: []proto.ValidationIssue{{
+					Field:   "value.name",
+					Code:    "invalid_restore_request",
+					Message: "restore requires {\"name\":\"<launcher>\"} or id.",
+				}},
+			}), true
 		}
 		return d.restoreHidden(ctx, c, name), true
 	}

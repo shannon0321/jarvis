@@ -22,6 +22,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/launcherdiag"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/modelproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -32,10 +33,24 @@ func writeModelSettingsError(w http.ResponseWriter, status int, err error) {
 		apierr.WriteBody(w, http.StatusBadRequest, body)
 		return
 	}
+	var ve *proto.ValidationError
+	if errors.As(err, &ve) {
+		body := apierr.CodeBody(w, http.StatusBadRequest, cmp.Or(ve.Code, "validation_failed"), err)
+		body["issues"] = ve.Issues
+		apierr.WriteBody(w, http.StatusBadRequest, body)
+		return
+	}
 	apierr.Write(w, status, err)
 }
 
 func (s *Service) launcherRoutes() {
+	s.handle("GET /api/v1/launchers/descriptors", func(w http.ResponseWriter, _ *http.Request) {
+		apierr.WriteJSON(w, map[string]any{
+			"descriptors": harnesspolicy.Descriptors(),
+			"protocols":   modelproto.Summaries(),
+		})
+	})
+	s.endpointRoutes()
 	s.handle("GET /api/v1/launchers", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), launcherSyncTimeout+5*time.Second)
 		defer cancel()
@@ -346,6 +361,271 @@ func (s *Service) launcherRoutes() {
 			return
 		}
 		apierr.WriteJSON(w, map[string]any{"ok": true})
+	})
+}
+
+func (s *Service) endpointSpecView(ep models.StoredEndpoint, bindings []string) proto.EndpointSpec {
+	var headerNames []string
+	if ep.HeadersSealed != "" {
+		if raw, err := s.openKey(ep.HeadersSealed); err == nil {
+			for _, h := range models.ParseHeaders(raw) {
+				headerNames = append(headerNames, h[0])
+			}
+		}
+	}
+	return ep.Spec(headerNames, bindings)
+}
+
+type endpointInput struct {
+	ID             string                      `json:"id"`
+	DisplayName    *string                     `json:"display_name"`
+	BaseURL        *string                     `json:"base_url"`
+	Protocol       *string                     `json:"protocol"`
+	ProtocolRoutes map[proto.ProtocolID]string `json:"protocol_routes"`
+	Auth           *string                     `json:"auth"`
+	APIKey         *string                     `json:"api_key"`
+	Headers        *string                     `json:"headers"`
+	Env            *string                     `json:"env"`
+	Proxy          *string                     `json:"proxy"`
+	NoProxy        *string                     `json:"no_proxy"`
+	TimeoutMS      *int                        `json:"timeout_ms"`
+	Models         *[]proto.ProviderModel      `json:"models"`
+	ViaMachine     *string                     `json:"via_machine"`
+}
+
+func (s *Service) endpointRoutes() {
+	s.handle("GET /api/v1/provider-endpoints", func(w http.ResponseWriter, r *http.Request) {
+		eps, byEP, err := s.catalog.ReadEndpoints(r.Context())
+		if err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		out := make([]proto.EndpointSpec, 0, len(eps))
+		for _, ep := range eps {
+			out = append(out, s.endpointSpecView(ep, byEP[ep.ID]))
+		}
+		apierr.WriteJSON(w, map[string]any{"endpoints": out})
+	})
+	s.handle("GET /api/v1/provider-endpoints/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		eps, byEP, err := s.catalog.ReadEndpoints(r.Context())
+		if err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		for _, ep := range eps {
+			if ep.ID == id {
+				apierr.WriteJSON(w, map[string]any{"endpoint": s.endpointSpecView(ep, byEP[ep.ID])})
+				return
+			}
+		}
+		apierr.Write(w, http.StatusNotFound, errors.New("no such endpoint"))
+	})
+	saveEndpoint := func(w http.ResponseWriter, r *http.Request, isUpdate bool) {
+		var in endpointInput
+		if err := decodeBody(w, r, &in, 1<<20); err != nil {
+			writeBodyErr(w, err, err)
+			return
+		}
+		ctx := r.Context()
+		if isUpdate {
+			in.ID = r.PathValue("id")
+		} else {
+			in.ID = strings.TrimSpace(in.ID)
+			if in.ID == "" && in.BaseURL != nil {
+				if host := models.GatewayHost(*in.BaseURL); host != "" {
+					in.ID = "ep_" + strings.NewReplacer(".", "-", ":", "-").Replace(host)
+				}
+			}
+		}
+		if !models.ValidManagedLauncherName(strings.TrimPrefix(in.ID, "ep_")) && !models.ValidManagedLauncherName(in.ID) {
+			writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+				Code:   "validation_failed",
+				Issues: []proto.ValidationIssue{{Field: "id", Code: "invalid_id", Message: "Endpoint id must be a valid ASCII identifier."}},
+			})
+			return
+		}
+		s.models.mu.Lock()
+		existing, err := s.catalog.ReadEndpoint(ctx, in.ID)
+		if err != nil {
+			s.models.mu.Unlock()
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		if isUpdate && existing == nil {
+			s.models.mu.Unlock()
+			apierr.Write(w, http.StatusNotFound, errors.New("no such endpoint"))
+			return
+		}
+		if !isUpdate && existing != nil {
+			s.models.mu.Unlock()
+			apierr.Write(w, http.StatusConflict, errors.New("endpoint already exists"))
+			return
+		}
+		now := time.Now().UTC()
+		ep := models.StoredEndpoint{ID: in.ID, Created: now, Updated: now}
+		if existing != nil {
+			ep = *existing
+			ep.Updated = now
+		}
+		if in.DisplayName != nil {
+			ep.DisplayName = strings.TrimSpace(*in.DisplayName)
+		}
+		if in.Protocol != nil {
+			if p := strings.TrimSpace(*in.Protocol); p != "" {
+				drv, ok := modelproto.Resolve(p)
+				if !ok {
+					s.models.mu.Unlock()
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code: "validation_failed",
+						Issues: []proto.ValidationIssue{{
+							Field: "protocol", Code: "unknown_protocol", Message: "Unknown protocol " + strconv.Quote(p) + ".",
+							AllowedValues: modelproto.IDStrings(),
+						}},
+					})
+					return
+				}
+				ep.Protocol = drv.ID()
+			}
+		}
+		if in.BaseURL != nil {
+			if err := models.CheckGateway(*in.BaseURL); err != nil {
+				s.models.mu.Unlock()
+				writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "base_url", "invalid_base_url"))
+				return
+			}
+			ep.BaseURL = modelproto.NormalizeBaseURL(string(ep.Protocol), *in.BaseURL)
+		} else if !isUpdate {
+			s.models.mu.Unlock()
+			writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+				Code:   "validation_failed",
+				Issues: []proto.ValidationIssue{{Field: "base_url", Code: "required", Message: "base_url is required."}},
+			})
+			return
+		}
+		if len(in.ProtocolRoutes) > 0 {
+			routes := map[proto.ProtocolID]string{}
+			for k, u := range in.ProtocolRoutes {
+				drv, ok := modelproto.Resolve(string(k))
+				if !ok {
+					s.models.mu.Unlock()
+					writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+						Code:   "validation_failed",
+						Issues: []proto.ValidationIssue{{Field: "protocol_routes." + string(k), Code: "unknown_protocol", Message: "Unknown protocol in protocol_routes.", AllowedValues: modelproto.IDStrings()}},
+					})
+					return
+				}
+				if err := models.CheckGateway(u); err != nil {
+					s.models.mu.Unlock()
+					writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "protocol_routes."+string(drv.ID()), "invalid_base_url"))
+					return
+				}
+				routes[drv.ID()] = drv.NormalizeBaseURL(u)
+			}
+			ep.ProtocolRoutes = routes
+		}
+		if in.Auth != nil {
+			a := strings.TrimSpace(*in.Auth)
+			if a != "" && a != string(proto.AuthAPIKey) && a != string(proto.AuthBearer) {
+				s.models.mu.Unlock()
+				writeModelSettingsError(w, http.StatusBadRequest, &proto.ValidationError{
+					Code:   "validation_failed",
+					Issues: []proto.ValidationIssue{{Field: "auth", Code: "invalid_auth", Message: "Invalid auth scheme.", AllowedValues: []string{string(proto.AuthAPIKey), string(proto.AuthBearer)}}},
+				})
+				return
+			}
+			ep.Auth = proto.AuthScheme(a)
+		}
+		if in.APIKey != nil && strings.TrimSpace(*in.APIKey) != "" {
+			sealed, err := s.sealKey(strings.TrimSpace(*in.APIKey))
+			if err != nil {
+				s.models.mu.Unlock()
+				apierr.Write(w, http.StatusInternalServerError, err)
+				return
+			}
+			ep.KeySealed = sealed
+		}
+		if in.Headers != nil {
+			if err := models.CheckHeaders(*in.Headers); err != nil {
+				s.models.mu.Unlock()
+				writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "headers", "invalid_headers"))
+				return
+			}
+			ep.HeadersSealed = ""
+			if hd := strings.TrimSpace(*in.Headers); hd != "" {
+				sealed, err := s.sealKey(hd)
+				if err != nil {
+					s.models.mu.Unlock()
+					apierr.Write(w, http.StatusInternalServerError, err)
+					return
+				}
+				ep.HeadersSealed = sealed
+			}
+		}
+		if in.Env != nil {
+			if err := models.CheckEnv(*in.Env); err != nil {
+				s.models.mu.Unlock()
+				writeModelSettingsError(w, http.StatusBadRequest, models.AsValidationError(err, "env", "invalid_env"))
+				return
+			}
+			ep.EnvSealed = ""
+			if ev := strings.TrimSpace(*in.Env); ev != "" {
+				sealed, err := s.sealKey(ev)
+				if err != nil {
+					s.models.mu.Unlock()
+					apierr.Write(w, http.StatusInternalServerError, err)
+					return
+				}
+				ep.EnvSealed = sealed
+			}
+		}
+		if in.Proxy != nil {
+			ep.Proxy = strings.TrimSpace(*in.Proxy)
+		}
+		if in.NoProxy != nil {
+			ep.NoProxy = strings.TrimSpace(*in.NoProxy)
+		}
+		if in.TimeoutMS != nil && *in.TimeoutMS >= 0 {
+			ep.TimeoutMS = *in.TimeoutMS
+		}
+		if in.Models != nil {
+			ep.Models = slices.Clone(*in.Models)
+		}
+		if in.ViaMachine != nil {
+			ep.ViaMachine = strings.TrimSpace(*in.ViaMachine)
+		}
+		if err := s.catalog.SaveEndpoint(ctx, ep); err != nil {
+			s.models.mu.Unlock()
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		stored, _ := s.readStoredLaunchers(ctx)
+		keys, _ := s.readMachineKeys(ctx)
+		s.pushNodeLaunchers(ctx, "", stored, keys)
+		_, byEP, _ := s.catalog.ReadEndpoints(ctx)
+		s.models.mu.Unlock()
+		apierr.WriteJSON(w, map[string]any{"endpoint": s.endpointSpecView(ep, byEP[ep.ID])})
+	}
+	s.handle("POST /api/v1/provider-endpoints", func(w http.ResponseWriter, r *http.Request) { saveEndpoint(w, r, false) })
+	s.handle("PUT /api/v1/provider-endpoints/{id}", func(w http.ResponseWriter, r *http.Request) { saveEndpoint(w, r, true) })
+	s.handle("DELETE /api/v1/provider-endpoints/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		s.models.mu.Lock()
+		deleted, err := s.catalog.DeleteEndpoint(ctx, r.PathValue("id"))
+		s.models.mu.Unlock()
+		if errors.Is(err, models.ErrEndpointInUse) {
+			apierr.WriteCode(w, http.StatusConflict, "endpoint_in_use", err)
+			return
+		}
+		if err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		if !deleted {
+			apierr.Write(w, http.StatusNotFound, errors.New("no such endpoint"))
+			return
+		}
+		apierr.WriteJSON(w, map[string]any{"ok": true, "deleted": true})
 	})
 }
 

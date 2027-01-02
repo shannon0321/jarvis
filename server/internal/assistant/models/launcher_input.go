@@ -19,6 +19,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/lazyre"
 	"github.com/shannon0321/jarvis/server/internal/modelcatalog"
+	"github.com/shannon0321/jarvis/server/internal/modelproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
@@ -26,6 +27,13 @@ type LauncherInput struct {
 	ContextPolicy        *proto.ContextPolicy                     `json:"context_policy"`
 	ModelContextPolicies *map[string]proto.ContextPolicy          `json:"model_context_policies"`
 	ContextModels        *map[string]proto.ModelContextCapability `json:"context_models"`
+
+	// Model A additive fields: EndpointID reuses an existing ProviderEndpoint; Harness and Protocol are the
+	// canonical brand-agnostic equivalents of (Kind, Agent) and API; HarnessOptions carries typed harness options.
+	EndpointID     string         `json:"endpoint_id,omitempty"`
+	Harness        string         `json:"harness,omitempty"`
+	Protocol       string         `json:"protocol,omitempty"`
+	HarnessOptions map[string]any `json:"harness_options,omitempty"`
 
 	ExpectedRevision       string   `json:"-"`
 	Kind                   string   `json:"kind"`
@@ -81,6 +89,8 @@ type LauncherInput struct {
 	// KeyRefSealed and MachineRefsSealed are the references above, checked and sealed (sealKeyReferences).
 	KeyRefSealed      string            `json:"-"`
 	MachineRefsSealed map[string]string `json:"-"`
+	// BaseEndpoint carries the resolved StoredEndpoint when EndpointID reuses an existing reusable endpoint.
+	BaseEndpoint *StoredEndpoint `json:"-"`
 	// modelsNamed: for each of Models, whether the body named any of reportedKeys for it (false or null too), as the
 	// web does and older apps never do (keepReported).
 	modelsNamed []bool
@@ -325,24 +335,56 @@ func onlyHost(list, host string) bool {
 	return host != "" && len(hosts) == 1 && hosts[0] == host
 }
 
+// Normalized reconciles additive Model A fields (Harness, Protocol) with legacy (Kind, Agent, API) fields.
+func (in LauncherInput) Normalized() LauncherInput {
+	in.EndpointID = strings.TrimSpace(in.EndpointID)
+	in.Harness = strings.ToLower(strings.TrimSpace(in.Harness))
+	in.Protocol = strings.ToLower(strings.TrimSpace(in.Protocol))
+	if in.Harness != "" {
+		if in.Harness == harnesspolicy.DirectAPIHarnessID || in.Harness == "api" {
+			in.Kind = "api"
+			in.Agent = ""
+		} else {
+			if in.Kind == "" {
+				in.Kind = "launcher"
+			}
+			if in.Agent == "" {
+				in.Agent = in.Harness
+			}
+		}
+	}
+	if in.Protocol != "" && in.API == "" {
+		in.API = in.Protocol
+	}
+	return in
+}
+
 func (in LauncherInput) Check() error {
+	in = in.Normalized()
 	if proto.IsExternalLauncher(in.Name) {
 		return i18n.Err("external-adapter.purpose_unsupported")
 	}
 	if in.Kind != "" && in.Kind != "api" && in.Kind != "launcher" {
 		return i18n.Err("assistant-models_launchers.err_kind")
 	}
-	if in.Agent != "" && in.Agent != "claude" && in.Agent != "codex" && in.Agent != "agy" {
+	desc, harnessOK := harnesspolicy.ResolveHarness(in.Kind, in.Agent)
+	if !harnessOK {
 		return i18n.Err("assistant-models_launchers.err_kind")
 	}
-	if in.API != "" && in.API != "messages" && in.API != "responses" && in.API != "chat" {
-		return i18n.Err("assistant-models_launchers.err_api")
-	}
-	if in.Kind != "api" && in.API == "chat" {
-		return i18n.Err("assistant-models_launchers.err_chat_launcher")
-	}
-	if in.Kind != "api" && (in.Agent == "" || in.Agent == "claude") && in.API == "responses" {
-		return i18n.Err("assistant-models_launchers.err_claude_messages")
+	if in.API != "" {
+		drv, ok := modelproto.Resolve(in.API)
+		if !ok {
+			return i18n.Err("assistant-models_launchers.err_api")
+		}
+		if in.Kind != "api" && drv.ID() == proto.ProtocolOpenAIChat && !harnesspolicy.SupportsProtocol(desc.ID, proto.ProtocolOpenAIChat) {
+			return i18n.Err("assistant-models_launchers.err_chat_launcher")
+		}
+		if in.Kind != "api" && drv.ID() == proto.ProtocolOpenAIResponses && !harnesspolicy.SupportsProtocol(desc.ID, proto.ProtocolOpenAIResponses) {
+			return i18n.Err("assistant-models_launchers.err_claude_messages")
+		}
+		if in.Protocol != "" && !harnesspolicy.SupportsProtocol(desc.ID, drv.ID()) {
+			return ValidateLauncherInput(in, nil, nil)
+		}
 	}
 	if in.Auth != "" && in.Auth != "api_key" && in.Auth != "bearer" {
 		return i18n.Err("assistant-models_launchers.err_auth")
@@ -374,13 +416,18 @@ func (in LauncherInput) Check() error {
 			return i18n.Err("assistant-models_launchers.err_display_name")
 		}
 	}
-	if strings.TrimSpace(in.BaseURL) != "" || in.Kind == "api" || in.Agent == "" || in.Agent == "claude" {
+	if in.EndpointID == "" && (strings.TrimSpace(in.BaseURL) != "" || desc.RequiresBaseURL) {
 		if err := CheckGateway(in.BaseURL); err != nil {
 			return err
 		}
 	}
 	if err := in.CheckProvider(); err != nil {
 		return err
+	}
+	if len(in.HarnessOptions) > 0 {
+		if issues := harnesspolicy.ValidateHarnessOptions(desc.ID, in.HarnessOptions); len(issues) > 0 {
+			return &proto.ValidationError{Code: "validation_failed", Issues: issues}
+		}
 	}
 	if strings.TrimSpace(in.Model) == "" {
 		return i18n.Err("assistant-models_launchers.err_model_required")
@@ -401,7 +448,7 @@ var (
 var managedLauncherName = lazyre.New(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // reservedLauncherNames are taken by claude itself and the /api/v1/launchers/<word> routes.
-var reservedLauncherNames = []string{"claude", "presets", "test", "discover", "import", "health"}
+var reservedLauncherNames = []string{"claude", "descriptors", "presets", "test", "discover", "import", "health"}
 
 // ReservedLauncherName reports whether the name is already used by the builtin launcher or a route.
 func ReservedLauncherName(name string) bool {
@@ -415,7 +462,8 @@ func ValidManagedLauncherName(name string) bool {
 
 // PrepareLauncher applies the editor's changes while keeping omitted fields and never storing plaintext credentials.
 func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal func(string) (string, error)) (StoredLauncher, error) {
-	if in.Kind == "api" || in.API == "chat" {
+	in = in.Normalized()
+	if in.Kind == "api" || proto.NormalizeProtocolID(in.API) == proto.ProtocolOpenAIChat && in.Kind == "api" {
 		var proxy, noProxy string
 		if old != nil {
 			proxy, noProxy = old.Proxy, old.NoProxy
@@ -426,7 +474,7 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		if in.NoProxy != nil {
 			noProxy = *in.NoProxy
 		}
-		if err := CheckAPITransport(in.Kind, in.API, proxy, noProxy); err != nil {
+		if err := CheckAPITransport(in.Kind, proto.LegacyAPIString(proto.NormalizeProtocolID(in.API)), proxy, noProxy); err != nil {
 			return StoredLauncher{}, err
 		}
 	}
@@ -436,17 +484,95 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		l = *old
 		l.Updated = now
 	}
+	if in.BaseEndpoint != nil {
+		ep := *in.BaseEndpoint
+		l.EndpointID = ep.ID
+		if l.KeySealed == "" {
+			l.KeySealed = ep.KeySealed
+		}
+		if l.HeadersSealed == "" {
+			l.HeadersSealed = ep.HeadersSealed
+		}
+		if l.EnvSealed == "" {
+			l.EnvSealed = ep.EnvSealed
+		}
+		if strings.TrimSpace(in.BaseURL) == "" {
+			p := proto.NormalizeProtocolID(in.API)
+			if p == "" {
+				if desc, ok := harnesspolicy.ResolveHarness(in.Kind, in.Agent); ok {
+					p = harnesspolicy.DefaultProtocolOf(desc.ID, ep.BaseURL)
+				}
+			}
+			in.BaseURL = ep.BaseURLFor(p)
+		}
+		if in.Auth == "" && ep.Auth != "" {
+			in.Auth = string(ep.Auth)
+		}
+		if in.Proxy == nil && ep.Proxy != "" {
+			l.Proxy = ep.Proxy
+		}
+		if in.NoProxy == nil && ep.NoProxy != "" {
+			l.NoProxy = ep.NoProxy
+		}
+		if in.TimeoutMS == nil && ep.TimeoutMS != 0 {
+			l.TimeoutMS = ep.TimeoutMS
+		}
+		if in.Models == nil && len(l.Models) == 0 && len(ep.Models) > 0 {
+			l.Models = slices.Clone(ep.Models)
+		}
+		if l.Preset == "" {
+			l.Preset = ep.Preset
+		}
+		if l.Source == "" {
+			l.Source = ep.Source
+		}
+		if l.ViaMachine == "" {
+			l.ViaMachine = ep.ViaMachine
+		}
+	}
+	if in.EndpointID != "" {
+		l.EndpointID = in.EndpointID
+	}
+	if len(in.HarnessOptions) > 0 {
+		if l.HarnessOptions == nil {
+			l.HarnessOptions = map[string]any{}
+		}
+		maps.Copy(l.HarnessOptions, in.HarnessOptions)
+	}
 	l.Name, l.BaseURL, l.Model, l.SmallModel = in.Name, strings.TrimRight(strings.TrimSpace(in.BaseURL), "/"),
 		strings.TrimSpace(in.Model), strings.TrimSpace(in.SmallModel)
 	l.SubagentModel, l.CustomModel = strings.TrimSpace(in.SubagentModel), strings.TrimSpace(in.CustomModel)
 	l.CustomModelName, l.CustomModelDescription = strings.TrimSpace(in.CustomModelName), strings.TrimSpace(in.CustomModelDescription)
-	l.Kind, l.API = in.Kind, in.API
+	l.Kind = in.Kind
+	desc, descOK := harnesspolicy.ResolveHarness(in.Kind, in.Agent)
 	switch {
-	case in.Kind == "api" || in.Agent == "claude":
+	case in.Kind == "api":
 		l.Agent = ""
+	case descOK && desc.Kind == "cli":
+		if u, ok := harnesspolicy.UnnamedEngine(); ok && desc.ID == u.ID {
+			l.Agent = ""
+		} else {
+			l.Agent = desc.ID
+		}
 	case in.Agent != "":
 		l.Agent = in.Agent
-	} // no agent in the request (an app without it): an update keeps what is stored
+	}
+	// Resolve canonical protocol for storage (preserving legacy api spellings).
+	if in.API != "" {
+		if drv, ok := modelproto.Resolve(in.API); ok {
+			if descOK && desc.Kind == "cli" && !harnesspolicy.SupportsProtocol(desc.ID, drv.ID()) && in.Protocol == "" {
+				l.API = proto.LegacyAPIString(harnesspolicy.DefaultProtocolOf(desc.ID, l.BaseURL))
+			} else {
+				l.API = proto.LegacyAPIString(drv.ID())
+			}
+		} else {
+			l.API = in.API
+		}
+	} else if old == nil && descOK {
+		if p := harnesspolicy.DefaultProtocolOf(desc.ID, l.BaseURL); p != "" && p != proto.ProtocolAnthropicMessages {
+			l.API = proto.LegacyAPIString(p)
+		}
+	}
 	// Stored as the agent reaches it (the address Test connection called): a pasted ".../v1" would run as /v1/v1/messages.
 	l.BaseURL = l.LaunchBaseURL()
 	l.Args = in.Args
@@ -457,7 +583,7 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		l.DisplayName = strings.TrimSpace(*in.DisplayName)
 	}
 	switch {
-	case in.API == "responses" || in.API == "chat": // always goes as Bearer: nothing to keep
+	case l.API == "responses" || l.API == "chat": // always goes as Bearer: nothing to keep
 		l.Auth = ""
 	case in.Auth == "bearer":
 		l.Auth = in.Auth
@@ -475,8 +601,16 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 		l.KeySealed = in.KeyRefSealed
 	}
 	in.applyProvider(&l)
-	if l.CatalogOnly && (len(l.Args) > 0 || l.Kind == "api" || l.AgentType() != "claude" || !l.MessagesBase() || l.BaseURL == "" || !slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == l.Model })) {
-		return StoredLauncher{}, i18n.Err("assistant-models_launchers.err_model_required")
+	if l.CatalogOnly {
+		if !descOK || !desc.SupportsCatalogOnly {
+			return StoredLauncher{}, &proto.ValidationError{Code: "validation_failed", Issues: []proto.ValidationIssue{{
+				Field: "catalog_only", Code: "catalog_only_unsupported",
+				Message: "Harness " + cmp.Or(desc.ID, l.AgentType()) + " does not support catalog_only.",
+			}}}
+		}
+		if len(l.Args) > 0 || l.Kind == "api" || !l.MessagesBase() || l.BaseURL == "" || !slices.ContainsFunc(l.Models, func(m proto.ProviderModel) bool { return m.ID == l.Model }) {
+			return StoredLauncher{}, i18n.Err("assistant-models_launchers.err_model_required")
+		}
 	}
 	if in.ViaMachine != nil {
 		l.ViaMachine = strings.TrimSpace(*in.ViaMachine)
@@ -499,8 +633,10 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 			l.HeadersSealed = sealed
 		}
 	}
-	if l.Kind != "api" && l.HeadersSealed != "" && !l.CustomHeadersSupported() {
-		return StoredLauncher{}, ErrRuntimeHeaders
+	if l.Kind != "api" && l.HeadersSealed != "" {
+		if desc, ok := harnesspolicy.DescriptorOf(l.AgentType()); !ok || !desc.SupportsCustomHeaders {
+			return StoredLauncher{}, ErrRuntimeHeaders
+		}
 	}
 	if in.Env != nil { // left out keeps it, "" clears it
 		l.EnvSealed = ""
@@ -512,7 +648,7 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 			l.EnvSealed = sealed
 		}
 	}
-	if l.API == "chat" && (l.EnvSealed != "" || l.TimeoutMS != 0 || l.CompactWindow != 0 || l.MaxContext != 0 ||
+	if l.Kind == "api" && l.API == "chat" && (l.EnvSealed != "" || l.TimeoutMS != 0 || l.CompactWindow != 0 || l.MaxContext != 0 ||
 		l.OpusModel != "" || l.SonnetModel != "" || l.HaikuModel != "" || l.FableModel != "" || l.SubagentForce) {
 		return StoredLauncher{}, ErrChatLaunchSettings
 	}

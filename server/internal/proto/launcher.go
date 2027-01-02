@@ -200,6 +200,11 @@ type LauncherEnv struct {
 // ManagedLauncher is a launcher kept by the hub (Settings › Models): what `personad launch <name>` sets before it runs claude.
 // The key only goes to nodes (in memory), never to the app.
 type ManagedLauncher struct {
+	// EndpointID links this materialized launcher to its reusable ProviderEndpoint (Model A).
+	// Empty on legacy single-record launchers prior to endpoint separation.
+	EndpointID string `json:"endpoint_id,omitempty"`
+	// HarnessOptions holds typed CLI-specific options declared by the harness descriptor.
+	HarnessOptions       map[string]any           `json:"harness_options,omitempty"`
 	ContextPolicy        *ContextPolicy           `json:"context_policy,omitempty"`
 	ModelContextPolicies map[string]ContextPolicy `json:"model_context_policies,omitempty"`
 	Catalog              *CatalogSpec             `json:"catalog,omitempty"`
@@ -358,7 +363,7 @@ func (l ManagedLauncher) AgentType() string {
 // of presenting the probe as proof of a working launch.
 func (l ManagedLauncher) CustomHeadersSupported() bool {
 	switch l.AgentType() {
-	case "claude", "codex":
+	case "claude", "codex", "agy":
 		return true
 	default:
 		return false
@@ -367,27 +372,29 @@ func (l ManagedLauncher) CustomHeadersSupported() bool {
 
 // MessagesBase: the provider's Base URL reaches its agent as ANTHROPIC_BASE_URL (node managedEnv), which gets
 // /v1/messages added to it: a Messages provider whose agent is not Codex or agy (they take OPENAI_BASE_URL /
-// GOOGLE_GEMINI_BASE_URL). Responses and Chat Completions bases keep their /v1.
+// AGY_LLM_GATEWAY_URL). Responses, Chat Completions and GenAI bases follow their protocol normalization.
 func (l ManagedLauncher) MessagesBase() bool {
 	if a := l.AgentType(); a == "codex" || a == "agy" {
 		return false
 	}
-	return l.API == "" || l.API == "messages"
+	p := NormalizeProtocolID(l.API)
+	return p == "" || p == ProtocolAnthropicMessages
 }
 
 // LaunchBaseURL is the Base URL as the provider's agent or direct API takes it: a Messages base through
-// MessagesBaseURL, a Chat Completions or Responses base through APIBaseURL, and any other as stored. The hub stores
-// and delivers it, and the node launches with it, so a provider saved before the hub dropped a trailing /v1 or pasted
-// endpoint path still reaches what Test connection called.
+// MessagesBaseURL, a Chat Completions, Responses or GenAI base through APIBaseURL, and any other as stored.
 func (l ManagedLauncher) LaunchBaseURL() string {
 	if l.MessagesBase() {
 		return MessagesBaseURL(l.BaseURL)
 	}
 	if l.AgentType() == "codex" {
-		return APIBaseURL(l.BaseURL, "responses")
+		return APIBaseURL(l.BaseURL, string(ProtocolOpenAIResponses))
 	}
-	if l.API == "chat" || l.API == "responses" {
-		return APIBaseURL(l.BaseURL, l.API)
+	if p := NormalizeProtocolID(l.API); p != "" {
+		return APIBaseURL(l.BaseURL, string(p))
+	}
+	if l.AgentType() == "agy" {
+		return APIBaseURL(l.BaseURL, string(ProtocolOpenAIChat))
 	}
 	return l.BaseURL
 }
@@ -402,18 +409,21 @@ func AnthropicAPI(base string) bool {
 	return err == nil && strings.EqualFold(u.Hostname(), AnthropicAPIHost)
 }
 
-// APIBaseURL normalizes a gateway Base URL for api ("messages"/empty, "responses", or "chat"), stripping a pasted
-// trailing endpoint path while keeping /v1 on OpenAI-compatible bases ("https://host/v1/v1/chat/completions" →
-// "https://host/v1/v1") and preserving bare /responses deployment prefixes ("https://gw/responses" stays unchanged;
-// "https://gw/v1/responses" → "https://gw/v1").
+// APIBaseURL normalizes a gateway Base URL for api (canonical ProtocolID or legacy alias: "messages"/empty,
+// "responses", "chat", "genai"), stripping pasted trailing endpoint paths while keeping /v1 on OpenAI-compatible
+// bases and stripping trailing /v1beta or /v1 segments on Google GenAI gateway bases.
 func APIBaseURL(base, api string) string {
-	switch api {
-	case "", "messages":
+	switch NormalizeProtocolID(api) {
+	case "", ProtocolAnthropicMessages:
 		return MessagesBaseURL(base)
-	case "chat":
+	case ProtocolOpenAIChat:
 		return trimSinglePathSuffix(base, "/chat/completions")
-	case "responses":
+	case ProtocolOpenAIResponses:
 		return trimVersionedEndpointSuffix(base, "/responses")
+	case ProtocolGoogleGenAI:
+		b := trimBasePathSuffix(base, "/models")
+		b = trimBasePathSuffix(b, "/v1beta")
+		return trimBasePathSuffix(b, "/v1")
 	default:
 		return strings.TrimRight(strings.TrimSpace(base), "/")
 	}
@@ -495,3 +505,211 @@ var WorkAgentTypes = []string{"agy"}
 
 // IsWorkAgentType: agent is one of WorkAgentTypes.
 func IsWorkAgentType(agent string) bool { return slices.Contains(WorkAgentTypes, agent) }
+
+// ProtocolID names an HTTP wire protocol spoken between a CLI or manager and a model gateway.
+type ProtocolID string
+
+const (
+	ProtocolAnthropicMessages ProtocolID = "anthropic_messages"
+	ProtocolOpenAIResponses   ProtocolID = "openai_responses"
+	ProtocolOpenAIChat        ProtocolID = "openai_chat"
+	ProtocolGoogleGenAI       ProtocolID = "google_genai"
+)
+
+// NormalizeProtocolID maps canonical protocol IDs and legacy aliases ("messages", "responses", "chat",
+// "chat_completions", "genai", "gemini") to their canonical ProtocolID. Unknown non-empty values pass through
+// lowered so callers can report validation errors against the known set.
+func NormalizeProtocolID(raw string) ProtocolID {
+	switch s := strings.ToLower(strings.TrimSpace(raw)); s {
+	case "":
+		return ""
+	case "messages", string(ProtocolAnthropicMessages):
+		return ProtocolAnthropicMessages
+	case "responses", string(ProtocolOpenAIResponses):
+		return ProtocolOpenAIResponses
+	case "chat", "chat_completions", "openai", string(ProtocolOpenAIChat):
+		return ProtocolOpenAIChat
+	case "genai", string(ProtocolGoogleGenAI):
+		return ProtocolGoogleGenAI
+	default:
+		return ProtocolID(s)
+	}
+}
+
+// LegacyAPIString projects a canonical ProtocolID to the legacy ManagedLauncher.API wire spelling.
+func LegacyAPIString(p ProtocolID) string {
+	switch NormalizeProtocolID(string(p)) {
+	case ProtocolAnthropicMessages:
+		return "messages"
+	case ProtocolOpenAIResponses:
+		return "responses"
+	case ProtocolOpenAIChat:
+		return "chat"
+	case ProtocolGoogleGenAI:
+		return "genai"
+	default:
+		return string(p)
+	}
+}
+
+// AuthScheme names how an API credential is presented to a gateway.
+type AuthScheme string
+
+const (
+	AuthBearer AuthScheme = "bearer"
+	AuthAPIKey AuthScheme = "api_key"
+	AuthAuto   AuthScheme = "auto"
+)
+
+// OptionFieldSpec declaratively describes one harness-specific option in HarnessOptions.
+type OptionFieldSpec struct {
+	Key         string   `json:"key"`
+	Type        string   `json:"type"` // "string", "bool", "int", "string_list", "enum"
+	Enum        []string `json:"enum,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Section     string   `json:"section,omitempty"` // "models", "tiers", "advanced"
+	Description string   `json:"description"`
+	LabelKey    string   `json:"label_key,omitempty"`
+	HintKey     string   `json:"hint_key,omitempty"`
+}
+
+// HarnessDescriptor is the single source of truth for a CLI harness or direct API target, shared across
+// server validation, persona_settings describe, and GET /api/v1/launchers/descriptors for the Web UI.
+type HarnessDescriptor struct {
+	ID                     string            `json:"id"`
+	DisplayName            string            `json:"display_name"`
+	Kind                   string            `json:"kind"` // "cli" | "direct_api"
+	SupportedProtocols     []ProtocolID      `json:"supported_protocols"`
+	DefaultProtocol        ProtocolID        `json:"default_protocol"`
+	AuthSchemes            []AuthScheme      `json:"auth_schemes"`
+	DefaultAuth            AuthScheme        `json:"default_auth"`
+	EffortLevels           []string          `json:"effort_levels,omitempty"`
+	StartSpeeds            []string          `json:"start_speeds,omitempty"`
+	SupportsCustomEndpoint bool              `json:"supports_custom_endpoint"`
+	RequiresBaseURL        bool              `json:"requires_base_url"`
+	SupportsCustomHeaders  bool              `json:"supports_custom_headers"`
+	SupportsProxy          bool              `json:"supports_proxy"`
+	SupportsCatalogOnly    bool              `json:"supports_catalog_only"`
+	SupportsOwnService     bool              `json:"supports_own_service"`
+	SupportsModelProbe     bool              `json:"supports_model_probe"`
+	SupportsCLIArgs        bool              `json:"supports_cli_args"`
+	DefaultOwnService      string            `json:"default_own_service"`
+	OptionFields           []OptionFieldSpec `json:"option_fields,omitempty"`
+	URLHintKey             string            `json:"url_hint_key,omitempty"`
+}
+
+// EndpointSpec is the reusable Provider/Endpoint specification (Base URL + protocol(s) + auth + transport + models).
+// Secret values (APIKey, Headers, Env) are never returned to clients; only Has* and HeaderNames are exposed.
+type EndpointSpec struct {
+	ID             string                `json:"id"`
+	DisplayName    string                `json:"display_name,omitempty"`
+	BaseURL        string                `json:"base_url"`
+	Protocol       ProtocolID            `json:"protocol,omitempty"`
+	ProtocolRoutes map[ProtocolID]string `json:"protocol_routes,omitempty"`
+	Auth           AuthScheme            `json:"auth,omitempty"`
+	HasKey         bool                  `json:"has_key,omitempty"`
+	HasHeaders     bool                  `json:"has_headers,omitempty"`
+	HeaderNames    []string              `json:"header_names,omitempty"`
+	HasEnv         bool                  `json:"has_env,omitempty"`
+	Proxy          string                `json:"proxy,omitempty"`
+	NoProxy        string                `json:"no_proxy,omitempty"`
+	TimeoutMS      int                   `json:"timeout_ms,omitempty"`
+	Models         []ProviderModel       `json:"models,omitempty"`
+	Preset         string                `json:"preset,omitempty"`
+	Source         string                `json:"source,omitempty"`
+	ViaMachine     string                `json:"via_machine,omitempty"`
+	Bindings       []string              `json:"bindings,omitempty"`
+}
+
+// BindingSpec binds a reusable ProviderEndpoint to a specific CLI harness (materialized as a launcher).
+type BindingSpec struct {
+	Name                 string                   `json:"name"`
+	DisplayName          string                   `json:"display_name,omitempty"`
+	EndpointID           string                   `json:"endpoint_id"`
+	Harness              string                   `json:"harness"`
+	Protocol             ProtocolID               `json:"protocol,omitempty"`
+	DefaultModel         string                   `json:"default_model"`
+	DefaultEffort        string                   `json:"default_effort,omitempty"`
+	DefaultSpeed         string                   `json:"default_speed,omitempty"`
+	Args                 []string                 `json:"args,omitempty"`
+	ContextPolicy        *ContextPolicy           `json:"context_policy,omitempty"`
+	ModelContextPolicies map[string]ContextPolicy `json:"model_context_policies,omitempty"`
+	Catalog              *CatalogSpec             `json:"catalog,omitempty"`
+	HarnessOptions       map[string]any           `json:"harness_options,omitempty"`
+	Share                string                   `json:"share,omitempty"`
+	ScopeMachines        []string                 `json:"scope_machines,omitempty"`
+	Delivery             string                   `json:"delivery,omitempty"`
+	OwnService           string                   `json:"own_service,omitempty"`
+}
+
+// LaunchBundle is the normalized provider + binding payload consumed by node runtime binders.
+type LaunchBundle struct {
+	BindingID            string                   `json:"binding_id"`
+	EndpointID           string                   `json:"endpoint_id,omitempty"`
+	Rev                  string                   `json:"rev,omitempty"`
+	Harness              string                   `json:"harness"`
+	Protocol             ProtocolID               `json:"protocol"`
+	BaseURL              string                   `json:"base_url"`
+	Auth                 AuthScheme               `json:"auth,omitempty"`
+	APIKey               string                   `json:"api_key,omitempty"`
+	Headers              string                   `json:"headers,omitempty"`
+	Env                  string                   `json:"env,omitempty"`
+	Proxy                string                   `json:"proxy,omitempty"`
+	NoProxy              string                   `json:"no_proxy,omitempty"`
+	TimeoutMS            int                      `json:"timeout_ms,omitempty"`
+	DefaultModel         string                   `json:"default_model"`
+	DefaultEffort        string                   `json:"default_effort,omitempty"`
+	DefaultSpeed         string                   `json:"default_speed,omitempty"`
+	Models               []ProviderModel          `json:"models,omitempty"`
+	Args                 []string                 `json:"args,omitempty"`
+	HarnessOptions       map[string]any           `json:"harness_options,omitempty"`
+	ContextPolicy        *ContextPolicy           `json:"context_policy,omitempty"`
+	ModelContextPolicies map[string]ContextPolicy `json:"model_context_policies,omitempty"`
+	Catalog              *CatalogSpec             `json:"catalog,omitempty"`
+	Delivery             string                   `json:"delivery,omitempty"`
+	OwnService           string                   `json:"own_service,omitempty"`
+	Withheld             bool                     `json:"withheld,omitempty"`
+}
+
+// Public strips secret material from LaunchBundle for unprivileged catalog announcements.
+func (b LaunchBundle) Public() LaunchBundle {
+	b.APIKey, b.Headers, b.Env, b.Withheld = "", "", "", true
+	return b
+}
+
+// ValidationIssue describes one concrete, secret-free validation failure on a field.
+type ValidationIssue struct {
+	Field         string   `json:"field"`
+	Code          string   `json:"code"`
+	Message       string   `json:"message"`
+	AllowedValues []string `json:"allowed_values,omitempty"`
+	Hint          string   `json:"hint,omitempty"`
+}
+
+// ValidationError is a structured collection of ValidationIssues returned by launcher/endpoint validation.
+// Callers MUST never place credential values inside any field of ValidationIssue.
+type ValidationError struct {
+	Code   string            `json:"code"`
+	Issues []ValidationIssue `json:"issues"`
+}
+
+func (e *ValidationError) Error() string {
+	if e == nil || len(e.Issues) == 0 {
+		return "validation_failed"
+	}
+	if len(e.Issues) == 1 {
+		if e.Issues[0].Field != "" {
+			return e.Issues[0].Field + ": " + e.Issues[0].Message
+		}
+		return e.Issues[0].Message
+	}
+	parts := make([]string, 0, len(e.Issues))
+	for _, iss := range e.Issues {
+		if iss.Field != "" {
+			parts = append(parts, iss.Field+": "+iss.Message)
+		} else {
+			parts = append(parts, iss.Message)
+		}
+	}
+	return strings.Join(parts, "; ")
+}

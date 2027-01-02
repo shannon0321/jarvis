@@ -87,15 +87,12 @@ type ScopeInput struct {
 
 var ErrScopeEmpty = i18n.Err("assistant-models_launchers.err_scope_empty")
 
-// ApplyScope writes the scope fields given into l; a new provider (isNew) takes the defaults for what is left out:
-// every computer, on demand, skipping computers with their own service unless it is assigned to purposes right away
-// or is a direct API connection (picked for what the manager calls itself, not to fill a computer's gap).
+// ApplyScope writes the scope fields given into l; a new explicit custom binding defaults to every computer,
+// on-demand secret pull, and own_service "use" so newly created custom launchers are never silently hidden on
+// machines that already have a local CLI login. Explicit own_service: "skip" opts into fallback-only behavior.
 func (in ScopeInput) ApplyScope(l *StoredLauncher, isNew, assigned bool) error {
 	if isNew {
-		l.Share, l.Delivery, l.OwnService = ShareAll, proto.DeliveryOnDemand, proto.OwnServiceSkip
-		if assigned || l.Kind == "api" {
-			l.OwnService = proto.OwnServiceUse
-		}
+		l.Share, l.Delivery, l.OwnService = ShareAll, proto.DeliveryOnDemand, proto.OwnServiceUse
 	}
 	explicit := in.Share != nil || in.ScopeMachines != nil || in.Delivery != nil || in.OwnService != nil
 	if explicit && l.Share == "" { // a record from before scopes becomes explicit as it read

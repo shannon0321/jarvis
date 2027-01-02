@@ -26,6 +26,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness/claude"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
 	runtimeadapter "github.com/shannon0321/jarvis/server/internal/node/harness/runtime"
+	"github.com/shannon0321/jarvis/server/internal/node/launcherbind"
 	"github.com/shannon0321/jarvis/server/internal/noderunner"
 	"github.com/shannon0321/jarvis/server/internal/prompts"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -102,7 +103,19 @@ func (rh *RuntimeHost) agyHooks() noderunner.AgyHooks {
 func (rh *RuntimeHost) agyLaunch(launcher string) (agyhost.Launch, error) {
 	n := rh.current()
 	if n != nil && n.managedLaunchCommand(launcher, scriptPath) != "" {
-		return agyhost.Launch{Binary: n.bin, Args: []string{"launch", launcher}}, nil
+		launch := agyhost.Launch{Binary: n.bin, Args: []string{"launch", launcher}}
+		if l, ok := n.managedLauncher(launcher); ok {
+			if binder, ok := newLauncherBinders().For(l.AgentType()); ok {
+				overlay, files := binder.Overlays(launcherbind.FromManagedLauncher(l))
+				launch.SettingsOverlay = overlay
+				for _, f := range files {
+					if f.Kind == "agy_admin_settings" {
+						launch.AdminSettings = f.Content
+					}
+				}
+			}
+		}
+		return launch, nil
 	}
 	if path := nativePath(launcher); filepath.IsAbs(path) {
 		return agyhost.Launch{Binary: path}, nil

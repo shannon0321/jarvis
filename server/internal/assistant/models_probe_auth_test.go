@@ -41,6 +41,10 @@ func newAuthGateway(t *testing.T, bearer, apiKey bool) *authGateway {
 			_, _ = w.Write([]byte(`{"data":[{"id":"model-a"}],"has_more":true,"last_id":"model-a"}`))
 		case strings.HasSuffix(r.URL.Path, "/models"):
 			_, _ = w.Write([]byte(`{"data":[{"id":"model-b"}],"has_more":false}`))
+		case strings.HasSuffix(r.URL.Path, "/responses"):
+			_, _ = w.Write([]byte("data: {\"type\":\"response.completed\"}\n\n"))
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
 		default:
 			_, _ = w.Write([]byte(`{"type":"message","content":[]}`))
 		}
@@ -202,19 +206,19 @@ func TestProbeByNameUsesTheStoredMethod(t *testing.T) {
 	}
 }
 
-// Codex and Antigravity launch with their own key variables, which auth does not choose: by name they keep both
-// headers, whatever auth the request names.
-func TestProbeByNameKeepsBothForOtherAgents(t *testing.T) {
+// Codex (openai_responses) and Antigravity (openai_chat default) gateways authenticate with Bearer alone
+// via their modelproto drivers, regardless of legacy auth hints on the probe request.
+func TestProbeByNameUsesBearerForCodexAndAgyGateways(t *testing.T) {
 	_, mux := launcherTestService(t)
-	g := newAuthGateway(t, true, true)
+	g := newAuthGateway(t, true, false)
 	for _, agent := range []string{"codex", "agy"} {
 		if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers",
-			`{"name":"by-`+agent+`","agent":"`+agent+`","base_url":"`+g.URL+`","model":"m","api_key":"`+fakeKey+`","auth":"bearer"}`); code != 200 {
+			`{"name":"by-`+agent+`","agent":"`+agent+`","base_url":"`+g.URL+`/v1","model":"m","api_key":"`+fakeKey+`","auth":"bearer"}`); code != 200 {
 			t.Fatal(raw)
 		}
 		for _, auth := range []string{"", probeAuthAPIKey, probeAuthBearer, probeAuthAuto} {
 			out := probeResult(t, mux, "/api/v1/launchers/test", `{"name":"by-`+agent+`","auth":"`+auth+`"}`)
-			if sent := g.requests(); out["ok"] != true || out["auth"] != nil || !slices.Equal(sent, []string{"both"}) {
+			if sent := g.requests(); out["ok"] != true || out["auth"] != nil || !slices.Equal(sent, []string{probeAuthBearer}) {
 				t.Fatalf("%s with auth %q: %v sent %v", agent, auth, out, sent)
 			}
 		}

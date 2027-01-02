@@ -39,9 +39,35 @@ func ModelTiersValue() string {
 	return strings.TrimSpace(render("assistant/settings_model_tiers", nil))
 }
 
-// SettingsLaunchers is the describe of persona_settings' launchers key.
-func SettingsLaunchers() string {
-	return strings.TrimSpace(render("assistant/settings_launchers", nil))
+// SettingsLaunchersOption describes one typed option in a harness's harness_options map.
+type SettingsLaunchersOption struct {
+	Key, Type, Enum, Description string
+}
+
+// SettingsLaunchersHarness describes one registered CLI harness or direct_api target for describe("launchers").
+type SettingsLaunchersHarness struct {
+	ID, DisplayName, Kind      string
+	Protocols, DefaultProtocol string
+	AuthSchemes, Efforts       string
+	StartSpeeds                string
+	CustomHeaders, CatalogOnly bool
+	OwnService                 bool
+	Options                    []SettingsLaunchersOption
+}
+
+// SettingsLaunchersData supplies live harness and protocol registry metadata to assistant/settings_launchers.md.
+type SettingsLaunchersData struct {
+	Harnesses []SettingsLaunchersHarness
+	Protocols string
+}
+
+// SettingsLaunchers renders the live, registry-driven describe of persona_settings' launchers key.
+func SettingsLaunchers(data ...SettingsLaunchersData) string {
+	var in SettingsLaunchersData
+	if len(data) > 0 {
+		in = data[0]
+	}
+	return strings.TrimSpace(render("assistant/settings_launchers", in))
 }
 
 // SettingsGatewayQuota describes the launchers bound to gateway quota pools.

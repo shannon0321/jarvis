@@ -60,35 +60,45 @@ func (n *Node) ownService(ctx context.Context, agent string) proto.OwnServiceSta
 	return st
 }
 
-func (n *Node) findOwnService(ctx context.Context, agent string) proto.OwnServiceState {
-	st := proto.OwnServiceState{Agent: agent}
-	if agent == "" {
-		st.Agent, agent = "claude", "claude"
+type nodeOwnServiceProbe struct {
+	n *Node
+}
+
+func (p nodeOwnServiceProbe) HasUserLauncher(ctx context.Context, harness string) bool {
+	list, err := p.n.launchers(ctx)
+	return err == nil && ownLauncher(list, harness)
+}
+
+func (p nodeOwnServiceProbe) ClaudeAuthStatus(ctx context.Context) (proto.ClaudeAuthStatus, error) {
+	return p.n.claudeAuthStatus(ctx, "claude")
+}
+
+func (p nodeOwnServiceProbe) RunLoginCheck(ctx context.Context, script string) (loggedIn, known bool) {
+	cctx, cancel := context.WithTimeout(ctx, codexLoginTimeout)
+	defer cancel()
+	cmd := loginShell(cctx, script)
+	killGroupOnCancel(cmd)
+	err := cmd.Run()
+	if cctx.Err() != nil {
+		return false, false
 	}
-	switch agent {
-	case "claude", "codex":
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return true, true
+	case errors.As(err, &ee):
+		return false, true
 	default:
-		return st // not known for this harness
+		return false, false
 	}
-	if list, err := n.launchers(ctx); err == nil && ownLauncher(list, agent) {
-		st.Known, st.Own, st.Via = true, true, "launcher"
-		return st
+}
+
+func (n *Node) findOwnService(ctx context.Context, agent string) proto.OwnServiceState {
+	b, ok := newLauncherBinders().For(agent)
+	if !ok {
+		return proto.OwnServiceState{Agent: agent}
 	}
-	if agent == "claude" {
-		auth, err := n.claudeAuthStatus(ctx, "claude")
-		switch {
-		case err != nil:
-		case auth.State == proto.ClaudeLoggedIn:
-			st.Known, st.Own, st.Via = true, true, "login"
-			if auth.KeySource != "" {
-				st.Via = "api_key"
-			}
-		case auth.State == proto.ClaudeNotLoggedIn:
-			st.Known = true
-		}
-		return st
-	}
-	return codexLoginStatus(ctx, st)
+	return b.DetectOwnService(ctx, nodeOwnServiceProbe{n: n})
 }
 
 // ownLauncher: the list has a launcher of agent's that the user defined (a function, an alias or a wrapper script),
@@ -107,25 +117,4 @@ func ownLauncher(list []proto.Launcher, agent string) bool {
 		}
 	}
 	return false
-}
-
-// codexLoginStatus runs `codex login status` in the login shell: exit 0 is a login (ChatGPT or API key), another
-// exit says none; no codex there is none either.
-func codexLoginStatus(ctx context.Context, st proto.OwnServiceState) proto.OwnServiceState {
-	cctx, cancel := context.WithTimeout(ctx, codexLoginTimeout)
-	defer cancel()
-	cmd := loginShell(cctx, "command -v codex >/dev/null 2>&1 || exit 3; codex login status </dev/null")
-	killGroupOnCancel(cmd)
-	err := cmd.Run()
-	if cctx.Err() != nil {
-		return st // timed out: not known
-	}
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		st.Known, st.Own, st.Via = true, true, "login"
-	case errors.As(err, &ee):
-		st.Known = true // not signed in, or no codex
-	}
-	return st
 }

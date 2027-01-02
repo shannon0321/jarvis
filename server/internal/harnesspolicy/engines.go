@@ -63,6 +63,7 @@ type Engine struct {
 	AppServer                     AppServer
 	Lifecycle                     Lifecycle
 	Harness                       Harness
+	Endpoint                      EndpointSupport
 }
 
 // Harness is what an engine's session rows and launchers declare whatever a row observes: the node's harness
@@ -107,26 +108,15 @@ type Harness struct {
 }
 
 var engines = []Engine{
-	{ID: "claude", Family: FamilyStreamJSON, ModelSwitch: proto.ModelSwitchPolicyLive,
-		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Claude, CompactionHook: true,
-		LauncherSwitch: proto.LauncherSwitchPolicyResume, HandoffTarget: "codex",
-		Lifecycle: Lifecycle{FinishSignal: "success", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
-		Harness: Harness{Unnamed: true, ResumableSources: []string{""}, AssistantBackend: true, PromptOptional: true,
-			PersonaMCP: true, TerminalModes: true, UnreportedModel: true}},
-	{ID: "codex", Family: FamilyAppServer, StartSpeeds: proto.Speeds, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
-		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Codex, Efforts: proto.CodexEffortLevels, SleepsThroughCommands: true,
-		LauncherSwitch: proto.LauncherSwitchPolicyHandoff, HandoffTarget: "claude",
-		AppServer: AppServer{Executable: "codex", IdleReap: true, TurnPolicy: true, TurnModel: true, WorkerQuestions: true},
-		Lifecycle: Lifecycle{FinishSignal: "completed", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
-		Harness: Harness{Sources: []string{"codex_app_server", "codex_history"}, QueueSources: []string{"codex_app_server"},
-			AppLauncherSource: "codex_app", ResumableSources: []string{"", "codex_history"}, AssistantBackend: true,
-			PromptOptional: true, InlineFirstPrompt: true, NativeArchive: true, NativeInputReceipt: true,
-			LauncherSendWhileBusy: proto.SendWhileBusyNativeQueue, MidTurnInput: true}},
-	{ID: "agy", Family: FamilyACP, ModelSwitch: proto.ModelSwitchPolicyNextTurn,
-		SendWhileBusy: proto.SendWhileBusyNativeQueue, Permissions: Agy, // a model may list "minimal" besides the usual efforts
-		Lifecycle: Lifecycle{FinishSignal: "end_turn"},
-		Harness: Harness{ResumableSources: []string{""}, InlineFirstPrompt: true, EffortDisplayOnly: true,
-			LauncherSendWhileBusy: proto.SendWhileBusyNativeQueue, MidTurnInput: true}},
+	engineClaude,
+	engineCodex,
+	engineAgy,
+}
+
+func init() {
+	endpointTargets = make([]Engine, 0, len(engines)+1)
+	endpointTargets = append(endpointTargets, engines...)
+	endpointTargets = append(endpointTargets, targetDirectAPI)
 }
 
 // EngineOf is the declaration of engine id; ok is false for an engine Persona does not ship (a runtime's own agent).

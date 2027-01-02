@@ -1,0 +1,52 @@
+package harnesspolicy
+
+import "github.com/shannon0321/jarvis/server/internal/proto"
+
+var engineCodex = Engine{
+	ID:                    "codex",
+	Family:                FamilyAppServer,
+	StartSpeeds:           proto.Speeds,
+	ModelSwitch:           proto.ModelSwitchPolicyNextTurn,
+	SendWhileBusy:         proto.SendWhileBusyNativeQueue,
+	Permissions:           Codex,
+	Efforts:               proto.CodexEffortLevels,
+	SleepsThroughCommands: true,
+	LauncherSwitch:        proto.LauncherSwitchPolicyHandoff,
+	HandoffTarget:         "claude",
+	AppServer:             AppServer{Executable: "codex", IdleReap: true, TurnPolicy: true, TurnModel: true, WorkerQuestions: true},
+	Lifecycle:             Lifecycle{FinishSignal: "completed", PreserveOnQuietExit: true, PreserveOnIdleReap: true},
+	Harness: Harness{
+		Sources:               []string{"codex_app_server", "codex_history"},
+		QueueSources:          []string{"codex_app_server"},
+		AppLauncherSource:     "codex_app",
+		ResumableSources:      []string{"", "codex_history"},
+		AssistantBackend:      true,
+		PromptOptional:        true,
+		InlineFirstPrompt:     true,
+		NativeArchive:         true,
+		NativeInputReceipt:    true,
+		LauncherSendWhileBusy: proto.SendWhileBusyNativeQueue,
+		MidTurnInput:          true,
+	},
+	Endpoint: EndpointSupport{
+		DisplayName:            "Codex",
+		Kind:                   "cli",
+		SupportedProtocols:     []proto.ProtocolID{proto.ProtocolOpenAIResponses},
+		DefaultProtocol:        proto.ProtocolOpenAIResponses,
+		AuthSchemes:            []proto.AuthScheme{proto.AuthBearer},
+		DefaultAuth:            proto.AuthBearer,
+		SupportsCustomEndpoint: true,
+		RequiresBaseURL:        false,
+		SupportsCustomHeaders:  true,
+		SupportsProxy:          true,
+		SupportsCatalogOnly:    false,
+		SupportsOwnService:     true,
+		SupportsModelProbe:     true,
+		SupportsCLIArgs:        true,
+		DefaultOwnService:      proto.OwnServiceUse,
+		URLHintKey:             "settings-providerwizard.url_codex_hint",
+		OptionFields: []proto.OptionFieldSpec{
+			{Key: "catalog_discovery", Type: "bool", Section: "advanced", Default: true, Description: "Probe the gateway for Codex model_catalog_url metadata at launch."},
+		},
+	},
+}

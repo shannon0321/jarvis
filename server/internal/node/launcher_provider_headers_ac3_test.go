@@ -46,6 +46,17 @@ func TestManagedProviderHeadersReachSupportedLaunches(t *testing.T) {
 		ac3AssertCodexHeaderBindings(t, bindings, env, want)
 	})
 
+	t.Run("agy", func(t *testing.T) {
+		l := proto.ManagedLauncher{
+			Name: "provider", Agent: "agy", Kind: "launcher", API: "chat",
+			BaseURL: "https://gw.example.com/v1", APIKey: "sk-test", Model: "custom-x", Headers: raw,
+		}
+		got := shellcmd.EnvValue(managedEnv(l), "AGY_LLM_GATEWAY_HEADERS")
+		if !strings.Contains(got, "X-Custom-Header: "+ac3HeaderValue) || !strings.Contains(got, "X-Team: blue") {
+			t.Fatalf("agy custom headers = %q, want all configured headers", got)
+		}
+	})
+
 }
 
 // An old provider with no headers keeps its launch behavior. OpenCode Go is the deliberate exception: its derived
@@ -155,20 +166,13 @@ func TestCodexManagedHeadersIncludeOpenCodeGoSession(t *testing.T) {
 	}
 }
 
-// Antigravity has no arbitrary-header launch channel. omp's Anthropic variable does not make headers valid on its
-// OpenAI Responses model path. Both must refuse the launch instead of silently dropping the configured values.
+// Unregistered/unsupported runtimes without a verified header launch channel must refuse custom headers
+// instead of silently dropping the configured values.
 func TestManagedProviderHeadersRejectUnsupportedLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		l    proto.ManagedLauncher
 	}{
-		{
-			name: "antigravity",
-			l: proto.ManagedLauncher{
-				Name: "provider", Agent: "agy", Kind: "launcher", API: "messages",
-				BaseURL: "https://gw.example.com", APIKey: "sk-test", Model: "gemini-x",
-			},
-		},
 		{
 			name: "omp openai responses model path",
 			l: proto.ManagedLauncher{

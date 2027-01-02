@@ -143,7 +143,7 @@ func TestManageLaunchersOwnServiceReadWriteAndDefaults(t *testing.T) {
 		return d.ManageLaunchers(t.Context(), assistantwire.ToolCall{Name: "persona_settings", SessionID: "main", MachineID: "box"}, json.RawMessage(raw), ctrl, i18n.Default)
 	}
 
-	// Default add without share or own_service keeps skip.
+	// Default add without share or own_service defaults to use so explicit custom launchers stay visible.
 	res := call(`{"key":"launchers","action":"add","value":{"name":"general","base_url":"https://example.com","model":"m1"}}`)
 	if res.IsError || *approveCalls != 1 {
 		t.Fatalf("add general: err=%v calls=%d text=%s", res.IsError, *approveCalls, toolResultText(res))
@@ -153,22 +153,22 @@ func TestManageLaunchersOwnServiceReadWriteAndDefaults(t *testing.T) {
 	if res.IsError || *approveCalls != 2 {
 		t.Fatalf("add targeted: err=%v calls=%d text=%s", res.IsError, *approveCalls, toolResultText(res))
 	}
-	// Explicit own_service: skip overrides the selected-machine default.
+	// Explicit own_service: skip overrides the default on selected scope.
 	res = call(`{"key":"launchers","action":"add","value":{"name":"targeted-skip","base_url":"https://example.com","model":"m1","share":"selected","scope_machines":["box"],"own_service":"skip"}}`)
 	if res.IsError || *approveCalls != 3 {
 		t.Fatalf("add targeted-skip: err=%v calls=%d text=%s", res.IsError, *approveCalls, toolResultText(res))
 	}
-	// Explicit own_service: use applies on general scope too.
-	res = call(`{"key":"launchers","action":"add","value":{"name":"explicit-use","base_url":"https://example.com","model":"m1","own_service":"use"}}`)
+	// Explicit own_service: skip also applies on general scope.
+	res = call(`{"key":"launchers","action":"add","value":{"name":"explicit-skip","base_url":"https://example.com","model":"m1","own_service":"skip"}}`)
 	if res.IsError || *approveCalls != 4 {
-		t.Fatalf("add explicit-use: err=%v calls=%d text=%s", res.IsError, *approveCalls, toolResultText(res))
+		t.Fatalf("add explicit-skip: err=%v calls=%d text=%s", res.IsError, *approveCalls, toolResultText(res))
 	}
 
 	wantAdd := map[string]string{
-		"general":       proto.OwnServiceSkip,
+		"general":       proto.OwnServiceUse,
 		"targeted":      proto.OwnServiceUse,
 		"targeted-skip": proto.OwnServiceSkip,
-		"explicit-use":  proto.OwnServiceUse,
+		"explicit-skip": proto.OwnServiceSkip,
 	}
 	for _, l := range read() {
 		if want, ok := wantAdd[l.Name]; ok && l.OwnService != want {
@@ -204,17 +204,17 @@ func TestManageLaunchersOwnServiceReadWriteAndDefaults(t *testing.T) {
 
 	// set toggles own_service directly without an approval card.
 	beforeApprovals := *approveCalls
-	setUse := call(`{"key":"launchers","action":"set","value":{"name":"general","own_service":"use"}}`)
-	if setUse.IsError || *approveCalls != beforeApprovals {
-		t.Fatalf("set general use: err=%v approvals=%d->%d text=%s", setUse.IsError, beforeApprovals, *approveCalls, toolResultText(setUse))
+	setSkip := call(`{"key":"launchers","action":"set","value":{"name":"general","own_service":"skip"}}`)
+	if setSkip.IsError || *approveCalls != beforeApprovals {
+		t.Fatalf("set general skip: err=%v approvals=%d->%d text=%s", setSkip.IsError, beforeApprovals, *approveCalls, toolResultText(setSkip))
 	}
 	var diff struct {
 		Before map[string]any `json:"before"`
 		After  map[string]any `json:"after"`
 	}
-	if err := json.Unmarshal([]byte(toolResultText(setUse)), &diff); err != nil ||
-		diff.Before["own_service"] != proto.OwnServiceSkip || diff.After["own_service"] != proto.OwnServiceUse {
-		t.Fatalf("set general use diff = %s, err = %v", toolResultText(setUse), err)
+	if err := json.Unmarshal([]byte(toolResultText(setSkip)), &diff); err != nil ||
+		diff.Before["own_service"] != proto.OwnServiceUse || diff.After["own_service"] != proto.OwnServiceSkip {
+		t.Fatalf("set general skip diff = %s, err = %v", toolResultText(setSkip), err)
 	}
 
 	// Updating another field on set preserves own_service.
@@ -222,18 +222,29 @@ func TestManageLaunchersOwnServiceReadWriteAndDefaults(t *testing.T) {
 	if setName.IsError || *approveCalls != beforeApprovals {
 		t.Fatalf("set display_name: err=%v text=%s", setName.IsError, toolResultText(setName))
 	}
-	if err := json.Unmarshal([]byte(toolResultText(setName)), &diff); err != nil || diff.After["own_service"] != proto.OwnServiceUse {
+	if err := json.Unmarshal([]byte(toolResultText(setName)), &diff); err != nil || diff.After["own_service"] != proto.OwnServiceSkip {
 		t.Fatalf("set display_name changed own_service: %s", toolResultText(setName))
 	}
 
-	// set can also switch back to skip directly.
-	setSkip := call(`{"key":"launchers","action":"set","value":{"name":"general","own_service":"skip"}}`)
-	if setSkip.IsError || *approveCalls != beforeApprovals {
-		t.Fatalf("set general skip: err=%v text=%s", setSkip.IsError, toolResultText(setSkip))
+	// set can also switch back to use directly.
+	setUse := call(`{"key":"launchers","action":"set","value":{"name":"general","own_service":"use"}}`)
+	if setUse.IsError || *approveCalls != beforeApprovals {
+		t.Fatalf("set general use: err=%v text=%s", setUse.IsError, toolResultText(setUse))
 	}
-	if err := json.Unmarshal([]byte(toolResultText(setSkip)), &diff); err != nil ||
-		diff.Before["own_service"] != proto.OwnServiceUse || diff.After["own_service"] != proto.OwnServiceSkip {
-		t.Fatalf("set general skip diff = %s, err = %v", toolResultText(setSkip), err)
+	if err := json.Unmarshal([]byte(toolResultText(setUse)), &diff); err != nil ||
+		diff.Before["own_service"] != proto.OwnServiceSkip || diff.After["own_service"] != proto.OwnServiceUse {
+		t.Fatalf("set general use diff = %s, err = %v", toolResultText(setUse), err)
+	}
+}
+
+func assertStructuredValidationError(t *testing.T, label string, res proto.ToolResult, wantCode string) {
+	t.Helper()
+	if !res.IsError {
+		t.Fatalf("%s: expected error result, got %s", label, toolResultText(res))
+	}
+	var ve proto.ValidationError
+	if err := json.Unmarshal([]byte(toolResultText(res)), &ve); err != nil || ve.Code != wantCode || len(ve.Issues) == 0 {
+		t.Fatalf("%s: got %q, want structured ValidationError{code:%q, issues:[...]}", label, toolResultText(res), wantCode)
 	}
 }
 
@@ -250,16 +261,13 @@ func TestManageLaunchersRejectsInvalidOwnService(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{name: "add unknown string", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":"always"}}`, want: "invalid_launcher_settings"},
-		{name: "add empty string", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":""}}`, want: "invalid_launcher_settings"},
-		{name: "add selected with invalid own_service", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","share":"selected","scope_machines":["box"],"own_service":"always"}}`, want: "invalid_launcher_settings"},
-		{name: "add null", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":null}}`, want: "invalid_launcher_request"},
-		{name: "add non-string", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":true}}`, want: "invalid_launcher_request"},
+		{name: "add unknown string", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":"always"}}`, want: "validation_failed"},
+		{name: "add empty string", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":""}}`, want: "validation_failed"},
+		{name: "add selected with invalid own_service", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","share":"selected","scope_machines":["box"],"own_service":"always"}}`, want: "validation_failed"},
+		{name: "add null", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":null}}`, want: "invalid_request"},
+		{name: "add non-string", raw: `{"key":"launchers","action":"add","value":{"name":"bad","base_url":"https://example.com","model":"m1","own_service":true}}`, want: "invalid_request"},
 	} {
-		res := call(tc.raw)
-		if !res.IsError || toolResultText(res) != tc.want {
-			t.Fatalf("%s: got err=%v text=%q, want %q", tc.name, res.IsError, toolResultText(res), tc.want)
-		}
+		assertStructuredValidationError(t, tc.name, call(tc.raw), tc.want)
 	}
 	if *approveCalls != 0 || len(read()) != 0 {
 		t.Fatalf("invalid add reached approval or storage: calls=%d stored=%d", *approveCalls, len(read()))
@@ -274,17 +282,14 @@ func TestManageLaunchersRejectsInvalidOwnService(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{name: "set unknown string", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":"maybe"}}`, want: "invalid_launcher_settings"},
-		{name: "set empty string", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":""}}`, want: "invalid_launcher_settings"},
-		{name: "set null", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":null}}`, want: "invalid_launcher_request"},
-		{name: "set non-string", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":123}}`, want: "invalid_launcher_request"},
+		{name: "set unknown string", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":"maybe"}}`, want: "validation_failed"},
+		{name: "set empty string", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":""}}`, want: "validation_failed"},
+		{name: "set null", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":null}}`, want: "invalid_request"},
+		{name: "set non-string", raw: `{"key":"launchers","action":"set","value":{"name":"sample","own_service":123}}`, want: "invalid_request"},
 	} {
-		res := call(tc.raw)
-		if !res.IsError || toolResultText(res) != tc.want {
-			t.Fatalf("%s: got err=%v text=%q, want %q", tc.name, res.IsError, toolResultText(res), tc.want)
-		}
+		assertStructuredValidationError(t, tc.name, call(tc.raw), tc.want)
 	}
-	if stored := read(); len(stored) != 1 || stored[0].OwnService != proto.OwnServiceSkip {
+	if stored := read(); len(stored) != 1 || stored[0].OwnService != proto.OwnServiceUse {
 		t.Fatalf("stored launcher mutated by invalid set: %+v", stored)
 	}
 }

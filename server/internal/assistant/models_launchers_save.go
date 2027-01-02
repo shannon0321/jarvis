@@ -48,6 +48,24 @@ func (s *Service) saveLauncher(ctx context.Context, in launcherInput, old *store
 	if proto.IsExternalLauncher(in.Name) {
 		return storedLauncher{}, i18n.Err("external-adapter.purpose_unsupported")
 	}
+	in = in.Normalized()
+	if in.EndpointID != "" && in.BaseEndpoint == nil {
+		ep, err := s.catalog.ReadEndpoint(ctx, in.EndpointID)
+		if err != nil {
+			return storedLauncher{}, err
+		}
+		if ep == nil {
+			return storedLauncher{}, &proto.ValidationError{
+				Code: "validation_failed",
+				Issues: []proto.ValidationIssue{{
+					Field:   "endpoint_id",
+					Code:    "endpoint_not_found",
+					Message: "Provider endpoint " + strconv.Quote(in.EndpointID) + " does not exist.",
+				}},
+			}
+		}
+		in.BaseEndpoint = ep
+	}
 	var l storedLauncher
 	if in.EditsContext() {
 		// The Node can pull the saved provider while it reads the catalog. Resolve the proposal before locking writes.
@@ -167,9 +185,11 @@ func (s *Service) storeManagedWithKeys(ctx context.Context, list []storedLaunche
 	if len(more) > 0 {
 		combined = func(ctx context.Context, changes models.LauncherWrites) error {
 			writes := maps.Clone(more)
-			writes[launchersManagedKey] = changes.Launchers
-			if changes.KeysChanged {
-				writes[launchersMachineKeysKey] = changes.Keys
+			if _, normalized := s.store().(models.EndpointStore); !normalized {
+				writes[launchersManagedKey] = changes.Launchers
+				if changes.KeysChanged {
+					writes[launchersMachineKeysKey] = changes.Keys
+				}
 			}
 			return putLauncherSettings(ctx, s.store(), writes)
 		}

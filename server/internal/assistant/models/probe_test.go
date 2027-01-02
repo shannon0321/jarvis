@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
+	"github.com/shannon0321/jarvis/server/internal/modelproto"
+	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 const (
@@ -54,7 +56,8 @@ func TestResponsesProbeReadsStreamsLikeTheRuntime(t *testing.T) {
 		"completed after a comment and id": {": ping\n\n" + delta + "\n\nid: 2\n" + `data: {"type":"response.completed"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := responsesProbeCompleted(strings.NewReader(c.body)); got != c.ok {
+			drv, _ := modelproto.For(proto.ProtocolOpenAIResponses)
+			if got := drv.VerifyProbeBody(strings.NewReader(c.body)); got != c.ok {
 				t.Errorf("probe ok %v, want %v", got, c.ok)
 			}
 			gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(c.body)) }))
@@ -93,7 +96,8 @@ func TestChatProbeCompleted(t *testing.T) {
 		{"stop then usage", `data: {"choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}` + "\n\ndata: {\"choices\":[],\"usage\":{}}\n\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := chatProbeCompleted(strings.NewReader(tc.body)); got != tc.want {
+			drv, _ := modelproto.For(proto.ProtocolOpenAIChat)
+			if got := drv.VerifyProbeBody(strings.NewReader(tc.body)); got != tc.want {
 				t.Fatalf("chatProbeCompleted = %v, want %v", got, tc.want)
 			}
 		})

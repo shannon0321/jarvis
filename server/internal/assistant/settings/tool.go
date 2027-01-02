@@ -154,12 +154,12 @@ func (d *Domain[P]) Tool(ctx context.Context, call assistantwire.ToolCall, args 
 		}
 		a.Action, a.Key, a.Value = "set", key, value
 	}
-	if a.Key == "launchers" || a.Key == d.deps.Connections.Key() {
+	if a.Key == "launchers" {
+		return d.deps.Launchers(ctx, call, args)
+	}
+	if a.Key == d.deps.Connections.Key() {
 		if a.DryRun {
 			return proto.TextResult(a.Key+" takes no dry_run: use describe and get. Wait if an owner's card appears", true)
-		}
-		if a.Key == "launchers" {
-			return d.deps.Launchers(ctx, call, args)
 		}
 		return d.deps.Connections.Manage(ctx, call.MachineID, call.SessionID, args)
 	}

@@ -34,6 +34,7 @@ var sealedTables = []sealedTable{
 	{"a2a_peer_credentials", []string{"peer_id", "scheme_id"}, []string{"secret_sealed", "token_sealed"}}, // internal/assistant/peera2a
 	{"extension_bricks", []string{"kind", "id"}, []string{"sealed_env", "sealed_headers"}},                // internal/assistant/bricks
 	{"room_people", []string{"room_id", "side_id"}, []string{"link_sealed"}},                              // internal/assistant/rooms
+	{"provider_endpoints", []string{"id"}, []string{"key_sealed", "headers_sealed", "env_sealed"}},        // internal/assistant/models
 }
 
 // SealedSetting is a settings value (jsonb) with sealed strings in it: a list of objects (List) or one object, and the

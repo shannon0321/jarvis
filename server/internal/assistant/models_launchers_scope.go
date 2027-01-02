@@ -11,6 +11,7 @@ import (
 
 	"github.com/shannon0321/jarvis/server/internal/assistant/models"
 	"github.com/shannon0321/jarvis/server/internal/assistantwire"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/rpc"
@@ -147,13 +148,7 @@ func (s *Service) ownServiceErr(ctx context.Context, lang i18n.Lang, l storedLau
 
 // harnessName is how an agent CLI is called in the messages.
 func harnessName(agent string) string {
-	switch agent {
-	case "codex":
-		return "Codex"
-	case "agy":
-		return "Antigravity"
-	}
-	return "Claude Code"
+	return harnesspolicy.DisplayNameOf(agent)
 }
 
 // startScopeMethods are the node calls that run a launcher (params' launcher): a scope refuses them (service.go call).

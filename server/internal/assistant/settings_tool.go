@@ -278,6 +278,10 @@ func (s *Service) launcherControl() models.LauncherControl {
 		LocalModels: s.localLauncherModels,
 		Approve:     s.waitPreparedCard, Random: randomHex, Main: s.mainLauncherNow, Lock: &s.models.mu, ImportPreview: s.importPreview, Import: s.importAliases,
 		Validate: s.validateLauncher, CheckContext: s.checkLauncherContext, Seal: s.sealKeyReferences, Save: s.saveLauncher, Delete: s.deleteLauncher,
+		KnownMachine: func(ctx context.Context, id string) bool {
+			devices := s.devices(ctx)
+			return len(devices) == 0 || slices.ContainsFunc(devices, func(d Device) bool { return d.ID == id || s.sameMachine(d.ID, id) })
+		},
 		Taken: func(ctx context.Context, list []storedLauncher, name string) bool {
 			return slices.ContainsFunc(s.launcherViewsFrom(ctx, s.zshrcLaunchers(ctx, false), list), func(v LauncherView) bool { return v.Name == name })
 		},

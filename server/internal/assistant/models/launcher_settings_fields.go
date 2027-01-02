@@ -45,11 +45,12 @@ type launcherFields struct {
 
 // launcherModel is one row of a models list: what it leaves out keeps the saved model's.
 type launcherModel struct {
-	ID            string    `json:"id"`
-	Name          *string   `json:"name"`
-	ContextWindow *int      `json:"context_window"`
-	Efforts       *[]string `json:"efforts"`
-	DefaultEffort *string   `json:"default_effort"`
+	ID              string    `json:"id"`
+	Name            *string   `json:"name"`
+	ContextWindow   *int      `json:"context_window"`
+	MaxOutputTokens *int      `json:"max_output_tokens"`
+	Efforts         *[]string `json:"efforts"`
+	DefaultEffort   *string   `json:"default_effort"`
 }
 
 var machineKeyModes = []string{"owner", "reference", "clear"}
@@ -151,6 +152,9 @@ func (f launcherFields) apply(in *LauncherInput, old *StoredLauncher) {
 		}
 		if m.ContextWindow != nil {
 			row.ContextWindow = *m.ContextWindow
+		}
+		if m.MaxOutputTokens != nil {
+			row.MaxOutputTokens = *m.MaxOutputTokens
 		}
 		if m.Efforts != nil {
 			row.Efforts = *m.Efforts

@@ -91,12 +91,14 @@ func TestDryRunChecksWithoutSaving(t *testing.T) {
 	}
 	for _, args := range []string{
 		`{"action":"set","key":"hub.setting","value":true,"dry_run":true}`,
-		`{"action":"add","key":"launchers","value":{"name":"x"},"dry_run":true}`,
 		`{"action":"add","key":"connections","value":{"id":"x"},"dry_run":true}`,
 	} {
 		if out := text(t, d.Tool(t.Context(), call, json.RawMessage(args)), true); !strings.Contains(out, "takes no dry_run") {
 			t.Errorf("%s: %q", args, out)
 		}
+	}
+	if out := text(t, d.Tool(t.Context(), call, json.RawMessage(`{"action":"add","key":"launchers","value":{"name":"x"},"dry_run":true}`)), false); !strings.Contains(out, "launchers answered") {
+		t.Errorf("launchers dry_run was not forwarded to launcher owner: %q", out)
 	}
 	if hub.request != nil {
 		t.Fatalf("a dry run reached the hub: %s", hub.request)
@@ -154,7 +156,8 @@ func TestDiscoverySeparatesListPagingFromLocalAndCardChanges(t *testing.T) {
 		{`{"action":"set","key":"assistant.idle_release_minutes","value":30,"dry_run":true}`, "nothing was saved", false},
 		{`{"action":"describe","key":"launchers"}`, "launchers answered", false},
 		{`{"action":"get","key":"launchers"}`, "launchers answered", false},
-		{`{"action":"set","key":"launchers","dry_run":true}`, "owner's card", true},
+		{`{"action":"set","key":"launchers","dry_run":true}`, "launchers answered", false},
+		{`{"action":"add","key":"connections","dry_run":true}`, "owner's card", true},
 	} {
 		got := text(t, d.Tool(t.Context(), assistantwire.ToolCall{}, json.RawMessage(tc.args)), tc.refused)
 		if !strings.Contains(got, tc.want) {

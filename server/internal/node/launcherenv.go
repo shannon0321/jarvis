@@ -1,20 +1,19 @@
 package node
 
 import (
-	"slices"
-
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
+	"github.com/shannon0321/jarvis/server/internal/node/launcherbind"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
 
 var claudeProvider = claudeprofile.ProviderPolicy{Capacity: providerCapacity}
 
 func envClearFor(l proto.ManagedLauncher) []string {
-	clear := claudeProvider.ClearEnvironment(l)
-	if l.AgentType() == "codex" && !slices.Contains(clear, openCodeSessionEnv) {
-		clear = append(clear, openCodeSessionEnv)
+	if b, ok := newLauncherBinders().For(l.AgentType()); ok {
+		_, clear := b.Environment(launcherbind.FromManagedLauncher(l))
+		return clear
 	}
-	return clear
+	return claudeProvider.ClearEnvironment(l)
 }
 
 // claudeModelArg is claudeProvider.ModelArg for launcher by name: the --model every claude start passes (an assistant

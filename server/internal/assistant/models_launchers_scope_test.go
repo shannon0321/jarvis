@@ -73,12 +73,16 @@ func names(list []proto.ManagedLauncher) []string {
 	return out
 }
 
-// A new provider takes the new defaults; one saved before scopes reads as it worked then.
+// A new explicit custom provider defaults own_service to "use" so it stays visible; one saved before scopes reads as it worked then.
 func TestProviderScopeDefaults(t *testing.T) {
 	s, _ := scopeService(t)
 	v := addProvider(t, s, `{"name":"fresh","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fresh-0000"}`)
-	if v.Share != shareAll || v.Delivery != proto.DeliveryOnDemand || v.OwnService != proto.OwnServiceSkip || v.LegacyScope {
+	if v.Share != shareAll || v.Delivery != proto.DeliveryOnDemand || v.OwnService != proto.OwnServiceUse || v.LegacyScope {
 		t.Fatalf("new provider's scope: %+v", v)
+	}
+	v = addProvider(t, s, `{"name":"fallback-only","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-skip-00000","own_service":"skip"}`)
+	if v.OwnService != proto.OwnServiceSkip {
+		t.Fatalf("explicit own_service=skip not honored: %+v", v)
 	}
 	v = addProvider(t, s, `{"name":"assigned","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-assigned-00","assign":["agent.new"]}`)
 	if v.OwnService != proto.OwnServiceUse {
@@ -179,7 +183,7 @@ func TestProviderCatalogFollowsScope(t *testing.T) {
 func TestProviderPullFollowsScope(t *testing.T) {
 	s, _ := scopeService(t)
 	addProvider(t, s, `{"name":"box","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-box-000000","share":"selected","scope_machines":["server"]}`)
-	addProvider(t, s, `{"name":"skipper","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-skip-00000"}`)
+	addProvider(t, s, `{"name":"skipper","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-skip-00000","own_service":"skip"}`)
 	if l, err := pull(t, s, "server", "box", nil); err != nil || l.APIKey != "sk-test-box-000000" || l.Withheld {
 		t.Fatalf("in scope: %+v %v", l, err)
 	}
@@ -315,7 +319,7 @@ func TestProviderSkipsComputersWithTheirOwnService(t *testing.T) {
 		"mac/claude":    {Agent: "claude", Known: true, Own: true, Via: "login"},
 		"server/claude": {Agent: "claude", Known: true},
 	}
-	addProvider(t, s, `{"name":"fill","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000"}`)
+	addProvider(t, s, `{"name":"fill","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000","own_service":"skip"}`)
 	if p := pickerOf(t, s, "mac", ""); slices.Contains(p.names(), "fill") {
 		t.Fatalf("mac lists it: %v", p.names())
 	}
@@ -422,11 +426,11 @@ func TestNewAgentPickerSaysWhyAProviderSkipsThisComputer(t *testing.T) {
 		"mac/claude":    {Agent: "claude", Known: true, Own: true, Via: "login"},
 		"server/claude": {Agent: "claude", Known: true},
 	}
-	addProvider(t, s, `{"name":"fill","display_name":"DeepSeek","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000"}`)
+	addProvider(t, s, `{"name":"fill","display_name":"DeepSeek","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000","own_service":"skip"}`)
 	addProvider(t, s, `{"name":"box","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-box-000000","share":"selected","scope_machines":["server"]}`)
 	addProvider(t, s, `{"name":"everywhere","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-use-000000","own_service":"use"}`)
 	addProvider(t, s, `{"kind":"api","api":"messages","name":"direct","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-api-000000","own_service":"skip"}`)
-	addProvider(t, s, `{"name":"dup","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-dup-000000"}`)
+	addProvider(t, s, `{"name":"dup","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-dup-000000","own_service":"skip"}`)
 	// an alias by the same name in the computers' rc files since: where the provider is left out, the alias is listed
 	f.launcherList = append(f.launcherList, proto.Launcher{Name: "dup"})
 	for _, purpose := range []string{"", "agent.new"} {
@@ -480,7 +484,7 @@ func TestAFailedCheckDoesNotChangeTheOwnServiceReason(t *testing.T) {
 		"mac/claude":    {Agent: "claude", Known: true, Own: true, Via: "login"},
 		"server/claude": {Agent: "claude", Known: true},
 	}
-	addProvider(t, s, `{"name":"fill","display_name":"DeepSeek","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000"}`)
+	addProvider(t, s, `{"name":"fill","display_name":"DeepSeek","base_url":"https://gw.example.com","model":"m1","api_key":"sk-test-fill-00000","own_service":"skip"}`)
 	failed := func(machine string) *LauncherHealth {
 		return &LauncherHealth{Machine: machine, Launcher: "fill", State: healthFailing, Error: "exit status 1", CheckedAt: time.Now()}
 	}

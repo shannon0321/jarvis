@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
+	"github.com/shannon0321/jarvis/server/internal/db/managerstore"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 )
@@ -37,7 +39,15 @@ func (d *Domain) CommitLaunchers(ctx context.Context, list []StoredLauncher, old
 		keys = []MachineKey{}
 	}
 	writes := LauncherWrites{Launchers: list, Keys: keys, KeysChanged: !slices.Equal(old, keys)}
-	if combined != nil {
+	if es := d.endpointStore(); es != nil {
+		st := d.store()
+		if err := d.ensureMigrated(ctx, st, es); err != nil {
+			return err
+		}
+		if err := d.commitNormalizedLaunchers(ctx, es, writes, combined); err != nil {
+			return err
+		}
+	} else if combined != nil {
 		if err := combined(ctx, writes); err != nil {
 			return err
 		}
@@ -63,6 +73,60 @@ func (d *Domain) CommitLaunchers(ctx context.Context, list []StoredLauncher, old
 	return nil
 }
 
+func (d *Domain) commitNormalizedLaunchers(ctx context.Context, es EndpointStore, writes LauncherWrites, combined func(context.Context, LauncherWrites) error) error {
+	// Load existing endpoints so multi-protocol ProtocolRoutes and standalone endpoints are preserved across saves.
+	existingRows, err := es.ListProviderEndpoints(ctx)
+	if err != nil {
+		return err
+	}
+	existingByID := make(map[string]StoredEndpoint, len(existingRows))
+	for _, r := range existingRows {
+		existingByID[r.ID] = storedEndpointFromRow(r)
+	}
+	epsByID := make(map[string]managerstore.ProviderEndpointRow, len(writes.Launchers))
+	epOrder := make([]string, 0, len(writes.Launchers))
+	bindings := make([]managerstore.HarnessBindingRow, 0, len(writes.Launchers))
+	for _, l := range writes.Launchers {
+		ep, b := SplitStoredLauncher(l)
+		if prev, ok := existingByID[ep.ID]; ok {
+			if len(prev.ProtocolRoutes) > 0 {
+				ep.ProtocolRoutes = maps.Clone(prev.ProtocolRoutes)
+			}
+			// When a second binding shares an existing endpoint and carries a different protocol URL, keep the
+			// endpoint's canonical BaseURL and record the protocol-specific route without clobbering sibling bindings.
+			if prev.BaseURL != "" && ep.BaseURL != "" && prev.BaseURL != ep.BaseURL && prev.Protocol != "" && ep.Protocol != "" && prev.Protocol != ep.Protocol {
+				if ep.ProtocolRoutes == nil {
+					ep.ProtocolRoutes = map[proto.ProtocolID]string{}
+				}
+				ep.ProtocolRoutes[ep.Protocol] = ep.BaseURL
+				ep.BaseURL = prev.BaseURL
+				ep.Protocol = prev.Protocol
+			}
+		}
+		if _, seen := epsByID[ep.ID]; !seen {
+			epOrder = append(epOrder, ep.ID)
+		}
+		epsByID[ep.ID] = storedEndpointToRow(ep)
+		bindings = append(bindings, storedBindingToRow(b))
+	}
+	eps := make([]managerstore.ProviderEndpointRow, 0, len(epOrder))
+	for _, id := range epOrder {
+		eps = append(eps, epsByID[id])
+	}
+	extra := map[string]any{EndpointMigrationKey: true}
+	if writes.KeysChanged {
+		extra[MachineKeysKey] = writes.Keys
+	}
+	if err := es.SyncProviderEndpointsAndBindings(ctx, eps, bindings, true, extra); err != nil {
+		return err
+	}
+	if combined != nil {
+		// Commit any companion settings (e.g. tier alias migration or hidden list) atomically via caller callback.
+		return combined(ctx, writes)
+	}
+	return nil
+}
+
 func KeepLauncherKeys(list []StoredLauncher, keys []MachineKey) []MachineKey {
 	return slices.DeleteFunc(slices.Clone(keys), func(k MachineKey) bool {
 		return !slices.ContainsFunc(list, func(l StoredLauncher) bool { return l.Name == k.Launcher })
@@ -83,6 +147,30 @@ func (d *Domain) ReadStoredLaunchers(ctx context.Context) (list []StoredLauncher
 	st := d.store()
 	if st == nil {
 		return nil, i18n.Err("assistant-models.err_no_database")
+	}
+	if es := d.endpointStore(); es != nil {
+		if err := d.ensureMigrated(ctx, st, es); err != nil {
+			return nil, err
+		}
+		epRows, err := es.ListProviderEndpoints(ctx)
+		if err != nil {
+			return nil, err
+		}
+		bRows, err := es.ListHarnessBindings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		epByID := make(map[string]StoredEndpoint, len(epRows))
+		for _, r := range epRows {
+			epByID[r.ID] = storedEndpointFromRow(r)
+		}
+		out := make([]StoredLauncher, 0, len(bRows))
+		for _, br := range bRows {
+			b := storedBindingFromRow(br)
+			ep := epByID[b.EndpointID]
+			out = append(out, CompileStoredLauncher(ep, b))
+		}
+		return out, nil
 	}
 	if _, err := st.Setting(ctx, ManagedLaunchersKey, &list); err != nil {
 		return nil, err

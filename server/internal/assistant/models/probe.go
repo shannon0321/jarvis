@@ -1,7 +1,6 @@
 package models
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -15,8 +14,10 @@ import (
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/ai"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/modelhttp"
+	"github.com/shannon0321/jarvis/server/internal/modelproto"
 	"github.com/shannon0321/jarvis/server/internal/proto"
 	"github.com/shannon0321/jarvis/server/internal/textfmt"
 )
@@ -101,12 +102,35 @@ type probeTarget struct {
 	models                                                                       []proto.ProviderModel
 	// agent is the agent the request names, else a stored provider's (AgentType); "" for neither.
 	agent string
+	// protocol is the resolved canonical wire protocol (modelproto).
+	protocol proto.ProtocolID
 	// chatAlias resolves a stored Chat provider's legacy tier aliases for a connection test, not model discovery.
 	chatAlias *proto.ManagedLauncher
 	// through sends the requests through via's node (models_via.go).
 	through http.RoundTripper
 	// auth is the credential header(s) the requests send (probeAuth*); send settles auto on the first request.
 	auth string
+}
+
+func (t probeTarget) effectiveProtocol() string {
+	if t.protocol != "" {
+		return string(t.protocol)
+	}
+	if p := proto.NormalizeProtocolID(t.api); p != "" {
+		return string(p)
+	}
+	if desc, ok := harnesspolicy.ResolveHarness(t.kind, t.agent); ok {
+		return string(harnesspolicy.DefaultProtocolOf(desc.ID, t.base))
+	}
+	return string(proto.ProtocolAnthropicMessages)
+}
+
+func (t probeTarget) driver() modelproto.Driver {
+	if d, ok := modelproto.Resolve(t.effectiveProtocol()); ok {
+		return d
+	}
+	d, _ := modelproto.For(proto.ProtocolAnthropicMessages)
+	return d
 }
 
 // canonicalProbeURL reports whether raw is an http(s) URL with no duplicate internal slashes in its path.
@@ -185,12 +209,7 @@ func (d *Domain) probeTarget(ctx context.Context, in ProbeInput) (probeTarget, e
 		if t.kind == "" {
 			t.kind = "launcher" // Stored entries without kind are legacy launchers.
 		}
-		// None named: the stored one. Codex and Antigravity launch with their own key variables (OPENAI_API_KEY,
-		// GEMINI_API_KEY; node managedEnv), which auth does not choose, so they keep both headers whatever a client
-		// names (the iOS and Android editors send the stored auth for every provider).
-		if a := l.AgentType(); a == "codex" || a == "agy" {
-			auth = probeAuthBoth
-		} else if auth == "" {
+		if auth == "" {
 			auth = launchAuth(l.Auth)
 		}
 	}
@@ -246,22 +265,51 @@ func (d *Domain) probeTarget(ctx context.Context, in ProbeInput) (probeTarget, e
 	if in.API != "" {
 		t.api = in.API
 	}
-	if t.api != "" && t.api != "messages" && t.api != "responses" && t.api != "chat" {
-		return t, i18n.Err("assistant-models_launchers.err_api")
+	if t.api != "" {
+		if _, ok := modelproto.Resolve(t.api); !ok {
+			return t, i18n.Err("assistant-models_launchers.err_api")
+		}
 	}
+	// Resolve canonical protocol through harnesspolicy + modelproto: when a CLI harness does not support a legacy
+	// default ("messages" sent by older Web forms for Codex/Agy), project to the harness's declared protocol.
+	if desc, ok := harnesspolicy.ResolveHarness(t.kind, t.agent); ok {
+		norm := proto.NormalizeProtocolID(t.api)
+		switch {
+		case norm != "" && harnesspolicy.SupportsProtocol(desc.ID, norm):
+			t.protocol = norm
+		case norm != "" && desc.Kind == "direct_api":
+			t.protocol = norm
+		case norm != "" && norm != proto.ProtocolAnthropicMessages && t.agent == "":
+			t.protocol = norm
+		default:
+			t.protocol = harnesspolicy.DefaultProtocolOf(desc.ID, t.base)
+		}
+	} else if norm := proto.NormalizeProtocolID(t.api); norm != "" {
+		t.protocol = norm
+	} else {
+		t.protocol = proto.ProtocolAnthropicMessages
+	}
+	t.api = proto.LegacyAPIString(t.protocol)
 	// An anonymous Messages probe also tests launchers, so only a stored provider or
-	// preset identifies it as direct API. Anonymous Responses calls are direct API.
-	if t.kind == "" && t.api == "responses" {
+	// preset identifies it as direct API. Anonymous Responses calls without an agent are direct API.
+	if t.kind == "" && t.agent == "" && t.protocol == proto.ProtocolOpenAIResponses {
 		t.kind = "api"
 	}
 	if err := CheckAPITransport(t.kind, t.api, t.proxy, t.noProxy); err != nil {
 		return t, err
 	}
-	// Responses and Chat Completions calls send Bearer alone (ai.respond, ai.chatCompletions), whatever auth says. A
-	// client naming no method, no stored provider and no preset gets both headers, as before auth was read.
+	// Resolve auth via the protocol driver: Bearer-only protocols (OpenAI Responses, OpenAI Chat) always send Bearer
+	// alone; Google GenAI sends Bearer by default or x-goog-api-key when api_key is chosen; Anthropic Messages keeps
+	// its x-api-key / Bearer / auto negotiation.
+	driver := t.driver()
 	t.auth = auth
-	if !messagesProtocol(t.api) {
+	supportedAuth := driver.SupportedAuth()
+	if len(supportedAuth) == 1 && supportedAuth[0] == proto.AuthBearer {
 		t.auth = probeAuthBearer
+	} else if t.protocol == proto.ProtocolGoogleGenAI {
+		if t.auth == "" || t.auth == probeAuthAuto {
+			t.auth = string(driver.DefaultAuth())
+		}
 	}
 	t.key = strings.TrimSpace(strings.TrimPrefix(t.key, "Bearer "))
 	if t.key == "" && t.auth == probeAuthAuto {
@@ -274,16 +322,11 @@ func (d *Domain) probeTarget(ctx context.Context, in ProbeInput) (probeTarget, e
 		return t, err
 	}
 	if t.kind != "api" && strings.TrimSpace(t.headers) != "" {
-		l := proto.ManagedLauncher{Agent: t.agent, API: t.api, BaseURL: t.base}
-		if !l.CustomHeadersSupported() {
+		if desc, ok := harnesspolicy.ResolveHarness(t.kind, t.agent); !ok || !desc.SupportsCustomHeaders {
 			return t, ErrRuntimeHeaders
 		}
 	}
-	if t.api == "chat" || t.api == "responses" {
-		t.base = proto.APIBaseURL(t.base, t.api)
-	} else {
-		t.base = strings.TrimRight(strings.TrimSpace(t.base), "/")
-	}
+	t.base = driver.NormalizeBaseURL(t.base)
 	t.sessionID = modelhttp.OpenCodeSessionID("")
 	if t.via != "" {
 		t.through = d.probe.NodeTransport(t.via)
@@ -291,17 +334,9 @@ func (d *Domain) probeTarget(ctx context.Context, in ProbeInput) (probeTarget, e
 	return t, nil
 }
 
-// endpoint is <base>/v1/<path>, a base already ending in /v1 or a pasted endpoint path not doubled. A Messages base is
-// read as the node hands it to Claude Code (proto.MessagesBaseURL), so a test passes for the address Agents will call.
+// endpoint resolves path under t.base using the selected modelproto.Driver.
 func (t probeTarget) endpoint(path string) string {
-	if messagesProtocol(t.api) {
-		return proto.MessagesBaseURL(t.base) + "/v1/" + path
-	}
-	base := proto.APIBaseURL(t.base, t.api)
-	if strings.HasSuffix(base, "/v1") {
-		return base + "/" + path
-	}
-	return base + "/v1/" + path
+	return t.driver().Endpoint(t.base, path)
 }
 
 // modelsEndpoint keeps discovery separate from the inference protocol. DeepSeek documents /models at the
@@ -312,7 +347,7 @@ func (t probeTarget) modelsEndpoint() string {
 		u.Path, u.RawPath = "/models", ""
 		return u.String()
 	}
-	return t.endpoint("models")
+	return t.driver().ModelsEndpoint(t.base)
 }
 
 // OfficialDeepSeekURL parses base when it is one of the official DeepSeek API bases: HTTPS, the provider's own host
@@ -415,23 +450,7 @@ func (t probeTarget) do(ctx context.Context, method, endpoint string, body []byt
 	}
 	modelhttp.SetDefaultUserAgent(req.Header)
 	modelhttp.SetOpenCodeSession(req.Header, endpoint, t.sessionID)
-	if req.Header.Get("anthropic-version") == "" {
-		req.Header.Set("anthropic-version", "2023-06-01")
-	}
-	if body != nil {
-		req.Header.Set("content-type", "application/json")
-		if t.api == "responses" || t.api == "chat" {
-			req.Header.Set("accept", "text/event-stream")
-		}
-	}
-	if t.key != "" {
-		if t.auth != probeAuthBearer {
-			req.Header.Set("x-api-key", t.key)
-		}
-		if t.auth != probeAuthAPIKey {
-			req.Header.Set("authorization", "Bearer "+t.key)
-		}
-	}
+	t.driver().ApplyHeaders(req.Header, proto.AuthScheme(t.auth), t.key, body != nil)
 	// A redirect is answered as is, never followed: Go keeps x-api-key and the custom headers on a redirect to another
 	// host, and the key must only go to the gateway asked.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -627,23 +646,13 @@ func (d *Domain) TestProvider(ctx context.Context, in ProbeInput) ProbeTestResul
 	}
 	ctx, cancel := context.WithTimeout(ctx, d.probeTimeout)
 	defer cancel()
-	path := "messages"
-	payload := map[string]any{"model": t.model, "max_tokens": 1,
-		"messages": []any{map[string]any{"role": "user", "content": "ping"}}}
-	if t.api == "responses" {
-		path = "responses"
-		// The same shape as the real calls (ai.respond: the system prompt as a developer message), so a key that
-		// passes is one those calls work with.
-		payload = map[string]any{"model": t.model, "input": []any{map[string]any{"role": "developer", "content": "Reply in one word."},
-			map[string]any{"role": "user", "content": "ping"}}, "stream": true, "store": false}
-	} else if t.api == "chat" {
-		path = "chat/completions"
-		payload = map[string]any{"model": t.model, "messages": []any{map[string]any{"role": "user", "content": "ping"}}, "stream": true, "max_tokens": 256}
-	}
-	if t.api == "chat" && ai.OmitChatEffort(t.base, t.key, t.model, t.via, t.effort) {
+	driver := t.driver()
+	path := driver.ProbePath(t.model)
+	payload := driver.BuildProbePayload(t.model)
+	if t.protocol == proto.ProtocolOpenAIChat && ai.OmitChatEffort(t.base, t.key, t.model, t.via, t.effort) {
 		t.effort = ""
 	}
-	if !ai.ApplyReasoningEffort(payload, t.api, t.model, t.effort) {
+	if t.protocol != proto.ProtocolGoogleGenAI && !ai.ApplyReasoningEffort(payload, t.api, t.model, t.effort) {
 		out.Error = i18n.T(i18n.From(ctx), "assistant-models.err_effort_unsupported")
 		out.Code = "unsupported_effort"
 		return out
@@ -691,12 +700,8 @@ func (d *Domain) TestProvider(ctx context.Context, in ProbeInput) ProbeTestResul
 		if code != "" {
 			out.Code = code
 		}
-	} else if t.api == "responses" || t.api == "chat" {
-		if t.api == "chat" {
-			out.OK = chatProbeCompleted(res.Body)
-		} else {
-			out.OK = responsesProbeCompleted(res.Body)
-		}
+	} else {
+		out.OK = driver.VerifyProbeBody(res.Body)
 		if !out.OK {
 			if ctx.Err() != nil {
 				out.Error, _ = d.probeFailure(ctx, t, nil, ctx.Err())
@@ -704,9 +709,6 @@ func (d *Domain) TestProvider(ctx context.Context, in ProbeInput) ProbeTestResul
 				out.Error = pt(i18n.From(ctx), "response_unfinished")
 			}
 		}
-	} else {
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
-		out.OK = true
 	}
 	if res != nil {
 		res.Body.Close()
@@ -719,92 +721,6 @@ func (d *Domain) TestProvider(ctx context.Context, in ProbeInput) ProbeTestResul
 	}
 	out.MS = int(d.now().Sub(started).Milliseconds())
 	return out
-}
-
-// responsesProbeCompleted requires the same terminal event as the runtime, within the response budget, reading the
-// stream's events the way the runtime does (ai.SSEEvents).
-func responsesProbeCompleted(body io.Reader) bool {
-	completed := false
-	err := ai.SSEEvents(io.LimitReader(body, 8<<20), func(data string) bool {
-		var event struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal([]byte(data), &event) != nil {
-			return false
-		}
-		switch event.Type {
-		case "response.completed":
-			completed = true
-			return true
-		case "response.failed", "response.incomplete", "error":
-			return true
-		}
-		return false
-	})
-	return err == nil && completed
-}
-
-// chatProbeCompleted follows the first choice to a terminal event, including errors after its finish reason.
-func chatProbeCompleted(body io.Reader) bool {
-	sc := bufio.NewScanner(io.LimitReader(body, 8<<20))
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	finished, hasText := false, false
-	var lines []string
-	// An SSE event can span several data lines. A terminal result returns stop=true.
-	consume := func() (stop, success bool) {
-		if len(lines) == 0 {
-			return false, false
-		}
-		data := strings.Join(lines, "\n")
-		lines = nil
-		if strings.TrimSpace(data) == "[DONE]" {
-			return true, hasText
-		}
-		var event struct {
-			Error   json.RawMessage `json:"error"`
-			Choices []struct {
-				Index        int    `json:"index"`
-				FinishReason string `json:"finish_reason"`
-				Delta        struct {
-					Content string `json:"content"`
-					Refusal string `json:"refusal"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if json.Unmarshal([]byte(data), &event) != nil || len(event.Error) > 0 && string(event.Error) != "null" {
-			return true, false
-		}
-		for _, choice := range event.Choices {
-			if choice.Index != 0 {
-				continue
-			}
-			if choice.FinishReason == "content_filter" || choice.Delta.Refusal != "" {
-				return true, false
-			}
-			hasText = hasText || strings.TrimSpace(choice.Delta.Content) != ""
-			finished = finished || choice.FinishReason != ""
-		}
-		return false, false
-	}
-	for sc.Scan() {
-		line := sc.Text()
-		if line == "" {
-			if stop, success := consume(); stop {
-				return success
-			}
-			continue
-		}
-		if data, ok := strings.CutPrefix(line, "data:"); ok {
-			lines = append(lines, strings.TrimPrefix(data, " "))
-		}
-	}
-	if sc.Err() != nil {
-		return false
-	}
-	if stop, success := consume(); stop {
-		return success
-	}
-	return hasText && finished
 }
 
 // DiscoverProvider reads the provider's model-list endpoint and, when the gateway has one, its capability report
@@ -847,10 +763,15 @@ func (d *Domain) DiscoverProvider(ctx context.Context, in ProbeInput) ProbeDisco
 	seenCursors := map[string]bool{}
 	query := url.Values{}
 	modelsEndpoint := t.modelsEndpoint()
+	baseURLParsed, _ := url.Parse(modelsEndpoint)
 	for page := 0; page < maxPages; page++ {
 		endpoint := modelsEndpoint
 		if len(query) > 0 {
-			endpoint += "?" + query.Encode()
+			sep := "?"
+			if baseURLParsed != nil && baseURLParsed.RawQuery != "" {
+				sep = "&"
+			}
+			endpoint += sep + query.Encode()
 		}
 		res, err := t.send(ctx, http.MethodGet, endpoint, nil)
 		if err != nil || res.StatusCode/100 != 2 {
@@ -1020,13 +941,21 @@ func parseModelsList(raw []byte) (models []proto.ProviderModel, guessed map[stri
 			id = cmp.Or(rawString(fields["id"]), rawString(fields["slug"]), rawString(fields["key"]), rawString(fields["model_name"]),
 				rawString(fields["model_id"]))
 			if id == "" {
+				if gname := rawString(fields["name"]); strings.HasPrefix(gname, "models/") {
+					id = strings.TrimPrefix(gname, "models/")
+				}
+			}
+			if id == "" {
 				continue
 			}
-			if m.Name = cmp.Or(rawString(fields["display_name"]), rawString(fields["name"])); m.Name == id {
+			if m.Name = cmp.Or(rawString(fields["display_name"]), rawString(fields["displayName"]), rawString(fields["name"])); m.Name == id || m.Name == "models/"+id {
 				m.Name = ""
 			}
 			m.ContextWindow = firstTokens(fields["max_model_len"], fields["context_length"], fields["context_window"],
-				fields["max_input_tokens"], fields["max_context_length"])
+				fields["max_input_tokens"], fields["max_context_length"], fields["inputTokenLimit"])
+			if m.MaxOutputTokens == 0 {
+				m.MaxOutputTokens = firstTokens(fields["outputTokenLimit"])
+			}
 			chat, guess := readModelMeta(fields, &m)
 			if !chat {
 				continue

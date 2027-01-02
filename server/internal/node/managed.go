@@ -3,7 +3,6 @@ package node
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +18,7 @@ import (
 	codexprofile "github.com/shannon0321/jarvis/server/internal/node/harness/codex/profile"
 
 	"github.com/shannon0321/jarvis/server/internal/extension/sandbox"
+	"github.com/shannon0321/jarvis/server/internal/harnesspolicy"
 	"github.com/shannon0321/jarvis/server/internal/i18n"
 	"github.com/shannon0321/jarvis/server/internal/identity"
 	"github.com/shannon0321/jarvis/server/internal/keylock"
@@ -30,6 +29,7 @@ import (
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
 	claudeprofile "github.com/shannon0321/jarvis/server/internal/node/harness/claude/profile"
 	"github.com/shannon0321/jarvis/server/internal/node/harness/codex"
+	"github.com/shannon0321/jarvis/server/internal/node/launcherbind"
 	"github.com/shannon0321/jarvis/server/internal/nodeclient"
 	"github.com/shannon0321/jarvis/server/internal/osproc"
 	"github.com/shannon0321/jarvis/server/internal/proto"
@@ -261,102 +261,43 @@ func shellDirQ(p string, q func(string) string) string {
 
 const openCodeSessionEnv = modelhttp.OpenCodeSessionEnv
 
-// providerHeaders are a provider's extra headers ("Name: value" a line, ANTHROPIC_CUSTOM_HEADERS) as a map.
-func providerHeaders(raw string) map[string]string {
-	var out map[string]string
-	for _, line := range strings.Split(raw, "\n") {
-		k, v, ok := strings.Cut(line, ":")
-		if k, v = strings.TrimSpace(k), strings.TrimSpace(v); !ok || k == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[k] = v
-	}
-	return out
-}
-
-const codexHeaderBindingsEnv = "PERSONA_CODEX_HEADER_BINDINGS"
-
-// withCodexHeaders carries provider header values in generated environment variables. The separate bindings value
-// contains only header and variable names; codexProviderArgs turns it into Codex's env_http_headers configuration.
-func withCodexHeaders(env []string, raw string) []string {
-	headers := providerHeaders(raw)
-	if len(headers) == 0 {
-		return env
-	}
-	used := make(map[string]bool, len(env))
-	for _, name := range shellcmd.EnvNames(env) {
-		used[name] = true
-	}
-	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, codexHeaderBindingsEnv+"=") })
-	names := make([]string, 0, len(headers))
-	for name := range headers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	bindings := make([]string, 0, len(names))
-	for _, name := range names {
-		sum := sha256.Sum256([]byte(strings.ToLower(name)))
-		variable := fmt.Sprintf("PERSONA_CODEX_HEADER_%x", sum)
-		for used[variable] {
-			variable += "X"
-		}
-		used[variable] = true
-		env = append(env, variable+"="+headers[name])
-		bindings = append(bindings, name+"\t"+variable)
-	}
-	return append(env, codexHeaderBindingsEnv+"="+strings.Join(bindings, "\n"))
-}
-
-func codexHeaderBindings(env []string) map[string]string {
-	bindings := map[string]string{}
-	for _, line := range strings.Split(shellcmd.EnvValue(env, codexHeaderBindingsEnv), "\n") {
-		if name, variable, ok := strings.Cut(line, "\t"); ok && name != "" && variable != "" {
-			bindings[name] = variable
-		}
-	}
-	return bindings
+func newLauncherBinders() *launcherbind.Registry {
+	return launcherbind.NewRegistry(launcherbind.Dependencies{
+		Claude: launcherbind.ClaudeDeps{
+			ResolveBinary: func(string, []string) (string, error) { return agentExecutable("claude") },
+			Environment: func(l proto.ManagedLauncher) []string {
+				return claudeprofile.EnvironmentList(claudeProvider.Environment(l, "", "", false))
+			},
+			ClearEnvironment: func(l proto.ManagedLauncher) []string {
+				return claudeProvider.ClearEnvironment(l)
+			},
+			SandboxInnerCheck: func(argv, env []string, cwd, home string) *sandbox.StatusReason {
+				return claudeInnerReason(argv, env, cwd, home, nil)
+			},
+		},
+		Codex: launcherbind.CodexDeps{
+			ResolveBinary:   func(string, []string) (string, error) { return agentExecutable("codex") },
+			ChoosesProvider: codexprofile.ChoosesProvider,
+			ClearEnvironment: func(l proto.ManagedLauncher) []string {
+				return claudeProvider.ClearEnvironment(l)
+			},
+			SandboxInnerCheck: func(argv, env []string, cwd, home string) *sandbox.StatusReason {
+				return codexInnerReason(append([]string{"codex"}, argv...), env, cwd, home)
+			},
+		},
+		Agy: launcherbind.AgyDeps{
+			ResolveBinary: func(string, []string) (string, error) { return agentExecutable(agyAgent) },
+		},
+	})
 }
 
 func managedEnv(l proto.ManagedLauncher) []string {
-	switch l.AgentType() {
-	case "codex":
-		var env []string
-		if base := l.LaunchBaseURL(); base != "" {
-			env = append(env, "OPENAI_BASE_URL="+base)
-		}
-		if l.APIKey != "" {
-			env = append(env, "OPENAI_API_KEY="+l.APIKey)
-		}
-		env = withLauncherEnv(env, l.Env)
-		env = withCodexHeaders(env, l.Headers)
-		if effectiveBase := shellcmd.EnvValue(env, "OPENAI_BASE_URL"); modelhttp.OpenCodeGo(effectiveBase) && shellcmd.EnvValue(env, openCodeSessionEnv) == "" {
-			session := cmp.Or(modelhttp.OpenCodeSessionHeaderValue(l.Headers), modelhttp.OpenCodeSessionID("launcher:"+cmp.Or(l.Name, effectiveBase)))
-			env = append(env, openCodeSessionEnv+"="+session)
-		}
-		return env
-	case "agy":
-		var env []string
-		if l.BaseURL != "" {
-			env = append(env, "GOOGLE_GEMINI_BASE_URL="+l.BaseURL)
-		}
-		if l.APIKey != "" {
-			env = append(env, "GEMINI_API_KEY="+l.APIKey)
-		}
-		return withLauncherEnv(env, l.Env)
+	reg := newLauncherBinders()
+	b, ok := reg.For(l.AgentType())
+	if !ok {
+		return claudeprofile.EnvironmentList(claudeProvider.Environment(l, "", "", false))
 	}
-	return claudeprofile.EnvironmentList(claudeProvider.Environment(l, "", "", false))
-}
-
-// withLauncherEnv is env (KEY=value entries) with a launcher's own environment over it (#5953), for an agent that is no
-// Claude Code (claudeProvider.Environment does that for one).
-func withLauncherEnv(env []string, raw string) []string {
-	for _, kv := range shellcmd.EnvAssignments(raw) {
-		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, kv[0]+"=") })
-		env = append(env, kv[0]+"="+kv[1])
-	}
+	env, _ := b.Environment(launcherbind.FromManagedLauncher(l))
 	return env
 }
 
@@ -502,6 +443,7 @@ func Launch(ctx context.Context, name string, args []string) error {
 		return fmt.Errorf("personad launch %s: %w", name, err)
 	}
 	var resp struct {
+		Bundle  *proto.LaunchBundle   `json:"bundle,omitempty"`
 		Catalog []proto.ProviderModel `json:"catalog"`
 		Agent   string                `json:"agent"`
 		Model   string                `json:"model"`
@@ -585,7 +527,13 @@ func Launch(ctx context.Context, name string, args []string) error {
 	if catalog != "" && !sameFile(exe, resp.CodexCatalogCodex) && !codex.ReadsCatalog(codexVersionAt(context.Background(), exe)) {
 		catalog = ""
 	}
-	argv := launchArgv(agent, args, resp.Args, claudeprofile.LaunchEffort(resp.Effort, resp.NoEffort, claudeprofile.SessionModel(args, resp.Args, resp.Env)), resp.Model, resp.Env, catalog)
+	resolvedEffort := claudeprofile.LaunchEffort(resp.Effort, resp.NoEffort, claudeprofile.SessionModel(args, resp.Args, resp.Env))
+	var argv []string
+	if resp.Bundle != nil {
+		argv = launchArgvBundle(*resp.Bundle, args, resolvedEffort, resp.Env, catalog)
+	} else {
+		argv = launchArgv(agent, args, resp.Args, resolvedEffort, resp.Model, resp.Env, catalog)
+	}
 	if agent == "codex" && os.Getenv(codexBypassEnv) == "1" {
 		argv = codexBypassArgs(argv)
 	}
@@ -666,138 +614,39 @@ func gatewayModelArgs(args, env []string, warn func(string)) []string {
 	return out
 }
 
-// launchArgv builds the argument vector for starting an agent.
-// For Claude Code, provider effort is passed as --effort only when the arguments carry no --effort (#2307), and
-// Launch leaves it out for a session model the gateway says takes none (claudeprofile.LaunchEffort, #8798).
-// codexCatalog is the model catalog URL of a Codex provider's gateway, "" for none (codexProviderArgs).
+// launchArgv builds the argument vector for starting an agent by delegating to the registered launcherbind.RuntimeBinder.
 func launchArgv(agent string, args, respArgs []string, respEffort, respModel string, respEnv []string, codexCatalog string) []string {
-	if agent == agyAgent && slices.Equal(args, []string{"models"}) {
-		// Discovery needs the same provider settings as a start, with no model selected.
-		respArgs = withoutModelArgs(respArgs)
-		respModel = ""
-	}
-	hasModelArg := false
-	hasSettingsArg := false
-	hasEffortArg := false
-	cleanRespArgs := slices.Clone(respArgs)
-	for _, arg := range args {
-		if arg == "--" {
-			break
-		}
-		if arg == "--effort" || strings.HasPrefix(arg, "--effort=") {
-			hasEffortArg = true
-		}
-		if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") {
-			hasModelArg = true
-			cleanRespArgs = withoutModelArgs(cleanRespArgs)
-		}
-		if arg == "--settings" || strings.HasPrefix(arg, "--settings=") {
-			hasSettingsArg = true
-		}
-	}
-	for _, arg := range cleanRespArgs {
-		if arg == "--" {
-			break
-		}
-		if arg == "--effort" || strings.HasPrefix(arg, "--effort=") {
-			hasEffortArg = true
-		}
-		if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") {
-			hasModelArg = true
-		}
-		if arg == "--settings" || strings.HasPrefix(arg, "--settings=") {
-			hasSettingsArg = true
-		}
-	}
-	launchArgs := append([]string{agent}, cleanRespArgs...)
-	if agent == "claude" {
-		if respEffort != "" && !hasEffortArg {
-			launchArgs = append(launchArgs, "--effort", respEffort)
-		}
-	} else if agent == "codex" {
-		launchArgs = insertBeforeDashDash(launchArgs, codexProviderArgs(append(slices.Clone(cleanRespArgs), args...), respEnv, codexCatalog))
-		if respModel != "" && !hasModelArg {
-			launchArgs = insertBeforeDashDash(launchArgs, []string{"-m", respModel})
-		}
-	} else if agent == "agy" {
-		if respModel != "" && !hasModelArg {
-			launchArgs = append(launchArgs, "--model", respModel)
-		}
-		for _, kv := range respEnv {
-			if strings.HasPrefix(kv, "GEMINI_API_KEY=") && len(kv) > len("GEMINI_API_KEY=") && !hasSettingsArg {
-				launchArgs = append(launchArgs, "--settings", `{"modelProvider":"gemini"}`)
-				break
-			}
-		}
-	}
-	return append(launchArgs, args...)
+	return launchArgvBundle(proto.LaunchBundle{
+		Harness:       agent,
+		Args:          respArgs,
+		DefaultModel:  respModel,
+		DefaultEffort: respEffort,
+	}, args, respEffort, respEnv, codexCatalog)
 }
 
-// codexProviderArgs point a managed Codex launcher's codex at its gateway: a model provider of Persona's own, read
-// from the OPENAI_BASE_URL and OPENAI_API_KEY the launcher sets (managedEnv). Codex 0.16x no longer reads those two
-// for its built-in OpenAI provider: it went to api.openai.com over a WebSocket, without the key, and every turn ended
-// in "Reconnecting... 5/5". A provider of its own also talks plain HTTP, which a gateway answers. None when the
-// launcher names no gateway, or its arguments choose a provider or profile themselves. With a key and catalog (the
-// gateway's model catalog URL the node found, codex_catalog.go) the provider has its model_catalog_url too, so codex
-// lists the gateway's models and runs them with the gateway's windows and thinking levels; without, the arguments are
-// what they always were.
-func codexProviderArgs(args, env []string, catalog string) []string {
-	base := shellcmd.EnvValue(env, "OPENAI_BASE_URL")
-	if base == "" {
-		return nil
+func launchArgvBundle(bundle proto.LaunchBundle, args []string, resolvedEffort string, respEnv []string, codexCatalog string) []string {
+	reg := newLauncherBinders()
+	b, ok := reg.For(bundle.Harness)
+	if !ok {
+		return append(append([]string{bundle.Harness}, bundle.Args...), args...)
 	}
-	if codexprofile.ChoosesProvider(args) {
-		return nil
-	}
-	q := func(s string) string { b, _ := json.Marshal(s); return string(b) } // a JSON string is a TOML basic string
-	provider := "{name=" + q("Persona launcher") + ",base_url=" + q(base) + `,wire_api="responses"`
-	if shellcmd.EnvValue(env, "OPENAI_API_KEY") != "" {
-		provider += `,env_key="OPENAI_API_KEY"`
-		if catalog != "" { // keyless, codex would not fetch it and would list nothing
-			provider += ",model_catalog_url=" + q(catalog)
-		}
-	}
-	bindings := codexHeaderBindings(env)
-	if modelhttp.OpenCodeGo(base) && shellcmd.EnvValue(env, openCodeSessionEnv) != "" {
-		explicit := false
-		for name := range bindings {
-			if strings.EqualFold(name, modelhttp.OpenCodeSessionHeader) {
-				explicit = true
-				break
-			}
-		}
-		if !explicit {
-			bindings[modelhttp.OpenCodeSessionHeader] = openCodeSessionEnv
-		}
-	}
-	if len(bindings) > 0 {
-		names := make([]string, 0, len(bindings))
-		for name := range bindings {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		entries := make([]string, 0, len(names))
-		for _, name := range names {
-			entries = append(entries, q(name)+"="+q(bindings[name]))
-		}
-		provider += `,env_http_headers={` + strings.Join(entries, ",") + `}`
-	}
-	return []string{"-c", `model_provider="persona-launcher"`, "-c", "model_providers.persona-launcher=" + provider + "}"}
+	return b.BuildArgv(bundle, launcherbind.BindContext{
+		CallerArgs:   args,
+		CodexCatalog: codexCatalog,
+		Model:        bundle.DefaultModel,
+		Effort:       resolvedEffort,
+	}, respEnv, resolvedEffort)
 }
 
 // launchExec is what `personad launch` execs (exe, argv, env; argv[0] is the agent's name): in the agent sandbox when
-// it is on (agentsandbox.go), Claude and Codex only when their own sandbox is sure to be off, another agent not. Not
-// wrapped, they come back as they are, and the pane says why.
+// it is on (agentsandbox.go), delegating inner-sandbox checks to the registered launcherbind.RuntimeBinder.
 func launchExec(agent, exe string, argv, env []string) (string, []string, []string, sandbox.AgentStatus) {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	rest := argv[1:]
 	inner := func() *sandbox.StatusReason {
-		switch agent {
-		case "claude":
-			return claudeInnerReason(rest, env, cwd, home, nil)
-		case "codex":
-			return codexInnerReason(append([]string{"codex"}, rest...), env, cwd, home)
+		if b, ok := newLauncherBinders().For(agent); ok {
+			return b.SandboxInnerCheck(rest, env, cwd, home)
 		}
 		return sandbox.NewStatusReason("node-doctor.sandbox_unmanaged_agent", i18n.Args{"agent": agent})
 	}
@@ -827,10 +676,20 @@ func (n *Node) launcherEnv(name string) map[string]any {
 			return map[string]any{"error": errManagerAway(name).Error()}
 		}
 	}
-	if strings.TrimSpace(l.Headers) != "" && !l.CustomHeadersSupported() {
-		return map[string]any{"error": "custom_headers_unsupported: this runtime cannot send provider headers on the selected model path; clear them in Settings › Model Providers"}
+	if strings.TrimSpace(l.Headers) != "" {
+		if desc, known := harnesspolicy.DescriptorOf(l.AgentType()); !known || !desc.SupportsCustomHeaders {
+			return map[string]any{"error": "custom_headers_unsupported: this runtime cannot send provider headers on the selected model path; clear them in Settings › Model Providers"}
+		}
 	}
-	out := map[string]any{"env": managedEnv(l), "clear": envClearFor(l), "args": l.Args, "agent": l.AgentType(), "model": l.Model}
+	bundle := launcherbind.FromManagedLauncher(l)
+	reg := newLauncherBinders()
+	env, clear := managedEnv(l), envClearFor(l)
+	if b, known := reg.For(bundle.Harness); known {
+		env, clear = b.Environment(bundle)
+	}
+	pubBundle := bundle.Public()
+	pubBundle.Withheld = false
+	out := map[string]any{"bundle": pubBundle, "env": env, "clear": clear, "args": l.Args, "agent": l.AgentType(), "model": l.Model}
 	if l.CatalogOnly {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
