@@ -409,20 +409,26 @@ func parseCodexRecord(seq int, l CodexRecord, meta *Meta) []proto.Item {
 			meta.resetUpstreamStreak()
 		}
 		meta.turnWorked, meta.turnErrorCounted = false, false
+		var out []proto.Item
 		usage := meta.codexTurnUsage()
 		ms, ok := recordedMilliseconds(p.DurationMS)
-		if (!ok && len(usage) == 0) || strings.TrimSpace(p.TurnID) == "" || (meta.codexTurnID != "" && meta.codexTurnID != p.TurnID) {
-			return nil
+		if (ok || len(usage) > 0) && strings.TrimSpace(p.TurnID) != "" && (meta.codexTurnID == "" || meta.codexTurnID == p.TurnID) {
+			it := mk(0, "", "system", proto.KindTurnDuration)
+			if ok {
+				it.TurnDuration = &proto.TurnDuration{DurationMS: ms, Source: "codex_task_complete", TurnID: p.TurnID, UserItemID: meta.codexUserID}
+			}
+			if p.TTFTMS != nil && *p.TTFTMS >= 0 {
+				it.TTFTMS = p.TTFTMS
+			}
+			it.Usage = usage // the turn's requests, summed (item_usage.go)
+			out = append(out, it)
 		}
-		it := mk(0, "", "system", proto.KindTurnDuration)
-		if ok {
-			it.TurnDuration = &proto.TurnDuration{DurationMS: ms, Source: "codex_task_complete", TurnID: p.TurnID, UserItemID: meta.codexUserID}
+		if meta.TurnError != "" {
+			errItem := mk(len(out), "", "system", proto.KindNotice)
+			errItem.Text = clip(APIErrorPrefix + meta.TurnError)
+			out = append(out, errItem)
 		}
-		if p.TTFTMS != nil && *p.TTFTMS >= 0 {
-			it.TTFTMS = p.TTFTMS
-		}
-		it.Usage = usage // the turn's requests, summed (item_usage.go)
-		return []proto.Item{it}
+		return out
 	case "turn_aborted":
 		meta.endTurn(seq, l.Timestamp)
 		meta.CodexClosedTurnID = p.TurnID

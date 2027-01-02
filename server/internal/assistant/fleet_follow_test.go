@@ -2,10 +2,13 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shannon0321/jarvis/server/internal/channel"
 )
 
 // followDevs is fleetDevs whose Follow a test answers (follow nil: nil) and counts.
@@ -169,5 +172,39 @@ func TestAChannelRunsFailedFollowIsRetried(t *testing.T) {
 	s.retryFollow("mac", "s2")
 	if d.askedTimes() != n {
 		t.Fatal("a follow no run wants any more was asked again")
+	}
+}
+
+func TestFollowedDeltaIgnoresThinkingPhase(t *testing.T) {
+	s, _ := newFollowTest(t)
+	s.startChannelRun(&channel.Run{ID: "ex_think", Channel: "examplechat", ReplyTo: "om1", MachineID: "mac", SessionID: "s1",
+		TargetKind: targetPersona, Started: time.Now().UTC(), Ext: map[string]string{}})
+	s.chans.mu.Lock()
+	if s.chans.live == nil {
+		s.chans.live = map[string]*chanLive{}
+	}
+	lp := &chanLive{}
+	s.chans.live["ex_think"] = lp
+	s.chans.mu.Unlock()
+	if err := s.follow(t.Context(), "mac", "s1", true); err != nil {
+		t.Fatal(err)
+	}
+
+	s.followedDelta("mac", json.RawMessage(`{"session_id":"s1","phase":"thinking","text":"private chain of thought"}`))
+	s.DrainFleet()
+	s.chans.mu.Lock()
+	gotAfterThinking := lp.live
+	s.chans.mu.Unlock()
+	if gotAfterThinking != "" {
+		t.Fatalf("thinking delta leaked to channel live reply: %q", gotAfterThinking)
+	}
+
+	s.followedDelta("mac", json.RawMessage(`{"session_id":"s1","text":"visible reply"}`))
+	s.DrainFleet()
+	s.chans.mu.Lock()
+	gotAfterAnswer := lp.live
+	s.chans.mu.Unlock()
+	if gotAfterAnswer != "visible reply" {
+		t.Fatalf("answer delta = %q, want %q", gotAfterAnswer, "visible reply")
 	}
 }

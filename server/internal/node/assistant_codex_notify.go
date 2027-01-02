@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/shannon0321/jarvis/server/internal/node/harness"
@@ -52,10 +55,13 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		c.contextEvents.BindIdleCompactionTurn(ev.Turn.ID, c.lastTurnID)
 		c.turnID = ev.Turn.ID
 		c.loop = codexCompactionLoop{}
+		c.unretriedError, c.unretriedKind, c.unretriedStatus = "", "", 0
+		c.resetReasoningLocked()
 		c.mu.Unlock()
 		p.mu.Lock()
 		had := p.partial.Len() > 0
 		p.partial.Reset()
+		p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
 		p.turnError = ""
 		p.turnErrorKind = ""
 		resumed := !p.busy
@@ -95,23 +101,36 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			c.mcpCalls[ev.Item.ID] = codexMCPCall{call.Server, call.Tool}
 			c.mu.Unlock()
 		}
-		if ev.Item.Type != "agentMessage" {
+		if ev.Item.Type != "agentMessage" && ev.Item.Type != "reasoning" {
 			return
 		}
-		// A new message: the last one is in the rollout by now; clear the live copy so it is not shown twice.
+		c.mu.Lock()
+		c.resetReasoningLocked()
+		if ev.Item.Type == "reasoning" {
+			c.reasoningItem = ev.Item.ID
+		}
+		c.mu.Unlock()
+		// A new message or reasoning block: clear the previous live copy so it is not shown twice.
 		p.mu.Lock()
 		had := p.partial.Len() > 0
+		prevPhase := p.partialPhase
 		p.partial.Reset()
+		p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
 		p.lastActive = time.Now()
 		p.mu.Unlock()
 		if had {
-			n.emitDelta(p.id, "")
+			n.emitDeltaPhase(p.id, "", prevPhase)
 		}
 	case appserver.AgentMessageDelta:
 		if ev.Delta != "" {
 			n.ttft.firstToken(p.id, time.Now(), ev.TurnID)
 		}
 		p.mu.Lock()
+		if p.partialPhase != "" {
+			p.partial.Reset()
+			p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
+			p.lastDelta = time.Time{}
+		}
 		p.partial.WriteString(ev.Delta)
 		text := n.partialGrewLocked(p)
 		p.lastActive = time.Now()
@@ -120,8 +139,43 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			n.emitDelta(p.id, text)
 		}
 	case appserver.ReasoningDelta:
-		if ev.Delta != "" {
-			n.ttft.firstToken(p.id, time.Now(), ev.TurnID)
+		if ev.Delta == "" {
+			return
+		}
+		n.ttft.firstToken(p.id, time.Now(), ev.TurnID)
+		c.mu.Lock()
+		if ev.ItemID != "" && ev.ItemID != c.reasoningItem {
+			c.resetReasoningLocked()
+			c.reasoningItem = ev.ItemID
+		}
+		if ev.ReasoningSummary {
+			if c.reasoningSummary == nil {
+				c.reasoningSummary = map[int]string{}
+			}
+			c.reasoningSummary[ev.SummaryIndex] += ev.Delta
+		} else {
+			if c.reasoningContent == nil {
+				c.reasoningContent = map[int]string{}
+			}
+			c.reasoningContent[ev.ContentIndex] += ev.Delta
+		}
+		full := joinCodexReasoning(c.reasoningSummary, c.reasoningContent)
+		c.mu.Unlock()
+		if full == "" {
+			return
+		}
+		p.mu.Lock()
+		if p.partialPhase != proto.TurnPhaseThinking {
+			p.partialPhase, p.deltaSent, p.deltaPhase = proto.TurnPhaseThinking, "", ""
+			p.lastDelta = time.Time{}
+		}
+		p.partial.Reset()
+		p.partial.WriteString(full)
+		text := n.partialGrewLocked(p)
+		p.lastActive = time.Now()
+		p.mu.Unlock()
+		if text != "" {
+			n.emitDeltaPhase(p.id, text, proto.TurnPhaseThinking)
 		}
 	case appserver.TokenUsageUpdated:
 		model := c.turnModel()
@@ -167,6 +221,11 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		if ev.Item.Type == "contextCompaction" {
 			c.compacted(ev.TurnID, ev.Item.ID)
 		}
+		if ev.Item.Type == "reasoning" {
+			c.mu.Lock()
+			c.resetReasoningLocked()
+			c.mu.Unlock()
+		}
 		if ev.Item.Type == "agentMessage" {
 			if ix, ok := ev.AsyncQuestion(p.id, p.cwd, time.Now(), nodeclient.HookTimeout); ok && thread != "" && ev.ThreadID == thread {
 				ix.SessionTitle = n.assistantTitle(p.id, p.cwd)
@@ -177,6 +236,18 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		if f, err := n.file(p.id); err == nil {
 			n.refresh(p.id, f)
 		}
+		if ev.Item.Type == "reasoning" {
+			p.mu.Lock()
+			clearThinking := p.partialPhase == proto.TurnPhaseThinking
+			if clearThinking {
+				p.partial.Reset()
+				p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
+			}
+			p.mu.Unlock()
+			if clearThinking {
+				n.emitDeltaPhase(p.id, "", proto.TurnPhaseThinking)
+			}
+		}
 	case appserver.TurnCompleted:
 		c.mu.Lock()
 		activeTurn := c.turnID
@@ -186,6 +257,9 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			return
 		}
 		c.turnID, c.lastTurnID = "", ev.Turn.ID
+		unretriedErr, unretriedKind, unretriedStatus := c.unretriedError, c.unretriedKind, c.unretriedStatus
+		c.unretriedError, c.unretriedKind, c.unretriedStatus = "", "", 0
+		c.resetReasoningLocked()
 		c.mu.Unlock()
 		n.ttft.clearPending(p.id)
 		if activeTurn == "" {
@@ -194,6 +268,10 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			p.mu.Unlock()
 		}
 		failure, failureKind, status := ev.Failure, ev.FailureKind, ev.FailureHTTPStatus
+		if unretriedErr != "" && ev.Turn.Status != "interrupted" && ev.Turn.Status != "completed" &&
+			(failure == "" || failure == transcript.CodexTurnFailed && len(bytesTrimSpace(ev.Turn.Error)) == 0) {
+			failure, failureKind, status = unretriedErr, unretriedKind, unretriedStatus
+		}
 		if stop := c.endTurnLoop(); stop != "" {
 			// The loop's interrupt (assistant_codex_compaction_loop.go): the user's to act on, never a "Continue".
 			if failure == "" {
@@ -215,6 +293,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		p.turnErrorKind = failureKind
 		p.lastActive = time.Now()
 		p.partial.Reset()
+		p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
 		manual := p.manual
 		p.manual, p.compacting = false, false
 		p.mu.Unlock()
@@ -230,8 +309,13 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		}
 		go c.syncTasks(context.Background())
 	case appserver.ThreadReverted:
+		c.mu.Lock()
+		c.unretriedError, c.unretriedKind, c.unretriedStatus = "", "", 0
+		c.resetReasoningLocked()
+		c.mu.Unlock()
 		p.mu.Lock()
 		p.partial.Reset()
+		p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
 		p.turnError, p.turnErrorKind = "", ""
 		p.mu.Unlock()
 		if f, err := n.file(p.id); err == nil {
@@ -240,7 +324,26 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		n.emitDelta(p.id, "")
 		n.notifyCodex()
 	case appserver.UnretriedError:
-		n.logger.Printf("assistant codex %s: %s", short(p.id), ev.Error.Message)
+		failure, failureKind, status := ev.Failure, ev.FailureKind, ev.FailureHTTPStatus
+		if failure == "" {
+			failure = firstNonEmpty(ev.Error.Message, ev.Error.AdditionalDetails, transcript.CodexTurnFailed)
+		}
+		n.logger.Printf("assistant codex %s: %s", short(p.id), failure)
+		c.mu.Lock()
+		c.unretriedError, c.unretriedKind, c.unretriedStatus = failure, failureKind, status
+		idle := c.turnID == ""
+		c.mu.Unlock()
+		p.mu.Lock()
+		p.turnError = failure
+		p.turnErrorKind = failureKind
+		p.lastActive = time.Now()
+		p.mu.Unlock()
+		if f, err := n.file(p.id); err == nil {
+			n.refresh(p.id, f)
+		}
+		if idle {
+			n.notifySessions()
+		}
 	case appserver.RequestResolved:
 		// Answered some other way (the turn was interrupted): drop the phone's question.
 		c.mu.Lock()
@@ -291,3 +394,37 @@ func (c *codexConn) read(r io.Reader) {
 }
 
 func (c *codexConn) receive(m codexMessage) { c.rpcWire().Receive(m) }
+
+func (c *codexConn) resetReasoningLocked() {
+	c.reasoningItem = ""
+	clear(c.reasoningSummary)
+	clear(c.reasoningContent)
+}
+
+func joinCodexReasoning(summary, content map[int]string) string {
+	if text := joinCodexReasoningParts(summary); text != "" {
+		return text
+	}
+	return joinCodexReasoningParts(content)
+}
+
+func joinCodexReasoningParts(parts map[int]string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	sections := make([]string, 0, len(parts))
+	for _, index := range slices.Sorted(maps.Keys(parts)) {
+		if section := strings.TrimSpace(parts[index]); section != "" {
+			sections = append(sections, section)
+		}
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+func bytesTrimSpace(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "null" {
+		return ""
+	}
+	return s
+}

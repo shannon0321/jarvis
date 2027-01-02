@@ -85,8 +85,9 @@ func (s *Service) followedDelta(machine string, params json.RawMessage) {
 	var p struct {
 		SessionID string `json:"session_id"`
 		Text      string `json:"text"`
+		Phase     string `json:"phase"`
 	}
-	if json.Unmarshal(params, &p) != nil || !s.followed(machine, p.SessionID) {
+	if json.Unmarshal(params, &p) != nil || (p.Phase != "" && p.Phase != "answer") || !s.followed(machine, p.SessionID) {
 		return
 	}
 	s.inOrder(func() {

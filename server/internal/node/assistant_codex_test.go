@@ -167,20 +167,22 @@ func newFakeCodex(t *testing.T, n *Node, cwd string) (*assistantProc, *codexConn
 
 // fakeHub answers the node's calls the way the hub would: the Feishu gate config, the snapshot, and the phone's answers.
 type fakeHub struct {
-	modeSets  []proto.ModeSetEvent
-	mu        sync.Mutex
-	asked     []proto.Interaction
-	answer    func(proto.Interaction) proto.Resolution
-	deltas    []string
-	model     map[string]any        // assistant.model's answer; nil: an older hub without it
-	state     any                   // state.load's sessions value, in the hub's persisted representation
-	queried   map[string]string     // the session id the node asked about, by method
-	context   map[string]any        // assistant.context's answer; nil: just a snapshot
-	acks      []json.RawMessage     // assistant.context calls that acked view errors
-	mcp       []map[string]any      // the mcp.tools / mcp.call params relayed ("method" says which)
-	onModel   func()                // called as assistant.model is asked, before it answers (model_restore_test.go)
-	onContext func(context.Context) // optional isolated snapshot delay (assistant_send_latency_test.go)
-	pushed    map[string][]pushRow  // each row the node pushed (sessions.changed), by session id
+	modeSets    []proto.ModeSetEvent
+	mu          sync.Mutex
+	asked       []proto.Interaction
+	answer      func(proto.Interaction) proto.Resolution
+	deltas      []string
+	deltaEvents []proto.SessionTextDelta
+	itemsPushed []proto.Item
+	model       map[string]any        // assistant.model's answer; nil: an older hub without it
+	state       any                   // state.load's sessions value, in the hub's persisted representation
+	queried     map[string]string     // the session id the node asked about, by method
+	context     map[string]any        // assistant.context's answer; nil: just a snapshot
+	acks        []json.RawMessage     // assistant.context calls that acked view errors
+	mcp         []map[string]any      // the mcp.tools / mcp.call params relayed ("method" says which)
+	onModel     func()                // called as assistant.model is asked, before it answers (model_restore_test.go)
+	onContext   func(context.Context) // optional isolated snapshot delay (assistant_send_latency_test.go)
+	pushed      map[string][]pushRow  // each row the node pushed (sessions.changed), by session id
 }
 
 // pushRow is a row's status in one sessions.changed push, and when it came.
@@ -311,15 +313,24 @@ func withFakeHub(t *testing.T, n *Node) *fakeHub {
 			fh.mu.Unlock()
 			return
 		}
+		if event == "session.items" {
+			var p struct {
+				Items []proto.Item `json:"items"`
+			}
+			_ = json.Unmarshal(params, &p)
+			fh.mu.Lock()
+			fh.itemsPushed = append(fh.itemsPushed, p.Items...)
+			fh.mu.Unlock()
+			return
+		}
 		if event != "session.delta" {
 			return
 		}
-		var p struct {
-			Text string `json:"text"`
-		}
+		var p proto.SessionTextDelta
 		_ = json.Unmarshal(params, &p)
 		fh.mu.Lock()
 		fh.deltas = append(fh.deltas, p.Text)
+		fh.deltaEvents = append(fh.deltaEvents, p)
 		fh.mu.Unlock()
 	}
 	go func() { _ = hub.Serve(ctx, n2hR) }()
@@ -1049,6 +1060,196 @@ func TestAssistantCodexTurnError(t *testing.T) {
 	end("t5", "completed", nil)
 	if s := session(); s.TurnError != "" {
 		t.Fatalf("completed turn: %q", s.TurnError)
+	}
+}
+
+// UnretriedError (e.g. HTTP 400 from a gateway) preserves the exact error across turn/completed and pushes the
+// rollout's terminal api_error notice live, matching what reload reads with zero duplication.
+func TestAssistantCodexUnretriedErrorSurfacesLiveAndOnReload(t *testing.T) {
+	n := codexTestNode(t)
+	fh := withFakeHub(t, n)
+	cwd := t.TempDir()
+	rollout := filepath.Join(t.TempDir(), "rollout-2026-11-01T01-27-25-"+testThread+".jsonl")
+	initial := strings.Join([]string{
+		`{"timestamp":"2026-11-01T00:00:00Z","type":"session_meta","payload":{"id":"` + testThread + `","cwd":"` + cwd + `"}}`,
+		`{"timestamp":"2026-11-01T00:00:01Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
+		`{"timestamp":"2026-11-01T00:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"hi"}]}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(rollout, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n.mu.Lock()
+	n.paths[testThread] = rollout
+	n.mu.Unlock()
+	if err := n.watch(testThread, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.unwatch(testThread) })
+
+	p, c, f := newFakeCodex(t, n, cwd)
+	p.id, c.threadID = testThread, testThread
+	n.procs[testThread] = p
+
+	const msg400 = "400 Bad Request: invalid model parameter"
+	f.push(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": "t1"}}})
+	waitFor(t, "turn started", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.busy })
+
+	// First: UnretriedError arrives before turn/completed (which omits error details).
+	f.push(map[string]any{"method": "error", "params": map[string]any{
+		"threadId": testThread, "turnId": "t1", "willRetry": false,
+		"error": map[string]any{"message": msg400, "codexErrorInfo": map[string]any{"httpConnectionFailed": map[string]any{"httpStatusCode": 400}}},
+	}})
+	waitFor(t, "unretried error recorded", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.turnError == msg400 })
+
+	// Codex writes task_complete with the error to the rollout and sends turn/completed without repeating error.
+	failedLine := `{"timestamp":"2026-11-01T00:00:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","error":{"message":"` + msg400 + `","codex_error_info":{"http_connection_failed":{"http_status_code":400}}}}}` + "\n"
+	if err := os.WriteFile(rollout, []byte(initial+failedLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.push(map[string]any{"method": "turn/completed", "params": map[string]any{
+		"threadId": testThread, "turn": map[string]any{"id": "t1", "status": "failed", "error": nil},
+	}})
+	waitFor(t, "turn completed with preserved 400 error", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return !p.busy && p.turnError == msg400 && p.turnErrorKind == proto.TurnErrorUser
+	})
+	waitFor(t, "api_error notice pushed live", func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		for _, it := range fh.itemsPushed {
+			if it.Kind == proto.KindNotice && it.Facets != nil && it.Facets.Notice != nil &&
+				it.Facets.Notice.Code == proto.NoticeCodeAPIError && strings.Contains(it.Text, msg400) {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Reload from disk yields the exact same single api_error notice.
+	reloaded := transcript.NewParsedFile(rollout, transcript.Sources{Agent: "codex"})
+	items, err := reloaded.Refresh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiErrors := 0
+	for _, it := range items {
+		if it.Kind == proto.KindNotice && it.Facets != nil && it.Facets.Notice != nil && it.Facets.Notice.Code == proto.NoticeCodeAPIError {
+			apiErrors++
+		}
+	}
+	if apiErrors != 1 {
+		t.Fatalf("reloaded api_error notices = %d, want 1 (%+v)", apiErrors, items)
+	}
+}
+
+// ReasoningDelta streams live thinking deltas over session.delta with phase="thinking", switches cleanly to answer
+// deltas on agentMessage/delta, and clears when the reasoning item completes.
+func TestAssistantCodexStreamsReasoningDeltaLive(t *testing.T) {
+	n := codexTestNode(t)
+	fh := withFakeHub(t, n)
+	cwd := t.TempDir()
+	p, c, f := newFakeCodex(t, n, cwd)
+	p.id, c.threadID = testThread, testThread
+
+	f.push(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": "t1"}}})
+	f.push(map[string]any{"method": "item/started", "params": map[string]any{"threadId": testThread, "item": map[string]any{"type": "reasoning", "id": "r1"}}})
+	f.push(map[string]any{"method": "item/reasoning/summaryTextDelta", "params": map[string]any{"threadId": testThread, "turnId": "t1", "itemId": "r1", "summaryIndex": 0, "delta": "**Inspecting"}})
+	f.push(map[string]any{"method": "item/reasoning/summaryTextDelta", "params": map[string]any{"threadId": testThread, "turnId": "t1", "itemId": "r1", "summaryIndex": 0, "delta": " code**"}})
+	f.push(map[string]any{"method": "item/reasoning/summaryTextDelta", "params": map[string]any{"threadId": testThread, "turnId": "t1", "itemId": "r1", "summaryIndex": 1, "delta": "**Checking tests**"}})
+	f.push(map[string]any{"method": "item/reasoning/textDelta", "params": map[string]any{"threadId": testThread, "turnId": "t1", "itemId": "r1", "contentIndex": 0, "delta": "raw reasoning"}})
+	wantSummary := "**Inspecting code**\n\n**Checking tests**"
+	waitFor(t, "joined reasoning summary streamed", func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		for _, d := range fh.deltaEvents {
+			if d.Phase == proto.TurnPhaseThinking && d.Text == wantSummary {
+				return true
+			}
+		}
+		return false
+	})
+
+	f.push(map[string]any{"method": "item/completed", "params": map[string]any{"threadId": testThread, "item": map[string]any{"type": "reasoning", "id": "r1"}}})
+	waitFor(t, "thinking delta cleared on reasoning completion", func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		if len(fh.deltaEvents) == 0 {
+			return false
+		}
+		last := fh.deltaEvents[len(fh.deltaEvents)-1]
+		return last.Phase == proto.TurnPhaseThinking && last.Text == ""
+	})
+
+	// Raw textDelta alone (custom Responses gateways without summary) still streams as thinking, then answer takes over.
+	f.push(map[string]any{"method": "item/started", "params": map[string]any{"threadId": testThread, "item": map[string]any{"type": "reasoning", "id": "r2"}}})
+	f.push(map[string]any{"method": "item/reasoning/textDelta", "params": map[string]any{"threadId": testThread, "turnId": "t1", "itemId": "r2", "contentIndex": 0, "delta": "Deep reasoning step"}})
+	waitFor(t, "raw thinking content streamed", func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		last := fh.deltaEvents[len(fh.deltaEvents)-1]
+		return last.Phase == proto.TurnPhaseThinking && last.Text == "Deep reasoning step"
+	})
+
+	f.push(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": testThread, "turnId": "t1", "itemId": "m1", "delta": "Final answer"}})
+	waitFor(t, "answer delta switches phase cleanly", func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		last := fh.deltaEvents[len(fh.deltaEvents)-1]
+		return last.Phase == "" && last.Text == "Final answer"
+	})
+}
+
+// Switching model or effort on the same Codex launcher updates the idle process in place and sends the new selection
+// directly on turn/start instead of killing and respawning codex app-server.
+func TestAssistantCodexInPlaceModelSwitchSkipsRestart(t *testing.T) {
+	n := codexTestNode(t)
+	probedLaunchers(t, map[string]string{"cx_test": "codex"})
+	withFakeHub(t, n)
+	cwd := t.TempDir()
+	p, c, f := newFakeCodex(t, n, cwd)
+	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}, "model": "model-a"}
+	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
+	if err := c.start(t.Context(), "", cwd, false); err != nil {
+		t.Fatal(err)
+	}
+	initial := modelExecution{Model: "model-a", Effort: "medium", UseEffort: true, Fingerprint: "fp-a"}
+	p.model = initial
+	p.fingerprint = n.executionFingerprint("cx_test", initial)
+	n.procs[testThread] = p
+	n.state.Put(testThread, sessions.Record{Launcher: "cx_test", Cwd: cwd, OriginKnown: true, Model: "model-a", ModelEffort: "medium", ModelFingerprint: "fp-a"})
+
+	switched := modelExecution{Model: "model-b", Effort: "high", UseEffort: true, Fingerprint: "fp-b"}
+	id, err := n.assistantSend(t.Context(), testThread, cwd, "cx_test", "hello on model b", nil, proto.ModeBypass, "high", switched)
+	if err != nil || id != testThread {
+		t.Fatalf("switch send: id=%q err=%v", id, err)
+	}
+	n.mu.Lock()
+	kept := n.procs[testThread]
+	n.mu.Unlock()
+	if kept != p || !p.alive() {
+		t.Fatal("same-launcher Codex model switch killed and respawned the process")
+	}
+	if len(f.sent("thread/resume")) != 0 || len(f.sent("model/list")) != 0 {
+		t.Fatalf("unexpected thread/resume or model/list: resume=%d models=%d", len(f.sent("thread/resume")), len(f.sent("model/list")))
+	}
+	turns := f.sent("turn/start")
+	if len(turns) != 1 {
+		t.Fatalf("turn/start calls = %d, want 1", len(turns))
+	}
+	var turn map[string]any
+	if err := json.Unmarshal(turns[0].Params, &turn); err != nil {
+		t.Fatal(err)
+	}
+	if turn["model"] != "model-b" || turn["effort"] != "high" {
+		t.Fatalf("turn/start did not carry switched selection: %v", turn)
+	}
+	// Changing managed provider credentials still requires a process restart.
+	n.setManaged([]proto.ManagedLauncher{{Name: "cx_test", Agent: "codex", BaseURL: "https://a.example.com/v1", APIKey: "k1"}})
+	p.fingerprint = n.executionFingerprint("cx_test", switched)
+	n.setManaged([]proto.ManagedLauncher{{Name: "cx_test", Agent: "codex", BaseURL: "https://b.example.com/v1", APIKey: "k2"}})
+	if n.codexCanUpdateInPlace(p, "cx_test", switched) {
+		t.Fatal("managed provider change must not reuse the old Codex process")
 	}
 }
 

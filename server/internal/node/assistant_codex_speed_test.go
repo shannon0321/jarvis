@@ -56,10 +56,10 @@ func TestCodexAssistantSpeed(t *testing.T) {
 	n.mu.Lock()
 	n.procs[testThread] = p
 	n.mu.Unlock()
-	rows := n.assistantSessions()
-	if len(rows) != 1 || rows[0].ServiceTier != "default" || len(rows[0].ServiceTiers) != 2 {
-		t.Fatalf("assistant speed missing: %+v", rows)
-	}
+	waitFor(t, "assistant speed tiers loaded", func() bool {
+		rows := n.assistantSessions()
+		return len(rows) == 1 && rows[0].ServiceTier == "default" && len(rows[0].ServiceTiers) == 2
+	})
 	_, err := n.handle(context.Background(), "session.speed", json.RawMessage(`{"session_id":"`+testThread+`","service_tier":"priority"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -113,4 +113,42 @@ func TestAssistantStartSpeedRequiresNativeAcknowledgement(t *testing.T) {
 			t.Fatalf("start tier %q, retained %q", start.ServiceTier, p.model.ServiceTier)
 		}
 	}
+}
+
+func TestCodexAssistantStartSkipsOrDefersModelList(t *testing.T) {
+	t.Run("null serviceTier skips model/list completely", func(t *testing.T) {
+		n := codexTestNode(t)
+		p, c, f := newFakeCodex(t, n, t.TempDir())
+		f.results["thread/start"] = map[string]any{
+			"thread": map[string]any{"id": testThread},
+			"model":  "custom-gateway-model", "serviceTier": nil,
+		}
+		if err := c.start(t.Context(), "", p.cwd, false); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.sent("model/list"); len(got) != 0 {
+			t.Fatalf("custom gateway start called model/list %d times, want 0", len(got))
+		}
+	})
+
+	t.Run("default serviceTier loads model/list asynchronously without blocking start", func(t *testing.T) {
+		n := codexTestNode(t)
+		p, c, f := newFakeCodex(t, n, t.TempDir())
+		f.results["thread/start"] = map[string]any{
+			"thread": map[string]any{"id": testThread},
+			"model":  "example", "serviceTier": "default",
+		}
+		f.results["model/list"] = map[string]any{"data": []any{map[string]any{
+			"model": "example", "serviceTiers": []proto.ServiceTier{{ID: "priority", Name: "Fast"}},
+		}}}
+		if err := c.start(t.Context(), "", p.cwd, false); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "async speed tiers populate", func() bool {
+			var row proto.Session
+			row.Model = "example"
+			c.speedRow(&row)
+			return len(row.ServiceTiers) == 2
+		})
+	})
 }

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,13 +68,13 @@ func fakeCodex(t *testing.T, version string) {
 	forgetCodexCatalogs(t)
 }
 
-var catalogClockAdvance time.Duration
+var catalogClockAdvance atomic.Int64
 
 func forgetCodexCatalogs(t *testing.T) {
 	t.Helper()
 	reset := func() {
-		codexDiscovery = newCodexDiscovery(func() time.Time { return time.Now().Add(catalogClockAdvance) })
-		catalogClockAdvance = 0
+		catalogClockAdvance.Store(0)
+		codexDiscovery = newCodexDiscovery(func() time.Time { return time.Now().Add(time.Duration(catalogClockAdvance.Load())) })
 		agentExecutableMu.Lock()
 		delete(agentExecutableCache, "codex")
 		agentExecutableMu.Unlock()
@@ -128,7 +129,7 @@ func TestCodexVersionFailureKeptBriefly(t *testing.T) {
 	if b, _ := os.ReadFile(runs); strings.Count(string(b), "run") != 1 {
 		t.Fatalf("ran codex --version %d times", strings.Count(string(b), "run"))
 	}
-	catalogClockAdvance += 2 * time.Minute
+	catalogClockAdvance.Add(int64(2 * time.Minute))
 	codexDiscovery.Version(context.Background())
 	if b, _ := os.ReadFile(runs); strings.Count(string(b), "run") != 2 {
 		t.Fatal("not asked again after codexCatalogRetry")
@@ -249,8 +250,64 @@ func TestCodexMissingKeptBriefly(t *testing.T) {
 	if _, v := codexDiscovery.Version(context.Background()); v != "" {
 		t.Fatalf("looked again at once: %q", v)
 	}
-	catalogClockAdvance += 2 * time.Minute
+	catalogClockAdvance.Add(int64(2 * time.Minute))
 	if _, v := codexDiscovery.Version(context.Background()); v != "0.167.0" {
 		t.Fatalf("after codexCatalogRetry: %q", v)
+	}
+}
+
+// A slow catalog probe continues in the background past codexCatalogWait so its answer populates the cache for the
+// next launch, and a stale entry revalidates asynchronously instead of blocking warm launches.
+func TestCodexCatalogSlowProbeCachesAndStaleRevalidatesAsync(t *testing.T) {
+	old := codexCatalogWait
+	codexCatalogWait = 50 * time.Millisecond
+	t.Cleanup(func() { codexCatalogWait = old })
+	fakeCodex(t, "0.167.0")
+	release := make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(released)
+	revalidated := make(chan struct{})
+	markRevalidated := sync.OnceFunc(func() { close(revalidated) })
+	var hits atomic.Int32
+	g := newCatalogGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch hits.Add(1) {
+		case 1:
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		case 2:
+			defer markRevalidated()
+		}
+		io.WriteString(w, codexCatalogBody)
+	})
+	n := quietNode()
+	n.setManaged([]proto.ManagedLauncher{codexProvider(g.URL + "/v1")})
+	// First launch times out at codexCatalogWait, but the detached background probe keeps running.
+	if env := n.launcherEnv("gw"); env["codex_catalog_url"] != nil {
+		t.Fatalf("cold timed-out launch got %v", env["codex_catalog_url"])
+	}
+	released()
+	waitWithin(t, 5*time.Second, "detached probe populated cache", func() bool {
+		return n.launcherEnv("gw")["codex_catalog_url"] == g.URL+"/v1/models"
+	})
+	// After TTL expires, stale answer is served immediately while revalidation runs in the background.
+	catalogClockAdvance.Add(int64(15 * time.Minute))
+	start := time.Now()
+	if got := n.launcherEnv("gw")["codex_catalog_url"]; got != g.URL+"/v1/models" {
+		t.Fatalf("stale launch got %v", got)
+	}
+	if took := time.Since(start); took > 2*codexCatalogWait {
+		t.Fatalf("stale launch blocked for %s", took)
+	}
+	select {
+	case <-revalidated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale catalog did not revalidate in the background")
 	}
 }

@@ -35,6 +35,7 @@ type catalogFlight struct {
 type catalogSlot struct {
 	entry     catalogEntry
 	lastError time.Time
+	lastErr   error
 	flight    *catalogFlight
 }
 
@@ -120,6 +121,7 @@ func (c *Cache) read(ctx context.Context, key, revision string, refresh, reprobe
 		s.flight = nil
 		s.entry = catalogEntry{Revision: revision}
 		s.lastError = time.Time{}
+		s.lastErr = nil
 	}
 	saved := s.entry.Catalog
 	now := c.now()
@@ -129,6 +131,15 @@ func (c *Cache) read(ctx context.Context, key, revision string, refresh, reprobe
 		reprobe && len(saved.Models) != 0 && (now.Sub(s.entry.At) < refreshBackoff || backingOff) {
 		c.mu.Unlock()
 		return saved, nil
+	}
+	if (!refresh || reprobe) && len(saved.Models) == 0 && backingOff && s.lastErr != nil {
+		err := s.lastErr
+		c.mu.Unlock()
+		return proto.LauncherModels{}, err
+	}
+	if reprobe && len(saved.Models) == 0 && !s.entry.At.IsZero() && now.Sub(s.entry.At) < refreshBackoff {
+		c.mu.Unlock()
+		return proto.LauncherModels{}, nil
 	}
 	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
@@ -169,17 +180,15 @@ func (c *Cache) run(ctx context.Context, key string, s *catalogSlot, f *catalogF
 	}
 	s.flight = nil
 	if f.err != nil {
-		if len(s.entry.Catalog.Models) == 0 {
-			delete(c.slots, key)
-		} else {
-			s.lastError = c.now()
-		}
+		s.lastError = c.now()
+		s.lastErr = f.err
 		return
 	}
 	s.lastError = time.Time{}
+	s.lastErr = nil
 	if len(f.catalog.Models) == 0 {
 		// A successful empty response must not keep offering obsolete models.
-		delete(c.slots, key)
+		s.entry.At, s.entry.Catalog = c.now(), proto.LauncherModels{}
 		if c.dir != "" {
 			if err := os.Remove(c.path(key)); err != nil && !os.IsNotExist(err) {
 				c.logf("remove launcher model catalog: %v", err)

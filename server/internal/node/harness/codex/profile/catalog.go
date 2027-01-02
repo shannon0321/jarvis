@@ -121,14 +121,11 @@ func (d *Discovery) Catalog(ctx context.Context, in CatalogInput, logf func(stri
 	}
 	cacheKey := version + "\x00" + in.id
 	ask := func() (any, error) {
-		found, sure := ProbeCatalog(ctx, in.Base, in.Key, version, in.Env)
+		found, sure := ProbeCatalog(context.WithoutCancel(ctx), in.Base, in.Key, version, in.Env)
 		now := d.now()
 		d.catalog.Lock()
 		defer d.catalog.Unlock()
 		prev, had := d.catalog.got[cacheKey]
-		if ctx.Err() != nil {
-			return prev.url, nil
-		}
 		a := codexCatalogAnswer{url: found, at: now, fresh: now.Add(codexCatalogTTL)}
 		if found == "" && !sure {
 			a.fresh = now.Add(codexCatalogRetry)
@@ -148,9 +145,17 @@ func (d *Discovery) Catalog(ctx context.Context, in CatalogInput, logf func(stri
 	d.catalog.Lock()
 	a, ok := d.catalog.got[cacheKey]
 	d.catalog.Unlock()
-	if !ok || !d.now().Before(a.fresh) {
-		v, _, _ := d.catalog.flight.Do(cacheKey, ask)
-		a.url, _ = v.(string)
+	if !ok {
+		ch := d.catalog.flight.DoChan(cacheKey, ask)
+		select {
+		case res := <-ch:
+			a.url, _ = res.Val.(string)
+		case <-ctx.Done():
+			return "", ""
+		}
+	} else if !d.now().Before(a.fresh) {
+		// Revalidate stale answers in the background so launches do not block on /models again.
+		d.catalog.flight.DoChan(cacheKey, ask)
 	}
 	if a.url == "" {
 		return "", ""

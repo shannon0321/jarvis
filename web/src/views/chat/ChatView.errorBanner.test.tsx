@@ -629,3 +629,59 @@ describe("image-limit Compact and send again (#13045)", () => {
     expect(bodies.map((b) => b.text)).toEqual(["/compact", "/model"]);
   });
 });
+
+describe("Codex main-chat API and turn errors", () => {
+  it("renders a Codex task_complete api_error notice in ErrorBanner without Retry on HTTP 400 and preserves it in chat on dismiss", async () => {
+    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: "400 Bad Request: invalid model", turn_error_kind: "user" };
+    transcript.items = [
+      msg("u1", 1, "user", "帮我检查一下"),
+      {
+        id: "line2#0",
+        seq: 2,
+        role: "system",
+        kind: "notice",
+        text: "API 错误：400 Bad Request: invalid model",
+        ts: "2026-11-12T08:00:01Z",
+        facets: { notice: { code: "api_error", severity: "error", args: { error: "400 Bad Request: invalid model" } } },
+      } as Item,
+    ];
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(banner()!.textContent).toContain(t("lib-api-errors.bad_request"));
+    expect(button(banner(), "重试")).toBeUndefined();
+    expect(inChat()).toBeNull();
+
+    act(() => banner()!.querySelector<HTMLButtonElement>('[aria-label="关闭错误提示"]')!.click());
+    await flush();
+    expect(banner()).toBeNull();
+    expect(inChat()).not.toBeNull();
+    expect(inChat()!.textContent).toContain(t("lib-api-errors.bad_request"));
+  });
+
+  it("falls back to session.turn_error in ErrorBanner when no apiError transcript item has landed yet, and deduplicates once it lands", async () => {
+    captured.session = { ...IDLE, assistant: true, agent: "codex", turn_error: "400 Bad Request: invalid model", turn_error_kind: "user", state_since: "2026-11-12T08:00:01Z" };
+    transcript.items = [msg("u1", 1, "user", "帮我检查一下")];
+    await draw(true);
+    expect(banner()).not.toBeNull();
+    expect(banner()!.textContent).toContain(t("lib-api-errors.bad_request"));
+    expect(button(banner(), "重试")).toBeUndefined();
+    expect(inChat()).toBeNull();
+
+    // Once the rollout's api_error notice lands, there is still exactly one ErrorBanner (zero duplication).
+    transcript.items = [
+      msg("u1", 1, "user", "帮我检查一下"),
+      {
+        id: "line2#0",
+        seq: 2,
+        role: "system",
+        kind: "notice",
+        text: "API 错误：400 Bad Request: invalid model",
+        ts: "2026-11-12T08:00:01Z",
+        facets: { notice: { code: "api_error", severity: "error", args: { error: "400 Bad Request: invalid model" } } },
+      } as Item,
+    ];
+    await draw(true);
+    expect(host.querySelectorAll("[data-chat-dock] [data-error-banner]")).toHaveLength(1);
+    expect(inChat()).toBeNull();
+  });
+});

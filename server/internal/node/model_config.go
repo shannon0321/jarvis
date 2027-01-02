@@ -116,6 +116,49 @@ func (n *Node) executionFingerprint(launcher string, m modelExecution) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// codexProcessFingerprint hashes only the process-level execution parameters for a Codex app-server.
+// Per-turn model and effort selections travel on turn/start and do not require killing and respawning.
+func (n *Node) codexProcessFingerprint(launcher string, m modelExecution) string {
+	m.Model = ""
+	m.Effort = ""
+	m.UseEffort = false
+	m.Fingerprint = ""
+	m.FollowsSetting = false
+	return n.executionFingerprint(launcher, m)
+}
+
+// codexCanUpdateInPlace reports whether a live app-server assistant process can adopt execution's per-turn model
+// and effort on the next turn/start without restarting the process.
+func (n *Node) codexCanUpdateInPlace(p *assistantProc, launcher string, execution modelExecution) bool {
+	if p == nil || !p.alive() || p.cx == nil || p.launcher != launcher || proto.IsExternalLauncher(launcher) {
+		return false
+	}
+	p.mu.Lock()
+	prev := p.model
+	prevFP := p.fingerprint
+	cwd := p.cwd
+	p.mu.Unlock()
+	// Verify the running process's own provider/env fingerprint still matches before reusing it.
+	if prevFP != n.executionFingerprint(launcher, prev) {
+		return false
+	}
+	// Clearing an explicit model back to the launcher default restarts so the thread does not keep the old model.
+	if execution.Model == "" && prev.Model != "" {
+		return false
+	}
+	if n.codexProcessFingerprint(launcher, prev) != n.codexProcessFingerprint(launcher, execution) {
+		return false
+	}
+	if prev.Model != execution.Model {
+		prevLimit := n.assistantCompactionPolicy(launcher, cwd, "", prev).codexLimit()
+		nextLimit := n.assistantCompactionPolicy(launcher, cwd, "", execution).codexLimit()
+		if prevLimit != nextLimit {
+			return false
+		}
+	}
+	return true
+}
+
 func executionOption(options []modelExecution) modelExecution {
 	if len(options) > 0 {
 		return options[0]

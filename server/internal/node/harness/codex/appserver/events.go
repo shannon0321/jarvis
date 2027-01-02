@@ -31,13 +31,17 @@ const (
 
 // Event is the decoded app-server notification for either connection owner.
 type Event struct {
-	Kind      EventKind       `json:"-"`
-	ThreadID  string          `json:"threadId"`
-	TurnID    string          `json:"turnId"`
-	Delta     string          `json:"delta"`
-	RequestID json.RawMessage `json:"requestId"`
-	Command   json.RawMessage `json:"-"`
-	Settings  struct {
+	Kind             EventKind       `json:"-"`
+	ThreadID         string          `json:"threadId"`
+	TurnID           string          `json:"turnId"`
+	ItemID           string          `json:"itemId"`
+	Delta            string          `json:"delta"`
+	SummaryIndex     int             `json:"summaryIndex"`
+	ContentIndex     int             `json:"contentIndex"`
+	ReasoningSummary bool            `json:"-"`
+	RequestID        json.RawMessage `json:"requestId"`
+	Command          json.RawMessage `json:"-"`
+	Settings         struct {
 		Model       string          `json:"model"`
 		Effort      string          `json:"effort"`
 		ServiceTier json.RawMessage `json:"serviceTier"`
@@ -49,8 +53,11 @@ type Event struct {
 	} `json:"turn"`
 	Item  EventItem `json:"item"`
 	Error struct {
-		Message string `json:"message"`
+		Message           string          `json:"message"`
+		AdditionalDetails string          `json:"additionalDetails"`
+		CodexErrorInfo    json.RawMessage `json:"codexErrorInfo"`
 	} `json:"error"`
+	RawError   json.RawMessage        `json:"-"`
 	WillRetry  bool                   `json:"willRetry"`
 	TokenUsage codex.TokenUsageUpdate `json:"tokenUsage"`
 
@@ -153,8 +160,11 @@ func DecodeEvent(method string, params json.RawMessage) (Event, bool) {
 		ev.Kind, ev.Command = CommandLifecycle, params
 	case "item/agentMessage/delta":
 		ev.Kind = AgentMessageDelta
-	case "item/reasoning/textDelta", "item/reasoning/summaryTextDelta":
+	case "item/reasoning/textDelta":
 		ev.Kind = ReasoningDelta
+	case "item/reasoning/summaryTextDelta":
+		ev.Kind = ReasoningDelta
+		ev.ReasoningSummary = true
 	case "thread/tokenUsage/updated":
 		ev.Kind = TokenUsageUpdated
 	case "thread/compacted":
@@ -170,6 +180,18 @@ func DecodeEvent(method string, params json.RawMessage) (Event, bool) {
 	}
 	if err := json.Unmarshal(params, &ev); err != nil || (ev.Kind == UnretriedError && ev.WillRetry) {
 		return Event{}, false
+	}
+	if ev.Kind == UnretriedError {
+		var raw struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(params, &raw) == nil {
+			ev.RawError = raw.Error
+		}
+		ev.Failure, ev.FailureKind, ev.FailureHTTPStatus = transcript.CodexTurnErrorDetail(ev.RawError)
+		if ev.Error.Message == "" && ev.Error.AdditionalDetails != "" {
+			ev.Failure = ev.Error.AdditionalDetails
+		}
 	}
 	if ev.Kind == TurnCompleted && ev.Turn.Status != "interrupted" {
 		ev.Failure, ev.FailureKind, ev.FailureHTTPStatus = transcript.CodexTurnErrorDetail(ev.Turn.Error)

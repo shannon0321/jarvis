@@ -56,6 +56,14 @@
         "turn_id": "00000000-0000-4000-8000-0000000000c1",
         "user_item_id": "00000000-0000-4000-8000-0000000000d1#0"
       }
+    },
+    {
+      "id": "line8#1",
+      "seq": 8,
+      "ts": "2026-01-01T12:00:09.8Z",
+      "role": "system",
+      "kind": "notice",
+      "text": "API 错误：You've hit your usage limit. Try again at 5:00 PM."
     }
   ],
   "meta": {

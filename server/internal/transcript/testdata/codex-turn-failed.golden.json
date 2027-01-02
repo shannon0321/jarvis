@@ -20,6 +20,14 @@
         "turn_id": "32f8cda0-0523-30ae-3189-12da9e0e50bd",
         "user_item_id": "bab26736-6d0b-9307-f8a5-32c077babae1#0"
       }
+    },
+    {
+      "id": "line6#1",
+      "seq": 6,
+      "ts": "2026-01-01T00:00:00.748Z",
+      "role": "system",
+      "kind": "notice",
+      "text": "API 错误：azgqlwernr status 371 Kxngypi Qhburzbjhoj: fxibtwub yszlmfeerz, qnk: kimj://192.0.2.1:47654/o4/tljmnqhvx"
     }
   ],
   "meta": {

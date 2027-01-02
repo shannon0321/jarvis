@@ -63,6 +63,12 @@ type codexConn struct {
 	contextEvents       codex.ContextEvents
 	contextConfig       codex.ThreadContext
 	loop                codexCompactionLoop // the running turn's compactions that made no room (#10278)
+	unretriedError      string              // unretried app-server error for the running turn
+	unretriedKind       string
+	unretriedStatus     int
+	reasoningItem       string
+	reasoningSummary    map[int]string
+	reasoningContent    map[int]string
 }
 
 type codexMCPCall struct{ server, tool string }

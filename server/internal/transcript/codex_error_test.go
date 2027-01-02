@@ -75,3 +75,42 @@ func TestCodexRolloutTurnError(t *testing.T) {
 		t.Fatalf("stopped by the user: %q", m.TurnError)
 	}
 }
+
+// A failed Codex task_complete emits a terminal api_error notice alongside any turn duration so live updates and
+// reloads surface the error consistently with other harnesses.
+func TestCodexTaskCompleteErrorEmitsAPIErrorNotice(t *testing.T) {
+	t.Parallel()
+	var m Meta
+	m.TrackTurnState()
+	ParseLine(1, []byte(`{"timestamp":"2026-01-01T00:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`), &m)
+	items := ParseLine(2, []byte(`{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","error":{"message":"HTTP 400 invalid model parameter","codex_error_info":{"http_connection_failed":{"http_status_code":400}}}}}`), &m)
+	if len(items) != 1 || items[0].Kind != proto.KindNotice || items[0].Role != "system" {
+		t.Fatalf("failed task_complete items = %+v, want one system notice", items)
+	}
+	if items[0].Text != APIErrorPrefix+"HTTP 400 invalid model parameter" {
+		t.Fatalf("notice text = %q", items[0].Text)
+	}
+	if items[0].Facets == nil || items[0].Facets.Notice == nil ||
+		items[0].Facets.Notice.Code != proto.NoticeCodeAPIError ||
+		items[0].Facets.Notice.Severity != proto.NoticeSeverityError ||
+		items[0].Facets.Notice.Args["error"] != "HTTP 400 invalid model parameter" {
+		t.Fatalf("notice facets = %+v", items[0].Facets)
+	}
+
+	// With duration_ms present, both turn_duration and the api_error notice are emitted with distinct IDs, notice last.
+	ParseLine(3, []byte(`{"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}`), &m)
+	withDur := ParseLine(4, []byte(`{"timestamp":"2026-01-01T00:00:03Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","duration_ms":350,"error":{"message":"unexpected status 429","codex_error_info":"rate_limit_exceeded"}}}`), &m)
+	if len(withDur) != 2 || withDur[0].Kind != proto.KindTurnDuration || withDur[1].Kind != proto.KindNotice || withDur[0].ID == withDur[1].ID {
+		t.Fatalf("failed task_complete with duration = %+v", withDur)
+	}
+	if withDur[1].Facets == nil || withDur[1].Facets.Notice == nil || withDur[1].Facets.Notice.Code != proto.NoticeCodeAPIError {
+		t.Fatalf("notice facets = %+v", withDur[1].Facets)
+	}
+
+	// A clean completion emits no error notice.
+	ParseLine(5, []byte(`{"timestamp":"2026-01-01T00:00:04Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t3"}}`), &m)
+	okItems := ParseLine(6, []byte(`{"timestamp":"2026-01-01T00:00:05Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t3","error":null}}`), &m)
+	if len(okItems) != 0 {
+		t.Fatalf("clean task_complete emitted %+v", okItems)
+	}
+}

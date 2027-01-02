@@ -23,6 +23,33 @@ func (c *codexConn) loadSpeedModels(ctx context.Context) {
 	c.mu.Unlock()
 }
 
+func (c *codexConn) loadSpeedModelsAsync() {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-c.p.exited:
+			cancel()
+		case <-done:
+		}
+	}()
+	defer close(done)
+	models, err := codex.ReadModels(ctx, c.call)
+	if err != nil {
+		if ctx.Err() == nil {
+			c.p.ownerOr(c.n).logf("assistant codex: model/list: %v", err)
+		}
+		return
+	}
+	c.mu.Lock()
+	c.models = models
+	c.mu.Unlock()
+	n := c.p.ownerOr(c.n)
+	n.notifyCodex()
+	n.notifySessionsSoon()
+}
+
 func (c *codexConn) speedRow(s *proto.Session) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -34,6 +61,12 @@ func (c *codexConn) speedRow(s *proto.Session) {
 }
 
 func (c *codexConn) setSpeed(ctx context.Context, tier string) error {
+	c.mu.Lock()
+	loaded := c.models != nil
+	c.mu.Unlock()
+	if !loaded {
+		c.loadSpeedModels(ctx)
+	}
 	c.mu.Lock()
 	thread, revision := c.threadID, c.serviceTierRevision
 	tiers := c.models[c.speedModel].Tiers

@@ -122,9 +122,11 @@ type assistantProc struct {
 	// Updated by Main deliveries without restarting the process.
 	idleReleaseMinutes int
 
-	partial       strings.Builder // text of the assistant message being generated
+	partial       strings.Builder // text of the assistant message or thinking being generated
+	partialPhase  string          // "" for answer, proto.TurnPhaseThinking for thinking
 	lastDelta     time.Time
 	deltaSent     string // the partial text last sent (partialGrewLocked, flushPartial)
+	deltaPhase    string // the phase last sent
 	deltaArmed    bool   // a trailing send of the partial text is on its way (flushPartial)
 	inventory     assistantrt.TaskInventory
 	liveContext   *proto.SessionFacets
@@ -744,6 +746,17 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		execution = pinExternalExecution(p, launcher, execution)
 	}
 	executionChanged := p != nil && (p.launcher != launcher || p.fingerprint != n.executionFingerprint(launcher, execution))
+	if p != nil && executionChanged && !p.instructionsStale() && n.codexCanUpdateInPlace(p, launcher, execution) {
+		p.mu.Lock()
+		active := p.busy || p.inventory.HasTasks()
+		if !active {
+			p.model = execution
+			p.fingerprint = n.executionFingerprint(launcher, execution)
+			p.pendingRestart = false
+			executionChanged = false
+		}
+		p.mu.Unlock()
+	}
 	if p != nil && (!p.alive() || executionChanged || p.needsRestartFor(want) || p.instructionsStale() || n.toolSearchStale(p)) {
 		p.mu.Lock()
 		active := p.busy || p.inventory.HasTasks()
@@ -1113,6 +1126,7 @@ func (o claudeAssistantOutput) MessageStart(request assistantrt.ClaudeRequest) {
 	p.mu.Lock()
 	had := p.partial.Len() > 0
 	p.partial.Reset()
+	p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
 	p.turnError = ""
 	p.turnErrorKind = ""
 	resumed := !p.busy
@@ -1210,6 +1224,7 @@ func (o claudeAssistantOutput) Result(failed bool, result string, models map[str
 	}
 	p.lastActive = time.Now()
 	p.partial.Reset()
+	p.partialPhase, p.deltaSent, p.deltaPhase = "", "", ""
 	p.mu.Unlock()
 	if manual { // an explicit /compact ended without a boundary: it did not compact
 		n.compactionEnded(p.id, compactFailure(failed, result))
@@ -1273,7 +1288,7 @@ func (n *Node) partialGrewLocked(p *assistantProc) string {
 		return ""
 	}
 	text := p.partial.String()
-	p.lastDelta, p.deltaSent = time.Now(), text
+	p.lastDelta, p.deltaSent, p.deltaPhase = time.Now(), text, p.partialPhase
 	return text
 }
 
@@ -1284,26 +1299,30 @@ func (n *Node) flushPartial(p *assistantProc) {
 	defer n.deltaMu.Unlock()
 	p.mu.Lock()
 	p.deltaArmed = false
-	text := p.partial.String()
-	if text == "" || text == p.deltaSent {
+	text, phase := p.partial.String(), p.partialPhase
+	if text == "" || (text == p.deltaSent && phase == p.deltaPhase) {
 		p.mu.Unlock()
 		return
 	}
-	p.lastDelta, p.deltaSent = time.Now(), text
+	p.lastDelta, p.deltaSent, p.deltaPhase = time.Now(), text, phase
 	p.mu.Unlock()
-	n.notifyDelta(p.id, text)
+	n.notifyDelta(p.id, text, phase)
 }
 
 // emitDelta sends a conversation's live text ("" clears it). Sends are serialized (deltaMu) with flushPartial's.
 func (n *Node) emitDelta(id, text string) {
-	n.deltaMu.Lock()
-	defer n.deltaMu.Unlock()
-	n.notifyDelta(id, text)
+	n.emitDeltaPhase(id, text, "")
 }
 
-func (n *Node) notifyDelta(id, text string) {
+func (n *Node) emitDeltaPhase(id, text, phase string) {
+	n.deltaMu.Lock()
+	defer n.deltaMu.Unlock()
+	n.notifyDelta(id, text, phase)
+}
+
+func (n *Node) notifyDelta(id, text, phase string) {
 	if n.peer != nil && !n.textMissed(text) {
-		n.tell(&n.liveText, "session.delta", map[string]any{"session_id": id, "text": text}, nil)
+		n.tell(&n.liveText, "session.delta", proto.SessionTextDelta{SessionID: id, Text: text, Phase: phase}, nil)
 	}
 }
 

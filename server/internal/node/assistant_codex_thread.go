@@ -123,14 +123,19 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		n.pathsAt[res.Thread.ID] = time.Now()
 	}
 	n.mu.Unlock()
-	c.loadSpeedModels(ctx)
+	serviceTierRaw := strings.TrimSpace(string(res.ServiceTier))
+	hasServiceTier := serviceTierRaw != "" && serviceTierRaw != "null"
 	if tier != "" && !resume {
+		c.loadSpeedModels(ctx)
 		c.mu.Lock()
 		applied := c.serviceTier == tier && speed.Offered(c.models[c.speedModel].Tiers, tier)
 		c.mu.Unlock()
 		if !applied {
 			return serviceTierRefusal(ctx, "assistant_service_tier_refused")
 		}
+	} else if hasServiceTier {
+		// Load speed tiers asynchronously so cold start and resume never block on model/list.
+		go c.loadSpeedModelsAsync()
 	}
 	if c.nameGates != nil { // larkCheck records what it confirmed under this id (p.id): the addresses stand for it from now on
 		c.nameGates(res.Thread.ID)

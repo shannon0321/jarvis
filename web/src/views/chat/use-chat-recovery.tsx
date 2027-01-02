@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
-import { IMAGE_LIMIT_CODE } from "../../lib/api-errors";
+import { IMAGE_LIMIT_CODE, parseRetryAPIError } from "../../lib/api-errors";
 import { BASE } from "../../lib/base";
 import { canResendFailedTurn, compactResendSupport, failedTurnToResend, isImageLimitError } from "../../lib/compact-resend";
 import { COMPACT_FEATURE } from "../../lib/compaction";
@@ -50,17 +50,39 @@ export function useChatRecovery({ mid, sid, session, isMain, lines, items, trans
   // "Retry" on the error banner: sends "continue" alone, not what is in the box. Whether it went:
   // deliver can refuse without leaving a bubble (the setup gate, a row that cannot send, a refused launcher switch)
   const retry = useCallback(() => deliver({ text: t("chat-chatview.continue_text"), images: [] }, uuid()), [deliver]);
+  // When the transcript has not written a terminal apiError item (e.g. a Codex UnretriedError before rollout flush or
+  // an early start failure), surface session.turn_error through the same ErrorBanner until the transcript line lands.
+  const sessionTailError = useMemo((): Extract<ChatLine, { kind: "apiError" }> | undefined => {
+    if (lastLine?.kind === "apiError") return undefined;
+    const raw = session?.turn_error?.trim();
+    if (!raw || session?.turn_error_kind === "no_output" || session?.turn_error_kind === "stopped") return undefined;
+    const parsed = parseRetryAPIError(raw);
+    if (!parsed) return undefined;
+    const info =
+      session?.turn_error_kind === "user" && parsed.transient === undefined ? { ...parsed, transient: false } :
+      session?.turn_error_kind === "transient" && parsed.transient === undefined ? { ...parsed, transient: true } :
+      parsed;
+    const id = `turn-error-${lastLine?.id ?? "start"}-${session?.state_since ?? ""}`;
+    return {
+      kind: "apiError",
+      id,
+      item: { id, seq: 0, role: "system", kind: "notice", text: raw, ts: session?.state_since },
+      info,
+      count: 1,
+    };
+  }, [lastLine?.id, lastLine?.kind, session?.turn_error, session?.turn_error_kind, session?.state_since]);
+  const tailError = lastLine?.kind === "apiError" ? lastLine : sessionTailError;
   // a turn that failed on the refusal fallback's missing model: "Continue" would send it to the same model; the
   // main conversation's setup gate would only open its missing step, as it does for every send while it holds (`deliver`)
   const canRetry =
-    lastLine?.kind === "apiError" && state !== "working" && !outgoing && sessionCan(session, "send") &&
+    Boolean(tailError) && state !== "working" && !outgoing && sessionCan(session, "send") &&
     session?.turn_error_code !== FALLBACK_UNAVAILABLE && session?.turn_error_code !== "compaction_sealed" &&
     session?.turn_error_code !== IMAGE_LIMIT_CODE &&
     session?.turn_error_kind !== "unrecoverable" && !blocked;
   // An exhausted recovery chain: the last error card names the cause and reset time, and Retry stays offered
   // even for a safeguards-class error the parser calls non-transient. The marker is session-level, so only the last
   // API error line carries it; whether Retry is enabled at all still follows canRetry (idle and able to send).
-  const exhausted = lastLine?.kind === "apiError" ? recoveryExhausted(session) : null;
+  const exhausted = tailError ? recoveryExhausted(session) : null;
   // The model error the chat stopped on (cindy's ErrorBanner, #5313): its last line, over the composer with Retry and ✕,
   // and left out of the chat meanwhile. Not once it is dismissed (remembered in this browser), Retry was pressed on it
   // (gone at once, before "continue" reaches the transcript), something is on its way or being worked on, or the host's
@@ -68,7 +90,6 @@ export function useChatRecovery({ mid, sid, session, isMain, lines, items, trans
   const errorChat = `${BASE}/${mid}/${sid}`;
   const [errorClosed, setErrorClosed] = useState(() => dismissedError(errorChat));
   const [errorRetried, setErrorRetried] = useState<string>();
-  const tailError = lastLine?.kind === "apiError" ? lastLine : undefined;
   const tailKey = tailError ? `${errorChat}|${errorKey(tailError)}` : "";
   const bannerError =
     tailError && !working && canCompose && !stoppedLine && errorKey(tailError) !== errorClosed && tailKey !== errorRetried ? tailError : undefined;
@@ -105,7 +126,7 @@ export function useChatRecovery({ mid, sid, session, isMain, lines, items, trans
     if (up < 0) box.scrollTop += up;
     else if (down > 0) box.scrollTop += Math.min(down, up);
   }, [bannerKey]);
-  const limitOn = limitLine ? lines.findLast((line) => line.kind === "apiError")?.id : undefined;
+  const limitOn = limitLine ? (lines.findLast((line) => line.kind === "apiError")?.id ?? sessionTailError?.id) : undefined;
   const compactResendCtl = useRef<AbortController | null>(null);
   const [compactingToResend, setCompactingToResend] = useState(false);
   const itemsListeners = useRef(new Set<() => void>());

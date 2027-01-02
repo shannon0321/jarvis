@@ -155,3 +155,43 @@ func TestTheLastCatalogStandsWhileNobodyAnswers(t *testing.T) {
 		t.Errorf("a refresh says %v, want why there is no list", err)
 	}
 }
+
+// A failed discovery on an empty cache backs off subsequent reads and reprobes for refreshBackoff instead of
+// synchronously re-probing a broken /models endpoint on every send; explicit manual refresh still probes immediately.
+func TestEmptyCatalogErrorBacksOffReadAndReprobe(t *testing.T) {
+	now := time.Unix(1000, 0)
+	cache := NewCache("", func() time.Time { return now }, t.Logf)
+	decodeErr := errors.New("decode /models: invalid json")
+	var probes atomic.Int32
+	probe := func(context.Context, bool) (proto.LauncherModels, error) {
+		if probes.Add(1) <= 2 {
+			return proto.LauncherModels{}, decodeErr
+		}
+		return exampleCatalog("recovered"), nil
+	}
+	if _, err := cache.Read(t.Context(), "gw", "rev", false, ProbeTimeout, probe); !errors.Is(err, decodeErr) {
+		t.Fatalf("first read: %v", err)
+	}
+	if _, err := cache.Reprobe(t.Context(), "gw", "rev", ProbeTimeout, probe); !errors.Is(err, decodeErr) {
+		t.Fatalf("reprobe during backoff: %v", err)
+	}
+	if _, err := cache.Read(t.Context(), "gw", "rev", false, ProbeTimeout, probe); !errors.Is(err, decodeErr) {
+		t.Fatalf("second read during backoff: %v", err)
+	}
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("probes during backoff = %d, want 1", got)
+	}
+	// Explicit refresh bypasses error backoff.
+	if _, err := cache.Read(t.Context(), "gw", "rev", true, ProbeTimeout, probe); !errors.Is(err, decodeErr) {
+		t.Fatalf("explicit refresh: %v", err)
+	}
+	if got := probes.Load(); got != 2 {
+		t.Fatalf("probes after explicit refresh = %d, want 2", got)
+	}
+	// After refreshBackoff elapses, the next read probes again and recovers.
+	now = now.Add(refreshBackoff)
+	got, err := cache.Read(t.Context(), "gw", "rev", false, ProbeTimeout, probe)
+	if err != nil || len(got.Models) != 1 || got.Models[0].Resolved != "recovered" || probes.Load() != 3 {
+		t.Fatalf("after backoff: %+v %v probes=%d", got, err, probes.Load())
+	}
+}
