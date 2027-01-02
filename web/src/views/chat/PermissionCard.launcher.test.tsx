@@ -159,3 +159,32 @@ it("offers a reference only in the fields the manager reads one from", async () 
     expect(offered).toEqual(["demo.env.DEMO_TOKEN", "demo.header.Authorization", "api_key_reference", "machine_key_reference:box"]);
   });
 });
+
+it("renders secret fields as compact single-line inputs using design-system tokens", async () => {
+  const ix = {
+    id: "card-style",
+    machine_id: "m",
+    session_id: "s",
+    kind: "permission",
+    tool_name: "launcher_approval",
+    tool_title: "Persona’s launcher",
+    summary: "Add managed launcher example-gw (Example Gateway)\nhttps://gateway.example.com/v1\ncodex · responses · demo-model\nEnter a new API key below.",
+    fields: [{ key: "api_key", secret: true, label: "API key" }],
+  } as Interaction;
+  await withCard(ix, (host) => {
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]');
+    expect(input).not.toBeNull();
+    expect(host.querySelector("textarea")).toBeNull();
+    const tokens = input!.className.split(/\s+/);
+    expect(tokens).toContain("h-9");
+    expect(tokens).toContain("text-meta");
+    expect(tokens).toContain("rounded-control");
+    expect(tokens).toContain("bg-surface");
+    expect(tokens).toContain("shadow-inset-field");
+    expect(tokens).toContain("focus-ring");
+    expect(tokens).toContain("focus-visible:shadow-inset-field");
+    expect(tokens).not.toContain("h-11");
+    expect(tokens).not.toContain("text-base");
+    expect(input!.parentElement?.parentElement?.className.split(/\s+/)).toContain("pb-ring");
+  });
+});

@@ -217,7 +217,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
     >
       <PermissionBody ix={ix} room={room} busy={busy} canSend={canSend} onOverlayOpen={setOverlayOpen} onDenyAndRedirect={denyAndRedirect}>
         {secretFields.length > 0 && (
-          <div className="mt-1 flex flex-col gap-2">
+          <div className="mt-1 flex flex-col gap-2 pb-ring">
             {secretFields.map((f, i) => {
               const id = `${fieldId}-${i}`;
               const referable = takesReference(f.key);
@@ -226,7 +226,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
                 <div key={f.key} className="flex flex-col gap-1">
                   {/* With a finger the switch takes 44 px: a 36 px row and the 4 px under it keep that off the input. */}
                   <div className={cx("flex items-center justify-between gap-3", referable && "pointer-coarse:min-h-9")}>
-                    <label id={`${id}-label`} htmlFor={id} className="min-w-0 text-label text-ink-2 [overflow-wrap:anywhere]">{f.label}</label>
+                    <label id={`${id}-label`} htmlFor={id} className="min-w-0 text-label font-medium text-ink-2 [overflow-wrap:anywhere]">{f.label}</label>
                     {referable && (
                       <span className="flex shrink-0 items-center gap-2 text-label whitespace-nowrap text-ink-3">
                         <span aria-hidden>{t("settings-providerfields.use_reference")}</span>
@@ -251,7 +251,7 @@ export function PermissionCard({ ix }: { ix: Interaction }) {
                       const on = !!e.currentTarget.value.trim();
                       setFilled((was) => ({ ...was, [f.key]: on }));
                     }}
-                    className={cx("focus-ring h-11 min-w-0 rounded-control bg-surface px-3 text-base text-ink shadow-btn placeholder:text-ink-3", byReference && "font-mono")}
+                    className={cx("focus-ring h-9 w-full min-w-0 rounded-control bg-surface px-3 text-meta text-ink shadow-inset-field outline-none transition-shadow duration-(--dur-touch) placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] focus-visible:shadow-inset-field", byReference && "font-mono")}
                   />
                 </div>
               );
