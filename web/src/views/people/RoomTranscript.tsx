@@ -288,7 +288,7 @@ function Lines({ room, own, narrow }: { room: RoomRow; own?: PrivateChat; narrow
         <div className="relative min-h-0 flex-1">
           <div ref={scroller} onScroll={onScroll} data-room-scroll className="h-full overflow-y-auto overscroll-contain scroll-pt-ring scroll-pb-fade-end [overflow-anchor:none]">
             <div ref={content} role="log" aria-label={t("rooms.lines")} aria-busy={talk.loading || undefined} className={cx(narrow ? "px-3" : "chat-column", "room-log relative flex min-h-full flex-col justify-end pt-3.5 pb-fade-end sm:pt-5")}>
-              {!talk.lines.length && talk.loading && <span className="self-center"><Spinner size={16} /></span>}
+              {!talk.lines.length && talk.loading && <span className={cx("self-center", !rows.length && "my-auto")}><Spinner size={16} /></span>}
               {rows.map(draw)}
               {/* the room over each folds with it. A message of its own takes its place at once, as another key */}
               {rows.length > 0 && (

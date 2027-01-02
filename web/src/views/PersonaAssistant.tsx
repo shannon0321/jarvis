@@ -15,6 +15,7 @@ import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../lib/assistant-models";
 import { noteSent, outboxMessage } from "../lib/outbox";
 import { CLEAR_MAIN_FEATURE, isClearCommand, mainCommands, useMainCleared } from "../lib/main-clear";
 import { Button, cx, EASE, Loading, Menu, useMenu } from "../ui/atoms";
+import { EmptyHead, PageLoading } from "../ui/PageHead";
 import { Icon } from "../ui/icons";
 import { ChatEdges, useChatColumn } from "./chat/ChatColumn";
 import { MainQuestions } from "./chat/ChatDock";
@@ -66,7 +67,7 @@ export function PersonaAssistant({ at }: { at?: string }) {
     if (!machine) {
       // an offline manager's read fails as expected: its page says so (Starter) rather than offering Retry
       if (assistantError && !offline) return <AssistantLoadFailed error={assistantError} />;
-      return <Centered><Loading /></Centered>;
+      return <PageLoading />;
     }
     // keyed by the conversation, not its computer: the cached first view's computer giving way to the hub's answer is the
     // same chat, and a new key would take the typing person's words, pictures and focus with the old page (#11237)
@@ -82,7 +83,7 @@ export function PersonaAssistant({ at }: { at?: string }) {
       />
     );
   }
-  if (!assistant && !assistantError) return <Centered><Loading /></Centered>;
+  if (!assistant && !assistantError) return <PageLoading />;
   if (assistantError && !assistant && !offline) {
     return <AssistantLoadFailed error={assistantError} />;
   }
@@ -102,17 +103,16 @@ export function AssistantLoadFailed({ error }: { error: string }) {
     }
   };
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
-      <p className="text-meta text-ink-2">{t("personaassistant.load_failed", { error })}</p>
-      <Button onClick={retry} busy={retrying} icon="retry">
-        {t("personaassistant.retry")}
-      </Button>
+    <div className="flex h-full flex-col">
+      <EmptyHead />
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-5 text-center">
+        <p className="text-meta text-ink-2">{t("personaassistant.load_failed", { error })}</p>
+        <Button onClick={retry} busy={retrying} icon="retry">
+          {t("personaassistant.retry")}
+        </Button>
+      </div>
     </div>
   );
-}
-
-function Centered({ children }: { children: React.ReactNode }) {
-  return <div className="flex h-full items-center justify-center">{children}</div>;
 }
 
 /** The main conversation's start page: the centered box with the example questions, or, for the main conversation this tab

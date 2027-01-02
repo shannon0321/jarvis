@@ -165,6 +165,39 @@ describe("the shell's session links", () => {
     expect(location.pathname).toBe("/");
   });
 
+  it.each([
+    { label: "a pending session route", path: `/s/mac/${MAIN_ID}` },
+    { label: "Main chat before the assistant loads", path: "/" },
+  ])("centers the loading fallback with a page header for $label", async ({ path }) => {
+    const read = vi.mocked(fetch).getMockImplementation()!;
+    let answer!: (response: Response) => void;
+    const assistant = new Promise<Response>((resolve) => { answer = resolve; });
+    vi.mocked(fetch).mockImplementation((url, init) => new URL(String(url), "http://x").pathname === "/api/v1/assistant"
+      ? assistant : read(url, init));
+    history.replaceState(null, "", path);
+    const refreshing = refresh();
+    try {
+      await act(async () => root.render(<App />));
+      const main = host.querySelector("main");
+      const loadingPage = main?.querySelector<HTMLElement>("[data-page-loading]");
+      expect(loadingPage).not.toBeNull();
+      expect(loadingPage!.className).toContain("flex");
+      expect(loadingPage!.className).toContain("h-full");
+      expect(loadingPage!.className).toContain("flex-col");
+      expect(loadingPage!.querySelector(":scope > header")).not.toBeNull();
+      const status = loadingPage!.querySelector<HTMLElement>('[role="status"]');
+      expect(status?.textContent).toBe(t("common.loading"));
+      const center = status?.parentElement;
+      expect(center?.className).toContain("flex-1");
+      expect(center?.className).toContain("items-center");
+      expect(center?.className).toContain("justify-center");
+      expect(center?.className).toContain("motion-wait");
+    } finally {
+      answer(Response.json({ machine_id: "mac", main: MAIN_ID, conversations: [] }));
+      await act(() => refreshing);
+    }
+  });
+
   it("keeps a session link pending when Main identity fails to load and opens it after retry", async () => {
     const read = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation((url, init) => new URL(String(url), "http://x").pathname === "/api/v1/assistant"

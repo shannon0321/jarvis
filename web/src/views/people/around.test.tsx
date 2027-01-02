@@ -454,6 +454,13 @@ describe("a link to the conversation behind a chat", () => {
     await act(async () => root.render(<ChatLink mid="mac" sid="s9"><p data-bare /></ChatLink>));
     await settle();
     expect(host.querySelector("[data-bare]")).toBeNull();
+    const loadingPage = host.querySelector<HTMLElement>("[data-page-loading]");
+    expect(loadingPage).not.toBeNull();
+    expect(loadingPage!.querySelector(":scope > header")).not.toBeNull();
+    const center = loadingPage!.querySelector<HTMLElement>('[role="status"]')?.parentElement;
+    expect(center?.className).toContain("flex-1");
+    expect(center?.className).toContain("items-center");
+    expect(center?.className).toContain("justify-center");
     expect(location.pathname).toBe("/");
   });
 });

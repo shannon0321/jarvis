@@ -6,6 +6,7 @@ import { hanLang } from "../lib/fonts";
 import { goBack } from "../lib/back-close";
 import { cx } from "./atoms/cx";
 import { IconButton } from "./atoms/IconButton";
+import { Loading } from "./atoms/Loading";
 import { Icon } from "./icons";
 
 /** What the bar of the page it is around says: that page's name, and what it was opened from (`under`, none for Main or where
@@ -45,6 +46,16 @@ export function HomeButton() {
 
 /** The bar alone, for a page that is not there yet, did not come or has no name. */
 export const EmptyHead = () => <PageHead className="border-transparent"><span className="flex-1" /></PageHead>;
+
+/** The bar and a centred loader, for a page or conversation that is still loading. */
+export function PageLoading() {
+  return (
+    <div data-page-loading className="flex h-full flex-col">
+      <EmptyHead />
+      <div className="motion-wait flex min-h-0 flex-1 items-center justify-center px-6"><Loading /></div>
+    </div>
+  );
+}
 
 export function PageHead({ className, children, ...rest }: ComponentProps<"header">) {
   const bar = useContext(PageBar);

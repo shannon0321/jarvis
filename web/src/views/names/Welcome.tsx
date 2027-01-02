@@ -30,7 +30,7 @@ export function Welcome() {
     <div data-names="welcome" className="flex h-full flex-col">
       <PageHead><span className="flex-1" /></PageHead>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!names.ready ? error ? <ListError text={t("names.failed_read", { error })} onRetry={() => void refreshAssistant().catch(() => {})} /> : <Loading /> : (
+        {!names.ready ? error ? <ListError text={t("names.failed_read", { error })} onRetry={() => void refreshAssistant().catch(() => {})} /> : <div className="motion-wait flex h-full items-center justify-center px-6"><Loading /></div> : (
           <div className="mx-auto flex max-w-[720px] flex-col px-5 pt-6 pb-10">
             <h1 className="text-title font-semibold tracking-tight text-ink">{t("names.welcome")}</h1>
             <p className="mt-1 mb-5 text-reading text-ink-2">{t("names.intro")}</p>

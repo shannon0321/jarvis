@@ -36,7 +36,7 @@ import { connect, disconnect, reconnectNow, reset, type State, useHubUnreachable
 import { watchRoster } from "./lib/managers";
 import { useWelcome } from "./lib/owner";
 import { t } from "./i18n";
-import { Button, Collapse, cx, Loading, Spinner, Toasts } from "./ui/atoms";
+import { Button, Collapse, cx, Spinner, Toasts } from "./ui/atoms";
 import { Empty } from "./views/session/files/parts";
 import { ChatView } from "./views/chat/ChatView";
 import { AssistantLoadFailed, PersonaAssistant } from "./views/PersonaAssistant";
@@ -62,7 +62,7 @@ import { RailContext } from "./views/cockpit/rail-context";
 import { ColumnPage, FloatingRail, NeedShortcut, StandingRail } from "./views/cockpit/RailHost";
 import { ChatLink } from "./views/people/ChatLink";
 import { RailToggle } from "./views/cockpit/RailStrip";
-import { type Bar, CLEAR_OF_EDGE, EmptyHead, HomeButton, PageBar } from "./ui/PageHead";
+import { type Bar, CLEAR_OF_EDGE, EmptyHead, HomeButton, PageBar, PageLoading } from "./ui/PageHead";
 import { usePageTurn } from "./ui/page-turn";
 import { TurnToItsTask } from "./views/cockpit/use-agent-tasks";
 import { useRail } from "./views/cockpit/use-rail";
@@ -222,16 +222,6 @@ export function App() {
       )}
       <Toasts lift={PlacedToasts} />
     </>
-  );
-}
-
-// A page whose chunk is still on its way: shown only if that takes a moment, so a quick load does not flash it.
-function PageLoading() {
-  return (
-    <div className="flex h-full flex-col">
-      <EmptyHead />
-      <div className="motion-wait flex min-h-0 flex-1 items-center justify-center"><Loading /></div>
-    </div>
   );
 }
 
@@ -515,7 +505,7 @@ function Shell() {
     case "tab":
       main = target?.error ? <AssistantLoadFailed error={target.error} />
         : route.name === "session" && target?.link === "ambiguous" ? <SessionChoices mid={route.mid} sid={route.sid} />
-        : !pane ? (loaded && route.name === "tab" && lookup.state === "missing" ? <TabGone /> : <Loading />)
+        : !pane ? (loaded && route.name === "tab" && lookup.state === "missing" ? <TabGone /> : <PageLoading />)
         : launch ? <StartingAgent launch={launch} />
         : <ChatLink mid={pane.mid} sid={pane.sid}><ChatView key={`${pane.mid}/${pane.sid}`} mid={pane.mid} sid={pane.sid} starting={starting} inPage landAt={route.at} /></ChatLink>;
       break;
