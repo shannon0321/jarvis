@@ -517,3 +517,49 @@ func TestGoogleGenAIProbeAcceptsXGoogAPIKeyAndAutoFallback(t *testing.T) {
 		t.Fatalf("google_genai discovery failed to negotiate x-goog-api-key: res=%+v seenGoogKey=%v seenBearer=%v", res, seenGoogKey, seenBearer)
 	}
 }
+
+type countingMigrationStore struct {
+	*managerstore.Store
+	migrateCalls int
+}
+
+func (c *countingMigrationStore) MigrateLegacyLaunchers(ctx context.Context, legacyKey, migratedKey string, convert func(json.RawMessage) ([]managerstore.ProviderEndpointRow, []managerstore.HarnessBindingRow, error)) error {
+	c.migrateCalls++
+	return c.Store.MigrateLegacyLaunchers(ctx, legacyKey, migratedKey, convert)
+}
+
+func TestEnsureMigratedUsesReadPoolFastPath(t *testing.T) {
+	ctx := t.Context()
+	raw, err := managerstore.Open(ctx, dbtest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(raw.Close)
+	st := &countingMigrationStore{Store: raw}
+
+	now := time.Date(2027, 1, 2, 14, 0, 0, 0, time.UTC)
+	d := New(Dependencies{
+		Store:       func() Store { return st },
+		Publication: noopPublication{},
+		Now:         func() time.Time { return now },
+		Logf:        func(string, ...any) {},
+	})
+	if _, err := d.ReadStoredLaunchers(ctx); err != nil {
+		t.Fatalf("first ReadStoredLaunchers: %v", err)
+	}
+	if st.migrateCalls != 1 {
+		t.Fatalf("first read migrateCalls = %d, want 1", st.migrateCalls)
+	}
+	// Steady-state reads must short-circuit via Setting without entering MigrateLegacyLaunchers' writer tx.
+	for range 3 {
+		if _, err := d.ReadStoredLaunchers(ctx); err != nil {
+			t.Fatalf("steady-state ReadStoredLaunchers: %v", err)
+		}
+		if _, _, err := d.ReadEndpoints(ctx); err != nil {
+			t.Fatalf("steady-state ReadEndpoints: %v", err)
+		}
+	}
+	if st.migrateCalls != 1 {
+		t.Fatalf("steady-state reads entered writer migration tx: migrateCalls = %d, want 1", st.migrateCalls)
+	}
+}

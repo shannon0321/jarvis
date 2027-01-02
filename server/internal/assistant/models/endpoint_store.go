@@ -520,7 +520,14 @@ func (d *Domain) endpointStore() EndpointStore {
 
 // ensureMigrated performs an idempotent, transactionally atomic one-time backfill from legacy
 // settings["launchers.managed"] into the provider_endpoints and harness_bindings SQLite tables.
-func (d *Domain) ensureMigrated(ctx context.Context, _ Store, es EndpointStore) error {
+// Steady-state reads short-circuit on the read pool via st.Setting without acquiring the SQLite writer lock.
+func (d *Domain) ensureMigrated(ctx context.Context, st Store, es EndpointStore) error {
+	if st != nil {
+		var migrated bool
+		if ok, err := st.Setting(ctx, EndpointMigrationKey, &migrated); err == nil && ok && migrated {
+			return nil
+		}
+	}
 	return es.MigrateLegacyLaunchers(ctx, ManagedLaunchersKey, EndpointMigrationKey, func(raw json.RawMessage) ([]managerstore.ProviderEndpointRow, []managerstore.HarnessBindingRow, error) {
 		var legacy []StoredLauncher
 		if err := json.Unmarshal(raw, &legacy); err != nil {

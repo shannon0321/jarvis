@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { contextPolicy, samePolicy } from "./context-policy";
 import { api, enc, errorText } from "./api";
+import type { HarnessDescriptor } from "./harness-descriptors";
 import { presetBody, presetDefaultModel, presetTestBody, type AddResult, type LauncherPreset, type PresetForm } from "./launcher-presets";
 import type { PasteResult } from "./provider-paste";
 import { scopeBody, type ScopeForm } from "./provider-scope";
@@ -24,17 +25,17 @@ async function testProvider(json: unknown, signal: AbortSignal): Promise<TestRes
   }
 }
 
-export function testGateway(form: ProviderProbeForm, stored: string | null, model: string, signal: AbortSignal) {
-  return testProvider(probeBody(form, stored, model), signal);
+export function testGateway(form: ProviderProbeForm, stored: string | null, model: string, signal: AbortSignal, desc?: HarnessDescriptor) {
+  return testProvider(probeBody(form, stored, model, desc), signal);
 }
 
 export function testPreset(preset: LauncherPreset, form: PresetForm, signal: AbortSignal) {
   return testProvider(presetTestBody(preset, form.api_key, form.model === presetDefaultModel(preset) ? "" : form.model), signal);
 }
 
-export async function discoverProvider(form: ProviderProbeForm, stored: string | null, signal: AbortSignal): Promise<ProviderDiscovery> {
+export async function discoverProvider(form: ProviderProbeForm, stored: string | null, signal: AbortSignal, desc?: HarnessDescriptor): Promise<ProviderDiscovery> {
   try {
-    const { models, error } = await post<ProviderDiscovery>("/launchers/discover", probeBody(form, stored), signal);
+    const { models, error } = await post<ProviderDiscovery>("/launchers/discover", probeBody(form, stored, undefined, desc), signal);
     return { models: models ?? [], error };
   } catch (error) {
     return { error: errorText(error) };
@@ -62,9 +63,15 @@ export function savePreset(preset: LauncherPreset, form: PresetForm, assign: boo
   });
 }
 
-export async function saveGateway(form: ProviderForm, stored: ProviderView | null, clearLegacyChat: boolean, scope: ProviderScopeDraft | null) {
+export async function saveGateway(
+  form: ProviderForm,
+  stored: ProviderView | null,
+  clearLegacyChat: boolean,
+  scope: ProviderScopeDraft | null,
+  desc?: HarnessDescriptor,
+) {
   const json = {
-    ...providerBody(form, stored, clearLegacyChat),
+    ...providerBody(form, stored, clearLegacyChat, desc),
     ...(scope && scopeBody(scope.form, stored, scope.machines)),
   };
   const result = stored

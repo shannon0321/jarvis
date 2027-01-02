@@ -42,7 +42,7 @@ export function executionForm(p: ModelPurpose, providers: ModelProvider[] = [], 
   else if (p.kind === "api" && isModelRunLauncher(provider)) {
     backend = harness.command ?? legacyHarness().command ?? "";
   }
-  else if (p.kind === "api") backend = { messages: "Messages", responses: "Responses", chat: "Chat" }[provider?.api || "messages"];
+  else if (p.kind === "api") backend = { messages: "Messages", responses: "Responses", chat: "Chat", genai: "GenAI" }[provider?.api || "messages"] ?? "Messages";
   else if (launch === "headless") {
     backend = harness.headless ?? runtimeLabel(agent);
   } else {

@@ -261,3 +261,64 @@ func (f *failingReadEndpointStore) ListHarnessBindings(ctx context.Context) ([]m
 	}
 	return f.Store.ListHarnessBindings(ctx)
 }
+
+func TestPutLauncherRebindAdoptsTargetEndpointCredentials(t *testing.T) {
+	ctx := t.Context()
+	sqlStore, err := managerstore.Open(ctx, dbtest.Path(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sqlStore.Close)
+
+	f := newFakeHub().withMachine()
+	f.ownModels = true
+	s := newServiceOn(t, f, sqlStore)
+
+	// Seed two standalone endpoints with distinct hosts, credentials, and headers.
+	for _, body := range []string{
+		`{"id":"ep_one","display_name":"GW One","base_url":"https://one.example.com/v1","protocol":"openai_responses","api_key":"sk-endpoint-one","headers":"X-Env: one","models":[{"id":"m1"}]}`,
+		`{"id":"ep_two","display_name":"GW Two","base_url":"https://two.example.com/v1","protocol":"openai_responses","api_key":"sk-endpoint-two","headers":"X-Env: two","models":[{"id":"m2"}]}`,
+	} {
+		code, raw := launcherCall(t, s, http.MethodPost, "/api/v1/provider-endpoints", body)
+		if code != http.StatusOK {
+			t.Fatalf("POST endpoint %s: %d %s", body, code, raw)
+		}
+	}
+	code, raw := launcherCall(t, s, http.MethodPost, "/api/v1/launchers",
+		`{"name":"codex-rebind","endpoint_id":"ep_one","harness":"codex","protocol":"openai_responses","model":"m1"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST codex-rebind: %d %s", code, raw)
+	}
+
+	// Rebind codex-rebind from ep_one -> ep_two (omitting base_url): MUST adopt ep_two's key/headers/URL
+	// and NEVER overwrite ep_two with ep_one's sealed credentials.
+	code, raw = launcherCall(t, s, http.MethodPut, "/api/v1/launchers/codex-rebind",
+		`{"endpoint_id":"ep_two","harness":"codex","protocol":"openai_responses","model":"m2"}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT rebind codex-rebind -> ep_two: %d %s", code, raw)
+	}
+
+	list, err := s.readStoredLaunchers(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("readStoredLaunchers = (%+v, %v)", list, err)
+	}
+	gotKey, err := s.openKey(list[0].KeySealed)
+	if err != nil || gotKey != "sk-endpoint-two" {
+		t.Fatalf("rebound launcher key = (%q, %v), want sk-endpoint-two", gotKey, err)
+	}
+	gotHdr, err := s.openKey(list[0].HeadersSealed)
+	if err != nil || gotHdr != "X-Env: two" {
+		t.Fatalf("rebound launcher headers = (%q, %v), want X-Env: two", gotHdr, err)
+	}
+	if list[0].BaseURL != "https://two.example.com/v1" || list[0].EndpointID != "ep_two" {
+		t.Fatalf("rebound launcher base/endpoint = (%q, %q)", list[0].BaseURL, list[0].EndpointID)
+	}
+	ep2, err := s.catalog.ReadEndpoint(ctx, "ep_two")
+	if err != nil || ep2 == nil {
+		t.Fatalf("ReadEndpoint(ep_two): (%+v, %v)", ep2, err)
+	}
+	ep2Key, _ := s.openKey(ep2.KeySealed)
+	if ep2Key != "sk-endpoint-two" {
+		t.Fatalf("ep_two key clobbered by rebind: got %q, want sk-endpoint-two", ep2Key)
+	}
+}

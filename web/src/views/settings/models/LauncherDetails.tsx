@@ -7,10 +7,20 @@ import { agentName } from "../../../lib/agent-kind";
 import { api, errorText } from "../../../lib/api";
 import { managedProvider } from "../../../lib/compatibility";
 import { hubHasExt } from "../../../lib/extension-api";
+import {
+  FALLBACK_DESCRIPTORS,
+  FALLBACK_PROTOCOLS,
+  harnessDisplayName,
+  protocolLabel,
+  resolveDescriptor,
+  type HarnessDescriptor,
+  type ProtocolSummary,
+} from "../../../lib/harness-descriptors";
 import { rcFilesOf, runtimeLauncher } from "../../../lib/launcher-list";
 import { linkable } from "../../../lib/provider-link";
 import { forgetProviderNames, providerIdNote, providerTitle } from "../../../lib/provider-names";
 import { scopeSummary } from "../../../lib/provider-scope";
+import { asksAuth } from "../../../lib/providers";
 import { referenceState } from "../../../lib/secret-reference";
 import { useStore } from "../../../lib/store";
 import { Button, Collapse, cx, Loading, Spinner, toast } from "../../../ui/atoms";
@@ -38,6 +48,10 @@ export interface LauncherActions {
   onEdit: (l: LauncherView) => void;
   /** "Copy import link" (#5420): for a provider that can be shared. */
   onCopyLink: (l: LauncherView) => void;
+  /** Open the wizard pre-bound to this launcher's shared ProviderEndpoint for attaching another CLI. */
+  onBindEndpoint?: (endpointId: string) => void;
+  descriptors?: readonly HarnessDescriptor[];
+  protocols?: readonly ProtocolSummary[];
 }
 
 /** A launcher as a line that opens to its details in place. */
@@ -57,7 +71,7 @@ export function LauncherRow({ launcher: l, open, onToggle, ...actions }: { launc
   );
 }
 
-export function LauncherDetails({ name, onChanged, onEdit, onCopyLink }: { name: string } & LauncherActions) {
+export function LauncherDetails({ name, onChanged, onEdit, onCopyLink, onBindEndpoint, descriptors, protocols }: { name: string } & LauncherActions) {
   const machines = useStore((s) => s.machines);
   // extensions draw a section here (docs/extensions/extensions.md "Declarative UI" launcher_section)
   const hasExtensions = useStore((s) => hubHasExt(s.features, "manager"));
@@ -118,7 +132,7 @@ export function LauncherDetails({ name, onChanged, onEdit, onCopyLink }: { name:
 
   return (
     <div className="flex flex-col gap-3 px-3 pb-3 pl-8 text-label max-sm:pl-3">
-      <Facts rows={managed ? managedFacts(l, mname) : [
+      <Facts rows={managed ? managedFacts(l, mname, descriptors, protocols) : [
         [t("settings.devices"), narrow((l.machines ?? []).map((id) => [mname(id), l.versions?.[id], l.stale?.includes(id) && `(${t("settings.stale_mark")})`].filter(Boolean).join(" ")))],
         ...(groups.length === 1 ? launcherFacts(groups[0].d) : []),
       ]} />
@@ -152,6 +166,9 @@ export function LauncherDetails({ name, onChanged, onEdit, onCopyLink }: { name:
       <div className="flex flex-wrap items-center gap-1.5">
         <Button size="sm" icon={running ? undefined : "run"} busy={running} disabled={!possible} onClick={() => void run()}>{Object.keys(checks).length ? t("settings.test_again") : t("settings.test")}</Button>
         {managed && <Button size="sm" tone="quiet" onClick={() => onEdit(l)}>{t("settings.edit")}</Button>}
+        {managed && l.endpoint_id && onBindEndpoint && (
+          <Button size="sm" tone="quiet" onClick={() => onBindEndpoint(l.endpoint_id!)}>{t("settings-models.bind_another_cli")}</Button>
+        )}
         {linkable(l) && <Button size="sm" tone="quiet" onClick={() => onCopyLink(l)}>{t("settings-providerlink.copy_link")}</Button>}
         {l.hidden ? <Button size="sm" tone="quiet" onClick={() => void change(`${launcherPath(l.name)}/restore`, "POST", "settings.restored")}>{t("settings.restore")}</Button> : (
           <RowConfirm open={asking} confirm={managed ? t("settings.confirm_delete") : t("settings.confirm_hide")} onCancel={() => setAsking(false)}
@@ -205,11 +222,18 @@ export function tokens(n: number): string {
 }
 
 /** What a provider kept by the hub was set up with. */
-function managedFacts(l: LauncherView, nameOf: (id: string) => string): Fact[] {
-  const claude = l.kind !== "api" && !l.agent; // a provider names its agent only when it does not run Claude Code
+function managedFacts(
+  l: LauncherView,
+  nameOf: (id: string) => string,
+  descriptors: readonly HarnessDescriptor[] = FALLBACK_DESCRIPTORS,
+  protocols: readonly ProtocolSummary[] = FALLBACK_PROTOCOLS,
+): Fact[] {
+  const desc = resolveDescriptor(descriptors, { kind: l.kind, agent: l.agent, harness: l.harness });
+  const claude = desc.id === "claude";
+  const proto = l.protocol || l.api || desc.default_protocol;
   const rows: (Fact | false | "" | 0 | undefined)[] = [
-    [t("settings.access"), l.kind === "api" ? t("settings.direct_api") : l.agent ? agentName(l.agent) : t("settings.launcher")],
-    l.kind === "api" && [t("settings.protocol"), l.api === "chat" ? t("settings-providerwizard.protocol_chat") : l.api === "responses" ? "Responses" : "Messages"],
+    [t("settings.access"), l.kind === "api" ? t("settings.direct_api") : claude ? t("settings.launcher") : harnessDisplayName(desc)],
+    proto && [t("settings.protocol"), protocolLabel(proto, protocols)],
     l.base_url && ["Base URL", code(l.base_url)],
     [t("settings.model"), l.model ? code(l.model) : "—"],
     claude && l.small_model && [t("settings.small_model"), code(l.small_model)],
@@ -219,11 +243,11 @@ function managedFacts(l: LauncherView, nameOf: (id: string) => string): Fact[] {
     ["API Key", l.key_reference ? referenceState(l.key_reference) : l.has_key ? t("settings.key_set_hidden") : t("settings.not_set")],
     l.share && [t("settings.devices"), scopeSummary(l, nameOf)],
     l.share && l.key_machines?.length && [t("settings.machine_keys"), narrow(l.key_machines.map(nameOf))],
-    l.api !== "responses" && l.api !== "chat" && !l.agent && [t("settings.auth"), l.auth === "bearer" ? "Bearer" : "x-api-key"],
-    l.kind !== "api" && l.args?.length && [t("settings.extra_args"), code(l.args.join(" "))],
+    asksAuth({ kind: l.kind ?? "launcher", agent: l.agent ?? "claude", api: l.api ?? "messages" }, desc) && [t("settings.auth"), l.auth === "bearer" ? "Bearer" : "x-api-key"],
+    desc.supports_cli_args && l.args?.length && [t("settings.extra_args"), code(l.args.join(" "))],
     l.models?.length && [t("settings.model_list"), code(narrow(l.models.map((m) => m.id))), t("settings.model_count", { count: l.models.length })],
-    ...([["opus_model", "Opus"], ["sonnet_model", "Sonnet"], ["haiku_model", "Haiku"], ["fable_model", "Fable"]] as const).map(([k, tier]): Fact | false => Boolean(l[k]) && [t("settings.tier_model", { tier }), code(l[k])]),
-    l.subagent_force && [t("settings.subagent"), t("settings.subagent_force")],
+    ...(claude ? ([["opus_model", "Opus"], ["sonnet_model", "Sonnet"], ["haiku_model", "Haiku"], ["fable_model", "Fable"]] as const).map(([k, tier]): Fact | false => Boolean(l[k]) && [t("settings.tier_model", { tier }), code(l[k])]) : []),
+    claude && l.subagent_force && [t("settings.subagent"), t("settings.subagent_force")],
     l.has_headers && [t("settings.headers"), t("settings.key_set_hidden")],
     l.has_env && [t("settings.env"), t("settings.key_set_hidden")],
     l.proxy && [t("settings.proxy"), code(l.proxy)],

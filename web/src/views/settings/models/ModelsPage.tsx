@@ -14,8 +14,10 @@ import { getSession, useStore } from "../../../lib/store";
 import { Button, Collapse, Loading, toast } from "../../../ui/atoms";
 import { Chevron } from "../../../ui/icons/IconTurn";
 import { lazyDialog, lazyOverlay, useOpened } from "../../../ui/LazyOverlay";
+import type { EndpointSpec } from "../../../lib/harness-descriptors";
 import { useModelConfiguration } from "../ModelConfiguration";
 import { ProviderLinkCopy } from "../ProviderLinkCopy";
+import { useHarnessDescriptors } from "../use-harness-descriptors";
 import { AccountsCard, useAccounts } from "./AccountsCard";
 import { Advanced } from "./Advanced";
 import { launcherMachines, useLaunchers, type LauncherView } from "./launchers";
@@ -28,6 +30,7 @@ import { UsesCard } from "./UsesCard";
 // The wizard stays mounted once opened: it keeps what each opening started (ProviderWizard.tsx).
 const ProviderWizard = lazyOverlay(() => import("../ProviderWizard").then((m) => m.ProviderWizard));
 const ProviderImport = lazyDialog(() => import("../ProviderImport").then((m) => m.ProviderImport));
+const ProviderEndpointDialog = lazyDialog(() => import("../ProviderEndpointDialog").then((m) => m.ProviderEndpointDialog));
 
 /** Forgets `add` / `launcher` once what they opened is closed, so going back or reloading does not open it again. */
 function dropLinkParams() {
@@ -46,12 +49,15 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
   const machines = useStore((s) => s.machines);
   const config = useModelConfiguration(manager);
   const { list, sync, error, loading, refresh, load } = useLaunchers();
+  const { descriptors, protocols, endpoints, reloadEndpoints } = useHarnessDescriptors(true);
   // an import link this page was opened with (#5420, lib/import-link.ts): Add opens on it. Read without taking it
   // (StrictMode runs this twice), then forgotten there once mounted; closing the wizard forgets it here too.
   const [link, setLink] = useState(importLinkHeld);
   // `?add=1` opens the wizard, `?launcher=<name>` a launcher's details: where "Connect a model" / "Change the key" lead (lib/readiness.ts)
   const [linked, setLinked] = useState(() => (link ? null : new URLSearchParams(location.search).get("launcher")));
   const [editing, setEditing] = useState<LauncherView | "new" | null>(() => (link || new URLSearchParams(location.search).get("add") === "1" ? "new" : null));
+  const [bindEndpointId, setBindEndpointId] = useState<string | null>(null);
+  const [editingEndpoint, setEditingEndpoint] = useState<EndpointSpec | "new" | null>(null);
   // the provider whose import link is being copied (#5420)
   const [copying, setCopying] = useState<LauncherView | null>(null);
   const [importing, setImporting] = useState(false);
@@ -63,7 +69,7 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
 
   // An import link opened while the page is up (pasted over it) opens Add, but never over a dialog with something typed in
   // it (the wizard, the copy dialog, the alias import): it waits, held, until that closes.
-  const busy = editing !== null || copying !== null || importing;
+  const busy = editing !== null || editingEndpoint !== null || copying !== null || importing;
   const wizardOpened = useOpened(editing !== null);
   const busyNow = useRef(busy);
   busyNow.current = busy;
@@ -120,7 +126,7 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
   useEffect(() => { if (purpose || apart) setMore(true); }, [purpose, apart]);
 
   const found = useMemo(() => foundAliases(list ?? [], machines), [list, machines]);
-  const closeWizard = () => (setEditing(null), setEditDraft(null), setLink(null), dropLinkParams());
+  const closeWizard = () => (setEditing(null), setBindEndpointId(null), setEditDraft(null), setLink(null), dropLinkParams());
   // The wizard swaps to a stored provider the paste matched; one added since this list loaded is in a fresh one.
   const editWith = async (name: string, draft: EditDraft) => {
     const find = (ls?: LauncherView[] | null) => ls?.find((l) => managedProvider(l.source) && l.name === name);
@@ -138,8 +144,15 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
     setEditing(l);
   };
   // what somebody runs on may have changed with it
-  const changed = () => (void load(), void config.load());
-  const actions = { onChanged: changed, onEdit: (l: LauncherView) => setEditing(l), onCopyLink: (l: LauncherView) => setCopying(l) };
+  const changed = () => (void load(), void config.load(), reloadEndpoints());
+  const actions = {
+    onChanged: changed,
+    onEdit: (l: LauncherView) => (setBindEndpointId(null), setEditing(l)),
+    onCopyLink: (l: LauncherView) => setCopying(l),
+    onBindEndpoint: (endpointId: string) => (setBindEndpointId(endpointId), setEditing("new")),
+    descriptors,
+    protocols,
+  };
   const ready = list && (config.data || config.error || !manager);
 
   return (
@@ -154,19 +167,21 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
         <h2 className="mb-2 px-1 text-sm font-semibold text-ink">{t("settings-models.accounts")}</h2>
         {error && <Failed text={t("settings-models.failed", { error })} busy={loading} onRetry={() => void load()} />}
         {ready ? <AccountsCard accounts={accounts} names={names} inUse={inUse} sync={sync} reloading={loading} shown={apart ? undefined : shown} onReload={() => void load()} {...actions} /> : !error && <Loading />}
-        <div className="mt-2 -ml-2"><Button tone="quiet" icon="plus" onClick={() => setEditing("new")}>{t("settings-models.add")}</Button></div>
+        <div className="mt-2 -ml-2"><Button tone="quiet" icon="plus" onClick={() => (setBindEndpointId(null), setEditing("new"))}>{t("settings-models.add")}</Button></div>
       </section>
       <section className="-mt-3">
         <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="inline-flex h-8 items-center gap-1.5 rounded-control px-1 text-meta text-ink-3 transition-colors duration-(--dur-touch) hover:text-ink focus-ring">
           {t("settings-models.advanced")}<Chevron open={more} from="down" size={12} />
         </button>
         <Collapse open={more} lazy>
-          <Advanced launchers={list ?? NOTHING} sync={sync} reloading={loading} shown={apart ? shown : undefined} manager={manager} config={config} purpose={purpose} onPurpose={onPurpose}
-            onReload={() => void load()} onImport={() => (setImportAlias(null), setImporting(true))} {...actions} />
+          <Advanced launchers={list ?? NOTHING} endpoints={endpoints} sync={sync} reloading={loading} shown={apart ? shown : undefined} manager={manager} config={config} purpose={purpose} onPurpose={onPurpose}
+            onReload={changed} onImport={() => (setImportAlias(null), setImporting(true))}
+            onAddEndpoint={() => setEditingEndpoint("new")} onEditEndpoint={(ep) => setEditingEndpoint(ep)} {...actions} />
         </Collapse>
       </section>
-      {wizardOpened && <ProviderWizard open={editing !== null} existing={editing} draft={editDraft} link={link} found={found} onClose={closeWizard} onSaved={changed}
+      {wizardOpened && <ProviderWizard open={editing !== null} existing={editing} initialEndpointId={bindEndpointId} draft={editDraft} link={link} found={found} onClose={closeWizard} onSaved={changed}
         onImportAlias={(a) => (closeWizard(), setImportAlias(a), setImporting(true))} onEditWith={(name, draft) => void editWith(name, draft)} />}
+      <ProviderEndpointDialog open={editingEndpoint !== null} endpoint={editingEndpoint} protocols={protocols} onClose={() => setEditingEndpoint(null)} onSaved={changed} />
       <ProviderImport open={importing} machine={importAlias?.machine} alias={importAlias?.name} onClose={() => setImporting(false)} onImported={changed} />
       <ProviderLinkCopy provider={copying} onClose={() => (setCopying(null), dropLinkParams())} />
     </div>

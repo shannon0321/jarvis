@@ -1,7 +1,18 @@
 import { Select } from "../../ui/Select";
 import { useEffect, useId, useRef, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import {
+  effectiveProtocolFor,
+  endpointUrlForProtocol,
+  harnessHeadersRuntimeText,
+  legacyApiFromProtocol,
+  protocolLabel,
+  type EndpointSpec,
+  type HarnessDescriptor,
+  type ProtocolID,
+  type ProtocolSummary,
+} from "../../lib/harness-descriptors";
 import { launcherNameProblem, displayNameProblem } from "../../lib/launcher-presets";
-import { asksAuth, authLabel, chosenAuth, fallbackTitle, headerRuntimeHint, headersProblem, referencePending, testText, type ConnectField, type ProviderForm, type ProviderView, type TestResult } from "../../lib/providers";
+import { asksAuth, authLabel, chosenAuth, fallbackTitle, headersProblem, hostOf, referencePending, testText, type ConnectField, type ProviderForm, type ProviderView, type TestResult } from "../../lib/providers";
 import type { Machine } from "../../lib/types";
 import { Button, cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -17,6 +28,10 @@ const oneLine = (s: string) => s.replace(/[\r\n]+/g, "").trim();
 
 type ConnectProps = Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF" | "set"> & {
   old: ProviderView | null;
+  descriptor: HarnessDescriptor;
+  protocols: readonly ProtocolSummary[];
+  boundEndpoint: EndpointSpec | null;
+  onDetachEndpoint: () => void;
   kindField: ReactNode;
   addressHint: string;
   autoAuth: boolean;
@@ -27,19 +42,24 @@ type ConnectProps = Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF" 
   setMore: Dispatch<SetStateAction<boolean>>;
   flagged: { field: ConnectField } | null;
   shownProblem: (field: ConnectField) => string | undefined;
+  serverFieldError: (field: string) => string | undefined;
   hasLegacyChat: boolean;
   probes: ReturnType<typeof useGatewayProbes>;
   next: () => void;
 };
 
 export function ProviderWizardConnect({
-  f, setF, set, kindField, addressHint, old, autoAuth, autoName, keyRefs, machines, more, setMore, flagged, shownProblem,
+  f, setF, set, descriptor, protocols, boundEndpoint, onDetachEndpoint, kindField, addressHint, old, autoAuth, autoName, keyRefs, machines, more, setMore, flagged, shownProblem, serverFieldError,
   hasLegacyChat, probes, next,
 }: ConnectProps) {
   const { probeModel, setProbeModel, model, canProbe, testing, test, discovering, found, waiting, testByHand, runDiscover, setUrlTyping } = probes;
   const isNew = !old;
-  const openAI = f.kind === "api" && (f.api === "responses" || f.api === "chat");
+  const reusingEndpoint = boundEndpoint !== null;
+  const activeProtocol = effectiveProtocolFor(descriptor, f.api, boundEndpoint?.base_url ?? f.base_url);
+  const authSelectable = !reusingEndpoint && asksAuth(f, descriptor);
+  const showProtocolPicker = descriptor.supported_protocols.length > 1 && (isNew || descriptor.kind === "cli");
   const viaId = useId();
+  const modelSelectId = useId();
   const moreRef = useRef<HTMLDivElement>(null);
   const authRef = useRef<HTMLDivElement>(null);
   const revealAuth = useRef(false);
@@ -80,10 +100,7 @@ export function ProviderWizardConnect({
   // A gateway's startup ID: typed for a new one (where the hub makes one up, only if wanted, under "More options"), and
   // read-only on a saved one, whose launches and settings refer to it (#5029).
   const idInMore = autoName || !isNew;
-  // How the gateway is signed in to: under "More options" with Automatic where the hub finds it (#5329), except where it
-  // chooses nothing (asksAuth: Responses and Chat Completions always use Bearer, Codex and Antigravity launch with their
-  // own key variables); an older hub keeps its two-way choice on the step as it was.
-  const authInMore = autoAuth && asksAuth(f);
+  const authInMore = autoAuth && authSelectable;
   const authField = (
     <Labelled label={t("settings-providerwizard.auth")}
       hint={f.auth === "auto" ? t("settings-providerwizard.auth_auto_hint") : f.auth === "bearer" ? t("settings-providerwizard.auth_bearer_hint") : t("settings-providerwizard.auth_key_hint")}>
@@ -97,77 +114,132 @@ export function ProviderWizardConnect({
       error={shownProblem("name") ?? (isNew ? launcherNameProblem(f.name) : undefined)} hint={isNew ? t("settings-providerwizard.startup_id_hint") : t("settings-providerwizard.startup_id_fixed")} />
   );
 
+  const boundModels = boundEndpoint?.models ?? [];
+
   return (
     <div ref={fieldsRef} className="flex flex-col gap-3">
       {/* left empty, the provider shows what the placeholder says (the hub names a new one after its host) */}
       <TextField field="display_name" label={t("settings-providerwizard.display_name")} value={f.display_name} onChange={set("display_name")}
-        placeholder={fallbackTitle(f, autoName) || t("settings-providerwizard.display_name_placeholder")} error={displayNameProblem(f.display_name)} hint={t("settings-providerwizard.display_name_hint")} />
+        placeholder={boundEndpoint?.display_name || fallbackTitle(f, autoName) || t("settings-providerwizard.display_name_placeholder")}
+        error={serverFieldError("display_name") ?? displayNameProblem(f.display_name)} hint={t("settings-providerwizard.display_name_hint")} />
       {!idInMore && idField}
       {kindField}
-      {isNew && f.kind === "api" && (
-        <Labelled label={t("settings-providerwizard.api_protocol")}>
-          <Segmented<ProviderForm["api"]> wrap label={t("settings-providerwizard.api_protocol")} value={f.api} onChange={set("api")} options={[{ v: "messages", label: "Anthropic Messages" }, { v: "responses", label: "OpenAI Responses" }, { v: "chat", label: t("settings-providerwizard.protocol_chat") }]} />
-        </Labelled>
-      )}
-      <TextField field="base_url" label={t("settings-providerwizard.base_url")} value={f.base_url} mono inputMode="url" placeholder="https://…" error={shownProblem("base_url")}
-        onChange={(v) => {
-          // typed, or a paste into part of it; a paste over all of it is the address as the user has it
-          setUrlTyping(urlPaste.current === null || oneLine(urlPaste.current) !== v.trim());
-          urlPaste.current = null;
-          set("base_url")(v);
-        }}
-        onPaste={(e) => {
-          const el = e.currentTarget;
-          const whole = el.selectionStart === 0 && el.selectionEnd === el.value.length;
-          const text = e.clipboardData.getData("text/plain");
-          urlPaste.current = whole ? text : null;
-          // the same text again changes nothing, so no change follows: it counts here
-          if (whole && oneLine(text) === el.value.trim()) setUrlTyping(false);
-        }}
-        // left for another field or the page; the window losing focus keeps the field focused, and the URL unfinished
-        onBlur={(e) => !flagging.current && document.activeElement !== e.currentTarget && setUrlTyping(false)}
-        hint={addressHint} />
-      {!openAI && !autoAuth && authField}
-      <KeyField field="api_key" error={shownProblem("api_key")} label={isNew || !old?.has_key ? "API Key" : t("settings-providerwizard.key_keep")} value={f.api_key} onChange={set("api_key")} placeholder={old?.has_key ? t("settings-providerwizard.key_set") : "sk-…"} hint={f.key_by_reference ? undefined : t("settings-providerwizard.key_hint")}
-        byReference={f.key_by_reference} stored={old?.key_reference}
-        onByReference={keyRefs ? (on) => setF((x) => ({ ...x, key_by_reference: on, api_key: "" })) : undefined} />
-      {f.kind === "api" && (
-        <Labelled htmlFor={viaId} label={t("settings-providerwizard.via")} hint={t("settings-providerwizard.via_hint")}>
-          <Select id={viaId} value={f.via_machine} onChange={set("via_machine")} aria-label={t("settings-providerwizard.via")} className="w-full"
-            options={[
-              { value: "", label: t("settings-providerwizard.via_hub") },
-              ...machines.map((m) => ({ value: m.id, label: m.name || m.id })),
-              ...(f.via_machine && !machines.some((m) => m.id === f.via_machine) ? [{ value: f.via_machine, label: f.via_machine }] : []),
-            ]} />
-        </Labelled>
-      )}
-      <RequestHeaders f={f} setF={setF} hadHeaders={!!old?.has_headers} savedNames={old?.header_names} error={f.headers_touched ? headersProblem(f.headers) : ""} />
-      <div className="flex flex-col gap-2 rounded-card bg-inset p-3 shadow-hairline">
-        <div className="flex flex-wrap items-center gap-2">
-          <input value={probeModel} onChange={(e) => setProbeModel(e.target.value)} placeholder={model || t("settings-providerwizard.test_model")} aria-label={t("settings-providerwizard.test_model")} autoComplete="off" spellCheck={false}
-            className={cx(FIELD, "h-8 w-full min-w-0 px-2.5 font-mono text-[12.5px] sm:w-auto sm:flex-1")} />
-          <Button tone="secondary" icon="run" busy={testing} disabled={!canProbe} onClick={testByHand}>
-            {t("settings-providerwizard.test")}
-          </Button>
-          <Button tone="secondary" icon="download" busy={discovering} disabled={!canProbe} onClick={() => void runDiscover()}>
-            {t("settings-providerwizard.discover")}
-          </Button>
-        </div>
-        <p className="text-[11px] text-ink-3">{hasLegacyChat ? t("settings-providerwizard.chat_probe_legacy") : referencePending(f) ? t("settings-providerfields.reference_saved") : model ? t("settings-providerwizard.test_cost_current", { model }) : t("settings-providerwizard.test_cost")}</p>
-        {!hasLegacyChat && (
-          <ConnectStatus
-            discovering={discovering}
-            found={found}
-            testing={testing}
-            test={test}
-            waiting={waiting}
-            onRetryFetch={() => void runDiscover(found?.check)}
-            onRetryTest={testByHand}
-            onChooseModels={next}
-            auth={authInMore && <AuthLine f={f} onChange={more ? undefined : () => ((revealAuth.current = true), setMore(true))} />}
+      {showProtocolPicker && (
+        <Labelled label={t("settings-providerwizard.api_protocol")} error={serverFieldError("protocol")}>
+          <Segmented<ProtocolID>
+            wrap
+            label={t("settings-providerwizard.api_protocol")}
+            value={activeProtocol}
+            onChange={(proto) => set("api")(legacyApiFromProtocol(proto))}
+            options={descriptor.supported_protocols.map((p) => ({ v: p, label: protocolLabel(p, protocols) }))}
           />
-        )}
-      </div>
+        </Labelled>
+      )}
+      {reusingEndpoint ? (
+        <>
+          <div data-bound-endpoint={boundEndpoint.id} className="flex flex-col gap-1.5 rounded-card bg-inset p-3 shadow-hairline">
+            <div className="flex items-start justify-between gap-2 text-label">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-meta font-medium text-ink">
+                  {boundEndpoint.display_name || hostOf(boundEndpoint.base_url) || boundEndpoint.id}
+                </span>
+                <span className="mt-0.5 block truncate font-mono text-label text-ink-2">
+                  {endpointUrlForProtocol(boundEndpoint, activeProtocol)}
+                </span>
+              </span>
+              <LineAction onClick={onDetachEndpoint}>{t("settings-providerwizard.endpoint_detach")}</LineAction>
+            </div>
+            <p className="text-label text-ink-3">
+              {[
+                boundEndpoint.has_key ? t("settings-providerwizard.endpoint_reuses_key") : "",
+                boundEndpoint.has_headers ? t("settings-providerwizard.endpoint_reuses_headers") : "",
+                boundModels.length ? t("lib-providers.model_count", { count: boundModels.length }) : "",
+              ].filter(Boolean).join(" · ")}
+            </p>
+          </div>
+          {boundModels.length > 0 && (
+            <Labelled htmlFor={modelSelectId} label={t("settings-providerwizard.default_model")} error={serverFieldError("model")}>
+              <Select
+                id={modelSelectId}
+                aria-label={t("settings-providerwizard.default_model")}
+                className="w-full font-mono"
+                value={f.model}
+                onChange={(m) => set("model")(m)}
+                options={boundModels.map((m) => ({ value: m.id, label: m.name ? `${m.id} (${m.name})` : m.id }))}
+              />
+            </Labelled>
+          )}
+        </>
+      ) : (
+        <>
+          <TextField field="base_url" label={t("settings-providerwizard.base_url")} value={f.base_url} mono inputMode="url" placeholder="https://…" error={shownProblem("base_url")}
+            onChange={(v) => {
+              // typed, or a paste into part of it; a paste over all of it is the address as the user has it
+              setUrlTyping(urlPaste.current === null || oneLine(urlPaste.current) !== v.trim());
+              urlPaste.current = null;
+              set("base_url")(v);
+            }}
+            onPaste={(e) => {
+              const el = e.currentTarget;
+              const whole = el.selectionStart === 0 && el.selectionEnd === el.value.length;
+              const text = e.clipboardData.getData("text/plain");
+              urlPaste.current = whole ? text : null;
+              // the same text again changes nothing, so no change follows: it counts here
+              if (whole && oneLine(text) === el.value.trim()) setUrlTyping(false);
+            }}
+            // left for another field or the page; the window losing focus keeps the field focused, and the URL unfinished
+            onBlur={(e) => !flagging.current && document.activeElement !== e.currentTarget && setUrlTyping(false)}
+            hint={addressHint} />
+          {authSelectable && !autoAuth && authField}
+          <KeyField field="api_key" error={shownProblem("api_key")} label={isNew || !old?.has_key ? "API Key" : t("settings-providerwizard.key_keep")} value={f.api_key} onChange={set("api_key")} placeholder={old?.has_key ? t("settings-providerwizard.key_set") : "sk-…"} hint={f.key_by_reference ? undefined : t("settings-providerwizard.key_hint")}
+            byReference={f.key_by_reference} stored={old?.key_reference}
+            onByReference={keyRefs ? (on) => setF((x) => ({ ...x, key_by_reference: on, api_key: "" })) : undefined} />
+          {f.kind === "api" && (
+            <Labelled htmlFor={viaId} label={t("settings-providerwizard.via")} hint={t("settings-providerwizard.via_hint")} error={serverFieldError("via_machine")}>
+              <Select id={viaId} value={f.via_machine} onChange={set("via_machine")} aria-label={t("settings-providerwizard.via")} className="w-full"
+                options={[
+                  { value: "", label: t("settings-providerwizard.via_hub") },
+                  ...machines.map((m) => ({ value: m.id, label: m.name || m.id })),
+                  ...(f.via_machine && !machines.some((m) => m.id === f.via_machine) ? [{ value: f.via_machine, label: f.via_machine }] : []),
+                ]} />
+            </Labelled>
+          )}
+          <RequestHeaders
+            f={f}
+            setF={setF}
+            descriptor={descriptor}
+            hadHeaders={!!old?.has_headers}
+            savedNames={old?.header_names}
+            error={serverFieldError("headers") ?? (f.headers_touched ? headersProblem(f.headers) : "")}
+          />
+          <div className="flex flex-col gap-2 rounded-card bg-inset p-3 shadow-hairline">
+            <div className="flex flex-wrap items-center gap-2">
+              <input value={probeModel} onChange={(e) => setProbeModel(e.target.value)} placeholder={model || t("settings-providerwizard.test_model")} aria-label={t("settings-providerwizard.test_model")} autoComplete="off" spellCheck={false}
+                className={cx(FIELD, "h-8 w-full min-w-0 px-2.5 font-mono text-[12.5px] sm:w-auto sm:flex-1")} />
+              <Button tone="secondary" icon="run" busy={testing} disabled={!canProbe} onClick={testByHand}>
+                {t("settings-providerwizard.test")}
+              </Button>
+              <Button tone="secondary" icon="download" busy={discovering} disabled={!canProbe} onClick={() => void runDiscover()}>
+                {t("settings-providerwizard.discover")}
+              </Button>
+            </div>
+            <p className="text-[11px] text-ink-3">{hasLegacyChat ? t("settings-providerwizard.chat_probe_legacy") : referencePending(f) ? t("settings-providerfields.reference_saved") : model ? t("settings-providerwizard.test_cost_current", { model }) : t("settings-providerwizard.test_cost")}</p>
+            {!hasLegacyChat && (
+              <ConnectStatus
+                discovering={discovering}
+                found={found}
+                testing={testing}
+                test={test}
+                waiting={waiting}
+                onRetryFetch={() => void runDiscover(found?.check)}
+                onRetryTest={testByHand}
+                onChooseModels={next}
+                auth={authInMore && <AuthLine f={f} onChange={more ? undefined : () => ((revealAuth.current = true), setMore(true))} />}
+              />
+            )}
+          </div>
+        </>
+      )}
       {(idInMore || authInMore) && (
         <div ref={moreRef}>
           <Disclosure title={t("settings-providerwizard.more_options")} open={more} onToggle={() => setMore((o) => !o)}
@@ -189,15 +261,10 @@ function ConnectStatus({ discovering, found, testing, test, waiting, onRetryFetc
   found: FoundModels | null;
   testing: boolean;
   test: TestResult | null;
-  /** Nothing ran yet: "wait" the address and key are in and the check starts when typing stops; "leave" it starts once
-   *  the address being typed is left; "hint" it will once they are in. */
   waiting: "wait" | "leave" | "hint" | null;
-  /** Fetches again, and tests too when the failed fetch was the step's check. */
   onRetryFetch: () => void;
   onRetryTest: () => void;
-  /** Goes on to "Choose models", like Next: offered on the line of the models found. */
   onChooseModels?: () => void;
-  /** The line naming how the gateway signs in (AuthLine), shown whether or not anything ran. */
   auth?: React.ReactNode;
 }) {
   if (!discovering && !found && !testing && !test) {
@@ -238,9 +305,6 @@ function ConnectStatus({ discovering, found, testing, test, waiting, onRetryFetc
   );
 }
 
-/** The Connect step's line naming how the gateway signs in (#5329): what the check found while Automatic, or the
- *  method chosen (a saved provider's, or one picked by hand); nothing while Automatic has found nothing yet. "Change"
- *  opens "More options", where it is chosen (absent once that is open). */
 function AuthLine({ f, onChange }: { f: ProviderForm; onChange?: () => void }) {
   const method = chosenAuth(f);
   if (!method) return null;
@@ -255,14 +319,18 @@ function AuthLine({ f, onChange }: { f: ProviderForm; onChange?: () => void }) {
   );
 }
 
-function RequestHeaders({ f, setF, hadHeaders, savedNames, error }: {
+function RequestHeaders({ f, setF, descriptor, hadHeaders, savedNames, error }: {
   f: ProviderForm;
   setF: React.Dispatch<React.SetStateAction<ProviderForm>>;
+  descriptor: HarnessDescriptor;
   hadHeaders: boolean;
   savedNames?: string[];
   error?: string;
 }) {
   const names = hadHeaders && !f.headers_touched && savedNames?.length ? t("settings-providerwizard.headers_names", { names: savedNames.join(", ") }) : "";
+  const unsupportedError = !descriptor.supports_custom_headers && (f.headers_touched ? !!f.headers.trim() : hadHeaders)
+    ? harnessHeadersRuntimeText(descriptor)
+    : "";
   return (
     <SecretField
       field="headers"
@@ -271,10 +339,10 @@ function RequestHeaders({ f, setF, hadHeaders, savedNames, error }: {
       value={f.headers}
       onChange={(v) => setF((x) => ({ ...x, headers: v, headers_touched: true }))}
       placeholder={hadHeaders && !f.headers_touched ? t("settings-providerwizard.headers_set") : t("settings-providerwizard.headers_placeholder")}
-      error={error || undefined}
+      error={error || unsupportedError || undefined}
       hint={
         <span className="flex flex-col gap-1">
-          <span>{t(`settings-providerwizard.${headerRuntimeHint(f)}`)}</span>
+          <span>{harnessHeadersRuntimeText(descriptor)}</span>
           <span>{t("settings-providerwizard.headers_hint")}</span>
           {names && <span>{names}</span>}
           {hadHeaders && !f.headers_touched ? (

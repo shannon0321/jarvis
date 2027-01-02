@@ -1,9 +1,10 @@
 import { Select } from "../../ui/Select";
 import { useId } from "react";
+import { protocolLabel, type EndpointSpec, type ProtocolSummary } from "../../lib/harness-descriptors";
 import { assignSummary, regionBlocked, BUILTIN_PLUGIN, displayNameProblem, launcherNameProblem, presetChoices, presetHost, presetModelLabel, presetRunsClaude, presetSubtitle, presetTestable, presetTitle, signupHref, type LauncherPreset, type PresetForm } from "../../lib/launcher-presets";
 import { providerTitle } from "../../lib/provider-names";
 import type { FoundAlias } from "../../lib/provider-paste";
-import { hostOf } from "../../lib/providers";
+import { hostOf, names } from "../../lib/providers";
 import { Button, cx, Loading, Spinner } from "../../ui/atoms";
 import { Notice } from "../../ui/ErrorNotice";
 import { Icon, type IconName } from "../../ui/icons";
@@ -57,18 +58,22 @@ function PickRow({ icon, title, mono, detail, meta, badge, current, onClick }: {
 /** ①: the hub's providers in its order, the gateway typed by hand last. Picking one goes on. A built-in one says who
  *  it is for, not its address (that is on ②); an extension's says its kind and host. On a hub that reads pasted
  *  settings (`onPaste`), "Paste a configuration" after them, then the aliases found on the computers, when there are any. */
-export function PickStep({ presets, error, choice, onPick, customChosen, onCustom, onPaste, found, onFound }: {
+export function PickStep({ presets, error, choice, onPick, customChosen, onCustom, endpoints = [], protocols = [], onPickEndpoint, onPaste, found, onFound }: {
   presets: LauncherPreset[] | null;
   error: string;
   choice: string;
   onPick: (id: string) => void;
   customChosen: boolean;
   onCustom: () => void;
+  endpoints?: readonly EndpointSpec[];
+  protocols?: readonly ProtocolSummary[];
+  onPickEndpoint?: (ep: EndpointSpec) => void;
   onPaste?: () => void;
   found: FoundAlias[];
   onFound: (alias: FoundAlias) => void;
 }) {
   const foundId = useId();
+  const endpointsId = useId();
   if (!presets) return <Loading />;
   return (
     <div className="flex flex-col gap-3">
@@ -81,6 +86,37 @@ export function PickStep({ presets, error, choice, onPick, customChosen, onCusto
         <PickRow icon="link" title={t("settings-providerwizard.custom")} detail={t("settings-providerwizard.custom_detail")} current={customChosen} onClick={onCustom} />
       </ul>
       {error && <p className="text-[12px] text-orange">{t("settings-providerwizard.presets_failed", { error })}</p>}
+      {endpoints.length > 0 && onPickEndpoint && (
+        <section aria-labelledby={endpointsId} className="flex flex-col gap-1.5">
+          <div className="px-1">
+            <h3 id={endpointsId} className="text-label font-medium text-ink-2">{t("settings-providerwizard.saved_endpoints_title")}</h3>
+            <p className="mt-0.5 text-label leading-relaxed text-ink-3">{t("settings-providerwizard.saved_endpoints_hint")}</p>
+          </div>
+          <ul aria-labelledby={endpointsId} className="overflow-hidden rounded-card bg-surface shadow-btn">
+            {endpoints.map((ep) => {
+              const title = ep.display_name || hostOf(ep.base_url) || ep.id;
+              const detailParts = [
+                hostOf(ep.base_url),
+                ep.protocol ? protocolLabel(ep.protocol, protocols) : "",
+                ep.models?.length ? t("lib-providers.model_count", { count: ep.models.length }) : "",
+              ].filter(Boolean);
+              const meta = ep.bindings?.length
+                ? t("settings-providerwizard.endpoint_used_by", { names: names(ep.bindings) })
+                : t("settings-providerwizard.endpoint_unused");
+              return (
+                <PickRow
+                  key={ep.id}
+                  icon="link"
+                  title={title}
+                  detail={detailParts.join(" · ")}
+                  meta={meta}
+                  onClick={() => onPickEndpoint(ep)}
+                />
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {onPaste && (
         <ul aria-label={t("settings-providerwizard.paste_title")} className="overflow-hidden rounded-card bg-surface shadow-btn">
           <PickRow icon="paste" title={t("settings-providerwizard.paste_title")} detail={t("settings-providerwizard.paste_detail")} onClick={onPaste} />

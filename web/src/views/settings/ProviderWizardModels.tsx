@@ -1,16 +1,27 @@
 import { Select } from "../../ui/Select";
 import { useId, useMemo, useState } from "react";
 import { contextDraft, hasEditableContextCapability, matchedContextModel } from "../../lib/context-policy";
+import {
+  harnessEfforts,
+  harnessExtraOptionFields,
+  harnessOptionEnumLabel,
+  harnessOptionHint,
+  harnessOptionLabel,
+  hasDescriptorOption,
+  type HarnessDescriptor,
+  type OptionFieldSpec,
+} from "../../lib/harness-descriptors";
 import type { AgentModel } from "../../lib/launcher-models";
 import { ContextFields } from "../ContextFields";
-import { AUTO_CHECK, EFFORT_LEVELS, providerContextModelIds, providerContextOptions, type ProviderView, type FormModel, type ProviderForm } from "../../lib/providers";
+import { AUTO_CHECK, providerContextModelIds, providerContextOptions, type ProviderView, type FormModel, type ProviderForm } from "../../lib/providers";
 import { applyTiers, checkedIds, hasTiers, setTier, tierAdvice, tierLines, tiersSplit, type TierAdvice, type TierRow, type Tiers, type TierSlot } from "../../lib/provider-tiers";
-import { effortLabel } from "../../lib/routines";
+import { effortTitle } from "../../lib/session-actions";
 import { composing } from "../../lib/send-history";
 import { Button, cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Chevron } from "../../ui/icons/IconTurn";
 import { SearchField } from "../../ui/SearchField";
+import { Segmented } from "../assistant/parts";
 import { Pill, Switch } from "./SettingsParts";
 import { CheckMark, Disclosure, INPUT, Labelled, LineAction, SecretField, SMALL, TextField } from "./ProviderFields";
 import type { useProviderWizardForm } from "./use-provider-wizard-form";
@@ -18,13 +29,24 @@ import { t } from "../../i18n";
 
 type ModelActions = Pick<ReturnType<typeof useProviderWizardForm>, "updateModel" | "makeDefault" | "addModel">;
 
-export function ProviderWizardModels({ f, setF, set, old, nodeModels = [], folds, setFolds, ...actions }: ModelActions &
+const formatEffort = (e: string) => (e === "none" ? t("settings-providerwizard.unspecified") : effortTitle(e));
+
+export function ProviderWizardModels({ f, setF, set, descriptor, old, nodeModels = [], folds, setFolds, serverFieldError, ...actions }: ModelActions &
   Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF" | "set"> & {
+    descriptor: HarnessDescriptor;
     old: ProviderView | null;
     nodeModels?: readonly AgentModel[];
     folds: { advanced: boolean; tiers: boolean };
     setFolds: React.Dispatch<React.SetStateAction<{ advanced: boolean; tiers: boolean }>>;
+    serverFieldError?: (field: string) => string | undefined;
   }) {
+  const efforts = useMemo(() => harnessEfforts(descriptor), [descriptor]);
+  const extraOptions = useMemo(() => harnessExtraOptionFields(descriptor), [descriptor]);
+  const modelSectionOpts = useMemo(() => extraOptions.filter((o) => o.section === "models"), [extraOptions]);
+  const tierSectionOpts = useMemo(() => extraOptions.filter((o) => o.section === "tiers"), [extraOptions]);
+  const advancedSectionOpts = useMemo(() => extraOptions.filter((o) => o.section !== "models" && o.section !== "tiers"), [extraOptions]);
+  const ids = useMemo(() => checkedIds(f), [f.models]);
+
   const contextIds = f.kind === "launcher" ? providerContextModelIds(f, old, nodeModels) : [];
   const showContext = f.kind === "launcher" && (
     contextIds.length > 0
@@ -34,13 +56,121 @@ export function ProviderWizardModels({ f, setF, set, old, nodeModels = [], folds
   );
   return (
     <div className="flex flex-col gap-3">
-      <ModelList f={f} {...actions} />
+      <ModelList f={f} efforts={efforts} {...actions} />
+      {modelSectionOpts.length > 0 && (
+        <HarnessOptionSection fields={modelSectionOpts} f={f} setF={setF} modelIds={ids} serverFieldError={serverFieldError} />
+      )}
       {showContext && <LauncherContext f={f} old={old} ids={contextIds} nodeModels={nodeModels} setF={setF} />}
       {hasTiers(f) && <ClaudeTiers f={f} setF={setF} saved={!!old} open={folds.tiers} onToggle={() => setFolds((current) => ({ ...current, tiers: !current.tiers }))} />}
+      {!hasTiers(f) && tierSectionOpts.length > 0 && (
+        <section className="flex flex-col gap-2.5 rounded-card bg-inset p-3 shadow-hairline">
+          <span className="text-label font-medium text-ink-2">{t("settings-providerwizard.harness_tiers_title")}</span>
+          <HarnessOptionSection fields={tierSectionOpts} f={f} setF={setF} modelIds={ids} serverFieldError={serverFieldError} />
+        </section>
+      )}
       <Disclosure title={t("settings-providerwizard.advanced")} open={folds.advanced} onToggle={() => setFolds((current) => ({ ...current, advanced: !current.advanced }))}
         badge={folds.advanced ? undefined : hasTiers(f) ? t("settings-providerwizard.advanced_badge_claude") : t("settings-providerwizard.advanced_badge")}>
-        <Advanced f={f} setF={setF} set={set} hadEnv={!!old?.has_env} />
+        <Advanced f={f} setF={setF} set={set} descriptor={descriptor} efforts={efforts} extraOptions={advancedSectionOpts} hadEnv={!!old?.has_env} serverFieldError={serverFieldError} />
       </Disclosure>
+    </div>
+  );
+}
+
+/** Declarative typed renderer for HarnessDescriptor.option_fields (works automatically for any registered CLI brand). */
+function HarnessOptionSection({ fields, f, setF, modelIds, serverFieldError }: {
+  fields: readonly OptionFieldSpec[];
+  f: ProviderForm;
+  setF: React.Dispatch<React.SetStateAction<ProviderForm>>;
+  modelIds: readonly string[];
+  serverFieldError?: (field: string) => string | undefined;
+}) {
+  const listId = useId();
+  const hasModelStrings = fields.some((field) => field.type === "string" && field.section === "tiers");
+
+  const readVal = (field: OptionFieldSpec): unknown => {
+    if (field.key === "catalog_only") return f.catalog_only;
+    const raw = f.harness_options[field.key];
+    return raw !== undefined ? raw : field.default;
+  };
+  const writeVal = (field: OptionFieldSpec, val: unknown) => {
+    setF((cur) => {
+      if (field.key === "catalog_only") {
+        return { ...cur, catalog_only: Boolean(val), harness_options: { ...cur.harness_options, catalog_only: Boolean(val) } };
+      }
+      return { ...cur, harness_options: { ...cur.harness_options, [field.key]: val } };
+    });
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {hasModelStrings && (
+        <datalist id={listId}>
+          {modelIds.map((id) => <option key={id} value={id} />)}
+        </datalist>
+      )}
+      {fields.map((field) => {
+        const label = harnessOptionLabel(field);
+        const hint = harnessOptionHint(field);
+        const err = serverFieldError?.(`harness_options.${field.key}`) ?? serverFieldError?.(field.key);
+        const current = readVal(field);
+
+        if (field.type === "bool") {
+          return (
+            <div key={field.key} className="flex items-center gap-3 rounded-card bg-surface p-3 shadow-btn">
+              <span className="min-w-0 flex-1">
+                <span className="block text-meta text-ink">{label}</span>
+                {hint && <span className="mt-0.5 block text-label leading-relaxed text-ink-3">{hint}</span>}
+                {err && <span role="alert" className="mt-0.5 block text-label text-red">{err}</span>}
+              </span>
+              <Switch on={Boolean(current)} onChange={(on) => writeVal(field, on)} label={label} />
+            </div>
+          );
+        }
+        if (field.type === "enum" && field.enum?.length) {
+          const val = typeof current === "string" && field.enum.includes(current) ? current : field.enum[0]!;
+          const opts = field.enum.map((v) => ({ v, label: harnessOptionEnumLabel(field.key, v) }));
+          return (
+            <Labelled key={field.key} label={label} hint={hint} error={err}>
+              {opts.length <= 3 ? (
+                <Segmented<string> wrap label={label} value={val} onChange={(v) => writeVal(field, v)} options={opts} />
+              ) : (
+                <Select aria-label={label} className="w-full" value={val} onChange={(v) => writeVal(field, v)}
+                  options={opts.map((o) => ({ value: o.v, label: o.label }))} />
+              )}
+            </Labelled>
+          );
+        }
+        if (field.type === "int") {
+          const str = typeof current === "number" && current !== 0 ? String(current) : typeof current === "string" ? current : "";
+          return (
+            <TextField
+              key={field.key}
+              label={label}
+              value={str}
+              onChange={(v) => writeVal(field, v.trim() === "" ? 0 : parseInt(v.trim(), 10) || 0)}
+              mono
+              inputMode="numeric"
+              hint={hint}
+              error={err}
+            />
+          );
+        }
+        const str = typeof current === "string" ? current : "";
+        return (
+          <Labelled key={field.key} label={label} hint={hint} error={err}>
+            <input
+              value={str}
+              onChange={(e) => writeVal(field, e.target.value)}
+              list={field.section === "tiers" ? listId : undefined}
+              placeholder={field.section === "tiers" ? t("settings-providerwizard.same_as_default") : undefined}
+              aria-label={label}
+              autoComplete="off"
+              spellCheck={false}
+              className={cx(INPUT, "font-mono")}
+            />
+          </Labelled>
+        );
+      })}
     </div>
   );
 }
@@ -67,7 +197,7 @@ function LauncherContext({ f, old, ids, nodeModels, setF }: Pick<ReturnType<type
 }
 
 /** ③: the models this provider offers. Checked ones are saved; the default is one of them. */
-function ModelList({ f, updateModel, makeDefault, addModel }: ModelActions & { f: ProviderForm }) {
+function ModelList({ f, efforts, updateModel, makeDefault, addModel }: ModelActions & { f: ProviderForm; efforts: readonly string[] }) {
   const [adding, setAdding] = useState("");
   const add = () => {
     const id = adding.trim();
@@ -96,7 +226,7 @@ function ModelList({ f, updateModel, makeDefault, addModel }: ModelActions & { f
       ) : (
         <ul aria-label={t("settings-providerwizard.models")} className="overflow-hidden rounded-card bg-surface shadow-btn">
           {shown.map(({ m, i }) => (
-            <ModelRow key={m.id + i} m={m} showEffort={!chat} isDefault={m.checked && f.model === m.id} onChange={(p) => updateModel(i, p)} onDefault={() => makeDefault(i)} />
+            <ModelRow key={m.id + i} m={m} effortOptions={efforts} showEffort={!chat && efforts.length > 0} isDefault={m.checked && f.model === m.id} onChange={(p) => updateModel(i, p)} onDefault={() => makeDefault(i)} />
           ))}
         </ul>
       )}
@@ -113,12 +243,21 @@ function ModelList({ f, updateModel, makeDefault, addModel }: ModelActions & { f
 
 const MODEL_DEFAULT = "touch-hit shrink-0 whitespace-nowrap rounded-chip px-2 py-0.5 text-[11px]";
 
-function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormModel; showEffort: boolean; isDefault: boolean; onChange: (p: Partial<FormModel>) => void; onDefault: () => void }) {
+function ModelRow({ m, effortOptions, showEffort, isDefault, onChange, onDefault }: {
+  m: FormModel;
+  effortOptions: readonly string[];
+  showEffort: boolean;
+  isDefault: boolean;
+  onChange: (p: Partial<FormModel>) => void;
+  onDefault: () => void;
+}) {
   const toggleEffort = (e: string) => {
-    const efforts = m.efforts.includes(e) ? m.efforts.filter((x) => x !== e) : EFFORT_LEVELS.filter((x) => x === e || m.efforts.includes(x));
+    const efforts = m.efforts.includes(e)
+      ? m.efforts.filter((x) => x !== e)
+      : effortOptions.filter((x) => x === e || m.efforts.includes(x));
     onChange({ efforts, default_effort: efforts.length && !efforts.includes(m.default_effort) ? "" : m.default_effort });
   };
-  const levels = m.efforts.length ? m.efforts : [...EFFORT_LEVELS];
+  const levels = m.efforts.length ? m.efforts : [...effortOptions];
   return (
     <li data-model={m.id} className="group border-b border-line px-3 py-2.5 last:border-b-0">
       <div className="flex items-center gap-2.5">
@@ -133,8 +272,6 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
         {isDefault ? (
           <span className={cx(MODEL_DEFAULT, "bg-accent-tint font-medium text-ink")}>{t("settings-providerwizard.default")}</span>
         ) : (
-          // on an unchecked row it also checks it; there it shows on hover and focus (always on touch), so a long list
-          // stays quiet, like the row actions of the other lists
           <button type="button" onClick={onDefault}
             className={cx(MODEL_DEFAULT, "text-ink-3 hover:bg-hover hover:text-ink",
               !m.checked && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100")}>
@@ -150,10 +287,10 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
               className={cx(SMALL, "w-[104px] font-mono tabular-nums")} />
           </label>
           {showEffort && <><div role="group" aria-label={t("settings-providerwizard.efforts_supported", { id: m.id })} className="flex flex-wrap gap-1">
-            {EFFORT_LEVELS.map((e) => (
+            {effortOptions.map((e) => (
               <button key={e} type="button" aria-pressed={m.efforts.includes(e)} onClick={() => toggleEffort(e)}
                 className={cx("touch-hit h-6 whitespace-nowrap rounded-chip px-2 text-[11px] transition-colors duration-150", m.efforts.includes(e) ? "bg-accent-tint font-medium text-ink" : "bg-inset text-ink-3 shadow-hairline hover:text-ink-2")}>
-                {effortLabel(e)}
+                {formatEffort(e)}
               </button>
             ))}
           </div>
@@ -161,7 +298,7 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
             <span className="whitespace-nowrap">{t("settings-providerwizard.default_effort_short")}</span>
             <Select size="sm" value={m.default_effort} onChange={(default_effort) => onChange({ default_effort })}
               aria-label={t("settings-providerwizard.model_default_effort", { id: m.id })}
-              options={[{ value: "", label: t("settings-providerwizard.unspecified") }, ...levels.map((e) => ({ value: e, label: effortLabel(e) }))]} />
+              options={[{ value: "", label: t("settings-providerwizard.unspecified") }, ...levels.map((e) => ({ value: e, label: formatEffort(e) }))]} />
           </label></>}
         </div>
       )}
@@ -169,31 +306,28 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
   );
 }
 
-function Advanced({ f, setF, set, hadEnv }: {
+function Advanced({ f, setF, set, descriptor, efforts, extraOptions, hadEnv, serverFieldError }: {
   f: ProviderForm;
   setF: React.Dispatch<React.SetStateAction<ProviderForm>>;
   set: <K extends keyof ProviderForm>(k: K) => (v: ProviderForm[K]) => void;
+  descriptor: HarnessDescriptor;
+  efforts: readonly string[];
+  extraOptions: readonly OptionFieldSpec[];
   hadEnv: boolean;
+  serverFieldError?: (field: string) => string | undefined;
 }) {
   const effortId = useId();
-  const list = useId();
   const ids = useMemo(() => checkedIds(f), [f.models]);
   const launcher = f.kind !== "api";
+  const hasTierControls = launcher && (hasTiers(f) || hasDescriptorOption(descriptor, "fable_model"));
+  const hasCompactControls = launcher && (hasDescriptorOption(descriptor, "compact_window") || hasDescriptorOption(descriptor, "max_context") || hasTiers(f));
+  const hasCustomModelControls = launcher && (hasDescriptorOption(descriptor, "custom_model") || hasTiers(f));
   const chat = !launcher && f.api === "chat";
+  const reusingEndpoint = !!f.endpoint_id.trim();
   if (chat) return <p className="text-[11.5px] leading-relaxed text-ink-3">{t("settings-providerwizard.chat_advanced_hint")}</p>;
-  const tier = (k: "opus_model" | "sonnet_model" | "haiku_model" | "fable_model" | "small_model", label: string, hint?: string) => (
-    <Labelled label={label} hint={hint}>
-      <input value={f[k]} onChange={(e) => set(k)(e.target.value)} list={list} placeholder={t("settings-providerwizard.same_as_default")} aria-label={label} autoComplete="off" spellCheck={false} className={cx(INPUT, "font-mono")} />
-    </Labelled>
-  );
   return (
     <>
-      <datalist id={list}>
-        {ids.map((id) => (
-          <option key={id} value={id} />
-        ))}
-      </datalist>
-      {launcher && hasTiers(f) && (
+      {hasTierControls && (
         // the tiers people change most are in "Claude Code tiers" above (#4975); Fable and forcing stay here
         <div className="grid items-start gap-3 sm:grid-cols-2">
           <TierSelect label={t("settings-providerwizard.tier_model", { tier: "Fable" })} value={f.fable_model} ids={ids} def={f.model.trim()} auto={f.tier_source.fable === "auto"} onChange={(v) => setF((x) => setTier(x, "fable", v))} />
@@ -206,66 +340,62 @@ function Advanced({ f, setF, set, hadEnv }: {
           </div>
         </div>
       )}
-      {launcher && !hasTiers(f) && (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {tier("opus_model", t("settings-providerwizard.tier_model", { tier: "Opus" }))}
-            {tier("sonnet_model", t("settings-providerwizard.tier_model", { tier: "Sonnet" }))}
-            {tier("haiku_model", t("settings-providerwizard.tier_model", { tier: "Haiku" }))}
-            {tier("fable_model", t("settings-providerwizard.tier_model", { tier: "Fable" }))}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {tier("small_model", t("settings-providerwizard.small_model"), t("settings-providerwizard.small_model_hint"))}
-            <Labelled label={t("settings-providerwizard.subagent_model")} hint={t("settings-providerwizard.subagent_hint")}>
-              <div className="flex items-center gap-2">
-                <input value={f.subagent_model} onChange={(e) => set("subagent_model")(e.target.value)} list={list} placeholder={t("settings-providerwizard.same_as_default")} aria-label={t("settings-providerwizard.subagent_model")} autoComplete="off" spellCheck={false} className={cx(INPUT, "font-mono")} />
-                <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-2">
-                  {t("settings-providerwizard.force")}
-                  <Switch on={f.subagent_force} onChange={set("subagent_force")} label={t("settings-providerwizard.force_label")} />
-                </span>
-              </div>
-            </Labelled>
-          </div>
-        </>
+      {extraOptions.length > 0 && (
+        <HarnessOptionSection fields={extraOptions} f={f} setF={setF} modelIds={ids} serverFieldError={serverFieldError} />
       )}
-      <SecretField
-        label={t("settings-providerwizard.env")}
-        multiline
-        value={f.env}
-        onChange={(v) => setF((x) => ({ ...x, env: v, env_touched: true }))}
-        placeholder={hadEnv && !f.env_touched ? t("settings-providerwizard.env_set") : t("settings-providerwizard.env_placeholder")}
-        hint={
-          hadEnv && !f.env_touched ? (
-            <button type="button" onClick={() => setF((x) => ({ ...x, env: "", env_touched: true }))} className="touch-hit text-red hover:underline">
-              {t("settings-providerwizard.env_clear")}
-            </button>
-          ) : f.env_touched && hadEnv && !f.env.trim() ? (
-            t("settings-providerwizard.env_cleared")
-          ) : (
-            t("settings-providerwizard.env_hint")
-          )
-        }
-      />
+      {!reusingEndpoint && (
+        <SecretField
+          label={t("settings-providerwizard.env")}
+          multiline
+          value={f.env}
+          onChange={(v) => setF((x) => ({ ...x, env: v, env_touched: true }))}
+          placeholder={hadEnv && !f.env_touched ? t("settings-providerwizard.env_set") : t("settings-providerwizard.env_placeholder")}
+          error={serverFieldError?.("env")}
+          hint={
+            hadEnv && !f.env_touched ? (
+              <button type="button" onClick={() => setF((x) => ({ ...x, env: "", env_touched: true }))} className="touch-hit text-red hover:underline">
+                {t("settings-providerwizard.env_clear")}
+              </button>
+            ) : f.env_touched && hadEnv && !f.env.trim() ? (
+              t("settings-providerwizard.env_cleared")
+            ) : (
+              t("settings-providerwizard.env_hint")
+            )
+          }
+        />
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label={t("settings-providerwizard.proxy")} value={f.proxy} onChange={set("proxy")} mono placeholder="http://127.0.0.1:7890" hint="HTTP_PROXY / HTTPS_PROXY" />
-        <TextField label="NO_PROXY" value={f.no_proxy} onChange={set("no_proxy")} mono placeholder="localhost,127.0.0.1" />
-        <TextField label={t("settings-providerwizard.timeout")} value={f.timeout_ms} onChange={set("timeout_ms")} mono inputMode="numeric" placeholder="3000000" />
-        <TextField label={t("settings-providerwizard.compact_window")} value={f.compact_window} onChange={set("compact_window")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
-        <TextField label={t("settings-providerwizard.max_context")} value={f.max_context} onChange={set("max_context")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
-        <Labelled htmlFor={effortId} label={t("settings-providerwizard.default_effort")}>
-          <Select id={effortId} value={f.effort} onChange={set("effort")} aria-label={t("settings-providerwizard.default_effort")} className="w-full"
-            options={[{ value: "", label: t("settings-providerwizard.follow_model") }, ...EFFORT_LEVELS.map((e) => ({ value: e, label: effortLabel(e) }))]} />
-        </Labelled>
+        {!reusingEndpoint && (
+          <>
+            <TextField label={t("settings-providerwizard.proxy")} value={f.proxy} onChange={set("proxy")} mono placeholder="http://127.0.0.1:7890" hint="HTTP_PROXY / HTTPS_PROXY" error={serverFieldError?.("proxy")} />
+            <TextField label="NO_PROXY" value={f.no_proxy} onChange={set("no_proxy")} mono placeholder="localhost,127.0.0.1" />
+            <TextField label={t("settings-providerwizard.timeout")} value={f.timeout_ms} onChange={set("timeout_ms")} mono inputMode="numeric" placeholder="3000000" error={serverFieldError?.("timeout_ms")} />
+          </>
+        )}
+        {hasCompactControls && (
+          <>
+            <TextField label={t("settings-providerwizard.compact_window")} value={f.compact_window} onChange={set("compact_window")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
+            <TextField label={t("settings-providerwizard.max_context")} value={f.max_context} onChange={set("max_context")} mono inputMode="numeric" placeholder={t("settings-providerwizard.same_as_model_context")} />
+          </>
+        )}
+        {efforts.length > 0 && (
+          <Labelled htmlFor={effortId} label={t("settings-providerwizard.default_effort")} error={serverFieldError?.("effort")}>
+            <Select id={effortId} value={f.effort} onChange={set("effort")} aria-label={t("settings-providerwizard.default_effort")} className="w-full"
+              options={[{ value: "", label: t("settings-providerwizard.follow_model") }, ...efforts.map((e) => ({ value: e, label: formatEffort(e) }))]} />
+          </Labelled>
+        )}
       </div>
-      {launcher && (
+      {hasCustomModelControls && (
         <>
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField label={t("settings-providerwizard.custom_model")} value={f.custom_model} onChange={set("custom_model")} mono placeholder={t("settings-providerwizard.custom_model_placeholder")} />
             <TextField label={t("settings-providerwizard.custom_model_name")} value={f.custom_model_name} onChange={set("custom_model_name")} />
           </div>
           <TextField label={t("settings-providerwizard.custom_model_description")} value={f.custom_model_description} onChange={set("custom_model_description")} hint={t("settings-providerwizard.custom_model_hint")} />
-          <TextField label={t("settings-providerwizard.args")} value={f.args} onChange={set("args")} mono placeholder="--dangerously-skip-permissions" hint={t("settings-providerwizard.args_hint")} />
         </>
+      )}
+      {descriptor.supports_cli_args && (
+        <TextField label={t("settings-providerwizard.args")} value={f.args} onChange={set("args")} mono placeholder="--dangerously-skip-permissions" hint={t("settings-providerwizard.args_hint")} error={serverFieldError?.("args")} />
       )}
     </>
   );

@@ -337,7 +337,7 @@ describe("probes", () => {
 
   it("by name when editing, the typed key and touched headers over it", () => {
     expect(probeBody(ready({ api_key: "", auth: "bearer" }), "gw", "m1")).toEqual({ base_url: "https://gw.example.com", auth: "bearer", api: "messages", name: "gw", agent: "claude", model: "m1", effort: "" });
-    expect(probeBody(ready({ api: "responses", auth: "bearer", headers: "", headers_touched: true }), null)).toEqual({ base_url: "https://gw.example.com", auth: "bearer", api: "responses", agent: "claude", api_key: "sk-test-1", headers: "" });
+    expect(probeBody(ready({ kind: "api", api: "responses", auth: "bearer", headers: "", headers_touched: true }), null)).toEqual({ base_url: "https://gw.example.com", api: "responses", agent: "", api_key: "sk-test-1", headers: "", via_machine: "" });
   });
   it("asks the hub to find the method while Automatic, then sends the one the check found (#5329)", () => {
     expect(probeBody(ready(), null).auth).toBe("auto");
@@ -357,6 +357,30 @@ describe("probes", () => {
     expect(testText({ ok: true, ms: 412 })).toBe("连接成功（412 ms）");
     expect(testText({ ok: false, ms: 0, error: "401 认证失败" })).toBe("401 认证失败");
   });
+});
+
+describe("Model A descriptors and reusable endpoints", () => {
+  it("emits canonical harness and protocol for Codex and Antigravity instead of legacy messages", () => {
+    const codex = providerBody(ready({ agent: "codex", api: "messages", base_url: "https://gw.example.com/v1" }), null);
+    expect(codex).toMatchObject({ harness: "codex", agent: "codex", protocol: "openai_responses", api: "responses" });
+    const agyChat = providerBody(ready({ agent: "agy", api: "chat", base_url: "https://gw.example.com/v1", headers: "X-Org: core", headers_touched: true }), null);
+    expect(agyChat).toMatchObject({ harness: "agy", agent: "agy", protocol: "openai_chat", api: "chat", headers: "X-Org: core" });
+    const agyGenai = providerBody(ready({ agent: "agy", api: "genai", base_url: "https://generativelanguage.googleapis.com", auth: "api_key" }), null);
+    expect(agyGenai).toMatchObject({ harness: "agy", agent: "agy", protocol: "google_genai", api: "genai", auth: "api_key" });
+    expect(asksAuth(ready({ agent: "agy", api: "genai" }))).toBe(true);
+  });
+
+  it("omits base_url and api_key when binding a reusable endpoint_id", () => {
+    const f = { ...newForm(), endpoint_id: "ep_shared", agent: "codex", api: "responses" as const, model: "m1", models: [formModel({ id: "m1" })] };
+    expect(formProblems(f, true, false, true)).toEqual({ connect: "", reach: "", models: "", advanced: "" });
+    const body = providerBody(f, null);
+    expect(body).toMatchObject({ endpoint_id: "ep_shared", harness: "codex", protocol: "openai_responses", api: "responses", model: "m1" });
+    expect(body).not.toHaveProperty("base_url");
+    expect(body).not.toHaveProperty("api_key");
+  });
+});
+
+describe("probes extras", () => {
   it("tests with the default, else the first checked model", () => {
     expect(testModel(ready())).toBe("m1");
     expect(testModel(ready({ model: "", models: [formModel({ id: "a" }, false), formModel({ id: "b" })] }))).toBe("b");

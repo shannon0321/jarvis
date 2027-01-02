@@ -1,15 +1,27 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  defaultProtocolFor,
+  harnessDisplayName,
+  harnessURLHint,
+  legacyApiFromProtocol,
+  resolveDescriptor,
+  type EndpointSpec,
+  type HarnessDescriptor,
+  type ValidationIssue,
+} from "../../lib/harness-descriptors";
 import { assignByDefault, displayNameProblem, launcherNameProblem } from "../../lib/launcher-presets";
 import { providerModels, type AgentModel } from "../../lib/launcher-models";
 import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { providerTitle } from "../../lib/provider-names";
 import { PASTE_FEATURE, type EditDraft, type FoundAlias } from "../../lib/provider-paste";
 import { formScope, scopeProblem, scopeShown, scopeSummary } from "../../lib/provider-scope";
-import { AUTH_AUTO_FEATURE, connectProblems, firstConnectProblem, formModel, formProblems, legacyChatClears, type ConnectField, type ProviderForm, type ProviderView } from "../../lib/providers";
+import { AUTH_AUTO_FEATURE, connectProblems, firstConnectProblem, formProblems, legacyChatClears, type ConnectField, type ProviderView } from "../../lib/providers";
 import { mainChatWorks, useReadiness } from "../../lib/readiness";
 import { hubHas, useStore } from "../../lib/store";
 import { Button, cx, Dialog, toast } from "../../ui/atoms";
+import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
+import { Select } from "../../ui/Select";
 import { Segmented } from "../assistant/parts";
 import { Disclosure, Labelled } from "./ProviderFields";
 import { ProviderPaste } from "./ProviderPaste";
@@ -17,6 +29,7 @@ import { ProviderScope } from "./ProviderScope";
 import { ProviderWizardConnect } from "./ProviderWizardConnect";
 import { ProviderWizardModels } from "./ProviderWizardModels";
 import { DoneStep, KeyStep, PickStep } from "./ProviderWizardPresets";
+import { useHarnessDescriptors } from "./use-harness-descriptors";
 import { useProviderPasteRead } from "./use-provider-paste-read";
 import { useProviderWizardForm } from "./use-provider-wizard-form";
 import { useGatewayProbes, usePresetKeyTest } from "./use-provider-wizard-probes";
@@ -36,31 +49,14 @@ const stepTitle = (s: Step) =>
     devices: t("settings-providerwizard.step_devices"),
   })[s];
 
-/** What a new launcher provider can run, as the kind field offers it; any other agent reads as Claude Code's. */
-const LAUNCHER_KINDS = [
-  { v: "launcher", agent: "claude", label: "Claude Code" },
-  { v: "codex", agent: "codex", label: "Codex" },
-  { v: "agy", agent: "agy", label: "Antigravity" },
-] as const;
-const launcherKind = (agent: string) => LAUNCHER_KINDS.find((k) => k.agent === agent) ?? LAUNCHER_KINDS[0];
-
-/** The address field's hint: what the base is, and whether its /v1 stays. A Messages base reaches Claude Code as
- *  ANTHROPIC_BASE_URL and the hub drops a trailing /v1 from it; Responses, Chat Completions, Codex and
- *  Antigravity bases are used as typed (docs/integrations/launchers.md "A Messages Base URL is stored without a
- *  trailing /v1"). */
-function urlHint(f: ProviderForm): string {
-  const api = f.kind === "api";
-  if (api && f.api === "chat") return t("settings-providerwizard.url_chat_hint");
-  if (api && f.api === "responses") return t("settings-providerwizard.url_responses_hint");
-  if (!api && f.agent === "codex") return t("settings-providerwizard.url_codex_hint");
-  if (!api && f.agent === "agy") return t("settings-providerwizard.url_agy_hint");
-  return t("settings-providerwizard.url_gateway_hint");
-}
+const INLINE_MAPPED_FIELDS = new Set(["display_name", "name", "base_url", "api_key", "headers", "protocol", "harness"]);
 
 interface ProviderWizardProps {
   existing: ProviderView | "new" | null;
   onClose: () => void;
   onSaved: () => void;
+  /** Pre-bind a new launcher to an existing reusable ProviderEndpoint by ID. */
+  initialEndpointId?: string | null;
   /** What a stored provider opens with, from a paste (#5193): applied once, as it opens. */
   draft?: EditDraft | null;
   /** An import link the page was opened with (#5420): Add opens on the paste view reading it. */
@@ -74,16 +70,18 @@ interface ProviderWizardProps {
 }
 
 export function ProviderWizard(props: ProviderWizardProps) {
-  const { existing, link = null } = props;
-  const [opening, setOpening] = useState({ existing, link, id: 0 });
-  // The closing editor keeps its Dialog for the exit. Each open or link change gets its own draft and requests.
-  if (existing !== opening.existing || (existing !== null && link !== opening.link)) {
-    setOpening({ existing, link, id: existing === null ? opening.id : opening.id + 1 });
+  const { existing, link = null, initialEndpointId = null } = props;
+  const [opening, setOpening] = useState({ existing, link, initialEndpointId, id: 0 });
+  // The closing editor keeps its Dialog for the exit. Each open or link/endpoint change gets its own draft and requests.
+  if (existing !== opening.existing || (existing !== null && (link !== opening.link || initialEndpointId !== opening.initialEndpointId))) {
+    setOpening({ existing, link, initialEndpointId, id: existing === null ? opening.id : opening.id + 1 });
   }
   return <ProviderWizardEditor key={opening.id} {...props} />;
 }
 
-function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link = null, found: aliases = [], onImportAlias, onEditWith }: ProviderWizardProps) {
+function ProviderWizardEditor({
+  existing, onClose, onSaved, initialEndpointId = null, draft = null, link = null, found: aliases = [], onImportAlias, onEditWith,
+}: ProviderWizardProps) {
   const open = existing !== null;
   const isNew = existing === "new";
   const old = existing === "new" ? null : existing;
@@ -98,7 +96,9 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
     };
   }, [open]);
 
-  const [currentStep, setStep] = useState<Exclude<Step, "done">>(() => old ? draft?.step ?? "connect" : "pick");
+  const { descriptors, protocols, endpoints } = useHarnessDescriptors(open);
+  const harnessSelectId = useId();
+  const [currentStep, setStep] = useState<Exclude<Step, "done">>(() => (old ? draft?.step ?? "connect" : initialEndpointId ? "connect" : "pick"));
   const [stepError, setStepError] = useState("");
   const [more, setMore] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -107,6 +107,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
   const [assignSet, setAssign] = useState<boolean | null>(null);
   // Typed, picked, or brought along from a paste. What the checks fill in by themselves is no edit.
   const [edited, setEdited] = useState(draft !== null);
+  const appliedInitialEndpoint = useRef(false);
 
   const hubNames = useStore((s) => hubHas(s.features, "builtin_presets", true));
   const autoName = useStore((s) => hubHas(s.features, "launcher_auto_name"));
@@ -122,10 +123,23 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
 
   const form = useProviderWizardForm(old, draft, autoAuth, opening);
   const { f, setF, scope, setScope, clearLegacyChat, setClearLegacyChat } = form;
-  const { presets, choice, preset, pf, setPf, pasting, setPasting, paste, setPaste, pasted, pick, continuePaste } =
-    useProviderWizardSelection(open, isNew, link, setF, onEditWith);
-  const { save: persist, busy, error: saveError, added, clearSaveError } = useProviderWizardSave(opening, onSaved);
+  const { presets, choice, preset, pf, setPf, pasting, setPasting, paste, setPaste, pasted, pick, pickEndpoint, continuePaste } =
+    useProviderWizardSelection(open, isNew, link, setF, onEditWith, initialEndpointId ? CUSTOM : "");
+  const { save: persist, busy, error: saveError, issues: saveIssues, added, clearSaveError } = useProviderWizardSave(opening, onSaved);
   const step: Step = added ? "done" : currentStep;
+
+  const activeDescriptor = resolveDescriptor(descriptors, f);
+  const boundEndpoint: EndpointSpec | null = f.endpoint_id ? endpoints.find((ep) => ep.id === f.endpoint_id) ?? null : null;
+
+  // Apply initialEndpointId once the saved endpoint list loads.
+  useEffect(() => {
+    if (!open || !isNew || !initialEndpointId || appliedInitialEndpoint.current) return;
+    const foundEp = endpoints.find((ep) => ep.id === initialEndpointId);
+    if (!foundEp) return;
+    appliedInitialEndpoint.current = true;
+    const preferred = descriptors.find((d) => d.kind === "cli") ?? activeDescriptor;
+    pickEndpoint(foundEp, preferred);
+  }, [open, isNew, initialEndpointId, endpoints, descriptors, activeDescriptor, pickEndpoint]);
 
   const launcherName = open && old?.name && f.kind === "launcher" ? old.name : "";
   const catalogKey = launcherName ? `${manager}\0${launcherName}` : "";
@@ -148,11 +162,21 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
   const assign = assignSet ?? assignByDefault(works, keyResult);
 
   const hasLegacyChat = Object.keys(legacyChatClears(old)).length > 0;
-  const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers, nodeModels, old);
-  const probes = useGatewayProbes({ open, active: step === "connect", choice, f, old, blocked: hasLegacyChat || !!problems.reach, setF });
+  const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers, nodeModels, old, activeDescriptor);
+  const probes = useGatewayProbes({ open, active: step === "connect", choice, f, old, blocked: hasLegacyChat || !!problems.reach, setF, descriptor: activeDescriptor });
   const foundModels = !!probes.found && !probes.found.error && probes.found.n > 0;
-  const fieldProblems = connectProblems(f, isNew, !!old?.has_key, autoName);
-  const shownProblem = (field: ConnectField) => flagged ? fieldProblems[field] || undefined : undefined;
+  const fieldProblems = connectProblems(f, isNew, !!old?.has_key, autoName, activeDescriptor);
+
+  const serverFieldError = (field: string): string | undefined => {
+    const hit = saveIssues.find((iss) => iss.field === field || iss.field === `value.${field}`);
+    if (!hit) return undefined;
+    return hit.hint ? `${hit.message} ${hit.hint}` : hit.message;
+  };
+  const shownProblem = (field: ConnectField) => serverFieldError(field) ?? (flagged ? fieldProblems[field] || undefined : undefined);
+  const generalIssues: readonly ValidationIssue[] = saveIssues.filter(
+    (iss) => !iss.field || !INLINE_MAPPED_FIELDS.has(iss.field.replace(/^value\./, "")),
+  );
+
   const presetReady = !!preset && (hubNames || !!pf.name.trim()) && !launcherNameProblem(pf.name) && !displayNameProblem(pf.display_name) && !!pf.api_key.trim() && !keyTest?.running;
   const devicesProblem = scopeOn ? scopeProblem(scope) : "";
   const canSave = !devicesProblem && (step === "key" ? presetReady : !problems.connect && !problems.models && !problems.advanced && (!hasLegacyChat || clearLegacyChat));
@@ -163,7 +187,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
     const scopeDraft = scopeOn ? { form: scope, machines } : null;
     const request = step === "key" && preset
       ? { type: "preset" as const, preset, form: pf, hubNames, assign: assignSet, test: keyResult }
-      : { type: "gateway" as const, form: f, old, clearLegacyChat };
+      : { type: "gateway" as const, form: f, old, clearLegacyChat, descriptor: activeDescriptor };
     await persist(request, scopeDraft, (name) => {
       toast(t(isNew ? "settings-providerwizard.added" : "settings-providerwizard.saved", { name }), "ok");
       onClose();
@@ -195,6 +219,36 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
     go(id === CUSTOM ? "connect" : id ? "key" : "pick");
   }
 
+  function chooseEndpoint(ep: EndpointSpec) {
+    clearErrors();
+    setMore(false);
+    const preferred = descriptors.find((d) => d.kind === "cli") ?? activeDescriptor;
+    pickEndpoint(ep, preferred);
+    go("connect");
+  }
+
+  function selectHarness(next: HarnessDescriptor) {
+    clearErrors();
+    setF((x) => {
+      const nextProto = defaultProtocolFor(next, boundEndpoint?.base_url ?? x.base_url);
+      const nextApi = legacyApiFromProtocol(nextProto);
+      const isDirect = next.kind === "direct_api";
+      const allowedOptKeys = new Set((next.option_fields ?? []).map((o) => o.key));
+      const keptOpts: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(x.harness_options)) {
+        if (allowedOptKeys.has(k)) keptOpts[k] = v;
+      }
+      return {
+        ...x,
+        kind: isDirect ? "api" : "launcher",
+        agent: isDirect ? "" : next.id,
+        api: nextApi,
+        harness_options: keptOpts,
+        catalog_only: next.supports_catalog_only ? x.catalog_only : false,
+      };
+    });
+  }
+
   function next() {
     const field = step === "connect" ? firstConnectProblem(fieldProblems) : null;
     if (field) {
@@ -218,6 +272,9 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
     const i = steps.indexOf(s);
     return i <= at || !isNew || (s === "models" && !problems.connect) || (s === "devices" && !problems.connect && !problems.models && !problems.advanced);
   };
+
+  const canQuickSaveOnConnect = step === "connect" && boundEndpoint !== null && canSave;
+  const harnessOptions = descriptors.map((d) => ({ v: d.id, label: harnessDisplayName(d) }));
 
   return (
     <Dialog
@@ -256,7 +313,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
               </>
             )}
             {step === "connect" && (
-              <Button tone={isNew || foundModels ? "primary" : "secondary"} onClick={next}>
+              <Button tone={(isNew && !canQuickSaveOnConnect) || foundModels ? "primary" : "secondary"} onClick={next}>
                 {t("settings-providerwizard.next")}
               </Button>
             )}
@@ -265,7 +322,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
                 {t("settings-providerwizard.next")}
               </Button>
             )}
-            {(step === "key" || step === "models" || step === "devices" || !isNew) && step !== "pick" && (
+            {(step === "key" || step === "models" || step === "devices" || !isNew || canQuickSaveOnConnect) && step !== "pick" && (
               // one primary per step: once models were found, choosing them (Next) comes before saving
               <Button tone={step === "connect" && foundModels ? "secondary" : "primary"} busy={busy} disabled={!canSave} onClick={() => void save()}>
                 {t("common.save")}
@@ -277,7 +334,7 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
     >
       <form
         className="flex flex-col gap-4"
-        onChange={() => setEdited(true)}
+        onChange={() => { setEdited(true); clearSaveError(); }}
         onClick={(e) => { if ((e.target as Element).closest('[role="checkbox"], [role="radio"], [role="switch"], [aria-pressed]')) setEdited(true); }}
         onSubmit={(e) => {
           e.preventDefault();
@@ -311,8 +368,20 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
         </label>}
 
         {step === "pick" && (pasting ? <ProviderPaste paste={paste} setPaste={setPaste} {...pasteRead} /> : (
-          <PickStep presets={presets?.list ?? null} error={presets?.error ?? ""} choice={choice} onPick={choose} customChosen={choice === CUSTOM} onCustom={() => choose(CUSTOM)}
-            onPaste={canPaste ? () => (clearErrors(), setPasting(true)) : undefined} found={canPaste ? aliases : []} onFound={(a) => onImportAlias?.(a)} />
+          <PickStep
+            presets={presets?.list ?? null}
+            error={presets?.error ?? ""}
+            choice={choice}
+            onPick={choose}
+            customChosen={choice === CUSTOM}
+            onCustom={() => choose(CUSTOM)}
+            endpoints={endpoints}
+            protocols={protocols}
+            onPickEndpoint={chooseEndpoint}
+            onPaste={canPaste ? () => (clearErrors(), setPasting(true)) : undefined}
+            found={canPaste ? aliases : []}
+            onFound={(a) => onImportAlias?.(a)}
+          />
         ))}
 
         {step === "key" && preset && (
@@ -328,35 +397,109 @@ function ProviderWizardEditor({ existing, onClose, onSaved, draft = null, link =
         {step === "done" && added && <DoneStep added={added} />}
 
         {step === "connect" && (
-          <ProviderWizardConnect f={f} setF={setF} set={form.set} addressHint={urlHint(f)}
-            old={old} autoAuth={autoAuth} autoName={autoName} keyRefs={keyRefs} machines={machines}
-            more={more} setMore={setMore} flagged={flagged} shownProblem={shownProblem}
-            hasLegacyChat={hasLegacyChat} probes={probes} next={next}
+          <ProviderWizardConnect
+            f={f}
+            setF={setF}
+            set={form.set}
+            descriptor={activeDescriptor}
+            protocols={protocols}
+            boundEndpoint={boundEndpoint}
+            onDetachEndpoint={() => {
+              clearErrors();
+              setF((x) => ({ ...x, endpoint_id: "", base_url: boundEndpoint?.base_url ?? "" }));
+            }}
+            addressHint={harnessURLHint(activeDescriptor, f.api)}
+            old={old}
+            autoAuth={autoAuth}
+            autoName={autoName}
+            keyRefs={keyRefs}
+            machines={machines}
+            more={more}
+            setMore={setMore}
+            flagged={flagged}
+            shownProblem={shownProblem}
+            serverFieldError={serverFieldError}
+            hasLegacyChat={hasLegacyChat}
+            probes={probes}
+            next={next}
             kindField={isNew && (
-              <Labelled label={t("settings-providerwizard.kind")} hint={f.kind === "api" ? t("settings-providerwizard.kind_api_hint") : t("settings-providerwizard.kind_launcher_hint", { agent: launcherKind(f.agent).label })}>
-                <Segmented<"launcher" | "codex" | "agy" | "api">
-                  label={t("settings-providerwizard.kind")}
-                  value={f.kind === "api" ? "api" : launcherKind(f.agent).v}
-                  onChange={(v) => {
-                    if (v === "api") setF((x) => ({ ...x, kind: "api", agent: "claude", api: "messages" }));
-                    else if (v === "codex") setF((x) => ({ ...x, kind: "launcher", agent: "codex", api: "messages", models: x.models.length ? x.models : [formModel({ id: "gpt-5.4", name: "GPT-5.4" })], model: x.model || "gpt-5.4" }));
-                    else if (v === "agy") setF((x) => ({ ...x, kind: "launcher", agent: "agy", api: "messages", models: x.agent === "agy" ? x.models : [], model: x.agent === "agy" ? x.model : "" }));
-                    else setF((x) => ({ ...x, kind: "launcher", agent: "claude", api: "messages" }));
-                  }}
-                  options={[...LAUNCHER_KINDS.map(({ v, label }) => ({ v, label })), { v: "api", label: t("settings-providerwizard.direct_api") }]}
-                />
+              <Labelled
+                htmlFor={descriptors.length > 5 ? harnessSelectId : undefined}
+                label={t("settings-providerwizard.kind")}
+                error={serverFieldError("harness")}
+                hint={activeDescriptor.kind === "direct_api"
+                  ? t("settings-providerwizard.kind_api_hint")
+                  : t("settings-providerwizard.kind_launcher_hint", { agent: harnessDisplayName(activeDescriptor) })}
+              >
+                {descriptors.length <= 5 ? (
+                  <Segmented<string>
+                    wrap
+                    label={t("settings-providerwizard.kind")}
+                    value={activeDescriptor.id}
+                    onChange={(id) => {
+                      const nextDesc = descriptors.find((d) => d.id === id);
+                      if (nextDesc) selectHarness(nextDesc);
+                    }}
+                    options={harnessOptions}
+                  />
+                ) : (
+                  <Select
+                    id={harnessSelectId}
+                    aria-label={t("settings-providerwizard.kind")}
+                    className="w-full"
+                    value={activeDescriptor.id}
+                    onChange={(id) => {
+                      const nextDesc = descriptors.find((d) => d.id === id);
+                      if (nextDesc) selectHarness(nextDesc);
+                    }}
+                    options={harnessOptions.map((o) => ({ value: o.v, label: o.label }))}
+                  />
+                )}
               </Labelled>
-            )} />
+            )}
+          />
         )}
 
-        {step === "devices" && <ProviderScope scope={scope} setScope={setScope} old={old} kind={f.kind} agent={f.agent} />}
+        {step === "devices" && <ProviderScope scope={scope} setScope={setScope} old={old} kind={f.kind} agent={f.agent} descriptor={activeDescriptor} />}
 
         {step === "models" && (
-          <ProviderWizardModels f={f} setF={setF} set={form.set} old={old} nodeModels={nodeModels} folds={modelFolds} setFolds={setModelFolds}
-            updateModel={form.updateModel} makeDefault={form.makeDefault} addModel={form.addModel} />
+          <ProviderWizardModels
+            f={f}
+            setF={setF}
+            set={form.set}
+            descriptor={activeDescriptor}
+            old={old}
+            nodeModels={nodeModels}
+            folds={modelFolds}
+            setFolds={setModelFolds}
+            serverFieldError={serverFieldError}
+            updateModel={form.updateModel}
+            makeDefault={form.makeDefault}
+            addModel={form.addModel}
+          />
         )}
 
-        {(error || (step === "models" && !canSave && (problems.models || problems.advanced))) && <p role="alert" className="text-[12px] text-red">{error || problems.models || problems.advanced}</p>}
+        {generalIssues.length > 0 && (
+          <Notice
+            role="alert"
+            compact
+            tone="danger"
+            message={
+              <ul className="flex flex-col gap-1">
+                {generalIssues.map((iss, idx) => (
+                  <li key={`${iss.field}-${iss.code}-${idx}`} className="text-label">
+                    {iss.field ? <span className="font-mono text-ink">{iss.field}: </span> : null}
+                    <span>{iss.message}</span>
+                    {iss.hint ? <span className="block text-ink-3">{iss.hint}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            }
+          />
+        )}
+        {(error || (step === "models" && !canSave && (problems.models || problems.advanced))) && (
+          <p role="alert" className="text-label text-red">{error || problems.models || problems.advanced}</p>
+        )}
         <button type="submit" hidden />
       </form>
     </Dialog>

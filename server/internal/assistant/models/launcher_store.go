@@ -125,7 +125,8 @@ func (d *Domain) commitNormalizedLaunchers(ctx context.Context, es EndpointStore
 		bindings = append(bindings, storedBindingToRow(b))
 
 		prev, hadExisting := existingByID[ep.ID]
-		_, hadBinding := existingBindings[b.Name]
+		prevBinding, hadBinding := existingBindings[b.Name]
+		newlyBoundToEP := !hadBinding || prevBinding.EndpointID != ep.ID
 		shared := refCount[ep.ID] > 1 || (hadExisting && prev.Standalone)
 
 		if _, seen := epsByID[ep.ID]; !seen {
@@ -153,9 +154,9 @@ func (d *Domain) commitNormalizedLaunchers(ctx context.Context, es EndpointStore
 		if len(cur.ProtocolRoutes) > 0 {
 			cur.ProtocolRoutes = maps.Clone(cur.ProtocolRoutes)
 		}
-		if !hadBinding {
-			// New binding reusing an existing endpoint: never overwrite endpoint credentials, DisplayName,
-			// BaseURL, Protocol, or Models. Only record an explicit alternate protocol route if needed.
+		if newlyBoundToEP {
+			// New binding or binding rebound onto an existing endpoint: never overwrite endpoint credentials,
+			// DisplayName, BaseURL, Protocol, or Models. Only record an explicit alternate protocol route if needed.
 			if ep.BaseURL != "" && ep.BaseURL != prev.BaseURLFor(ep.Protocol) && ep.Protocol != "" && ep.Protocol != cur.Protocol {
 				if cur.ProtocolRoutes == nil {
 					cur.ProtocolRoutes = map[proto.ProtocolID]string{}

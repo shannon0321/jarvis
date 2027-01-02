@@ -60,5 +60,13 @@
   "builtin": "Comes with {agent}",
   "on_computers_one": "{count} computer",
   "on_computers_other": "{count} computers",
-  "none_fit": "No model yet that can do this"
+  "none_fit": "No model yet that can do this",
+  "shared_endpoints": "Shared endpoints",
+  "add_endpoint": "Add endpoint",
+  "bind_cli": "Bind CLI",
+  "bind_another_cli": "Bind another CLI",
+  "endpoint_empty": "No shared endpoints yet. Add one once, then bind Claude Code, Codex, Antigravity or any other CLI to it.",
+  "endpoint_in_use_delete": "Remove all CLI bindings first before deleting this endpoint.",
+  "delete_endpoint": "Delete",
+  "confirm_delete_endpoint": "Delete this endpoint?"
 }

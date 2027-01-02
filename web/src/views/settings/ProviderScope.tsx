@@ -3,6 +3,7 @@
 // whether it also runs where Claude Code / Codex has a service of its own, and keys for single computers. The logic
 // is lib/provider-scope.ts; ProviderWizard holds the form and sends it.
 import { useState } from "react";
+import { FALLBACK_DESCRIPTORS, resolveDescriptor, type HarnessDescriptor } from "../../lib/harness-descriptors";
 import { addableWork, choosable, keyMachines, ownServiceOf, scopeProblem, type ScopeForm, type ScopeView, type Share } from "../../lib/provider-scope";
 import { hubHas, useStore } from "../../lib/store";
 import { Switch } from "../../ui/atoms";
@@ -11,13 +12,14 @@ import { Segmented } from "../assistant/parts";
 import { CheckMark, Disclosure, KeyField, Labelled } from "./ProviderFields";
 import { t } from "../../i18n";
 
-export function ProviderScope({ scope, setScope, old, kind, agent, assign = false }: {
+export function ProviderScope({ scope, setScope, old, kind, agent, descriptor, assign = false }: {
   scope: ScopeForm;
   setScope: React.Dispatch<React.SetStateAction<ScopeForm>>;
   /** The stored provider's scope (its key_machines, legacy_scope); null for a new one. */
   old: ScopeView | null;
   kind: "launcher" | "api";
   agent?: string;
+  descriptor?: HarnessDescriptor;
   /** A new provider saved with assign: the hub's own-service default is then "use". */
   assign?: boolean;
 }) {
@@ -29,8 +31,8 @@ export function ProviderScope({ scope, setScope, old, kind, agent, assign = fals
   const problem = scopeProblem(scope);
   const toggle = (k: "machines" | "work", id: string) =>
     setScope((x) => ({ ...x, [k]: x[k].includes(id) ? x[k].filter((y) => y !== id) : [...x[k], id] }));
-  // the harnesses whose own sign-in the node can see (launchers.md "A usable service of its own")
-  const ownDetected = kind !== "api" && (!agent || agent === "claude" || agent === "codex");
+  // Harnesses whose own local sign-in the node can detect, driven by the live HarnessDescriptor.
+  const ownDetected = (descriptor ?? resolveDescriptor(FALLBACK_DESCRIPTORS, { kind, agent })).supports_own_service;
   const work = scope.share === "all" ? addableWork(machines, scope.work) : [];
   const stored = old?.key_machines ?? [];
   const keyed = [...keyMachines(scope, machines), ...stored].filter((id, i, all) => all.indexOf(id) === i);

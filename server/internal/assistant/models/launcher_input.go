@@ -679,40 +679,62 @@ func (d *Domain) PrepareLauncher(in LauncherInput, old *StoredLauncher, seal fun
 				}},
 			}
 		}
+		rebind := old != nil && ep.ID != cmp.Or(old.EndpointID, DefaultEndpointID(old.Name))
 		l.EndpointID = ep.ID
-		if l.KeySealed == "" {
+		if rebind || l.KeySealed == "" {
 			l.KeySealed = ep.KeySealed
 		}
-		if l.HeadersSealed == "" {
+		if rebind || l.HeadersSealed == "" {
 			l.HeadersSealed = ep.HeadersSealed
 		}
-		if l.EnvSealed == "" {
+		if rebind || l.EnvSealed == "" {
 			l.EnvSealed = ep.EnvSealed
 		}
 		in.BaseURL = epBase
-		if in.Auth == "" && ep.Auth != "" {
-			in.Auth = string(ep.Auth)
-		}
-		if in.Proxy == nil && ep.Proxy != "" {
-			l.Proxy = ep.Proxy
-		}
-		if in.NoProxy == nil && ep.NoProxy != "" {
-			l.NoProxy = ep.NoProxy
-		}
-		if in.TimeoutMS == nil && ep.TimeoutMS != 0 {
-			l.TimeoutMS = ep.TimeoutMS
-		}
-		if in.Models == nil && len(l.Models) == 0 && len(ep.Models) > 0 {
-			l.Models = slices.Clone(ep.Models)
-		}
-		if l.Preset == "" {
+		if rebind {
+			if in.Auth == "" {
+				in.Auth = string(ep.Auth)
+			}
+			if in.Proxy == nil {
+				l.Proxy = ep.Proxy
+			}
+			if in.NoProxy == nil {
+				l.NoProxy = ep.NoProxy
+			}
+			if in.TimeoutMS == nil {
+				l.TimeoutMS = ep.TimeoutMS
+			}
+			if in.Models == nil {
+				l.Models = slices.Clone(ep.Models)
+			}
 			l.Preset = ep.Preset
-		}
-		if l.Source == "" {
 			l.Source = ep.Source
-		}
-		if l.ViaMachine == "" {
 			l.ViaMachine = ep.ViaMachine
+		} else {
+			if in.Auth == "" && ep.Auth != "" {
+				in.Auth = string(ep.Auth)
+			}
+			if in.Proxy == nil && ep.Proxy != "" {
+				l.Proxy = ep.Proxy
+			}
+			if in.NoProxy == nil && ep.NoProxy != "" {
+				l.NoProxy = ep.NoProxy
+			}
+			if in.TimeoutMS == nil && ep.TimeoutMS != 0 {
+				l.TimeoutMS = ep.TimeoutMS
+			}
+			if in.Models == nil && len(l.Models) == 0 && len(ep.Models) > 0 {
+				l.Models = slices.Clone(ep.Models)
+			}
+			if l.Preset == "" {
+				l.Preset = ep.Preset
+			}
+			if l.Source == "" {
+				l.Source = ep.Source
+			}
+			if l.ViaMachine == "" {
+				l.ViaMachine = ep.ViaMachine
+			}
 		}
 	}
 	if in.EndpointID != "" {

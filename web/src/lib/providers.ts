@@ -5,6 +5,17 @@ import { ApiError, errorText } from "./api";
 import { contextPolicy, contextProblem, hasEditableContextCapability, matchedContextModel, samePolicy, type ContextDraft, type ContextOptions } from "./context-policy";
 import type { AgentModel } from "./launcher-models";
 import type { SecretReference } from "./secret-reference";
+import {
+  effectiveProtocolFor,
+  FALLBACK_DESCRIPTORS,
+  harnessHeadersRuntimeKey,
+  harnessHeadersRuntimeText,
+  harnessSupportsAuthChoice,
+  legacyApiFromProtocol,
+  resolveDescriptor,
+  type HarnessDescriptor,
+  type ProtocolID,
+} from "./harness-descriptors";
 import { hostOf as urlHost } from "./hubs";
 import { displayNameProblem, launcherNameProblem, testableKey } from "./launcher-presets";
 import type { ScopeView } from "./provider-scope";
@@ -15,7 +26,7 @@ import { formatList, t } from "../i18n";
 /** Time for a complete address, key or pasted configuration to settle before checking it. */
 export const PROVIDER_INPUT_IDLE_MS = 700;
 
-export type ProviderAPI = "messages" | "responses" | "chat";
+export type ProviderAPI = "messages" | "responses" | "chat" | "genai";
 
 /** How a gateway is signed in to: `Authorization: Bearer` (ANTHROPIC_AUTH_TOKEN) or `x-api-key` (ANTHROPIC_API_KEY). */
 export type AuthMethod = "bearer" | "api_key";
@@ -65,11 +76,15 @@ export interface ProviderView extends ScopeView {
   context_policy?: import("./turn-model-wire").ContextPolicy;
   model_context_policies?: Record<string, import("./turn-model-wire").ContextPolicy>;
   context_models?: Record<string, import("./turn-model-wire").ModelContextCapability>;
+  endpoint_id?: string;
+  harness?: string;
+  protocol?: ProtocolID;
+  harness_options?: Record<string, unknown>;
   name: string;
   /** The name it shows, in any language (one added from a preset gets the provider's). */
   display_name?: string;
   kind?: "launcher" | "api";
-  agent?: "claude" | "codex" | "agy" | string;
+  agent?: string;
   api?: ProviderAPI;
   base_url?: string;
   model?: string;
@@ -121,9 +136,14 @@ export interface ProviderForm {
   contextModels?: ProviderView["context_models"];
   /** Only edited policies. The empty key is the launcher's general default. */
   contextEdits?: Record<string, ContextDraft>;
+  /** Reusable ProviderEndpoint ID when binding an existing endpoint instead of entering URL/key inline. */
+  endpoint_id: string;
   kind: "launcher" | "api";
-  agent: "claude" | "codex" | "agy";
+  agent: string;
   api: ProviderAPI;
+  /** Typed harness-specific options declared by the active HarnessDescriptor. */
+  harness_options: Record<string, unknown>;
+  catalog_only: boolean;
   /** The startup ID; left empty on a new provider, a hub with `launcher_auto_name` makes one (#5029). */
   name: string;
   /** What people see, any language; "" shows the startup ID. */
@@ -173,9 +193,12 @@ export interface ProviderForm {
 /** A compatible gateway's form, typed by hand (the providers the hub knows are presets, lib/launcher-presets.ts). */
 export function newForm(): ProviderForm {
   return {
+    endpoint_id: "",
     kind: "launcher",
     agent: "claude",
     api: "messages",
+    harness_options: {},
+    catalog_only: false,
     name: "",
     display_name: "",
     base_url: "",
@@ -232,22 +255,27 @@ export const authLabel = (m: AuthMethod) => (m === "bearer" ? "Bearer" : "x-api-
 /** The method in use: the one chosen, or with "Automatic" the one the check found; "" while Automatic has found none. */
 export const chosenAuth = (f: Pick<ProviderForm, "auth" | "auth_found">): "" | AuthMethod => (f.auth === "auto" ? f.auth_found : f.auth);
 
-/** Whether the sign-in method matters: Claude Code launches with the variable it picks, and the hub's own Messages
- *  calls send its header. Responses and Chat Completions always send Bearer; Codex and Antigravity launch with their
- *  own key variables (OPENAI_API_KEY, GEMINI_API_KEY), so their probes keep both headers. */
-export const asksAuth = (f: Pick<ProviderForm, "kind" | "agent" | "api">): boolean =>
-  f.kind === "api" ? f.api === "messages" : f.agent !== "codex" && f.agent !== "agy";
+/** Whether the sign-in method choice applies, driven by the active HarnessDescriptor's auth_schemes and protocol. */
+export function asksAuth(f: Pick<ProviderForm, "kind" | "agent" | "api">, desc?: HarnessDescriptor): boolean {
+  const d = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
+  return harnessSupportsAuthChoice(d, f.api);
+}
 
 /** The form an existing provider opens with: its models checked, the default among them even when not listed. */
-export function formFromView(v: ProviderView): ProviderForm {
+export function formFromView(v: ProviderView, descriptors: readonly HarnessDescriptor[] = FALLBACK_DESCRIPTORS): ProviderForm {
   const models = (v.models ?? []).map((m) => formModel(m));
   if (v.model && !models.some((m) => m.id === v.model)) models.unshift(formModel({ id: v.model }));
+  const desc = resolveDescriptor(descriptors, { kind: v.kind, agent: v.agent, harness: v.harness });
+  const api = v.protocol ? legacyApiFromProtocol(v.protocol) : v.api ?? legacyApiFromProtocol(desc.default_protocol);
   return {
     ...newForm(),
     contextModels: v.context_models,
-    kind: v.kind ?? "launcher",
-    agent: (v.agent as ProviderForm["agent"]) || "claude",
-    api: v.api ?? "messages",
+    endpoint_id: "",
+    kind: v.kind ?? (desc.kind === "direct_api" ? "api" : "launcher"),
+    agent: desc.kind === "direct_api" ? "claude" : desc.id,
+    api,
+    harness_options: { ...(v.harness_options ?? {}) },
+    catalog_only: Boolean(v.catalog_only || v.harness_options?.catalog_only),
     name: v.name,
     display_name: v.display_name ?? "",
     base_url: v.base_url ?? "",
@@ -359,27 +387,25 @@ export function headersProblem(raw: string): string {
 }
 
 /** The settings-providerwizard key that explains this runtime's real header channel or its limitation. */
-export function headerRuntimeHint(f: Pick<ProviderForm, "kind" | "agent">): string {
-  if (f.kind === "api") return "headers_runtime_direct";
-  if (f.agent === "codex") return "headers_runtime_codex";
-  if (f.agent === "agy") return "headers_runtime_agy";
-  return "headers_runtime_claude";
+export function headerRuntimeHint(f: Pick<ProviderForm, "kind" | "agent">, desc?: HarnessDescriptor): string {
+  return harnessHeadersRuntimeKey(desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f));
 }
 
-function runtimeHeadersSupported(f: Pick<ProviderForm, "kind" | "agent">): boolean {
-  if (f.kind === "api" || f.agent === "codex" || f.agent === "claude" || !f.agent) return true;
-  return false;
+function runtimeHeadersSupported(f: Pick<ProviderForm, "kind" | "agent">, desc?: HarnessDescriptor): boolean {
+  return (desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f)).supports_custom_headers;
 }
 
 /** Structural or runtime support errors that keep checks, Next and Save from silently dropping a configured header. */
-function requestHeaderProblem(f: ProviderForm, hadHeaders = false): string {
+function requestHeaderProblem(f: ProviderForm, hadHeaders = false, desc?: HarnessDescriptor): string {
+  if (f.endpoint_id) return "";
   if (f.headers_touched) {
     const problem = headersProblem(f.headers);
     if (problem) return problem;
   }
+  const resolved = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
   const configured = f.headers_touched ? !!f.headers.trim() : hadHeaders;
-  if (!configured || runtimeHeadersSupported(f)) return "";
-  return t(`settings-providerwizard.${headerRuntimeHint(f)}`);
+  if (!configured || runtimeHeadersSupported(f, resolved)) return "";
+  return harnessHeadersRuntimeText(resolved);
 }
 
 /** The hub keeps at most this many variables in a provider's environment (checkEnv); an import leaves the rest out as `limit`. */
@@ -430,12 +456,20 @@ export type ConnectField = "display_name" | "name" | "base_url" | "api_key";
 
 /** What is wrong with each of the Connect step's fields, in the order formProblems says them ("" when fine): Next shows
  *  each by its own field (audit item 19), not as one line under the step. */
-export function connectProblems(f: ProviderForm, isNew: boolean, hadKey = false, autoName = false): Record<ConnectField, string> {
-  const requiresUrlAndKey = f.kind === "api" || !f.agent || f.agent === "claude";
+export function connectProblems(
+  f: ProviderForm,
+  isNew: boolean,
+  hadKey = false,
+  autoName = false,
+  desc?: HarnessDescriptor,
+): Record<ConnectField, string> {
+  const reusing = !!f.endpoint_id.trim();
+  const resolved = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
+  const requiresUrlAndKey = !reusing && resolved.requires_base_url;
   return {
     display_name: displayNameProblem(f.display_name),
     name: (!f.name.trim() && !autoName && t("lib-providers.name_required")) || (isNew && launcherNameProblem(f.name)) || "",
-    base_url: ((requiresUrlAndKey || f.base_url.trim() !== "") && gatewayProblem(f.base_url)) || "",
+    base_url: (!reusing && (requiresUrlAndKey || f.base_url.trim() !== "") && gatewayProblem(f.base_url)) || "",
     api_key: (requiresUrlAndKey && !f.api_key.trim() && (isNew || !hadKey) && t("lib-providers.key_required")) || "",
   };
 }
@@ -455,9 +489,11 @@ export function formProblems(
   hadHeaders = false,
   nodeModels: readonly AgentModel[] = [],
   old?: ProviderView | null,
+  desc?: HarnessDescriptor,
 ): FormProblems {
-  const fields = connectProblems(f, isNew, hadKey, autoName);
-  const reach = fields.base_url || fields.api_key || requestHeaderProblem(f, hadHeaders);
+  const resolved = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
+  const fields = connectProblems(f, isNew, hadKey, autoName, resolved);
+  const reach = fields.base_url || fields.api_key || requestHeaderProblem(f, hadHeaders, resolved);
   const connect = fields.display_name || fields.name || reach;
 
   const chat = f.kind === "api" && f.api === "chat";
@@ -507,8 +543,9 @@ export function fallbackTitle(f: ProviderForm, autoName: boolean): string {
  *  key that looks whole (typed, or the stored one when editing). A saved provider is checked only once its address, key
  *  or sign-in method differs from what is stored (choosing Automatic does: it checks which one works, #5329), so opening
  *  it sends nothing (#4881). */
-export function autoCheckable(f: ProviderForm, old: ProviderView | null): boolean {
-  if (!f.base_url.trim() || gatewayProblem(f.base_url) || referencePending(f) || requestHeaderProblem(f, !!old?.has_headers)) return false;
+export function autoCheckable(f: ProviderForm, old: ProviderView | null, desc?: HarnessDescriptor): boolean {
+  if (f.endpoint_id.trim()) return false;
+  if (!f.base_url.trim() || gatewayProblem(f.base_url) || referencePending(f) || requestHeaderProblem(f, !!old?.has_headers, desc)) return false;
   const key = f.api_key.trim();
   if (key && !testableKey(key)) return false;
   if (!old) return !!key;
@@ -597,22 +634,32 @@ export function legacyChatClears(v: ProviderView | null): Record<string, string 
   return clears;
 }
 
-/** POST / PUT /api/v1/launchers' body. The base fields always go (the hub replaces them), the display name too ("" on a
- *  PUT clears it; on a POST with no startup ID the hub names it after the address, #5029); #2455's fields on a PUT only
- *  when they changed from `old` (left out keeps what is stored), the headers and the environment only when touched (""
- *  clears them), the key only when typed. */
-export function providerBody(f: ProviderForm, old: ProviderView | null, clearLegacyChat = false): Record<string, unknown> {
-  const api = f.kind === "api";
-  const chat = api && f.api === "chat";
-  const openAI = api && (f.api === "responses" || f.api === "chat");
+/** POST / PUT /api/v1/launchers' body. Emits canonical Model A fields (`harness`, `protocol`, `endpoint_id`,
+ *  `harness_options`) alongside accurate legacy fields so both new and older hubs work cleanly. */
+export function providerBody(
+  f: ProviderForm,
+  old: ProviderView | null,
+  clearLegacyChat = false,
+  desc?: HarnessDescriptor,
+): Record<string, unknown> {
+  const resolved = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
+  const api = f.kind === "api" || resolved.kind === "direct_api";
+  const protocol = effectiveProtocolFor(resolved, f.api, f.base_url);
+  const legacyApi = legacyApiFromProtocol(protocol);
+  const chat = api && protocol === "openai_chat";
+  const bearerOnly = protocol === "openai_responses" || protocol === "openai_chat";
+  const reusingEndpoint = !old && !!f.endpoint_id.trim();
+  const rebindingEndpoint = !!old && !!f.endpoint_id.trim() && f.endpoint_id.trim() !== (old.endpoint_id ?? "");
   const body: Record<string, unknown> = {
     // empty: the hub makes the startup ID up (launcher_auto_name)
     name: f.name.trim(),
     display_name: f.display_name.trim(),
-    kind: f.kind,
-    ...(f.kind !== "api" && f.agent && f.agent !== "claude" ? { agent: f.agent } : {}),
-    api: api ? f.api : "messages",
-    base_url: f.base_url.trim(),
+    kind: api ? "api" : "launcher",
+    harness: resolved.id,
+    protocol,
+    ...(!api && resolved.id && resolved.id !== "claude" ? { agent: resolved.id } : {}),
+    api: legacyApi,
+    ...(reusingEndpoint || rebindingEndpoint ? { endpoint_id: f.endpoint_id.trim() } : { base_url: f.base_url.trim() }),
     model: f.model.trim(),
     small_model: api ? "" : f.small_model.trim(),
     subagent_model: api ? "" : f.subagent_model.trim(),
@@ -621,13 +668,31 @@ export function providerBody(f: ProviderForm, old: ProviderView | null, clearLeg
     custom_model_description: api ? "" : f.custom_model_description.trim(),
     args: api ? [] : f.args.split(/\s+/).filter(Boolean),
     // never "auto": what the check found, else Bearer for a new gateway (the old default) or what is stored
-    auth: openAI ? "api_key" : chosenAuth(f) || (old ? storedAuth(old) : "bearer"),
+    auth: bearerOnly ? "api_key" : chosenAuth(f) || (old ? storedAuth(old) : "bearer"),
   };
-  if (f.api_key.trim()) body[f.key_by_reference ? "api_key_reference" : "api_key"] = f.api_key.trim();
+  if (resolved.supports_catalog_only && (f.catalog_only || old?.catalog_only)) {
+    body.catalog_only = f.catalog_only;
+  }
+  const cleanOpts: Record<string, unknown> = {};
+  const allowedOptKeys = new Set((resolved.option_fields ?? []).map((o) => o.key));
+  for (const [k, v] of Object.entries(f.harness_options ?? {})) {
+    if (allowedOptKeys.size > 0 && !allowedOptKeys.has(k)) continue;
+    if (v === undefined || v === null) continue;
+    if (typeof v === "string" && !v.trim()) {
+      if (old?.harness_options && k in old.harness_options) cleanOpts[k] = "";
+      continue;
+    }
+    cleanOpts[k] = typeof v === "string" ? v.trim() : v;
+  }
+  if (Object.keys(cleanOpts).length > 0) body.harness_options = cleanOpts;
+  if (!reusingEndpoint && !rebindingEndpoint && f.api_key.trim()) {
+    body[f.key_by_reference ? "api_key_reference" : "api_key"] = f.api_key.trim();
+  }
   const extra = extraFields(f);
   const before = old && extraFields(formFromView(old));
   for (const [k, v] of Object.entries(extra)) {
     if (chat && ["proxy", "no_proxy", "timeout_ms", "compact_window", "max_context", "opus_model", "sonnet_model", "haiku_model", "fable_model", "subagent_force"].includes(k)) continue;
+    if (reusingEndpoint && ["proxy", "no_proxy", "timeout_ms"].includes(k)) continue;
     if (before ? !sameJSON(before[k], v) : v !== "" && v !== 0 && v !== false && !(Array.isArray(v) && v.length === 0)) body[k] = v;
   }
   let policies: ProviderView["model_context_policies"];
@@ -642,11 +707,11 @@ export function providerBody(f: ProviderForm, old: ProviderView | null, clearLeg
     }
   }
   if (policies) body.model_context_policies = policies;
-  if (f.headers_touched) body.headers = f.headers.trim();
-  if (!chat && f.env_touched) body.env = f.env.replace(/\s+$/, ""); // the start kept: the hub's line numbers match the box
+  if (!reusingEndpoint && !rebindingEndpoint && f.headers_touched) body.headers = f.headers.trim();
+  if (!reusingEndpoint && !rebindingEndpoint && !chat && f.env_touched) body.env = f.env.replace(/\s+$/, ""); // the start kept: the hub's line numbers match the box
   // The hub migrates affected purpose aliases in the same transaction as these clears.
   if (chat && clearLegacyChat) Object.assign(body, legacyChatClears(old));
-  if (api && f.via_machine !== (old?.via_machine ?? "")) body.via_machine = f.via_machine;
+  if (api && !reusingEndpoint && !rebindingEndpoint && f.via_machine !== (old?.via_machine ?? "")) body.via_machine = f.via_machine;
   return body;
 }
 
@@ -658,18 +723,19 @@ export type ProviderProbeForm = Pick<ProviderForm,
 /** POST /api/v1/launchers/test and /discover's body: by name when editing (the stored key and headers), what is typed over it.
  *  A reference is never sent: the probe would hand its value to the address in the request (`referencePending`).
  *  "Automatic" asks the hub to find the method until the check found it, then sends that one. */
-export function probeBody(f: ProviderProbeForm, stored: string | null, model?: string): Record<string, unknown> {
-  const b: Record<string, unknown> = { base_url: f.base_url.trim(), api: f.api };
-  if (asksAuth(f)) b.auth = chosenAuth(f) || "auto";
+export function probeBody(f: ProviderProbeForm, stored: string | null, model?: string, desc?: HarnessDescriptor): Record<string, unknown> {
+  const resolved = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
+  const protocol = effectiveProtocolFor(resolved, f.api, f.base_url);
+  const b: Record<string, unknown> = { base_url: f.base_url.trim(), api: legacyApiFromProtocol(protocol) };
+  if (asksAuth(f, resolved)) b.auth = chosenAuth(f) || "auto";
   if (stored) b.name = stored;
-  // the protocol a gateway's capability report is asked about follows the agent (a Codex launcher's api is messages);
-  // always named, so a stored provider's agent never stands in for the one the form has now
-  b.agent = f.kind === "api" ? "" : f.agent;
+  // Always name agent so a stored provider's agent never stands in for the one the form has now.
+  b.agent = f.kind === "api" || resolved.kind === "direct_api" ? "" : resolved.id;
   if (f.api_key.trim() && !f.key_by_reference) b.api_key = f.api_key.trim();
   if (f.headers_touched) b.headers = f.headers.trim();
   if (model !== undefined) b.model = model;
   if (model !== undefined) b.effort = f.effort.trim();
-  if (f.kind === "api") b.via_machine = f.via_machine; // tested from where it will be sent
+  if (f.kind === "api" || resolved.kind === "direct_api") b.via_machine = f.via_machine; // tested from where it will be sent
   return b;
 }
 

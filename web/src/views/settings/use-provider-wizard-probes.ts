@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HarnessDescriptor } from "../../lib/harness-descriptors";
 import { presetTestable, testableKey, type LauncherPreset, type PresetForm } from "../../lib/launcher-presets";
 import { discoverProvider, testGateway, testPreset } from "../../lib/provider-wizard-api";
 import { autoCheckable, mergeDiscovered, PROVIDER_INPUT_IDLE_MS, referencePending, testModel, type ProviderForm, type ProviderView, type TestResult } from "../../lib/providers";
@@ -37,7 +38,7 @@ export function usePresetKeyTest(preset: LauncherPreset | undefined, form: Prese
 }
 
 export function useGatewayProbes({
-  open, active, choice, f, old, blocked, setF,
+  open, active, choice, f, old, blocked, setF, descriptor,
 }: {
   open: boolean;
   active: boolean;
@@ -46,6 +47,7 @@ export function useGatewayProbes({
   old: ProviderView | null;
   blocked: boolean;
   setF: SetProviderForm;
+  descriptor?: HarnessDescriptor;
 }) {
   const [probeModel, setProbeModel] = useState("");
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
@@ -58,14 +60,14 @@ export function useGatewayProbes({
   const model = testModel(f);
   const modelToTest = probeModel.trim() || model;
   const stored = old?.name ?? null;
-  const { kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine, effort } = f;
+  const { endpoint_id, kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine, effort } = f;
   const connection = useMemo(
-    () => ({ kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine }),
-    [kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine],
+    () => ({ endpoint_id, kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine }),
+    [endpoint_id, kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine],
   );
   const probe = { ...connection, auth_found: f.auth_found, effort };
-  const canProbe = open && !blocked && !referencePending(f);
-  const autoReady = canProbe && active && !attempted && autoCheckable(f, old);
+  const canProbe = open && !blocked && !endpoint_id.trim() && !referencePending(f);
+  const autoReady = canProbe && active && !attempted && autoCheckable(f, old, descriptor);
   const autoCheck = autoReady && !urlTyping;
   const found = discovery && !discovery.running ? discovery.found : null;
 
@@ -96,7 +98,7 @@ export function useGatewayProbes({
     const controller = new AbortController();
     testRequest.current = controller;
     setConnectionTest({ running: true });
-    const result = await testGateway(probe, stored, modelToTest, controller.signal);
+    const result = await testGateway(probe, stored, modelToTest, controller.signal, descriptor);
     if (controller.signal.aborted) return;
     setConnectionTest({ running: false, result });
     // A model list may answer without validating the key, so only a passing test determines Automatic.
@@ -112,7 +114,7 @@ export function useGatewayProbes({
     discoveryRequest.current = controller;
     testAfter.current = check ? controller : null;
     setDiscovery({ running: true });
-    const result = await discoverProvider(probe, stored, controller.signal);
+    const result = await discoverProvider(probe, stored, controller.signal, descriptor);
     if (controller.signal.aborted) return;
     const list = result.models;
     if (list) setF((current) => {

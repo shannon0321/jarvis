@@ -885,7 +885,8 @@ describe("basics", () => {
       expect(hint()).toBe(dropped);
       for (const [kind, want] of [
         ["Codex", "Responses 兼容 API 的基础地址，按填写的原样使用（大多以 /v1 结尾）。"],
-        ["Antigravity", "Gemini 兼容 API 的基础地址，按填写的原样使用。"],
+        ["Antigravity", "Chat Completions 兼容 API 的基础地址。"],
+        ["Google GenAI", "Google GenAI 兼容 API 的基础地址（例如 https://generativelanguage.googleapis.com）。"],
         ["直接 API", dropped],
         ["OpenAI Responses", "Responses 兼容 API 的基础地址。"],
         ["Chat Completions", "Chat Completions 兼容 API 的基础地址。"],
@@ -1324,15 +1325,15 @@ describe("headers", () => {
 
   const RUNTIMES: Runtime[] = [
     { id: "claude", label: "Claude Code", kind: "launcher", agent: "claude", api: "messages", hint: "headers_runtime_claude" },
-    { id: "codex", label: "Codex", kind: "launcher", agent: "codex", api: "messages", hint: "headers_runtime_codex" },
-    { id: "agy", label: "Antigravity", kind: "launcher", agent: "agy", api: "messages", hint: "headers_runtime_agy" },
+    { id: "codex", label: "Codex", kind: "launcher", agent: "codex", api: "responses", hint: "headers_runtime_codex" },
+    { id: "agy", label: "Antigravity", kind: "launcher", agent: "agy", api: "chat", hint: "headers_runtime_agy" },
     { id: "messages", label: "Anthropic Messages", kind: "api", api: "messages", hint: "headers_runtime_direct" },
     { id: "responses", label: "OpenAI Responses", kind: "api", api: "responses", hint: "headers_runtime_direct" },
     { id: "chat", label: "Chat Completions", kind: "api", api: "chat", hint: "headers_runtime_direct" },
   ];
 
-  // Codex is supported through env_http_headers; Antigravity has no arbitrary-header launch channel.
-  const CONNECT_CASES = RUNTIMES.filter((r) => r.id === "claude" || r.id === "codex" || r.kind === "api");
+  // All built-in runtimes (Claude Code, Codex, Antigravity native gateway, and Direct API) support custom request headers.
+  const CONNECT_CASES = RUNTIMES;
 
   const HEADER = "X-Custom-Header: example-value";
 
@@ -1502,7 +1503,7 @@ describe("headers", () => {
       expect(probes("discover")[0]!.body).toMatchObject({ headers: HEADER, api: runtime.api });
       await resolve(probes("discover")[0]!);
       expect(probes("test")).toHaveLength(1);
-      expect(probes("test")[0]!.body).toMatchObject({ headers: HEADER, model: runtime.id === "codex" ? "gpt-5.4" : "m1" });
+      expect(probes("test")[0]!.body).toMatchObject({ headers: HEADER, model: "m1" });
       await resolve(probes("test")[0]!);
 
       // The same draft, not a stale pre-header connection, is used by both manual operations too.
@@ -1624,16 +1625,7 @@ describe("headers", () => {
       expect(pending).toHaveLength(0);
     });
 
-    it.each(RUNTIMES.filter((r) => r.id === "agy"))("$label cannot report a misleading successful header-dependent model check", async (runtime) => {
-      await startNew(runtime);
-      typeHeaders(HEADER);
-      expect(headersText()).toContain(t(`settings-providerwizard.${runtime.hint}`));
-      expect(button("settings-providerwizard.test").disabled).toBe(true);
-      await advance(AUTO * 3);
-      expect(pending).toHaveLength(0);
-    });
-
-    it("Antigravity keeps saved names and the explicit removal action visible beside its limitation", async () => {
+    it("Antigravity keeps saved names and supports explicit header removal on Connect", async () => {
       const runtime = RUNTIMES.find((r) => r.id === "agy")!;
       await draw(existingFor(runtime, true));
       expect(headersText()).toContain(t("settings-providerwizard.headers_runtime_agy"));

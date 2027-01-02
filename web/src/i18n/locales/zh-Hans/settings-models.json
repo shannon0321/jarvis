@@ -59,5 +59,13 @@
   "all_uses": "各处用的模型",
   "builtin": "{agent} 自带",
   "on_computers_other": "{count} 台电脑",
-  "none_fit": "还没有能做这件事的模型"
+  "none_fit": "还没有能做这件事的模型",
+  "shared_endpoints": "共享网关",
+  "add_endpoint": "新增网关",
+  "bind_cli": "绑定 CLI",
+  "bind_another_cli": "绑定其他 CLI",
+  "endpoint_empty": "还没有共享网关。添加一次地址与 Key，即可复用给 Claude Code、Codex、Antigravity 或其他 CLI。",
+  "endpoint_in_use_delete": "请先删除所有绑定到此网关的 CLI，再删除网关。",
+  "delete_endpoint": "删除",
+  "confirm_delete_endpoint": "删除这个共享网关？"
 }
