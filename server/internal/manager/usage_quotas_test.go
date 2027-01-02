@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 )
 
 type fakeQuotaAssistant struct {
+	mu        sync.Mutex
 	launchers []assistant.QuotaLauncherInfo
 	known     bool
 	entries   map[string]models.QuotaEntry
@@ -27,7 +29,9 @@ func (f *fakeQuotaAssistant) QuotaLaunchers(context.Context) ([]assistant.QuotaL
 }
 
 func (f *fakeQuotaAssistant) ReadLauncherQuota(_ context.Context, name, _ string, _ bool) (models.QuotaEntry, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, name)
+	f.mu.Unlock()
 	if err, ok := f.errs[name]; ok {
 		return models.QuotaEntry{}, err
 	}
@@ -64,6 +68,7 @@ func TestReadLauncherQuotasAutoWiresUsageAndQuotaExtensionsAndSkipsUnmatched(t *
 		},
 	}
 
+	var usageMu sync.Mutex
 	var usageQueries []string
 	ext := extUsageAdapter{
 		matching: func(base string) (string, string, bool) {
@@ -76,7 +81,9 @@ func TestReadLauncherQuotasAutoWiresUsageAndQuotaExtensionsAndSkipsUnmatched(t *
 			return base == "https://quota.example.com/v1"
 		},
 		query: func(_ context.Context, id, launcher string) ([]byte, error) {
+			usageMu.Lock()
 			usageQueries = append(usageQueries, id+":"+launcher)
+			usageMu.Unlock()
 			return json.RawMessage(`{"accounts":[
 				{"provider":"claude","name":"Seat 1","windows":[{"label":"5h","used_percent":55}]},
 				{"provider":"claude","name":"Seat 2","windows":[{"label":"5h","used_percent":20}]}
