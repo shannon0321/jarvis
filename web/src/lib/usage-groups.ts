@@ -73,19 +73,29 @@ export function planNote(a: UsageAccount): string {
   return plan && !a.name.toLowerCase().includes(plan.toLowerCase()) ? plan : "";
 }
 
-export const windowKey = (w: UsageWindow) => `${w.label}:${w.window_minutes}:${w.model ?? ""}`;
+export const windowKey = (w: UsageWindow) => `${w.group ?? ""}:${w.label}:${w.window_minutes}:${w.model ?? ""}:${w.title ?? ""}`;
 
 /** The longest stretch the reset timeline shows: windows resetting later are drawn to its end. */
 const TIMELINE_CAP_MS = 7 * 24 * 3600_000;
 
-/** The windows of one account, in the order a card lists them: the plan's own 5h, then 7d, then the other plan windows
- *  by length, and last the per-model allowances (by length too). */
+/** The windows of one account, in the order a card lists them: ungrouped plan/budget windows come first (5h, 7d, others,
+ *  per-model), followed by named extension/gateway pool groups in their first-seen group order, sorted within each group. */
 export function sortedWindows(a: Pick<UsageAccount, "windows">): UsageWindow[] {
+  const groupOrder = new Map<string, number>([["", -1]]);
+  for (const w of a.windows) {
+    const g = w.group ?? "";
+    if (!groupOrder.has(g)) groupOrder.set(g, groupOrder.size);
+  }
   const rank = (w: UsageWindow) => {
     const m = windowMinutes(w);
-    return (w.model ? 2e6 : 0) + (m === 300 ? 0 : m === 10080 ? 1 : 2 + m);
+    return (w.model ? 2e6 : 0) + (m === 300 ? 0 : m === 10080 ? 1 : m > 0 ? 2 + m : 1e6);
   };
-  return [...a.windows].sort((x, y) => rank(x) - rank(y));
+  return [...a.windows].sort((x, y) => {
+    const gx = groupOrder.get(x.group ?? "") ?? -1;
+    const gy = groupOrder.get(y.group ?? "") ?? -1;
+    if (gx !== gy) return gx - gy;
+    return rank(x) - rank(y);
+  });
 }
 
 /** When an account's plan 7d window resets, in ms; Infinity without one (or without a reset time): those sort last. */

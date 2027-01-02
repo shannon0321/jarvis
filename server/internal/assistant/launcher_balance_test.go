@@ -77,6 +77,46 @@ func TestLauncherBalancesKeepsAGenuineZero(t *testing.T) {
 	}
 }
 
+func TestLauncherBalancesReadsOfficialMoonshotKimiCNAndAI(t *testing.T) {
+	s, mux := launcherTestService(t)
+	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers",
+		`{"name":"kimi-cn","display_name":"Kimi CN","preset":"builtin/kimi","base_url":"https://api.moonshot.cn/anthropic","model":"kimi-k3.1-pro","api_key":"`+fakeKey+`"}`); code != 200 {
+		t.Fatal(code, raw)
+	}
+	// Same key on api.moonshot.ai (.ai vs .cn) must still be polled separately, and both share one consistent provider ID.
+	if code, raw := launcherCall(t, mux, "POST", "/api/v1/launchers",
+		`{"name":"kimi-ai","display_name":"Kimi Global","base_url":"https://api.moonshot.ai/v1","model":"kimi-k3.1-pro","api_key":"`+fakeKey+`"}`); code != 200 {
+		t.Fatal(code, raw)
+	}
+	interceptProbe(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.String() {
+		case "https://api.moonshot.cn/v1/users/me/balance":
+			return probeResponse(r, 200, `{"code":0,"data":{"available_balance":49.59195,"voucher_balance":0,"cash_balance":49.59195},"status":true}`), nil
+		case "https://api.moonshot.ai/v1/users/me/balance":
+			return probeResponse(r, 200, `{"code":0,"data":{"available_balance":-1.2,"voucher_balance":0,"cash_balance":-1.2},"status":true}`), nil
+		default:
+			t.Errorf("unexpected balance URL: %s", r.URL.String())
+			return probeResponse(r, 404, `{}`), nil
+		}
+	})
+	accounts, known := s.LauncherBalances(context.Background())
+	if !known || len(accounts) != 2 {
+		t.Fatalf("known=%v accounts=%+v", known, accounts)
+	}
+	byName := map[string]proto.UsageAccount{}
+	for _, a := range accounts {
+		byName[a.Name] = a
+	}
+	cn := byName["Kimi CN"]
+	if cn.Provider != "moonshot" || !cn.BalanceAccount || cn.Balance == nil || cn.Balance.Amount != "49.59" || cn.Balance.Currency != "CNY" || len(cn.Launchers) != 1 || cn.Launchers[0] != "kimi-cn" {
+		t.Errorf("kimi-cn = %+v", cn)
+	}
+	ai := byName["Kimi Global"]
+	if ai.Provider != "moonshot" || !ai.BalanceAccount || ai.Balance == nil || ai.Balance.Amount != "0.00" || ai.Balance.Currency != "USD" || len(ai.Launchers) != 1 || ai.Launchers[0] != "kimi-ai" {
+		t.Errorf("kimi-ai = %+v", ai)
+	}
+}
+
 // A failed read is a problem code, never a made-up zero.
 func TestLauncherBalancesReportsFailures(t *testing.T) {
 	for _, tc := range []struct {

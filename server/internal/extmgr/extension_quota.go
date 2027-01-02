@@ -46,6 +46,74 @@ func hostMatches(host string, patterns []string) bool {
 	return false
 }
 
+// MatchingUsageExtension returns the ID and display name of the best running usage extension (contributes.usage with
+// launcher_keys granted) matching base's host, host-specific matches before wildcard ones.
+func (h *Manager) MatchingUsageExtension(base string) (extID, extName string, ok bool) {
+	if h == nil || !h.startedNow() || h.extensions == nil {
+		return "", "", false
+	}
+	root, err := quota.Root(base)
+	if err != nil {
+		return "", "", false
+	}
+	var fallbackID, fallbackName string
+	for _, p := range h.extensions.reg.Snapshots() {
+		if !p.Record.Enabled || p.Problem != "" || !p.Record.Granted.LauncherKeys {
+			continue
+		}
+		hp := h.extensions.get(p.Record.ID)
+		if hp == nil || hp.proc == nil {
+			continue
+		}
+		for _, u := range p.Manifest.Usages() {
+			name := u.Name
+			if name == "" {
+				name = p.Manifest.Name
+			}
+			if len(u.Hosts) == 0 {
+				if fallbackID == "" {
+					fallbackID, fallbackName = p.Record.ID, name
+				}
+				continue
+			}
+			if hostMatches(root.Hostname(), u.Hosts) {
+				return p.Record.ID, name, true
+			}
+		}
+	}
+	if fallbackID != "" {
+		return fallbackID, fallbackName, true
+	}
+	return "", "", false
+}
+
+// HasQuotaExtension reports whether any running quota extension (contributes.quota with launcher_keys granted) can
+// read the gateway at base, so background sidebar polling skips gateways without a matching extension.
+func (h *Manager) HasQuotaExtension(base string) bool {
+	if h == nil || !h.startedNow() || h.extensions == nil {
+		return false
+	}
+	root, err := quota.Root(base)
+	if err != nil {
+		return false
+	}
+	for _, p := range h.extensions.reg.Snapshots() {
+		if !p.Record.Enabled || p.Problem != "" || !p.Record.Granted.LauncherKeys {
+			continue
+		}
+		hp := h.extensions.get(p.Record.ID)
+		if hp == nil || hp.proc == nil {
+			continue
+		}
+		for _, q := range p.Manifest.Quotas() {
+			if len(q.Hosts) == 0 || hostMatches(root.Hostname(), q.Hosts) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // quota asks the quota plugins about the gateway at base in turn — those naming its host first, then those that read
 // any — until one answers; quota.ErrUnsupported when none does.
 func (ps *extensions) quota(ctx context.Context, base, tz string, send quotaSender) (quota.Report, error) {

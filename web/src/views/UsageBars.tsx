@@ -3,7 +3,7 @@
 // behind an even pace. Hidden when there are no readings or unconnected providers.
 import { type ComponentType, useEffect, useId, useRef, useState } from "react";
 import { t as tr } from "../i18n";
-import { fullest, isBalanceAccount, isCritical, isWarn, liveAccounts, selectSidebarUsageAccounts, sourceNames, usageProvider, usePinnedUsageAccounts, useUsageWindows, type UnconnectedProvider, type UsageAccount } from "../lib/usage-windows";
+import { fullest, isBalanceAccount, isCritical, isWarn, liveAccounts, selectSidebarUsageAccounts, sourceNames, unconnectedMarkAgent, usageProvider, usePinnedUsageAccounts, useUsageWindows, type UnconnectedProvider, type UsageAccount } from "../lib/usage-windows";
 import { AgentMark } from "../ui/AgentMark";
 import { cx } from "../ui/atoms";
 import { Chevron } from "../ui/icons/IconTurn";
@@ -58,7 +58,7 @@ export function Meter({ used, expected, protect, label, tall, line }: { used: nu
 
 /** The account nearest its limit, for the dock, which has room for one. */
 export function useNearestLimit(): { name: string; agent: string; used: number; label: string } | undefined {
-  const [a] = liveAccounts(useUsageWindows()).filter((x) => !isBalanceAccount(x)).sort((x, y) => fullest(y) - fullest(x));
+  const [a] = liveAccounts(useUsageWindows()).filter((x) => !isBalanceAccount(x) && x.windows.length > 0).sort((x, y) => fullest(y) - fullest(x));
   return a && { name: a.name, agent: usageProvider(a.provider), used: fullest(a), label: tr("usage.used_label", { name: a.name, percent: shown(fullest(a)) }) };
 }
 
@@ -139,6 +139,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
         <span ref={rowRef} className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden py-1">
           {shownAccounts.map((a) => {
             if (isBalanceAccount(a)) return <BalanceSummary key={a.id} a={a} />;
+            if (a.windows.length === 0) return <NoticeSummary key={a.id} a={a} />;
             const used = fullest(a);
             const from = sourceNames(a);
             const label = tr("usage.used_label", { name: a.name, percent: shown(used) });
@@ -156,7 +157,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now }: { 
           })}
           {shownUnconnected.map((p) => (
             <span key={p.id} data-usage-unconnected={p.id} className={cx(WORDS, NO_METER, "shrink-0 px-1 text-ink-3")} title={`${p.title} · ${tr("usage.not_connected")}`}>
-              <AgentMark agent={p.agent} label={p.title} decorative size={13} />
+              <AgentMark agent={unconnectedMarkAgent(p)} label={p.title} decorative size={13} />
               <span className="sr-only">{p.title} · {tr("usage.not_connected")}</span>
               <span aria-hidden className={VALUE}>—</span>
             </span>
@@ -185,6 +186,20 @@ function BalanceSummary({ a }: { a: UsageAccount }) {
       <span className={cx("truncate text-submeta font-medium tabular-nums", a.stale ? "text-ink-3" : !a.balance || Number(a.balance.amount) === 0 ? "text-orange" : "text-ink")}>
         {a.balance ? `${a.balance.currency} ${a.balance.amount}`.trim() : "—"}
       </span>
+    </span>
+  );
+}
+
+/** A gateway or extension account with no numeric windows (for example unlimited key or a status note). */
+function NoticeSummary({ a }: { a: UsageAccount }) {
+  const detail = a.headline?.trim() || a.notice?.trim() || "";
+  const showStale = Boolean(a.stale) && (a.windows.length > 0 || Boolean(a.balance) || !a.problem);
+  const hint = [a.name, detail, showStale ? tr("usage.stale_title") : ""].filter(Boolean).join(" · ");
+  return (
+    <span data-usage-summary={a.id} data-stale={a.stale ? "" : undefined} className={cx("shrink-0 px-1", NO_METER, WORDS)} title={hint}>
+      <AgentMark agent={usageProvider(a.provider)} label={a.name} decorative size={13} />
+      <span className="sr-only">{hint}</span>
+      <span aria-hidden className={cx(VALUE, a.problem ? "text-attention" : "text-ink-3")}>—</span>
     </span>
   );
 }

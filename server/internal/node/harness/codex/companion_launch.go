@@ -39,11 +39,12 @@ type Profile struct {
 
 // Launch is the process specification handed to the node's process supervisor.
 type Launch struct {
-	Profile string
-	Program string
-	Args    []string
-	Env     []string
-	Cwd     string
+	Profile     string
+	CatalogHome string
+	Program     string
+	Args        []string
+	Env         []string
+	Cwd         string
 }
 
 type Spawner interface {
@@ -92,13 +93,13 @@ func (r *Runtime) launch(profile Profile, cwd string, session *proto.Session, ti
 	argv := append(slices.Clone(profile.Args), overrides...)
 	argv = append(argv, "app-server", "--stdio")
 	if profile.Shell != "" {
-		return Launch{Profile: profile.Name, Program: profile.Shell, Args: append([]string{"-ic", profile.Command, "persona"}, argv...), Env: env, Cwd: cwd}
+		return Launch{Profile: profile.Name, CatalogHome: profile.CatalogHome, Program: profile.Shell, Args: append([]string{"-ic", profile.Command, "persona"}, argv...), Env: env, Cwd: cwd}
 	}
 	cli := profile.Command
 	if cli == "" {
 		cli = r.executable()
 	}
-	return Launch{Profile: profile.Name, Program: cli, Args: argv, Env: env, Cwd: cwd}
+	return Launch{Profile: profile.Name, CatalogHome: profile.CatalogHome, Program: cli, Args: argv, Env: env, Cwd: cwd}
 }
 
 // ExecSpawner runs the companion in its own process group. The node calls

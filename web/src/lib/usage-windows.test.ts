@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initI18n } from "../i18n";
 import { balanceEmpty, balanceText } from "./usage-balance";
-import { fullest, isBalanceAccount, isCritical, isWarn, liveAccounts, parsePinnedUsageAccounts, providerTitle, sampleAge, selectSidebarUsageAccounts, sourceNames, topAccounts, windowMinutes, type UsageAccount, type UsageWindow } from "./usage-windows";
+import { fullest, fullestWindow, isBalanceAccount, isCritical, isWarn, liveAccounts, parsePinnedUsageAccounts, providerTitle, sampleAge, selectSidebarUsageAccounts, sourceNames, topAccounts, unconnectedMarkAgent, windowMinutes, type UsageAccount, type UsageWindow } from "./usage-windows";
 import { accountPace, countdown, groupByDevice, groupByProvider, pace, planNote, providerTimeline, remainingText, resetLabel, sortedWindows, sortForCard, timelinePosition, windowKey } from "./usage-groups";
 
 const NOW = new Date(2026, 10, 5, 10, 0, 0).getTime(); // local time, so same-day checks do not depend on the zone
@@ -393,5 +393,70 @@ describe("provider cards and the reset timeline (#13173)", () => {
     expect(remainingText(1.5 * H)).toBe("1.5 小时");
     expect(remainingText(50 * H)).toBe("2 天 2 小时");
     expect(remainingText(48 * H)).toBe("2 天");
+  });
+});
+
+describe("all model providers: Kimi balance, notice-only gateway quotas and grouped windows", () => {
+  it("recognizes Kimi prepaid balances alongside DeepSeek and keeps notice-only gateway accounts live", () => {
+    const kimi: UsageAccount = { id: "kimi-bal", provider: "kimi", name: "Kimi", windows: [], sampled_at: at(-30_000), balance: { amount: "49.59", currency: "CNY" }, launchers: ["kimi"] };
+    const kimiFailed: UsageAccount = { id: "kimi-err", provider: "kimi", name: "Kimi", windows: [], balance_account: true, sampled_at: at(-30_000), problem: "unreachable", launchers: ["kimi-2"] };
+    const noticeOnly: UsageAccount = { id: "gw-unlim", provider: "team-gw", name: "Team Gateway", windows: [], sampled_at: at(-30_000), notice: "Unlimited key", sources: ["Team Gateway"], launchers: ["team-gw"] };
+    const codex = account("codex", 65, { provider: "codex", name: "Codex Pro" });
+
+    const live = liveAccounts([kimi, kimiFailed, noticeOnly, codex], NOW);
+    expect(live.map((a) => a.id)).toEqual(["kimi-bal", "kimi-err", "gw-unlim", "codex"]);
+    expect(isBalanceAccount(kimi)).toBe(true);
+    expect(isBalanceAccount(kimiFailed)).toBe(true);
+    expect(isBalanceAccount(noticeOnly)).toBe(false);
+    expect(topAccounts(live, 4).map((a) => a.id)).toEqual(["codex"]);
+    expect(selectSidebarUsageAccounts(live, []).map((a) => a.id)).toEqual(["codex", "kimi-bal", "kimi-err", "gw-unlim"]);
+    expect(providerTitle("glm")).toBe("GLM");
+    expect(providerTitle("minimax")).toBe("MiniMax");
+    expect(providerTitle("openai")).toBe("OpenAI");
+  });
+
+  it("preserves gateway pool group order, puts ungrouped windows before groups, and distinguishes grouped window keys", () => {
+    const wUngrouped: UsageWindow = { label: "30d", window_minutes: 43200, used_percent: 62, title: "Monthly budget" };
+    const wA: UsageWindow = { label: "7d", window_minutes: 10080, used_percent: 25, group: "Pool B", title: "Weekly budget" };
+    const wB: UsageWindow = { label: "5h", window_minutes: 300, used_percent: 60, group: "Pool A" };
+    const wC: UsageWindow = { label: "7d", window_minutes: 10080, used_percent: 10, group: "Pool A" };
+    expect(windowKey(wA)).not.toBe(windowKey(wC));
+    const ordered = sortedWindows({ windows: [wA, wC, wUngrouped, wB] });
+    expect(ordered.map((w) => `${w.group ?? ""}:${w.label}`)).toEqual([":30d", "Pool B:7d", "Pool A:5h", "Pool A:7d"]);
+  });
+
+  it("picks the fullest window consistently with fullest() and keeps real CLI marks for wrapper aliases", () => {
+    const a: UsageAccount = {
+      id: "gw",
+      provider: "team-relay",
+      name: "Team Relay",
+      sampled_at: at(-10_000),
+      windows: [
+        win("5h", 300, 35, 3 * H),
+        win("30d", 43200, 62, 12 * 24 * H),
+      ],
+    };
+    const best = fullestWindow(a);
+    expect(best?.label).toBe("30d");
+    expect(best?.used_percent).toBe(fullest(a));
+
+    expect(unconnectedMarkAgent({ id: "sonnetcc", title: "sonnetcc", agent: "claude" })).toBe("claude");
+    expect(unconnectedMarkAgent({ id: "claude-work", title: "claude-work", agent: "claude" })).toBe("claude");
+    expect(unconnectedMarkAgent({ id: "codex-team", title: "codex-team", agent: "codex" })).toBe("codex");
+    expect(unconnectedMarkAgent({ id: "minimax", title: "MiniMax", agent: "claude" })).toBe("minimax");
+    expect(unconnectedMarkAgent({ id: "kimi-cn", title: "Kimi CN", agent: "claude" })).toBe("kimi");
+    expect(providerTitle("moonshot")).toBe("Moonshot");
+
+    const failedFirstRead: UsageAccount = {
+      id: "gw-err",
+      provider: "work-gw",
+      name: "Work Gateway",
+      sampled_at: at(-10_000),
+      windows: [],
+      problem: "rejected",
+      stale: true,
+      launchers: ["work-gw"],
+    };
+    expect(liveAccounts([failedFirstRead], NOW).map((x) => x.id)).toEqual(["gw-err"]);
   });
 });

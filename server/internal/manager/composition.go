@@ -347,8 +347,32 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		},
 		DialRelay: dialRelay,
 		Connected: connected,
-		// The official DeepSeek launchers' prepaid balances (#11825): the manager holds their sealed keys.
-		LauncherBalances: func(ctx context.Context) ([]proto.UsageAccount, bool) { return svc.LauncherBalances(ctx) },
+		// Official prepaid balances (DeepSeek, Moonshot / Kimi): the manager holds their sealed keys.
+		LauncherBalances: func(ctx context.Context) ([]proto.UsageAccount, bool) {
+			if svc == nil {
+				return nil, false
+			}
+			return svc.LauncherBalances(ctx)
+		},
+		// Gateway launcher quotas through installed usage or quota extensions. Wait for ext.Started() so startup does
+		// not race with extmgr initialization or burn a 5-minute poll interval before extensions are running.
+		LauncherQuotas: func(ctx context.Context, skipUsageExtensions map[string]bool) ([]devices.LauncherQuotaGroup, bool) {
+			if svc == nil || ext == nil {
+				return nil, false
+			}
+			select {
+			case <-ext.Started():
+			case <-ctx.Done():
+				return nil, false
+			}
+			return readLauncherQuotas(ctx, svc, extUsageAdapter{
+				matching: ext.MatchingUsageExtension,
+				hasQuota: ext.HasQuotaExtension,
+				query: func(ctx context.Context, id, launcher string) ([]byte, error) {
+					return ext.UsageQuery(ctx, id, launcher)
+				},
+			}, skipUsageExtensions, time.Now())
+		},
 		// Usage sources of type extension (#12402): the extensions are made below; ext is read when a source is due.
 		UsageExtension: func(ctx context.Context, id, launcher string) (json.RawMessage, error) {
 			if ext == nil {

@@ -627,3 +627,250 @@ func TestUsagePollReadsSampleTimesOnTheNodesClock(t *testing.T) {
 		t.Fatalf("a slow clock made a fresh sample stale: %+v", got)
 	}
 }
+
+// Cold-start regression test: polling while computers are still connecting (or before the computer list arrives, or
+// while background quota pollers are warming) must NEVER poison the 30s cache with an empty list.
+func TestUsagePollDoesNotCacheColdStartEmptyWhileMachinesConnectOrWarming(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(4 * time.Hour)
+	var polls atomic.Int32
+	ask := func(context.Context) (proto.UsageSnapshot, error) {
+		polls.Add(1)
+		return proto.UsageSnapshot{
+			Enabled:     true,
+			CollectedAt: now,
+			Accounts: []proto.UsageNodeAccount{{
+				SourceKey: "runtime:agy",
+				UsageAccount: proto.UsageAccount{
+					Provider: "agy", Name: "Antigravity", SampledAt: now,
+					Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 18, ResetsAt: &reset, Model: "Gemini Models"}},
+				},
+			}},
+		}, nil
+	}
+
+	var u usageWindowsHub
+	// 1. Before any machines are configured: empty result must not be cached.
+	if got := u.poll(t.Context(), nil, now); len(got) != 0 {
+		t.Fatalf("before config = %+v, want empty", got)
+	}
+	// 2. Machine configured but still connecting (online: false): empty result must not be cached.
+	offline := usageSource{id: "box", name: "Box", online: false, ask: ask}
+	if got := u.poll(t.Context(), []usageSource{offline}, now.Add(time.Second)); len(got) != 0 {
+		t.Fatalf("while offline = %+v, want empty", got)
+	}
+	// 3. Machine connects 2s later (well within usageHubFresh): next poll immediately reads it without needing ?refresh=1.
+	online := usageSource{id: "box", name: "Box", online: true, ask: ask}
+	got := u.poll(t.Context(), []usageSource{online}, now.Add(2*time.Second))
+	if len(got) != 1 || got[0].Provider != "agy" || polls.Load() != 1 {
+		t.Fatalf("after machine connected = %+v (polls=%d), want 1 agy account", got, polls.Load())
+	}
+
+	// 4. While a background poller is still warming, an empty poll with online machines must not cache empty either.
+	warming := true
+	var lqAccounts []proto.UsageAccount
+	u2 := usageWindowsHub{
+		warming:        func() bool { return warming },
+		launcherQuotas: func(time.Time) []proto.UsageAccount { return lqAccounts },
+	}
+	emptyOnline := usageSource{id: "box", name: "Box", online: true, ask: func(context.Context) (proto.UsageSnapshot, error) {
+		return proto.UsageSnapshot{Enabled: true, CollectedAt: now}, nil
+	}}
+	if got := u2.poll(t.Context(), []usageSource{emptyOnline}, now); len(got) != 0 {
+		t.Fatalf("while warming = %+v", got)
+	}
+	warming = false
+	lqAccounts = []proto.UsageAccount{{
+		Provider: "team-gw", Name: "Team Gateway", SampledAt: now, Pass: true, Origin: "launcher-quota:work",
+		Launchers: []string{"work"}, Sources: []string{"Team Gateway"},
+		Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 35, ResetsAt: &reset}},
+	}}
+	if got := u2.poll(t.Context(), []usageSource{emptyOnline}, now.Add(time.Second)); len(got) != 1 || got[0].Provider != "team-gw" {
+		t.Fatalf("after warming finished = %+v, want team-gw account", got)
+	}
+}
+
+func TestUsageEventInvalidatesCachedSnapshotAndLauncherQuotaPollerRetainsLastGood(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(3 * time.Hour)
+	d, _, m := machineDevices(t)
+	d.usageWin.mu.Lock()
+	d.usageWin.merged, d.usageWin.at = []proto.UsageAccount{}, now
+	d.usageWin.mu.Unlock()
+
+	m.onEvent(proto.EventUsageWindowsChanged, json.RawMessage(`{}`))
+	d.usageWin.mu.Lock()
+	at := d.usageWin.at
+	d.usageWin.mu.Unlock()
+	if !at.IsZero() {
+		t.Fatalf("EventUsageWindowsChanged did not invalidate cache: at=%v", at)
+	}
+
+	step := 0
+	var q usageLauncherQuotas
+	q.init(func(context.Context, map[string]bool) ([]LauncherQuotaGroup, bool) {
+		switch step {
+		case 0:
+			return []LauncherQuotaGroup{{
+				Key: "ext-auto:pool:team",
+				Accounts: []proto.UsageAccount{
+					{
+						Provider: "claude", Name: "Seat A", SampledAt: now, Pass: true, Origin: "ext-auto:pool:team#0",
+						Launchers: []string{"team"}, Sources: []string{"Pool"},
+						Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 40, ResetsAt: &reset}},
+					},
+					{
+						Provider: "claude", Name: "Seat B", SampledAt: now, Pass: true, Origin: "ext-auto:pool:team#1",
+						Launchers: []string{"team"}, Sources: []string{"Pool"},
+						Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 15, ResetsAt: &reset}},
+					},
+				},
+			}}, true
+		case 1:
+			// Transient error retains ALL seats in the multi-account group marked stale with Problem.
+			return []LauncherQuotaGroup{{Key: "ext-auto:pool:team", Problem: "unreachable"}}, true
+		default:
+			// Mid-poll context cancellation marks Skipped=true and retains cached seats untouched.
+			return []LauncherQuotaGroup{{Key: "ext-auto:pool:team", Skipped: true}}, true
+		}
+	}, nil, nil, nil, nil)
+
+	q.pollDue(t.Context(), now)
+	first := q.accounts(now)
+	if len(first) != 2 || first[0].Problem != "" || first[1].Problem != "" {
+		t.Fatalf("first poll = %+v, want 2 healthy seats", first)
+	}
+	step = 1
+	q.pollDue(t.Context(), now.Add(usageBalancePoll))
+	kept := q.accounts(now.Add(usageBalancePoll))
+	if len(kept) != 2 || kept[0].Problem != "unreachable" || !kept[0].Stale || kept[1].Problem != "unreachable" || !kept[1].Stale {
+		t.Fatalf("failed refresh lost seats in multi-account group: %+v", kept)
+	}
+	step = 2
+	q.pollDue(t.Context(), now.Add(2*usageBalancePoll))
+	skipped := q.accounts(now.Add(2 * usageBalancePoll))
+	if len(skipped) != 2 {
+		t.Fatalf("skipped refresh dropped cached seats: %+v", skipped)
+	}
+
+	// First-read failure on an auto-wired gateway with a failure row retains the stale failure row instead of dropping it.
+	var qFirstFail usageLauncherQuotas
+	qFirstFail.init(func(context.Context, map[string]bool) ([]LauncherQuotaGroup, bool) {
+		return []LauncherQuotaGroup{{
+			Key:     "launcher-quota:work",
+			Problem: "rejected",
+			Accounts: []proto.UsageAccount{{
+				Provider: "work", Name: "Work Gateway", Launchers: []string{"work"}, Pass: true, Origin: "launcher-quota:work#0",
+			}},
+		}}, true
+	}, nil, nil, nil, nil)
+	qFirstFail.pollDue(t.Context(), now)
+	firstFail := qFirstFail.accounts(now)
+	if len(firstFail) != 1 || firstFail[0].Problem != "rejected" || !firstFail[0].Stale || len(firstFail[0].Launchers) != 1 || firstFail[0].Launchers[0] != "work" {
+		t.Fatalf("first-read failure row = %+v, want 1 stale rejected row", firstFail)
+	}
+}
+
+func TestUsageLauncherQuotasWaitsForExtensionReadinessAndHonorsConfigDisable(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(3 * time.Hour)
+
+	ready := false
+	var q usageLauncherQuotas
+	var g usageGateways
+	off := false
+	g.init(UsageConfig{Sources: []UsageSourceConfig{{ID: "s1", Name: "Disabled Ext", Type: "extension", Extension: "pool", Launcher: "disabled-launcher", Enabled: &off}}}, nil, nil)
+	g.onConfig = q.configChanged
+
+	var sawSkip map[string]bool
+	q.init(func(_ context.Context, skip map[string]bool) ([]LauncherQuotaGroup, bool) {
+		sawSkip = skip
+		if !ready {
+			return nil, false
+		}
+		return []LauncherQuotaGroup{{
+			Key: "launcher-quota:team",
+			Accounts: []proto.UsageAccount{{
+				Provider: "team-gw", Name: "Team", SampledAt: now, Pass: true, Origin: "launcher-quota:team",
+				Launchers: []string{"team"}, Sources: []string{"Team"},
+				Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 25, ResetsAt: &reset}},
+			}},
+		}}, true
+	}, g.explicitExtensions, g.enabled, nil, nil)
+
+	// Before extensions start (known=false), warming stays true and lastTry is not locked for 5m.
+	q.pollDue(t.Context(), now)
+	if !q.warming() {
+		t.Fatal("warming turned false after known=false before extensions started")
+	}
+	if !sawSkip["pool\x00disabled-launcher"] {
+		t.Fatalf("disabled explicit extension source not included in skip map: %v", sawSkip)
+	}
+
+	// Immediately once extensions are ready (1 second later, well within 5m), poll succeeds.
+	ready = true
+	q.pollDue(t.Context(), now.Add(time.Second))
+	if q.warming() || len(q.accounts(now.Add(time.Second))) != 1 {
+		t.Fatalf("after extensions ready: warming=%v accounts=%+v", q.warming(), q.accounts(now.Add(time.Second)))
+	}
+
+	// Turning usage.enabled=false immediately clears auto-wired gateway accounts.
+	g.setConfig(UsageConfig{Enabled: &off})
+	if got := q.accounts(now.Add(2 * time.Second)); len(got) != 0 {
+		t.Fatalf("usage.enabled=false kept auto-wired accounts: %+v", got)
+	}
+}
+
+func TestUsageWarmRestoreNotPrunedBeforeMachinesStartAndPreservesCodexRowID(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(4 * time.Hour)
+	digest := "abcdef0123456789"
+
+	ready := false
+	u := usageWindowsHub{sourcesReady: func() bool { return ready }}
+	u.restoreWarm(map[string]warmUsage{
+		"box": {
+			At: now.Add(-10 * time.Second),
+			Accounts: []proto.UsageNodeAccount{{
+				SourceKey: digest,
+				UsageAccount: proto.UsageAccount{
+					Provider: "codex", Name: "Codex Pro", SampledAt: now.Add(-10 * time.Second),
+					Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 20, ResetsAt: &reset}},
+				},
+			}},
+		},
+	}, now)
+
+	// Poll arrives before startMachines initializes the computer list: warm snapshot must be served and NOT wiped.
+	warm := u.poll(t.Context(), nil, now)
+	if len(warm) != 1 || warm[0].Provider != "codex" || warm[0].Windows[0].UsedPercent != 20 {
+		t.Fatalf("pre-ready warm poll = %+v, want warm codex account", warm)
+	}
+	warmID := warm[0].ID
+
+	// Second pre-ready poll still has the warm snapshot (was not deleted on the first poll).
+	if again := u.poll(t.Context(), nil, now.Add(time.Second)); len(again) != 1 {
+		t.Fatalf("warm snapshot was wiped on first pre-ready poll: %+v", again)
+	}
+
+	// Once machines initialize and box answers with a live app-server sample using the same bare digest SourceKey,
+	// UsageAccount.ID stays identical (so pinned rows survive rollout -> live transitions).
+	ready = true
+	box := usageSource{id: "box", name: "Workstation", online: true, ask: func(context.Context) (proto.UsageSnapshot, error) {
+		return proto.UsageSnapshot{
+			Enabled:     true,
+			CollectedAt: now.Add(2 * time.Second),
+			Accounts: []proto.UsageNodeAccount{{
+				SourceKey: digest,
+				UsageAccount: proto.UsageAccount{
+					Provider: "codex", Name: "Codex Pro", SampledAt: now.Add(2 * time.Second), Launchers: []string{"codex"},
+					Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: 45, ResetsAt: &reset}},
+				},
+			}},
+		}, nil
+	}}
+	live := u.poll(t.Context(), []usageSource{box}, now.Add(2*time.Second))
+	if len(live) != 1 || live[0].Windows[0].UsedPercent != 45 || live[0].ID != warmID {
+		t.Fatalf("live poll = %+v (want ID %q and 45%%)", live, warmID)
+	}
+}

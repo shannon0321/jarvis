@@ -512,6 +512,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 			m.configureNode(ctx, c.peer, m.d.withOwn(ctx, m.cfg.ID, reply), true)
 		}
 		m.nodeConfigured()
+		m.d.usageWin.invalidate()
 		// Beside the list, not after it: it takes a busy computer many seconds, and nothing an open chat follows is
 		// pushed until its watch is back.
 		go m.rewatch(sctx, c.peer, slices.Sorted(maps.Keys(rewatch)), listed)

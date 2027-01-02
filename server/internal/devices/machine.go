@@ -1091,6 +1091,9 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 	case proto.EventModeRestart: // what became of a queued restart into a mode (mode_changes.go)
 		m.onModeRestart(params)
 		return // the manager's alone
+	case proto.EventUsageWindowsChanged:
+		m.d.usageWin.invalidate()
+		return // node pushed a fresh local usage snapshot; invalidate short cache without hub broadcast
 	case "claude.dirs":
 		m.rememberClaudeDirs(params)
 	case "claude.plugin": // the Persona plugin for Claude Code there changed (node/claudeplugin.go)

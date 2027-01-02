@@ -201,3 +201,13 @@ func TestGatewayHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageAndQuotaExtensionMatchersSafeBeforeRunStarts(t *testing.T) {
+	m := New(Options{Dir: t.TempDir()})
+	if id, name, ok := m.MatchingUsageExtension("https://gw.example.com/v1"); ok || id != "" || name != "" {
+		t.Fatalf("MatchingUsageExtension before Run = (%q, %q, %v), want false", id, name, ok)
+	}
+	if m.HasQuotaExtension("https://gw.example.com/v1") {
+		t.Fatal("HasQuotaExtension before Run = true, want false")
+	}
+}

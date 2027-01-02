@@ -21,14 +21,18 @@ import (
 	"golang.org/x/net/http/httpproxy"
 )
 
-// Prepaid balances (#11825): an official DeepSeek account has no
-// 5-hour or weekly rate-limit window; GET https://api.deepseek.com/user/balance reports how much money is left.
-// The manager reads it for a launcher added in Persona, whose key it already holds sealed, and only at the provider's
-// own origin (models.OfficialDeepSeekURL). A ~/.zshrc launcher's key stays on its computer, so it is never read here.
+// Prepaid balances (#11825): official prepaid API accounts (DeepSeek GET https://api.deepseek.com/user/balance and
+// Moonshot / Kimi GET https://api.moonshot.{cn,ai}/v1/users/me/balance) have no 5-hour or weekly rate-limit window;
+// their official balance routes report how much money is left.
+// The manager reads them for launchers added in Persona, whose keys it already holds sealed, and only at each
+// provider's own official origin (models.OfficialDeepSeekURL, models.OfficialMoonshotURL). A ~/.zshrc launcher's key
+// stays on its computer, so it is never read here.
 
 const (
-	// deepseekBalancePath is the provider's read-only balance route, at the API origin rather than under /anthropic.
+	// deepseekBalancePath is DeepSeek's read-only balance route, at the API origin rather than under /anthropic.
 	deepseekBalancePath = "/user/balance"
+	// moonshotBalancePath is Moonshot / Kimi's read-only balance route.
+	moonshotBalancePath = "/v1/users/me/balance"
 	// balanceBodyMost bounds one answer; the documented shape is a few hundred bytes.
 	balanceBodyMost = 64 << 10
 )
@@ -50,10 +54,50 @@ type deepseekBalanceBody struct {
 	} `json:"balance_infos"`
 }
 
-// LauncherBalances reads the balance of every official DeepSeek launcher added in Persona, one sample each. It never
-// returns a key: the account shape has no field for one, and an error is only a code. known is false when the
-// launcher list or the computers' key store could not be read, so that the caller keeps what it had rather than
-// treating every launcher as removed.
+// moonshotBalanceBody is Moonshot / Kimi's GET /v1/users/me/balance answer.
+type moonshotBalanceBody struct {
+	Data *struct {
+		AvailableBalance json.Number `json:"available_balance"`
+	} `json:"data"`
+}
+
+type balanceKind uint8
+
+const (
+	balanceNone balanceKind = iota
+	balancePrimaryOfficial
+	balanceMoonshot
+)
+
+type balanceProviderSpec struct {
+	kind     balanceKind
+	base     *url.URL
+	currency string
+}
+
+func officialBalanceProvider(baseURL string) (balanceProviderSpec, bool) {
+	if base, ok := models.OfficialDeepSeekURL(baseURL); ok {
+		return balanceProviderSpec{kind: balancePrimaryOfficial, base: base}, true
+	}
+	if base, currency, ok := models.OfficialMoonshotURL(baseURL); ok {
+		return balanceProviderSpec{kind: balanceMoonshot, base: base, currency: currency}, true
+	}
+	return balanceProviderSpec{}, false
+}
+
+// balanceProviderID assigns one consistent provider identifier per official balance vendor regardless of whether the
+// launcher was created from a preset or manually, so hidden_providers never splits across two provider names.
+func balanceProviderID(spec balanceProviderSpec) string {
+	if spec.kind == balanceMoonshot {
+		return "moonshot"
+	}
+	return ""
+}
+
+// LauncherBalances reads the balance of every supported official prepaid launcher (DeepSeek, Moonshot / Kimi) added in
+// Persona, one sample each. It never returns a key: the account shape has no field for one, and an error is only a code.
+// known is false when the launcher list or the computers' key store could not be read, so that the caller keeps what it
+// had rather than treating every launcher as removed.
 //
 // A launcher keeps a global key, per-computer keys (machine_keys), or both. Per-computer keys take precedence over
 // the global key, matching keySealedFor: when ViaMachine names the routed machine, its effective key from
@@ -75,18 +119,23 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 	}
 	type balanceReadJob struct {
 		index  int
-		base   *url.URL
+		spec   balanceProviderSpec
 		key    string
 		client *http.Client
 	}
-	seen := map[[sha256.Size]byte]bool{}   // openable keys, by the key itself
-	broken := map[[sha256.Size]byte]bool{} // sealed material that could not be opened, already reported
+	type credKey struct {
+		host   string
+		digest [sha256.Size]byte
+	}
+	seen := map[credKey]bool{}   // openable keys, by official API host + key digest
+	broken := map[credKey]bool{} // sealed material that could not be opened, already reported
 	var jobs []balanceReadJob
 	for _, l := range stored {
-		base, ok := models.OfficialDeepSeekURL(l.BaseURL)
+		spec, ok := officialBalanceProvider(l.BaseURL)
 		if !ok {
 			continue
 		}
+		host := strings.ToLower(spec.base.Host)
 		candidates := s.launcherKeyCandidates(l, machineKeys[l.Name])
 		if len(candidates) == 0 {
 			continue // no key the manager may read: nothing to ask the provider with
@@ -102,8 +151,13 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 		sample := proto.UsageAccount{
 			Provider:                "deepseek",
 			Name:                    name,
+			Launchers:               []string{l.Name},
+			BalanceAccount:          true,
 			Ref:                     "balance:" + l.Name,
 			BalanceSealedCredential: sealedCredential(sealed...),
+		}
+		if provider := balanceProviderID(spec); provider != "" {
+			sample.Provider = provider
 		}
 		// The first key that opens wins: a corrupt or unresolvable key on the first computer must not hide a usable
 		// one on the next.
@@ -123,9 +177,9 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 			// that does not open, an extension that is gone, a reference that no longer resolves), not the provider
 			// turning a key away. One row per broken key, so two launchers sharing one emit it once.
 			fresh := false
-			digests := make([][sha256.Size]byte, 0, len(candidates))
+			digests := make([]credKey, 0, len(candidates))
 			for _, c := range candidates {
-				d := sha256.Sum256([]byte(c.sealed))
+				d := credKey{host: host, digest: sha256.Sum256([]byte(c.sealed))}
 				digests = append(digests, d)
 				if !broken[d] {
 					fresh = true
@@ -144,14 +198,15 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 			accounts = append(accounts, sample)
 			continue
 		}
-		// Two launchers with one key are one account: one balance row, under the first launcher's name.
+		// Two launchers with one key on the same host are one account: one balance row, under the first launcher's name.
 		// Derive BalanceCredential from the resolved key so rotating an op:// (or other) secret reference changes the
 		// credential identity even though the sealed reference bytes stay constant.
 		digest := sha256.Sum256([]byte(key))
-		if seen[digest] {
+		ck := credKey{host: host, digest: digest}
+		if seen[ck] {
 			continue
 		}
-		seen[digest] = true
+		seen[ck] = true
 		sample.BalanceCredential = hex.EncodeToString(digest[:])
 		client, err := s.balanceClient(l)
 		if err != nil {
@@ -160,7 +215,7 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 			continue
 		}
 		accounts = append(accounts, sample)
-		jobs = append(jobs, balanceReadJob{index: len(accounts) - 1, base: base, key: key, client: client})
+		jobs = append(jobs, balanceReadJob{index: len(accounts) - 1, spec: spec, key: key, client: client})
 	}
 	if len(jobs) > 0 {
 		workers := min(max(balanceReadWorkers, 1), len(jobs))
@@ -179,7 +234,14 @@ func (s *Service) LauncherBalances(ctx context.Context) (accounts []proto.UsageA
 						accounts[job.index].BalanceSkipped = true
 						continue
 					}
-					bal, problem, skipped := readDeepSeekBalance(ctx, job.base, job.key, job.client)
+					var bal *proto.UsageBalance
+					var problem string
+					var skipped bool
+					if job.spec.kind == balanceMoonshot {
+						bal, problem, skipped = readMoonshotBalance(ctx, job.spec.base, job.spec.currency, job.key, job.client)
+					} else {
+						bal, problem, skipped = readDeepSeekBalance(ctx, job.spec.base, job.key, job.client)
+					}
 					if skipped {
 						accounts[job.index].BalanceSkipped = true
 						continue
@@ -388,6 +450,71 @@ func readDeepSeekBalance(ctx context.Context, base *url.URL, key string, client 
 		}
 	}
 	return nil, "failed", false // an answer without a usable amount is not a zero
+}
+
+// readMoonshotBalance asks Moonshot / Kimi's official GET /v1/users/me/balance endpoint once.
+func readMoonshotBalance(ctx context.Context, base *url.URL, currency, key string, client *http.Client) (*proto.UsageBalance, string, bool) {
+	u := *base
+	u.Path, u.RawPath = moonshotBalancePath, ""
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, "failed", false
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Accept", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, "", true
+		}
+		return nil, "unreachable", false
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, "rejected", false
+	case http.StatusOK:
+	default:
+		return nil, "failed", false
+	}
+	var body moonshotBalanceBody
+	dec := json.NewDecoder(io.LimitReader(res.Body, balanceBodyMost))
+	dec.UseNumber()
+	if err := dec.Decode(&body); err != nil {
+		if ctx.Err() != nil {
+			return nil, "", true
+		}
+		return nil, "failed", false
+	}
+	if body.Data == nil {
+		return nil, "failed", false
+	}
+	amount, ok := formatMoonshotAmount(body.Data.AvailableBalance.String())
+	if !ok || !validCurrencyCode(currency) {
+		return nil, "failed", false
+	}
+	return &proto.UsageBalance{Amount: amount, Currency: currency}, "", false
+}
+
+// formatMoonshotAmount normalizes Moonshot's numeric available_balance (which can carry 5 decimal places, e.g. 49.59195,
+// or negative overdraft) into a clean 2-decimal display amount; negative balances clamp to "0.00".
+func formatMoonshotAmount(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 32 {
+		return "", false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v != v {
+		return "", false
+	}
+	if v < 0 {
+		v = 0
+	}
+	formatted := strconv.FormatFloat(v, 'f', 2, 64)
+	if !validBalanceAmount(formatted) {
+		return "", false
+	}
+	return formatted, true
 }
 
 // validBalanceAmount keeps the provider's decimal string as it is: digits, at most one point, at most six places,

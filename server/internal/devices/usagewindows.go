@@ -56,6 +56,55 @@ type usageWindowsHub struct {
 	gateways func(now time.Time) []proto.UsageAccount
 	// balances gives the launchers' prepaid balances (usagebalance.go, #11825); nil: none.
 	balances func(now time.Time) []proto.UsageAccount
+	// launcherQuotas gives gateway launcher quotas read via matching usage/quota extensions; nil: none.
+	launcherQuotas func(now time.Time) []proto.UsageAccount
+	// warming reports whether any configured background source has not finished its first read yet.
+	warming func() bool
+	// sourcesReady reports whether the computer list has been initialized (startMachines ran); while false, warm
+	// snapshots restored from the predecessor manager are kept and served rather than pruned as removed machines.
+	sourcesReady func() bool
+}
+
+// snapshotWarm copies non-secret node usage snapshots for warm restart handoff.
+func (u *usageWindowsHub) snapshotWarm(now time.Time) map[string]warmUsage {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.byMachine) == 0 {
+		return nil
+	}
+	out := make(map[string]warmUsage, len(u.byMachine))
+	for id, ans := range u.byMachine {
+		if len(ans.accounts) == 0 || now.Sub(ans.at) > usageHubMaxAge {
+			continue
+		}
+		out[id] = warmUsage{Accounts: slices.Clone(ans.accounts), At: ans.at.UTC()}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// restoreWarm seeds node usage snapshots from the predecessor manager while keeping u.at zero so fresh polls run as
+// soon as computers finish reconnecting.
+func (u *usageWindowsHub) restoreWarm(saved map[string]warmUsage, now time.Time) {
+	if len(saved) == 0 {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.byMachine == nil {
+		u.byMachine = map[string]usageAnswer{}
+	}
+	for id, w := range saved {
+		if len(w.Accounts) == 0 || now.Sub(w.At) > usageHubMaxAge {
+			continue
+		}
+		if existing, ok := u.byMachine[id]; !ok || w.At.After(existing.at) {
+			u.byMachine[id] = usageAnswer{accounts: slices.Clone(w.Accounts), at: w.At}
+		}
+	}
+	u.at = time.Time{}
 }
 
 // invalidate drops the merged list so that the next read builds it again (a gateway answered or was edited).
@@ -121,9 +170,11 @@ func (u *usageWindowsHub) poll(ctx context.Context, sources []usageSource, now t
 	u.mu.Unlock()
 
 	answers := make([]*usageAnswer, len(sources))
+	hasOffline := false
 	var wg sync.WaitGroup
 	for i, s := range sources {
 		if !s.online {
+			hasOffline = true
 			continue
 		}
 		wg.Add(1)
@@ -160,14 +211,23 @@ func (u *usageWindowsHub) poll(ctx context.Context, sources []usageSource, now t
 			}
 		}
 	}
+	ready := u.sourcesReady == nil || u.sourcesReady()
 	var all []proto.UsageAccount
 	nativeAgy := map[string][]proto.UsageAccount{}
 	for _, id := range slices.Sorted(maps.Keys(u.byMachine)) { // in one order: the merge takes samples as they come
 		a := u.byMachine[id]
 		source, ok := known[id]
-		if !ok || now.Sub(a.at) > usageHubMaxAge { // a machine taken out of hub.json, or one gone for days
+		if now.Sub(a.at) > usageHubMaxAge { // gone for days
 			delete(u.byMachine, id)
 			continue
+		}
+		if !ok {
+			if ready { // a machine genuinely taken out of hub.json
+				delete(u.byMachine, id)
+				continue
+			}
+			// Before the first computer list is initialized, retain warm-restored samples and serve them under id.
+			source = usageSource{id: id, name: id}
 		}
 		for n, sample := range a.accounts { // an older node names no source but answers in a fixed order
 			acct := sample.UsageAccount
@@ -197,7 +257,19 @@ func (u *usageWindowsHub) poll(ctx context.Context, sources []usageSource, now t
 	if u.balances != nil {
 		all = append(all, u.balances(now)...)
 	}
-	u.merged, u.at = mergeUsageAccounts(all, now), now
+	if u.launcherQuotas != nil {
+		all = append(all, u.launcherQuotas(now)...)
+	}
+	merged := mergeUsageAccounts(all, now)
+	// Never cache an empty snapshot (or a pre-ready warm snapshot) for usageHubFresh while computers are still
+	// connecting, the computer list has not initialized yet, or a configured background poller is still warming.
+	cacheable := ready && (len(merged) > 0 || (len(sources) > 0 && !hasOffline && (u.warming == nil || !u.warming())))
+	u.merged = merged
+	if cacheable {
+		u.at = now
+	} else {
+		u.at = time.Time{}
+	}
 	u.loading = nil
 	close(done)
 	return u.merged
@@ -271,10 +343,19 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		if now.Sub(a.SampledAt) > usageHubMaxAge {
 			continue
 		}
-		if a.Pass { // an extension's row stands as it was sent
-			if a.Windows == nil {
-				a.Windows = []proto.UsageWindow{}
+		if a.Pass { // an extension's or gateway quota's row stands as it was sent, with expired windows dropped
+			hadWindows := len(a.Windows) > 0
+			wins := make([]proto.UsageWindow, 0, len(a.Windows))
+			for _, w := range a.Windows {
+				if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+					continue
+				}
+				wins = append(wins, w)
 			}
+			if hadWindows && len(wins) == 0 && a.Notice == "" && a.Headline == "" && a.Problem == "" && a.Balance == nil {
+				continue
+			}
+			a.Windows = wins
 			a.ID = usageRowID(a.Provider, "extension|"+a.Origin)
 			markStale(&a, a, now)
 			passed = append(passed, a)
@@ -419,7 +500,8 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			continue
 		}
 		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, SampledAt: newest.SampledAt,
-			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance}
+			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance,
+			BalanceAccount: isBalanceSample(newest)}
 		// A gateway's name is one somebody gave the account; the machines only know "Codex Pro".
 		naming := -1
 		for i, m := range members {
@@ -618,6 +700,9 @@ func (d *Devices) usageWindowRoutes(api *http.ServeMux) {
 		now := time.Now()
 		if r.URL.Query().Get("refresh") == "1" {
 			d.usageWin.invalidate()
+			d.usageGW.nudge(now)
+			d.usageBal.nudge(now)
+			d.usageLQ.nudge(now)
 		}
 		hidden := usageProviders(d.usageGW.config().HiddenProviders)
 		writeJSON(w, usageWindowsAnswer(hideUsageProviders(d.usageWin.poll(r.Context(), d.usageSources(), now), hidden), hidden, now))

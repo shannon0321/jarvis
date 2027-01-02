@@ -114,15 +114,32 @@ func (n *Node) agySampler() *usagewindows.Sampler {
 }
 
 // Refresh separately from the snapshot RPC: the CLI quota check can outlast the manager's poll timeout.
+// When the cached Antigravity sample is missing or has any window whose reset time has already passed, shorten the
+// cooldown to agyUsageTurnCooldown so reset windows refresh promptly instead of waiting 5 minutes.
 func (n *Node) refreshAgyUsage(ctx context.Context, launcher string, minInterval time.Duration) {
 	st := &n.usageWin
+	now := time.Now()
 	st.mu.Lock()
 	hasCustom, off := st.agyRead != nil, st.off
+	if cached, ok := st.accounts[agyUsageSource]; !ok || hasExpiredWindow(cached.Windows, now) {
+		if minInterval > agyUsageTurnCooldown {
+			minInterval = agyUsageTurnCooldown
+		}
+	}
 	st.mu.Unlock()
 	if off || (n.runtimeHost == nil && !hasCustom) {
 		return
 	}
 	n.agySampler().Trigger(ctx, launcher, minInterval)
+}
+
+func hasExpiredWindow(windows []proto.UsageWindow, now time.Time) bool {
+	for _, w := range windows {
+		if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 func (n *Node) sampleAgyUsage(ctx context.Context, launcher string) (proto.UsageAccount, bool) {
@@ -179,10 +196,11 @@ func (n *Node) runtimeUsageWindows(h *runtimeConn, params json.RawMessage, now t
 	if h.isDaemon() {
 		return
 	}
-	var a proto.UsageAccount
-	if json.Unmarshal(params, &a) != nil {
+	var nodeAcct proto.UsageNodeAccount
+	if json.Unmarshal(params, &nodeAcct) != nil {
 		return
 	}
+	a := nodeAcct.UsageAccount
 	var required struct {
 		Windows []struct {
 			UsedPercent *float64 `json:"used_percent"`
@@ -218,37 +236,67 @@ func (n *Node) runtimeUsageWindows(h *runtimeConn, params json.RawMessage, now t
 
 	h.mu.Lock()
 	source, named := usagewindows.RuntimeSource(h.hello.Runtime, a.Launchers)
+	builtin := h.builtin != ""
 	h.mu.Unlock()
-	if named {
-		n.recordUsageSample(source, a, now)
+	if !named {
+		return
 	}
+	if builtin && validDeclaredSourceKey(nodeAcct.SourceKey) {
+		n.recordUsageSampleWithKey(a.Provider+":"+nodeAcct.SourceKey, nodeAcct.SourceKey, a, now)
+		return
+	}
+	n.recordUsageSample(source, a, now)
+}
+
+func validDeclaredSourceKey(key string) bool {
+	if key == "" || len(key) > 128 || strings.TrimSpace(key) != key {
+		return false
+	}
+	for _, r := range key {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // recordUsageSample keeps a as source's newest sample. A partial one keeps the windows it does not mention.
 func (n *Node) recordUsageSample(source string, a proto.UsageAccount, now time.Time) {
+	n.recordUsageSampleWithKey(source, source, a, now)
+}
+
+// recordUsageSampleWithKey stores a under mapKey while emitting wireSourceKey on UsageNodeAccount.SourceKey so a
+// built-in runtime reporting for a file-backed home shares both the map key and the exact wire SourceKey (and row ID)
+// with collectUsageWindows.
+func (n *Node) recordUsageSampleWithKey(mapKey, wireSourceKey string, a proto.UsageAccount, now time.Time) {
 	st := &n.usageWin
 	st.mu.Lock()
-	defer st.mu.Unlock()
 	if st.off {
+		st.mu.Unlock()
 		return
 	}
 	if st.accounts == nil {
 		st.accounts = map[string]proto.UsageNodeAccount{}
 	}
-	previous, ok := st.accounts[source]
+	previous, ok := st.accounts[mapKey]
 	if ok && a.SampledAt.Before(previous.SampledAt) {
+		st.mu.Unlock()
 		return
 	}
 	if a.Partial {
 		a.Windows, a.Partial = usagewindows.Carry(a, previous.UsageAccount, now, usageWindowsMaxAge), false
 	}
 	if len(a.Windows) == 0 {
-		delete(st.accounts, source)
+		delete(st.accounts, mapKey)
 	} else {
-		st.accounts[source] = proto.UsageNodeAccount{UsageAccount: a, SourceKey: source}
+		st.accounts[mapKey] = proto.UsageNodeAccount{UsageAccount: a, SourceKey: wireSourceKey}
 	}
 	st.at = now
 	n.saveUsageWindowsLocked()
+	st.mu.Unlock()
+	if n.peer != nil {
+		_ = n.peer.Notify(proto.EventUsageWindowsChanged, map[string]any{})
+	}
 }
 
 // collectUsageWindows reads the local files of every source once.

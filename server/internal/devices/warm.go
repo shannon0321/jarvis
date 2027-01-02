@@ -32,8 +32,14 @@ type warmMachine struct {
 	Sessions []proto.Session `json:"sessions"`
 }
 
+type warmUsage struct {
+	Accounts []proto.UsageNodeAccount `json:"accounts"`
+	At       time.Time                `json:"at"`
+}
+
 type savedWarm struct {
 	Machines map[string]warmMachine `json:"machines"`
+	Usage    map[string]warmUsage   `json:"usage,omitempty"`
 	SavedAt  time.Time              `json:"saved_at"`
 }
 
@@ -42,7 +48,8 @@ func (d *Devices) saveWarm(ctx context.Context) {
 	if d.opts.Store == nil {
 		return
 	}
-	saved := savedWarm{Machines: map[string]warmMachine{}, SavedAt: time.Now()}
+	now := time.Now()
+	saved := savedWarm{Machines: map[string]warmMachine{}, Usage: d.usageWin.snapshotWarm(now), SavedAt: now}
 	for _, m := range d.machinesNow() {
 		m.mu.Lock()
 		if m.online && !m.derived {
@@ -66,7 +73,13 @@ func (d *Devices) loadWarm(ctx context.Context) {
 		d.logf("warm start: %v", err)
 		return
 	}
-	if !ok || time.Since(saved.SavedAt) > warmStale || len(saved.Machines) == 0 {
+	if !ok || time.Since(saved.SavedAt) > warmStale || (len(saved.Machines) == 0 && len(saved.Usage) == 0) {
+		return
+	}
+	if len(saved.Usage) > 0 {
+		d.usageWin.restoreWarm(saved.Usage, time.Now())
+	}
+	if len(saved.Machines) == 0 {
 		return
 	}
 	saved.SavedAt = time.Now() // from now on: until when the machines show as before

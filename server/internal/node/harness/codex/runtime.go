@@ -151,6 +151,7 @@ type companion struct {
 	primary            *companionSession
 	threads            map[string]*companionSession
 	contextSource      ThreadContextSource
+	catalogHome        string
 }
 
 type wallClock struct{}
@@ -349,7 +350,7 @@ func (r *Runtime) open(ctx context.Context, launch Launch, s *companionSession) 
 		cancel()
 		return nil, err
 	}
-	p := &companion{r: r, stream: stream, ctx: lifetime, cancel: cancel, done: make(chan struct{}), primary: s, threads: make(map[string]*companionSession)}
+	p := &companion{r: r, stream: stream, ctx: lifetime, cancel: cancel, done: make(chan struct{}), primary: s, threads: make(map[string]*companionSession), catalogHome: launch.CatalogHome}
 	p.used.Touch(r.cfg.Clock.Now())
 	var writeMu sync.Mutex
 	p.wire = BindWire(func(frame []byte) error {

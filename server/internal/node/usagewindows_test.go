@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -517,5 +518,63 @@ func TestCodexUsageTakesTheNewestSampleOfTheRollouts(t *testing.T) {
 	a, ok := codexUsageAccount(home, now)
 	if !ok || len(a.Windows) != 1 || a.Windows[0].UsedPercent != 35 {
 		t.Fatalf("got %+v, %v; want the sample of a minute ago", a, ok)
+	}
+}
+
+func TestCodexRuntimeUsageUnifiesDefaultLauncherAndKeepsCustomLauncherSeparate(t *testing.T) {
+	n, _ := testNode(t)
+	n.runtimes = newRuntimeRegistry()
+	h := n.runtimes.add(nil)
+	h.ready = true
+	h.builtin = "codex"
+	h.hello.Runtime = "codex"
+	host := &RuntimeHost{reg: n.runtimes, node: n}
+	now := time.Now().UTC().Truncate(time.Second)
+	reset := now.Add(3 * time.Hour)
+
+	// Seed a rollout sample for default ~/.codex
+	rolloutAt(t, n.codexHome(), now.Add(-5*time.Minute), "55555555-5555-4555-8555-555555555555", tokenCount(now.Add(-5*time.Minute), 20, 300, reset))
+	rolloutSnap := n.usageSnapshot()
+	if len(rolloutSnap.Accounts) != 1 {
+		t.Fatalf("rollout snapshot = %+v, want 1", rolloutSnap.Accounts)
+	}
+	bareDigest := usagewindows.SourceDigest(realPath(n.codexHome()))
+	if rolloutSnap.Accounts[0].SourceKey != bareDigest {
+		t.Fatalf("rollout SourceKey = %q, want %q", rolloutSnap.Accounts[0].SourceKey, bareDigest)
+	}
+
+	push := func(at time.Time, used float64, sourceKey string, launchers ...string) {
+		t.Helper()
+		raw, _ := json.Marshal(proto.UsageNodeAccount{
+			SourceKey: sourceKey,
+			UsageAccount: proto.UsageAccount{
+				Provider: "codex", Name: "Codex Pro", Plan: "pro", SampledAt: at, Launchers: launchers,
+				Windows: []proto.UsageWindow{{Label: "5h", WindowMinutes: 300, UsedPercent: used, ResetsAt: &reset}},
+			},
+		})
+		host.event(h, "usage.windows", raw)
+	}
+
+	// Malformed launcher name must still be rejected even when SourceKey is valid.
+	push(now.Add(time.Second), 99, bareDigest, "bad\nlauncher")
+	// Built-in runtime notification declaring the bare home digest replaces the older rollout sample cleanly and
+	// preserves the exact wire SourceKey so devices computes the identical sidebar UsageAccount.ID.
+	push(now, 45, bareDigest, "codex")
+	// Custom launcher without a home source key stays separate under runtime:codex/codex-work.
+	push(now, 80, "", "codex-work")
+
+	snap := n.usageSnapshot()
+	if len(snap.Accounts) != 2 {
+		t.Fatalf("accounts = %+v, want 2 (unified default codex + separate codex-work)", snap.Accounts)
+	}
+	byKey := map[string]proto.UsageNodeAccount{}
+	for _, a := range snap.Accounts {
+		byKey[a.SourceKey] = a
+	}
+	if got := byKey[bareDigest]; len(got.Windows) != 1 || got.Windows[0].UsedPercent != 45 || got.SourceKey != rolloutSnap.Accounts[0].SourceKey {
+		t.Errorf("default codex = %+v, want 45%% with identical SourceKey %q", got, bareDigest)
+	}
+	if got := byKey["runtime:codex/codex-work"]; len(got.Windows) != 1 || got.Windows[0].UsedPercent != 80 {
+		t.Errorf("codex-work = %+v, want 80%%", got)
 	}
 }

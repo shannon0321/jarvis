@@ -110,6 +110,9 @@ type Options struct {
 	// usagebalance.go). The assistant owns it, since it owns the launchers and their sealed keys. known false: the
 	// launcher list could not be read, so the last samples stay. nil: no balance source.
 	LauncherBalances func(ctx context.Context) (accounts []proto.UsageAccount, known bool)
+	// LauncherQuotas reads gateway quotas for configured launchers whose gateway host matches an installed usage or
+	// quota extension, skipping (extension, launcher) pairs already listed in manager.json.
+	LauncherQuotas func(ctx context.Context, skipUsageExtensions map[string]bool) (groups []LauncherQuotaGroup, known bool)
 	// UsageExtension asks an extension (contributes.usage) about a launcher's gateway: usage.query, whose answer is the
 	// accounts to draw (usagesource.ExtensionAnswer). The extensions are the manager's, so it owns this; it holds the
 	// launcher's key and sends the extension's requests with it. nil: extension sources cannot be read.
@@ -204,9 +207,10 @@ type Devices struct {
 	metricWrites chan managerstore.MachineSample
 	metricsWait  time.Duration
 
-	usageWin usageWindowsHub // subscription rate-limit windows across machines (usagewindows.go, #2432)
-	usageGW  usageGateways   // the account-pool gateways that add accounts to it (usagegateways.go, #2595)
-	usageBal usageBalances   // the launchers' prepaid balances that add accounts to it (usagebalance.go, #11825)
+	usageWin usageWindowsHub     // subscription rate-limit windows across machines (usagewindows.go, #2432)
+	usageGW  usageGateways       // the account-pool gateways that add accounts to it (usagegateways.go, #2595)
+	usageBal usageBalances       // the launchers' prepaid balances that add accounts to it (usagebalance.go, #11825)
+	usageLQ  usageLauncherQuotas // gateway launcher quotas read through matching quota/usage extensions
 
 	// reqPrefix and reqSeq make the nodes' requests' keys for the hub (devices.request), unique across managers.
 	reqPrefix string
@@ -233,9 +237,21 @@ func New(o Options) *Devices {
 	d.rollout = rollout.New(nodeFleet{d}, o.Store, d.updatesStopped, d.logf)
 	d.usageWin.gateways = d.usageGW.accounts
 	d.usageGW.init(usage, d.usageWin.invalidate, d.logf)
+	d.usageGW.onConfig = d.usageLQ.configChanged
 	d.usageWin.balances = d.usageBal.accounts
+	d.usageWin.launcherQuotas = d.usageLQ.accounts
+	d.usageWin.warming = func() bool { return d.usageGW.warming() || d.usageBal.warming() || d.usageLQ.warming() }
+	d.usageWin.sourcesReady = func() bool {
+		select {
+		case <-d.ready:
+			return true
+		default:
+			return false
+		}
+	}
 	d.usageGW.fetchExtension = o.UsageExtension
 	d.usageBal.init(o.LauncherBalances, d.usageWin.invalidate, d.logf)
+	d.usageLQ.init(o.LauncherQuotas, d.usageGW.explicitExtensions, d.usageGW.enabled, d.usageWin.invalidate, d.logf)
 	return d
 }
 
@@ -275,6 +291,7 @@ func (d *Devices) Run(ctx context.Context) error {
 	go func() { defer d.workers.Done(); d.heldLoop(mctx) }()
 	go d.usageGW.run(ctx)   // the account-pool gateways (usagegateways.go)
 	go d.usageBal.run(mctx) // the launchers' prepaid balances (usagebalance.go, #11825)
+	go d.usageLQ.run(ctx)   // gateway launcher quotas via matching extensions (same lifetime as ext.Run)
 	// A switch to Persona Link a restart left (link_switch.go).
 	go d.resumeLinkSwitches(mctx)
 	// The hub's hand-over, or after ownListWait the manager's own list (ownlist.go) until it comes.
@@ -533,6 +550,7 @@ func (d *Devices) startMachines(ctx context.Context) {
 	}
 	if len(started) > 0 || len(gone) > 0 {
 		d.fleetRegroup()
+		d.usageWin.invalidate()
 	}
 	for _, m := range started {
 		d.workers.Add(1)

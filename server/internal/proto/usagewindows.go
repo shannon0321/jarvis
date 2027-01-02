@@ -10,6 +10,10 @@ import (
 // is used. A node reads them from Codex app-server or from local files and answers usage.windows. The usage manager
 // groups the machines' answers. No credential or raw upstream account ID crosses this boundary.
 
+// EventUsageWindowsChanged tells the manager that a node's local usage windows cache has a fresh sample
+// (for example after an async CLI probe or a live stream rate-limit event), so the manager invalidates its short cache.
+const EventUsageWindowsChanged = "usage.windows.changed"
+
 // UsageWindow is one rate-limit window of one account.
 type UsageWindow struct {
 	// Label is the window's length as people say it: "5h", "7d" (see WindowLabel).
@@ -63,6 +67,9 @@ type UsageAccount struct {
 	// account's SampledAt, Stale, StaleAt and Problem apply to it as they do to windows. A genuine zero is a Balance
 	// with amount "0.00"; a failed read is Problem with the previous Balance kept, or no Balance at all.
 	Balance *UsageBalance `json:"balance,omitempty"`
+	// BalanceAccount marks a prepaid-balance row explicitly (including when Balance is nil after a failed first read)
+	// so clients never hard-code provider names to classify prepaid balance rows.
+	BalanceAccount bool `json:"balance_account,omitempty"`
 	// SampledAt is when the source wrote the newest of these numbers (not when we read them).
 	SampledAt time.Time `json:"sampled_at"`
 	// Partial: the report names only some of the account's windows (Claude Code's rate-limit event), so one it leaves

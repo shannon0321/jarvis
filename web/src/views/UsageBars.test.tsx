@@ -776,4 +776,137 @@ describe("provider cards with a reset timeline (#13173)", () => {
     expect(popover).toContain("0%");
     expect(popover).toContain("10%");
   });
+
+  it("renders gateway quota groups, notes, notice-only accounts, Kimi balances, and filters hidden launchers", () => {
+    const gatewayAcct: UsageAccount = {
+      id: "gw-1",
+      provider: "team-relay",
+      name: "Team Relay",
+      plan: "dev-key",
+      headline: "Backup Pool: cooling down",
+      sampled_at: iso(-20_000),
+      sources: ["Team Relay"],
+      launchers: ["work-claude"],
+      windows: [
+        { label: "30d", window_minutes: 43200, used_percent: 62, title: "Monthly budget", note: "$49.60 / $80.00", resets_at: iso(10 * 24 * H) },
+        { label: "5h", window_minutes: 300, used_percent: 35, group: "Anthropic Pool", note: "3 seats active", resets_at: iso(3 * H) },
+      ],
+    };
+    const noticeAcct: UsageAccount = {
+      id: "gw-2",
+      provider: "corp-gw",
+      name: "Corp Gateway",
+      notice: "Unlimited key",
+      sampled_at: iso(-15_000),
+      sources: ["Corp Gateway"],
+      launchers: ["corp-gw"],
+      windows: [],
+    };
+    const kimiUnreachable: UsageAccount = {
+      id: "kimi-1",
+      provider: "kimi",
+      name: "Kimi",
+      sampled_at: iso(-10_000),
+      windows: [],
+      balance_account: true,
+      problem: "unreachable",
+      launchers: ["kimi"],
+    };
+
+    const strip = renderToStaticMarkup(<UsageBars accounts={[gatewayAcct, noticeAcct, kimiUnreachable]} now={NOW} />);
+    expect(strip).toContain("Team Relay");
+    expect(strip).toContain("62%");
+    expect(strip).toContain("Corp Gateway");
+    expect(strip).toContain("Unlimited key");
+    expect(strip).toContain("Kimi");
+
+    const popover = renderToStaticMarkup(<UsagePopover initialView="detailed" accounts={[gatewayAcct, noticeAcct, kimiUnreachable]} now={NOW} />);
+    expect(popover).toContain("Backup Pool: cooling down");
+    expect(popover).toContain("Monthly budget");
+    expect(popover).toContain("$49.60 / $80.00");
+    expect(popover).toContain("Anthropic Pool");
+    expect(popover).toContain("3 seats active");
+    expect(popover).toContain("Unlimited key");
+    expect(popover).toContain("暂时连不上 Kimi");
+    // Custom gateway providers show human display names instead of raw slugs like "Team-relay" / "Corp-gw",
+    // without repeating the heading name as a visible source label
+    expect(popover).not.toContain(">Team-relay<");
+    expect(popover).not.toContain(">Corp-gw<");
+    expect(popover).toContain(">Team Relay<");
+    expect(popover).toContain(">Corp Gateway<");
+    expect(popover).toMatch(/data-usage-provider="corp-gw"[\s\S]*?data-usage-source="true" class="[^"]*sr-only/);
+
+    const unconnected = unconnectedUsageProviders(
+      [
+        { name: "work-claude", agent: "claude", base_url: "https://relay.example.com" },
+        { name: "hidden-gw", agent: "claude", base_url: "https://hidden.example.com", hidden: true },
+        { name: "unwired-gw", display_name: "Unwired", agent: "claude", base_url: "https://unwired.example.com" },
+      ],
+      [gatewayAcct],
+    );
+    expect(unconnected).toEqual([{ id: "unwired-gw", title: "Unwired", agent: "claude" }]);
+  });
+
+  it("pairs compact reset countdown with the displayed fullest window, disambiguates grouped meter aria-labels, and points launcher rejections to Settings", () => {
+    const relay: UsageAccount = {
+      id: "gw-pair",
+      provider: "team-relay",
+      name: "Team Relay",
+      sampled_at: iso(-20_000),
+      sources: ["Team Relay"],
+      launchers: ["work-claude"],
+      windows: [
+        { label: "5h", window_minutes: 300, used_percent: 35, group: "Anthropic Pool", resets_at: iso(3 * H) },
+        { label: "5h", window_minutes: 300, used_percent: 20, group: "Backup Pool", resets_at: iso(4 * H) },
+        { label: "30d", window_minutes: 43200, used_percent: 62, title: "Monthly budget", resets_at: iso(12 * 24 * H) },
+        { label: "", window_minutes: 0, used_percent: 15 },
+      ],
+    };
+    const rejectedLauncher: UsageAccount = {
+      id: "gw-rejected",
+      provider: "work-gw",
+      name: "Work Gateway",
+      sampled_at: iso(-10_000),
+      windows: [],
+      launchers: ["work-gw"],
+      problem: "rejected",
+      stale: true,
+    };
+
+    // Compact row shows 62% paired with the 30d window's 12d reset (NOT the 5h window's 13:00 reset)
+    const compact = renderToStaticMarkup(<UsagePopover initialView="compact" accounts={[relay, rejectedLauncher]} now={NOW} />);
+    expect(compact).toContain("62%");
+    expect(compact).toContain("12 天后重置");
+    expect(compact).not.toContain("13:00 重置");
+    expect(compact).toContain("设置 → 模型供应商");
+    expect(compact).not.toContain("管理界面 → 用量来源");
+    expect(compact).not.toContain("上次的数字");
+
+    // Detailed view disambiguates two 5h meters by pool name in aria-label and falls back empty window labels to localized Usage
+    const detailed = renderToStaticMarkup(<UsagePopover initialView="detailed" accounts={[relay, rejectedLauncher]} now={NOW} />);
+    expect(detailed).toContain("Team Relay · Anthropic Pool 5h 已用 35%");
+    expect(detailed).toContain("Team Relay · Backup Pool 5h 已用 20%");
+    expect(detailed).toContain(">用量<");
+    expect(detailed).toContain("设置 → 模型供应商");
+
+    // A gateway configured via Admin usage.sources that also merged a local launcher reading still points to Admin → Usage sources
+    const rejectedAdminSource: UsageAccount = {
+      id: "gw-admin-rejected",
+      provider: "admin-gw",
+      name: "Admin Gateway",
+      sampled_at: iso(-10_000),
+      windows: [],
+      sources: ["Admin Gateway"],
+      launchers: ["admin-gw"],
+      problem: "rejected",
+      stale: true,
+    };
+    const adminRejectedHtml = renderToStaticMarkup(<UsagePopover initialView="detailed" accounts={[rejectedAdminSource]} now={NOW} />);
+    expect(adminRejectedHtml).toContain("管理界面 → 用量来源");
+    expect(adminRejectedHtml).not.toContain("设置 → 模型供应商");
+
+    // Zero-reading failed gateway strip summary does not append "Data is out of date"
+    const stripFailed = renderToStaticMarkup(<UsageBars accounts={[rejectedLauncher]} now={NOW} />);
+    expect(stripFailed).not.toContain("数据已过期");
+  });
 });

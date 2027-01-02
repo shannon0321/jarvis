@@ -5,7 +5,7 @@ import { t as tr } from "../i18n";
 import { prefillPersona } from "../lib/outbox";
 import { useStore } from "../lib/store";
 import { balanceEmpty, balanceText } from "../lib/usage-balance";
-import { fullest, isBalanceAccount, isCritical, isWarn, providerTitle, refreshUsageWindows, resetPinnedUsageAccounts, sampleAge, sourceNames, togglePinnedUsageAccount, topAccounts, usePinnedUsageAccounts, type UnconnectedProvider, type UsageAccount, type UsageWindow } from "../lib/usage-windows";
+import { fullestWindow, isBalanceAccount, isCritical, isKnownUsageProvider, isWarn, providerTitle, refreshUsageWindows, resetPinnedUsageAccounts, sampleAge, sourceNames, togglePinnedUsageAccount, topAccounts, unconnectedMarkAgent, usePinnedUsageAccounts, type UnconnectedProvider, type UsageAccount, type UsageWindow } from "../lib/usage-windows";
 import { accountPace, groupByDevice, planNote, providerTimeline, remainingText, resetLabel, sortedWindows, TIMELINE_TICKS_HOURS, timelinePosition, windowKey, type DeviceGroup, type PaceState, type ProviderGroup, type UsageMachineHint } from "../lib/usage-groups";
 import { TokenHeatmap } from "./TokenHeatmap";
 import { AgentMark } from "../ui/AgentMark";
@@ -29,6 +29,19 @@ const PACE_TONE: Record<PaceState, string> = {
 const paceLabel = (s: PaceState) => (s === "over" ? tr("usage.pace_over") : s === "under" ? tr("usage.pace_under") : tr("usage.pace_on"));
 const shown = (p: number) => `${Math.round(p)}%`;
 const valueTone = (p: number) => (isCritical(p) ? "text-red" : isWarn(p) ? "text-attention" : "text-green");
+
+/** Display heading for a provider group: built-in makers keep their canonical title ("Claude", "Codex", "Antigravity"),
+ *  while custom gateway slugs prefer the gateway or account's own human display name over a raw slug. */
+function groupHeading(group: ProviderGroup): string {
+  if (isKnownUsageProvider(group.provider)) return providerTitle(group.provider);
+  if (group.accounts.length === 1) {
+    const name = group.accounts[0].name.trim();
+    if (name) return name;
+  }
+  const sharedSource = group.accounts[0]?.sources?.[0]?.trim();
+  if (sharedSource && group.accounts.every((a) => a.sources?.[0]?.trim() === sharedSource)) return sharedSource;
+  return providerTitle(group.provider);
+}
 
 function deviceTitle(device: DeviceGroup): string {
   return device.kind === "global" ? tr("usage.device_cloud") : device.title;
@@ -65,10 +78,8 @@ function filterRedundantSources(from: readonly string[], accountName: string, pr
     const stripped = stripDeviceHostHint(raw, device);
     const lower = stripped.toLowerCase();
     if (!stripped || aliasSet.has(lower)) continue;
-    if (
-      stripped !== raw &&
-      (lower === providerId.toLowerCase() || lower === providerName.toLowerCase() || lower === stripDeviceHostHint(accountName, device).toLowerCase())
-    ) {
+    if (lower === providerName.toLowerCase() || lower === stripDeviceHostHint(accountName, device).toLowerCase()) continue;
+    if (stripped !== raw && lower === providerId.toLowerCase()) {
       continue;
     }
     if (!out.includes(stripped)) out.push(stripped);
@@ -77,13 +88,18 @@ function filterRedundantSources(from: readonly string[], accountName: string, pr
 }
 
 function problemText(a: UsageAccount): string {
+  const hasData = a.windows.length > 0 || Boolean(a.notice?.trim());
+  const fromLauncher = Boolean(a.launchers?.length) && !a.sources?.length;
   switch (a.problem) {
     case "rejected":
+      if (fromLauncher) {
+        return hasData ? tr("usage.problem_launcher_rejected_kept") : tr("usage.problem_launcher_rejected");
+      }
       return tr("usage.problem_rejected");
     case "unreachable":
-      return tr("usage.problem_unreachable");
+      return hasData ? tr("usage.problem_unreachable") : tr("usage.problem_unreachable_empty");
     case "failed":
-      return tr("usage.problem_failed");
+      return hasData ? tr("usage.problem_failed") : tr("usage.problem_failed_empty");
     case "error":
       return tr("usage.problem_error");
     default:
@@ -94,11 +110,12 @@ function problemText(a: UsageAccount): string {
 /** Why a balance could not be read, or why the amount shown is the last one the manager had. */
 function balanceProblemText(a: UsageAccount): string {
   if (!isBalanceAccount(a)) return "";
+  const provider = providerTitle(a.provider);
   switch (a.problem) {
     case "rejected":
-      return a.balance ? tr("usage.balance_rejected_kept") : tr("usage.balance_rejected");
+      return a.balance ? tr("usage.balance_rejected_kept", { provider }) : tr("usage.balance_rejected", { provider });
     case "unreachable":
-      return a.balance ? tr("usage.balance_unreachable_kept") : tr("usage.balance_unreachable");
+      return a.balance ? tr("usage.balance_unreachable_kept", { provider }) : tr("usage.balance_unreachable", { provider });
     case "failed":
       return a.balance ? tr("usage.balance_failed_kept") : tr("usage.balance_failed");
     default:
@@ -193,7 +210,7 @@ export function UsagePopover({
           },
           ...deviceGroups.map((dev): UnderlineTabItem<string> => ({
             key: dev.key,
-            label: <span className="block max-w-[9rem] truncate">{deviceTitle(dev)}</span>,
+            label: <span className="block max-w-[9rem] truncate leading-normal">{deviceTitle(dev)}</span>,
             count: dev.accounts.length,
             lead:
               dev.online !== undefined ? (
@@ -263,6 +280,7 @@ export function UsagePopover({
             role="group"
             ariaLabel={tr("usage.devices")}
             size="sm"
+            wrap
             className="px-4"
           />
         </div>
@@ -331,7 +349,7 @@ export function UsagePopover({
               {unconnected.map((p) => (
                 <section key={`provider:${p.id}`} aria-label={p.title} className="flex flex-col gap-1 py-3 text-label">
                   <div className="flex items-center gap-2">
-                    <AgentMark agent={p.agent} label={p.title} decorative size={14} />
+                    <AgentMark agent={unconnectedMarkAgent(p)} label={p.title} decorative size={14} />
                     <h3 className="min-w-0 flex-1 truncate font-medium text-ink">{p.title}</h3>
                     <button
                       type="button"
@@ -400,15 +418,16 @@ function DeviceSection({ device, now, pinned, tooltip }: { device: DeviceGroup; 
 }
 
 function ProviderSummary({ group, selected, detailsId, now, onClick }: { group: ProviderGroup; selected: boolean; detailsId: string; now: number; onClick: () => void }) {
-  const name = providerTitle(group.provider);
+  const name = groupHeading(group);
   const primary = topAccounts(group.accounts, 1)[0] ?? group.accounts.find((a) => !a.stale) ?? group.accounts[0];
-  const nextReset = primary.windows.reduce((soonest, window) => {
-    const reset = window.resets_at ? Date.parse(window.resets_at) : NaN;
-    return reset > now ? Math.min(soonest, reset) : soonest;
-  }, Infinity);
-  const reset = Number.isFinite(nextReset) ? resetLabel(new Date(nextReset).toISOString(), now) : "";
   const hasQuota = primary.windows.length > 0 && !isBalanceAccount(primary);
-  const used = fullest(primary);
+  const primaryWindow = hasQuota ? fullestWindow(primary) : undefined;
+  const used = primaryWindow?.used_percent ?? 0;
+  const reset =
+    primaryWindow?.resets_at && Date.parse(primaryWindow.resets_at) > now
+      ? resetLabel(primaryWindow.resets_at, now)
+      : "";
+  const summaryNote = hasQuota || isBalanceAccount(primary) ? "" : primary.headline?.trim() || primary.notice?.trim() || problemText(primary);
   return (
     <button
       type="button"
@@ -420,9 +439,9 @@ function ProviderSummary({ group, selected, detailsId, now, onClick }: { group: 
       <AgentMark agent={group.provider} label={name} decorative size={15} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-meta font-medium text-ink">{name}</span>
-        <span className="block truncate text-submeta text-ink-3">{[reset, group.accounts.length > 1 ? tr("usage.provider_accounts", { count: group.accounts.length }) : planNote(primary)].filter(Boolean).join(" · ")}</span>
+        <span className="block truncate text-submeta text-ink-3">{[reset, summaryNote, group.accounts.length > 1 ? tr("usage.provider_accounts", { count: group.accounts.length }) : planNote(primary)].filter(Boolean).join(" · ")}</span>
       </span>
-      <span title={primary.name} className={cx("min-w-0 max-w-1/2 truncate text-submeta font-semibold tabular-nums", primary.stale && "opacity-60", hasQuota ? valueTone(used) : "text-ink-2")}>
+      <span title={primary.name} className={cx("min-w-0 max-w-1/2 truncate text-submeta font-semibold tabular-nums", primary.stale && "opacity-60", hasQuota ? valueTone(used) : primary.problem ? "text-attention" : "text-ink-2")}>
         {hasQuota ? shown(used) : primary.balance ? balanceText(primary.balance) : "—"}
       </span>
       <Chevron open={selected} className="text-ink-3/80" />
@@ -431,7 +450,7 @@ function ProviderSummary({ group, selected, detailsId, now, onClick }: { group: 
 }
 
 function ProviderSection({ group, device, now, pinned, tooltip }: { group: ProviderGroup; device: DeviceGroup; now: number; pinned: ReadonlySet<string>; tooltip: UsageTooltipController }) {
-  const providerName = providerTitle(group.provider);
+  const providerName = groupHeading(group);
   if (group.accounts.length === 1) {
     const a = group.accounts[0];
     const subLabel = distinctAccountLabel(a.name, providerName, group.provider, device);
@@ -553,11 +572,18 @@ function AccountSourceMeta({ a, providerId, providerName, device }: { a: UsageAc
 
 function AccountProblem({ a }: { a: UsageAccount }) {
   const problem = isBalanceAccount(a) ? balanceProblemText(a) : problemText(a);
-  if (!problem) return null;
-  return <div className="pt-0.5 text-submeta leading-snug text-orange">{problem}</div>;
+  const headline = a.headline?.trim();
+  if (!problem && !headline) return null;
+  return (
+    <>
+      {headline && <div data-usage-headline className="pt-0.5 text-submeta leading-snug text-ink-2">{headline}</div>}
+      {problem && <div className="pt-0.5 text-submeta leading-snug text-orange">{problem}</div>}
+    </>
+  );
 }
 
 function AccountBody({ a, now }: { a: UsageAccount; now: number }) {
+  const ordered = a.windows.length > 0 ? sortedWindows(a) : [];
   return (
     <>
       {a.balance && (
@@ -567,11 +593,24 @@ function AccountBody({ a, now }: { a: UsageAccount; now: number }) {
         </div>
       )}
       {!a.balance && isBalanceAccount(a) && <div data-usage-balance-unavailable className="text-label text-orange">{tr("usage.balance_unavailable")}</div>}
-      {a.windows.length > 0 && (
+      {a.windows.length === 0 && !isBalanceAccount(a) && a.notice?.trim() && (
+        <div data-usage-notice className="text-label leading-snug text-ink-3">{a.notice.trim()}</div>
+      )}
+      {ordered.length > 0 && (
         <div className="flex flex-col gap-2.5">
-          {sortedWindows(a).map((w) => (
-            <WindowRow key={windowKey(w)} name={a.name} w={w} stale={Boolean(a.stale)} now={now} />
-          ))}
+          {ordered.map((w, idx) => {
+            const showGroup = Boolean(w.group) && (idx === 0 || ordered[idx - 1].group !== w.group);
+            return (
+              <div key={windowKey(w)} className="flex flex-col gap-1.5">
+                {showGroup && (
+                  <div data-usage-window-group className={cx("text-submeta font-medium text-ink-3", idx > 0 && "border-t border-line/40 pt-2")}>
+                    {w.group}
+                  </div>
+                )}
+                <WindowRow name={a.name} w={w} stale={Boolean(a.stale)} now={now} />
+              </div>
+            );
+          })}
         </div>
       )}
     </>
@@ -696,10 +735,33 @@ function WindowRow({ name, w, stale, now }: { name: string; w: UsageWindow; stal
   const tenths = Math.round(w.used_percent * 10);
   const used = `${tenths / 10}%`;
   const remaining = tr("usage.remaining", { percent: `${(1000 - tenths) / 10}%` });
+  const reset = resetLabel(w.resets_at, now);
+  const note = w.note?.trim() || "";
+  const title = w.title?.trim() || "";
+  const rawLabel = w.label.trim();
+  const badgeLabel = rawLabel || title || tr("usage.short_title");
+  const subTitle = title && title.toLowerCase() !== badgeLabel.toLowerCase() ? title : "";
+  const scopeName = w.group ? `${name} · ${w.group}` : name;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center gap-1.5 text-submeta">
-        <span className="shrink-0 font-mono text-submeta font-semibold tabular-nums text-ink-2">{w.label}</span>
+      <div className="flex min-w-0 items-center gap-1.5 text-submeta">
+        <span
+          className={cx(
+            "min-w-0 truncate text-submeta font-semibold tabular-nums text-ink-2",
+            w.window_minutes > 0 ? "shrink-0 font-mono" : "max-w-[12rem]",
+          )}
+          title={badgeLabel}
+        >
+          {badgeLabel}
+        </span>
+        {subTitle && (
+          <>
+            <span aria-hidden className="shrink-0 text-ink-3/50">·</span>
+            <span data-usage-window-title className="min-w-0 truncate text-submeta text-ink-3" title={subTitle}>
+              {subTitle}
+            </span>
+          </>
+        )}
         {w.model && (
           <>
             <span aria-hidden className="shrink-0 text-ink-3/50">·</span>
@@ -717,13 +779,15 @@ function WindowRow({ name, w, stale, now }: { name: string; w: UsageWindow; stal
         used={w.used_percent}
         expected={p?.expected}
         protect={w.protect_percent}
-        label={w.model ? tr("usage.window_model_label", { name, window: w.label, model: w.model, percent: used }) : tr("usage.window_used_label", { name, window: w.label, percent: used })}
+        label={w.model ? tr("usage.window_model_label", { name: scopeName, window: badgeLabel, model: w.model, percent: used }) : tr("usage.window_used_label", { name: scopeName, window: badgeLabel, percent: used })}
         tall
       />
-      <div className="flex items-center justify-between gap-1.5 text-submeta text-ink-3">
-        <span>{resetLabel(w.resets_at, now)}</span>
-        {p && p.state !== "on" && <span className={cx("shrink-0 whitespace-nowrap font-medium", PACE_TONE[p.state])}>{paceLabel(p.state)}</span>}
-      </div>
+      {(reset || note || (p && p.state !== "on")) && (
+        <div className="flex items-center justify-between gap-1.5 text-submeta text-ink-3">
+          <span className="min-w-0 truncate tabular-nums">{[reset, note].filter(Boolean).join(" · ")}</span>
+          {p && p.state !== "on" && <span className={cx("shrink-0 whitespace-nowrap font-medium", PACE_TONE[p.state])}>{paceLabel(p.state)}</span>}
+        </div>
+      )}
     </div>
   );
 }

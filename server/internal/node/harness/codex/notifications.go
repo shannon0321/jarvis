@@ -10,7 +10,7 @@ func isUnprojectedNotification(method string) bool {
 	switch method {
 	// Account, setup, and discovery updates are separate from a conversation.
 	case "account/addCreditsNudgeEmail/completed", "account/gatewayOAuth/changed",
-		"account/login/completed", "account/rateLimits/updated", "account/updated",
+		"account/login/completed", "account/updated",
 		"app/list/updated", "externalAgentConfig/import/completed", "externalAgentConfig/import/progress",
 		"mcpServer/event/stream/notification", "mcpServer/oauthLogin/completed", "mcpServer/startupStatus/updated",
 		"project/changed", "remoteControl/status/changed", "skills/changed",

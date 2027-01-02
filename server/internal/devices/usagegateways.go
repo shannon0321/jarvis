@@ -124,7 +124,9 @@ type usageGateways struct {
 	fetchExtension func(ctx context.Context, extension, launcher string) (json.RawMessage, error)
 	// changed is called when the answers changed (the merged list is stale).
 	changed func()
-	logf    func(string, ...any)
+	// onConfig is called when manager.json usage settings change (e.g. to refresh/disable auto-wired launcher quotas).
+	onConfig func()
+	logf     func(string, ...any)
 }
 
 func (g *usageGateways) init(cfg UsageConfig, changed func(), logf func(string, ...any)) {
@@ -138,9 +140,12 @@ func (g *usageGateways) init(cfg UsageConfig, changed func(), logf func(string, 
 func (g *usageGateways) setConfig(cfg UsageConfig) {
 	g.mu.Lock()
 	g.setLocked(cfg)
-	changed := g.changed
+	changed, onConfig := g.changed, g.onConfig
 	g.mu.Unlock()
 	g.poke()
+	if onConfig != nil {
+		onConfig()
+	}
 	if changed != nil {
 		changed()
 	}
@@ -187,6 +192,69 @@ func (g *usageGateways) poke() {
 	case w <- struct{}{}:
 	default:
 	}
+}
+
+// nudge resets sources whose last attempt is at least usageRefreshFloor ago and wakes the poller for a manual refresh.
+func (g *usageGateways) nudge(now time.Time) {
+	g.mu.Lock()
+	woke := false
+	for _, s := range g.cfg.Sources {
+		if !s.on() {
+			continue
+		}
+		if st := g.state[s.ID]; st != nil && !st.reading && now.Sub(st.triedAt) >= usageRefreshFloor {
+			st.triedAt = time.Time{}
+			woke = true
+		}
+	}
+	g.mu.Unlock()
+	if woke {
+		g.poke()
+	}
+}
+
+// warming reports whether any enabled gateway source has not yet finished its first read since startup/config change.
+func (g *usageGateways) warming() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.cfg.on() {
+		return false
+	}
+	for _, s := range g.cfg.Sources {
+		if !s.on() {
+			continue
+		}
+		if st := g.state[s.ID]; st == nil || st.triedAt.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+// enabled reports whether gateway usage polling is enabled in manager.json (default true).
+func (g *usageGateways) enabled() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg.on()
+}
+
+// explicitExtensions returns the set of "<extension>\x00<launcher>" pairs explicitly listed in manager.json (enabled or
+// explicitly disabled) so automatic launcher quota polling never duplicates an explicit source or resurrects one the
+// owner disabled.
+func (g *usageGateways) explicitExtensions() map[string]bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out map[string]bool
+	for _, s := range g.cfg.Sources {
+		if s.Type != usagesource.TypeExtension || s.Extension == "" || s.Launcher == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[s.Extension+"\x00"+s.Launcher] = true
+	}
+	return out
 }
 
 // run asks every source that is due, and again when the config changes, until ctx ends.

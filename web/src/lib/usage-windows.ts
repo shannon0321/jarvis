@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { formatRelative, t as tr } from "../i18n";
 import { api, ApiError } from "./api";
+import { onAppSocket } from "./store-socket";
 
 export interface UsageWindow {
   label: string;
@@ -12,6 +13,12 @@ export interface UsageWindow {
   resets_at?: string;
   /** An allowance a provider keeps for one model next to the plan's own (#2595); absent for the plan's window. */
   model?: string;
+  /** Optional grouping heading from a usage or quota extension. */
+  group?: string;
+  /** Optional human title for a window (for example a gateway budget period label). */
+  title?: string;
+  /** Optional short remark under the window (for example "$49.60 / $80.00"). */
+  note?: string;
   /** Where scheduling stops using this window's account, 0-100; it can differ per account and per window. Absent
    *  when the hub (older, or no such rule) does not say: nothing is drawn then (#13173). */
   protect_percent?: number;
@@ -26,10 +33,16 @@ export interface UsageAccount {
   provider: string;
   name: string;
   plan?: string;
+  /** Optional status line under the account heading from a usage or quota extension. */
+  headline?: string;
+  /** Optional explanation when an extension or gateway quota account has no numeric windows to draw. */
+  notice?: string;
   windows: UsageWindow[];
-  /** A remaining amount, for a provider with no rate-limit window (the official DeepSeek launcher). Such an account
-   *  may have no windows; a genuine zero is `amount: "0.00"`, not a missing balance. */
+  /** A remaining amount, for a provider with no rate-limit window. Such an account may have no windows; a genuine zero
+   *  is `amount: "0.00"`, not a missing balance. */
   balance?: UsageBalance;
+  /** True when the server classified this row as a prepaid-balance account (including on a failed first read). */
+  balance_account?: boolean;
   sampled_at: string;
   stale?: boolean;
   /** When it turns stale if nothing newer comes (#1905): kept numbers are judged again against it (`liveAccounts`). */
@@ -54,6 +67,8 @@ const WARN_PERCENT = 80;
 /** From this used percentage a bar and percentage turn to the critical colour. */
 const CRITICAL_PERCENT = 90;
 const POLL_MS = 60_000;
+/** Bounded fast retry delays when a cold-start/reconnecting hub answers empty or transiently fails. */
+const WARM_RETRY_MS = [5_000, 15_000] as const;
 
 /** The window's length in minutes from its label ("5h", "7d", "45m"); the given minutes when the label is not one. */
 export function windowMinutes(w: Pick<UsageWindow, "label" | "window_minutes">): number {
@@ -74,9 +89,15 @@ export function sampleAge(iso: string, now = Date.now()): string {
   return ago(Math.floor(s / 86400), "day");
 }
 
-/** The accounts worth showing: samples within three days, windows that have not reset, accounts that still have one;
- *  each stale once its `stale_at` has passed, however long ago the hub said it (#1905: the last answer is kept while
- *  refreshes fail, and its own stale mark was the hub's at that moment). */
+/** Whether an account carries an extension/gateway headline or notice that remains meaningful without numeric windows. */
+export function hasUsageNotice(a: Pick<UsageAccount, "headline" | "notice">): boolean {
+  return Boolean(a.notice?.trim() || a.headline?.trim());
+}
+
+/** The accounts worth showing: samples within three days, windows that have not reset, accounts that still have one
+ *  (or a prepaid balance, or an explicit extension/gateway notice or failure state); each stale once its `stale_at` has
+ *  passed, however long ago the hub said it (#1905: the last answer is kept while refreshes fail, and its own stale mark
+ *  was the hub's at that moment). */
 export function liveAccounts(accounts: UsageAccount[], now = Date.now()): UsageAccount[] {
   const out: UsageAccount[] = [];
   for (const a of accounts) {
@@ -85,22 +106,45 @@ export function liveAccounts(accounts: UsageAccount[], now = Date.now()): UsageA
     const windows = a.windows.filter((w) => !w.resets_at || Date.parse(w.resets_at) > now);
     const staleAt = a.stale_at ? Date.parse(a.stale_at) : NaN;
     const stale = Boolean(a.stale) || (Number.isFinite(staleAt) && now >= staleAt);
-    if (windows.length || isBalanceAccount(a)) out.push({ ...a, windows, ...(stale ? { stale } : {}) });
+    if (windows.length || isBalanceAccount(a) || hasUsageNotice(a) || Boolean(a.problem)) out.push({ ...a, windows, ...(stale ? { stale } : {}) });
   }
   return out;
 }
 
-/** A prepaid-balance account (#11825): it has a balance, or is a DeepSeek account with no window whose first read
- *  failed. A DeepSeek account that does report windows stays an ordinary bar account. */
+/** A prepaid-balance account (#11825): carries a balance or server-declared `balance_account` flag, or (for older
+ *  hubs) a legacy balance-only row without windows. An account that reports windows stays an ordinary bar account. */
 export function isBalanceAccount(a: UsageAccount): boolean {
+  if (a.balance_account && a.windows.length === 0 && !hasUsageNotice(a)) return true;
   return a.balance !== undefined || (a.provider === "deepseek" && a.windows.length === 0);
+}
+
+/** The account's fullest window (plan windows first, falling back to per-model windows when no plan window exists;
+ *  ties break by soonest reset). Shared by `fullest` and compact popover summaries so displayed percentage and reset
+ *  countdown always describe the same window. */
+export function fullestWindow(a: UsageAccount): UsageWindow | undefined {
+  const plan = a.windows.filter((w) => !w.model);
+  const pool = plan.length ? plan : a.windows;
+  let best: UsageWindow | undefined;
+  for (const w of pool) {
+    if (!best) {
+      best = w;
+      continue;
+    }
+    if (w.used_percent > best.used_percent) {
+      best = w;
+    } else if (w.used_percent === best.used_percent) {
+      const wt = w.resets_at ? Date.parse(w.resets_at) : Infinity;
+      const bt = best.resets_at ? Date.parse(best.resets_at) : Infinity;
+      if (wt < bt) best = w;
+    }
+  }
+  return best;
 }
 
 /** The used percentage of an account's fullest window. A per-model allowance does not count while the plan's own windows
  *  are there: one model running out is not the account running out. */
 export function fullest(a: UsageAccount): number {
-  const plan = a.windows.filter((w) => !w.model);
-  return (plan.length ? plan : a.windows).reduce((m, w) => Math.max(m, w.used_percent), 0);
+  return fullestWindow(a)?.used_percent ?? 0;
 }
 
 /** Where an account was seen, for people: the computers that read it by name (an older hub only says "a computer"),
@@ -113,11 +157,11 @@ export function sourceNames(a: UsageAccount): string[] {
   return [...machines, ...launchers, ...(a.sources ?? [])];
 }
 
-/** The accounts the sidebar draws bars for: the two with the fullest window, stale ones last. A balance account has
- *  no bar (it is shown as an amount instead), so it never takes one of these places. */
+/** The accounts the sidebar draws bars for: the fullest accounts that carry percentage windows, stale ones last.
+ *  Balance and notice-only accounts have no percentage bar, so they never take one of these places. */
 export function topAccounts(accounts: UsageAccount[], n = 2): UsageAccount[] {
   return accounts
-    .filter((a) => !isBalanceAccount(a))
+    .filter((a) => !isBalanceAccount(a) && a.windows.length > 0)
     .sort((a, b) => Number(!!a.stale) - Number(!!b.stale) || fullest(b) - fullest(a))
     .slice(0, n);
 }
@@ -230,12 +274,17 @@ export function usePinnedUsageAccounts(): readonly string[] {
 }
 
 /** The live accounts of the collapsed sidebar strip, in the order it shows them. Pinned accounts, when any is live: windows
- *  before balances, each in pinned order. Otherwise each provider's fullest account (fresh before stale), then balances,
- *  then the remaining accounts, so a wide sidebar fills up. */
+ *  before balances and notice-only accounts, each in pinned order. Otherwise each provider's fullest account (fresh before
+ *  stale), then balances, then notice-only accounts, then the remaining accounts, so a wide sidebar fills up. */
 export function selectSidebarUsageAccounts(live: UsageAccount[], pinnedIds: readonly string[]): UsageAccount[] {
   const byId = new Map(live.map((a) => [a.id, a]));
   const pinned = pinnedIds.flatMap((id) => byId.get(id) ?? []);
-  if (pinned.length > 0) return [...pinned.filter((a) => !isBalanceAccount(a)), ...pinned.filter(isBalanceAccount)];
+  if (pinned.length > 0) {
+    const withWindows = pinned.filter((a) => !isBalanceAccount(a) && a.windows.length > 0);
+    const balances = pinned.filter(isBalanceAccount);
+    const notices = pinned.filter((a) => !isBalanceAccount(a) && a.windows.length === 0);
+    return [...withWindows, ...balances, ...notices];
+  }
   const seen = new Set<string>();
   const primary: UsageAccount[] = [];
   const secondary: UsageAccount[] = [];
@@ -244,14 +293,49 @@ export function selectSidebarUsageAccounts(live: UsageAccount[], pinnedIds: read
     (seen.has(provider) ? secondary : primary).push(account);
     seen.add(provider);
   }
-  return [...primary, ...live.filter(isBalanceAccount), ...secondary];
+  const balances = live.filter(isBalanceAccount);
+  const notices = live.filter((a) => !isBalanceAccount(a) && a.windows.length === 0);
+  return [...primary, ...balances, ...notices, ...secondary];
 }
 
 /** Nodes and external sources can use either spelling for the same usage provider. Account IDs remain separate. */
 export const usageProvider = (p: string) => p === "antigravity" ? "agy" : p;
-const PROVIDER_TITLES: Record<string, string> = { xai: "xAI", deepseek: "DeepSeek", kimi: "Kimi", agy: "Antigravity" };
-/** A provider's name for a card title: its own spelling when known, else the id with a capital. */
-export const providerTitle = (p: string) => PROVIDER_TITLES[usageProvider(p)] ?? p.charAt(0).toUpperCase() + p.slice(1);
+const PROVIDER_TITLES: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  xai: "xAI",
+  deepseek: "DeepSeek",
+  kimi: "Kimi",
+  moonshot: "Moonshot",
+  agy: "Antigravity",
+  glm: "GLM",
+  minimax: "MiniMax",
+  bailian: "Model Studio",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+};
+/** Whether `p` is a built-in provider with its own canonical brand title. */
+export const isKnownUsageProvider = (p: string) => Object.prototype.hasOwnProperty.call(PROVIDER_TITLES, usageProvider(p));
+/** A provider's name for a card title: its own spelling when known, else readable title-cased words. */
+export function providerTitle(p: string): string {
+  const norm = usageProvider(p);
+  if (PROVIDER_TITLES[norm]) return PROVIDER_TITLES[norm];
+  const words = p.trim().split(/[-_]+/).filter(Boolean);
+  if (!words.length) return p;
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
+/** Agent mark id for an unconnected launcher: keep the underlying CLI's mark for wrapper aliases (e.g. `sonnetcc`,
+ *  `claude-work`), and draw the provider's own monogram only when the launcher explicitly names a distinct known
+ *  third-party provider brand (e.g. MiniMax, DeepSeek, Kimi running through another CLI). */
+export function unconnectedMarkAgent(p: Pick<UnconnectedProvider, "id" | "title" | "agent">): string {
+  const agent = usageProvider(p.agent.toLowerCase());
+  const candidates = [p.id.trim().toLowerCase(), p.id.trim().toLowerCase().split(/[-_]+/)[0] ?? "", p.title.trim().toLowerCase()];
+  for (const c of candidates) {
+    if (c && isKnownUsageProvider(c) && usageProvider(c) !== agent) return c;
+  }
+  return p.agent;
+}
 
 export const isWarn = (percent: number) => percent >= WARN_PERCENT;
 export const isCritical = (percent: number) => percent >= CRITICAL_PERCENT;
@@ -284,18 +368,43 @@ function pollUsage() {
   // The tab coming back to the front can overlap the poll. Only the newest reply counts.
   let seq = 0;
   let manual: Promise<boolean> | undefined;
+  let warmRetryIndex = 0;
+  let warmTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearWarmRetry = () => {
+    if (warmTimer !== undefined) {
+      clearTimeout(warmTimer);
+      warmTimer = undefined;
+    }
+  };
+  const scheduleWarmRetry = () => {
+    if (dead || warmRetryIndex >= WARM_RETRY_MS.length) return;
+    clearWarmRetry();
+    const delay = WARM_RETRY_MS[warmRetryIndex++];
+    warmTimer = setTimeout(() => {
+      warmTimer = undefined;
+      if (!dead && document.visibilityState === "visible" && !manual) void load();
+    }, delay);
+  };
   const load = async (force = false) => {
     const mine = ++seq;
     const current = () => !dead && mine === seq;
+    clearWarmRetry();
     try {
       const r = await api<{ accounts?: UsageAccount[]; hidden_providers?: string[] }>(force ? "/usage/windows?refresh=1" : "/usage/windows");
       if (!current()) return false;
-      publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.length ? r.hidden_providers.map((p) => p.toLowerCase()) : noProviders);
+      const next = r.accounts ?? emptyAccounts;
+      publishUsage(next, true, r.hidden_providers?.length ? r.hidden_providers.map((p) => p.toLowerCase()) : noProviders);
+      if (next.length > 0) {
+        warmRetryIndex = 0;
+      } else {
+        scheduleWarmRetry();
+      }
       return true;
     } catch (e: unknown) {
       if (current()) {
         const missing = e instanceof ApiError && e.status === 404;
         publishUsage(missing ? emptyAccounts : usageAccounts.slice(), missing ? false : usageReady, missing ? noProviders : usageHidden);
+        if (!missing && usageAccounts.length === 0) scheduleWarmRetry();
       }
       return false;
     }
@@ -304,17 +413,25 @@ function pollUsage() {
     if (document.visibilityState === "visible" && !manual) void load();
   };
   refreshPolling = () => {
+    warmRetryIndex = 0;
     manual ??= load(true).finally(() => { manual = undefined; });
     return manual;
   };
   background();
   const timer = setInterval(background, POLL_MS);
   document.addEventListener("visibilitychange", background);
+  const offSocket = onAppSocket((connected) => {
+    if (!connected) return;
+    warmRetryIndex = 0;
+    background();
+  });
   return () => {
     dead = true;
+    clearWarmRetry();
     refreshPolling = undefined;
     clearInterval(timer);
     document.removeEventListener("visibilitychange", background);
+    offSocket();
   };
 }
 

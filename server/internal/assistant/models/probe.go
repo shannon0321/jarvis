@@ -331,6 +331,30 @@ func OfficialDeepSeekURL(base string) (*url.URL, bool) {
 	return nil, false
 }
 
+// OfficialMoonshotURL parses base when it is one of the official Moonshot / Kimi API bases (api.moonshot.cn -> CNY,
+// api.moonshot.ai -> USD): HTTPS, the provider's own host (no user info, query or fragment) and a path Persona accepts
+// for it. Only these bases may be read at the provider's own balance route (/v1/users/me/balance).
+func OfficialMoonshotURL(base string) (*url.URL, string, bool) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, "", false
+	}
+	currency := ""
+	switch strings.ToLower(u.Host) {
+	case "api.moonshot.cn", "api.moonshot.cn:443":
+		currency = "CNY"
+	case "api.moonshot.ai", "api.moonshot.ai:443":
+		currency = "USD"
+	default:
+		return nil, "", false
+	}
+	switch u.EscapedPath() {
+	case "", "/v1", "/anthropic", "/anthropic/v1":
+		return u, currency, true
+	}
+	return nil, "", false
+}
+
 // send sends one request under t.auth. Under auto it goes with Bearer and, when the gateway refuses the key, once
 // more with x-api-key (the body is bytes so it can go twice); t then keeps the header of the request answered, so
 // later requests (the next model page) send that one alone. When both are refused, the x-api-key answer stands,

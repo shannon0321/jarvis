@@ -12,12 +12,19 @@ interface Deferred {
   reject: (e: unknown) => void;
 }
 const calls: Deferred[] = [];
+const socketListeners = new Set<(connected: boolean) => void>();
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
   api: (path: string) =>
     new Promise((resolve, reject) => {
       calls.push({ path, resolve, reject });
     }),
+}));
+vi.mock("./store-socket", () => ({
+  onAppSocket: (listener: (connected: boolean) => void) => {
+    socketListeners.add(listener);
+    return () => { socketListeners.delete(listener); };
+  },
 }));
 
 import { refreshUsageWindows, useHiddenUsageProviders, useUsageWindows, useUsageWindowsReady } from "./usage-windows";
@@ -145,5 +152,34 @@ describe("useUsageWindows", () => {
     await settle(() => calls[2].resolve({ accounts: [account("B")] }));
     expect(await retry).toBe(true);
     expect(host.textContent).toBe("B");
+  });
+
+  it("re-polls immediately when the app WebSocket reconnects and runs bounded warm-up retries on cold empty replies", async () => {
+    vi.useFakeTimers();
+    try {
+      // Cold-start empty reply triggers a bounded 5s retry rather than waiting 60s
+      await settle(() => calls[0].resolve({ accounts: [] }));
+      expect(host.textContent).toBe("");
+      await act(async () => { vi.advanceTimersByTime(5_000); });
+      expect(calls).toHaveLength(2);
+      await settle(() => calls[1].resolve({ accounts: [] }));
+      // Second bounded retry at 15s
+      await act(async () => { vi.advanceTimersByTime(15_000); });
+      expect(calls).toHaveLength(3);
+      await settle(() => calls[2].resolve({ accounts: [] }));
+      // No third fast retry before the regular 60s interval
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      expect(calls).toHaveLength(3);
+
+      // WebSocket reconnect immediately refreshes usage and resets warm retries
+      act(() => {
+        for (const l of socketListeners) l(true);
+      });
+      expect(calls).toHaveLength(4);
+      await settle(() => calls[3].resolve({ accounts: [account("reconnected")] }));
+      expect(host.textContent).toBe("reconnected");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

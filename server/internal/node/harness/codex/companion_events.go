@@ -123,6 +123,10 @@ type nativeEvent struct {
 
 func (p *companion) event(message Message) {
 	r := p.r
+	if len(message.ID) == 0 && message.Method == "account/rateLimits/updated" {
+		p.reportRateLimits(message.Params)
+		return
+	}
 	if len(message.ID) == 0 && isUnprojectedNotification(message.Method) {
 		return
 	}
