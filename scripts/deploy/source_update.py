@@ -1153,7 +1153,8 @@ class Executor:
         if remote or pending.get("defer_node"):
             if remote:
                 self.observe_clients(generation, pending, joined, deadline, revision, released=True)
-                self.observe_work(pending, "settled", deadline)
+            # Manager work immutability is verified at rejoined before manager_release opens admission;
+            # post-release mutations are live execution reconciled via tool and client receipts.
             # No participant can be rearmed once one of them has accepted
             # settlement. Persist the common decision before the first ack.
             settlement = dict(since=joined["since"], version=joined["version"])

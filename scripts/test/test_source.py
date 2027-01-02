@@ -1659,6 +1659,32 @@ class SourceBridge(unittest.TestCase):
         self.assertIn(("reverting", "old"), self.work_reads)
         self.base.assert_restored()
 
+    def test_released_held_tool_closing_todo_link_publishes_without_work_drift(self):
+        self.work["links"] = [
+            ["todo-keep", "local", "worker-1", "spawned", "2030-01-01T11:00:00Z"],
+            ["todo-close", "local", "worker-2", "spawned", "2030-01-01T11:00:00Z"],
+        ]
+        orig_relay = self.relay
+
+        def relay(config, path, token, timeout, payload):
+            result = orig_relay(config, path, token, timeout, payload)
+            pending = json.loads(self.executor.receipt.read_bytes()).get("pending", {})
+            if (path.endswith("/drain") and pending.get("phase") == "verifying"
+                    and "manager_release" in pending.get("manager_peers", {}).get("remote", {})
+                    and len(self.work["links"]) == 2):
+                # Releasing the held tool call legitimately accepts and closes todo-close.
+                self.work["links"] = [self.work["links"][0]]
+            return result
+
+        with patch.object(source.release_report, "request", side_effect=relay):
+            self.executor.publish(self.target)
+        self.assertEqual(self.executor.state["active"], self.target)
+        self.assertEqual(len(self.work["links"]), 1)
+        self.assertEqual(self.work_reads, [("verifying", "old"), ("verifying", "next")])
+        self.assertNotIn("work_drift", self.executor.state)
+        self.assertNotIn("migration", self.executor.state)
+        self.assertNotIn("pending", self.executor.state)
+
     def test_same_machine_reconnect_cannot_reuse_admission(self):
         self.fault = "reconnect"
         with self.assertRaisesRegex(ValueError, "peer membership changed"):
@@ -1810,7 +1836,7 @@ class SourceBridge(unittest.TestCase):
             self.assertEqual(state["sessions_calls"], 2)
             self.assertEqual(state["node_probes_while_draining"], 0)
             self.assertEqual(self.events, ["hub next", "node next", "settled next"])
-            self.assertEqual(self.work_reads, [("verifying", "old"), ("verifying", "next"), ("verifying", "next")])
+            self.assertEqual(self.work_reads, [("verifying", "old"), ("verifying", "next")])
             self.executor.publish(self.executor.state["previous"], rollback=True)
         self.assertEqual(self.events[3:], ["settled old", "node old", "hub old"])
         self.assertEqual(self.executor.state["active"]["commit"], "old")

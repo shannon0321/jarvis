@@ -198,8 +198,10 @@ return image needs the authenticated executable digest, build identity, accepted
 exact platform role key. During withdrawal retain the relay until all original IDs settle and the
 observed controllers return. A late machine never joins the approved cohort implicitly.
 The publisher compares the scheduler projection and a read-only Manager snapshot before the watched
-replacement, after rejoin and after settlement on either path. Preserve changed runs, assignments
-and queue claims for reconciliation. Never clear them as part of an upgrade.
+replacement, before withdrawal on rollback, and after rejoin before releasing held resident tools and
+client operations on either path; post-release work executes live and is reconciled via resident tool
+and client operation receipts. Preserve changed runs, assignments and queue claims for reconciliation.
+Never clear them as part of an upgrade.
 When the local resident still lacks `manager_drain_v1`, verify positive readiness (`update_busy=false`
 from the authenticated `node-update/sessions` relay) before touching the Hub, remote peers or the local
 node binary, and re-verify after remote peer staging. Stage the local node role separately and observe
@@ -226,8 +228,9 @@ inventory before the target joins, accepting a stale join, rolling back healthy 
 delayed remote, raising the Manager-cut deadline, polling the draining local Node directly, staging a
 legacy promotion while `update_busy` is true or unknown, replacing a `manager_drain_v1`-capable local
 resident's executable before Manager settlement, re-binding a recovery drain after `watch_armed`,
-`manager_watch`, any Manager replacement, or non-empty receipts, forcing idle, or cutting an active
-headless turn.
+`manager_watch`, any Manager replacement, or non-empty receipts, forcing idle, cutting an active
+headless turn, or diffing post-release live Manager work against the pre-watch snapshot after opening
+admission.
 See [source switch tests](../scripts/test/test_source.py).
 
 The edge starts the new hub next to the one serving and lets it check itself (its configuration, its database) before
