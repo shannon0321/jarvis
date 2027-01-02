@@ -298,13 +298,14 @@ export function formFromView(v: ProviderView, descriptors: readonly HarnessDescr
   const isDirect = v.kind === "api" || explicitHarness.toLowerCase() === "direct_api";
   const matched = findDescriptor(descriptors, { kind: v.kind, agent: v.agent, harness: v.harness });
   const desc = matched ?? resolveDescriptor(descriptors, { kind: v.kind, agent: v.agent, harness: v.harness });
+  const defaultCLI = (descriptors.length ? descriptors : FALLBACK_DESCRIPTORS).find((d) => d.kind === "cli")?.id ?? FALLBACK_DESCRIPTORS[0]!.id;
   const api = v.protocol ? legacyApiFromProtocol(v.protocol) : v.api ?? legacyApiFromProtocol(desc.default_protocol);
   return {
     ...newForm(),
     contextModels: v.context_models,
     endpoint_id: "",
     kind: v.kind ?? (isDirect ? "api" : "launcher"),
-    agent: isDirect ? "" : (matched ? matched.id : explicitHarness || desc.id),
+    agent: isDirect ? defaultCLI : (matched ? matched.id : explicitHarness || desc.id),
     api,
     harness_options: { ...(v.harness_options ?? {}) },
     catalog_only: Boolean(v.catalog_only || v.harness_options?.catalog_only),

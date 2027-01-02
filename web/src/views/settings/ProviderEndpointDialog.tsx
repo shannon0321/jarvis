@@ -50,7 +50,7 @@ function ProviderEndpointEditor({ open: isOpen, endpoint, protocols = FALLBACK_P
   const [displayName, setDisplayName] = useState(old?.display_name ?? "");
   const [baseUrl, setBaseUrl] = useState(old?.base_url ?? "");
   const [protocol, setProtocol] = useState<ProtocolID>(old?.protocol || "openai_responses");
-  const [auth, setAuth] = useState<AuthMethod>(() => (old?.auth === "api_key" || old?.auth === "bearer" ? old.auth : "bearer"));
+  const [auth, setAuth] = useState<AuthMethod>(() => (old ? (old.auth === "bearer" ? "bearer" : "api_key") : "bearer"));
   const [apiKey, setApiKey] = useState("");
   const [headers, setHeaders] = useState("");
   const [headersTouched, setHeadersTouched] = useState(false);
