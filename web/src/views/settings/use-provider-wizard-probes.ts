@@ -66,7 +66,7 @@ export function useGatewayProbes({
     [endpoint_id, kind, agent, api, base_url, auth, api_key, key_by_reference, headers, headers_touched, via_machine],
   );
   const probe = { ...connection, auth_found: f.auth_found, effort };
-  const canProbe = open && !blocked && !endpoint_id.trim() && !referencePending(f);
+  const canProbe = open && !blocked && !endpoint_id.trim() && descriptor?.supports_model_probe !== false && !referencePending(f);
   const autoReady = canProbe && active && !attempted && autoCheckable(f, old, descriptor);
   const autoCheck = autoReady && !urlTyping;
   const found = discovery && !discovery.running ? discovery.found : null;

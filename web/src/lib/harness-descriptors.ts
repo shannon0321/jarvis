@@ -262,10 +262,10 @@ export function harnessDisplayName(desc: HarnessDescriptor): string {
   return desc.display_name || desc.id;
 }
 
-export function resolveDescriptor(
+export function findDescriptor(
   descriptors: readonly HarnessDescriptor[],
   target: { kind?: string; agent?: string; harness?: string },
-): HarnessDescriptor {
+): HarnessDescriptor | undefined {
   const list = descriptors.length ? descriptors : FALLBACK_DESCRIPTORS;
   const want = (target.harness ?? "").trim().toLowerCase();
   if (want) {
@@ -274,14 +274,35 @@ export function resolveDescriptor(
     if (hit) return hit;
   }
   if (target.kind === "api" || target.kind === "direct_api") {
-    return list.find((d) => d.kind === "direct_api" || d.id === "direct_api") ?? FALLBACK_DESCRIPTORS[3]!;
+    return list.find((d) => d.kind === "direct_api" || d.id === "direct_api");
   }
   const agent = (target.agent ?? "").trim().toLowerCase();
   if (agent) {
-    const hit = list.find((d) => d.id.toLowerCase() === agent);
-    if (hit) return hit;
+    return list.find((d) => d.id.toLowerCase() === agent);
+  }
+  return undefined;
+}
+
+export function resolveDescriptor(
+  descriptors: readonly HarnessDescriptor[],
+  target: { kind?: string; agent?: string; harness?: string },
+): HarnessDescriptor {
+  const hit = findDescriptor(descriptors, target);
+  if (hit) return hit;
+  const list = descriptors.length ? descriptors : FALLBACK_DESCRIPTORS;
+  if (target.kind === "api" || target.kind === "direct_api") {
+    return FALLBACK_DESCRIPTORS[3]!;
   }
   return list.find((d) => d.kind === "cli") ?? list[0] ?? FALLBACK_DESCRIPTORS[0]!;
+}
+
+/** Concrete authentication schemes (excluding "auto") supported by a protocol. */
+export function protocolAuthSchemes(protocol: string, protocols: readonly ProtocolSummary[] = FALLBACK_PROTOCOLS): ("bearer" | "api_key")[] {
+  const norm = normalizeProtocolId(protocol);
+  const found = protocols.find((p) => normalizeProtocolId(p.id) === norm)
+    ?? FALLBACK_PROTOCOLS.find((p) => normalizeProtocolId(p.id) === norm);
+  const raw = found?.supported_auth ?? [];
+  return raw.filter((a): a is "bearer" | "api_key" => a === "bearer" || a === "api_key");
 }
 
 export function defaultProtocolFor(desc: HarnessDescriptor, baseUrl?: string): ProtocolID {

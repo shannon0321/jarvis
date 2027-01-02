@@ -1,12 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   defaultProtocolFor,
   harnessDisplayName,
+  harnessExtraOptionFields,
   harnessURLHint,
   legacyApiFromProtocol,
   resolveDescriptor,
   type EndpointSpec,
   type HarnessDescriptor,
+  type ProtocolSummary,
   type ValidationIssue,
 } from "../../lib/harness-descriptors";
 import { assignByDefault, displayNameProblem, launcherNameProblem } from "../../lib/launcher-presets";
@@ -15,10 +17,11 @@ import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { providerTitle } from "../../lib/provider-names";
 import { PASTE_FEATURE, type EditDraft, type FoundAlias } from "../../lib/provider-paste";
 import { formScope, scopeProblem, scopeShown, scopeSummary } from "../../lib/provider-scope";
-import { AUTH_AUTO_FEATURE, connectProblems, firstConnectProblem, formProblems, legacyChatClears, type ConnectField, type ProviderView } from "../../lib/providers";
+import { hasTiers } from "../../lib/provider-tiers";
+import { AUTH_AUTO_FEATURE, connectProblems, firstConnectProblem, formProblems, legacyChatClears, sanitizeFormEfforts, type ConnectField, type ProviderView } from "../../lib/providers";
 import { mainChatWorks, useReadiness } from "../../lib/readiness";
 import { hubHas, useStore } from "../../lib/store";
-import { Button, cx, Dialog, toast } from "../../ui/atoms";
+import { Button, cx, Dialog, Loading, toast } from "../../ui/atoms";
 import { Notice } from "../../ui/ErrorNotice";
 import { Icon } from "../../ui/icons";
 import { Select } from "../../ui/Select";
@@ -49,14 +52,16 @@ const stepTitle = (s: Step) =>
     devices: t("settings-providerwizard.step_devices"),
   })[s];
 
-const INLINE_MAPPED_FIELDS = new Set(["display_name", "name", "base_url", "api_key", "headers", "protocol", "harness"]);
-
 interface ProviderWizardProps {
   existing: ProviderView | "new" | null;
   onClose: () => void;
   onSaved: () => void;
   /** Pre-bind a new launcher to an existing reusable ProviderEndpoint by ID. */
   initialEndpointId?: string | null;
+  /** Already-loaded descriptors/protocols/endpoints from parent (prevents flash when opening Bind CLI). */
+  descriptors?: readonly HarnessDescriptor[];
+  protocols?: readonly ProtocolSummary[];
+  endpoints?: readonly EndpointSpec[];
   /** What a stored provider opens with, from a paste (#5193): applied once, as it opens. */
   draft?: EditDraft | null;
   /** An import link the page was opened with (#5420): Add opens on the paste view reading it. */
@@ -80,7 +85,7 @@ export function ProviderWizard(props: ProviderWizardProps) {
 }
 
 function ProviderWizardEditor({
-  existing, onClose, onSaved, initialEndpointId = null, draft = null, link = null, found: aliases = [], onImportAlias, onEditWith,
+  existing, onClose, onSaved, initialEndpointId = null, descriptors: initialDescriptors, protocols: initialProtocols, endpoints: initialEndpoints, draft = null, link = null, found: aliases = [], onImportAlias, onEditWith,
 }: ProviderWizardProps) {
   const open = existing !== null;
   const isNew = existing === "new";
@@ -96,7 +101,11 @@ function ProviderWizardEditor({
     };
   }, [open]);
 
-  const { descriptors, protocols, endpoints } = useHarnessDescriptors(open);
+  const { descriptors, protocols, endpoints, endpointsLoaded } = useHarnessDescriptors(open, {
+    descriptors: initialDescriptors,
+    protocols: initialProtocols,
+    endpoints: initialEndpoints,
+  });
   const harnessSelectId = useId();
   const [currentStep, setStep] = useState<Exclude<Step, "done">>(() => (old ? draft?.step ?? "connect" : initialEndpointId ? "connect" : "pick"));
   const [stepError, setStepError] = useState("");
@@ -107,7 +116,14 @@ function ProviderWizardEditor({
   const [assignSet, setAssign] = useState<boolean | null>(null);
   // Typed, picked, or brought along from a paste. What the checks fill in by themselves is no edit.
   const [edited, setEdited] = useState(draft !== null);
-  const appliedInitialEndpoint = useRef(false);
+  const initialBound = useMemo(() => {
+    if (!isNew || !initialEndpointId) return null;
+    const ep = endpoints.find((x) => x.id === initialEndpointId);
+    if (!ep) return null;
+    const preferred = descriptors.find((d) => d.kind === "cli") ?? descriptors[0];
+    return preferred ? { ep, harness: preferred } : null;
+  }, [isNew, initialEndpointId, endpoints, descriptors]);
+  const appliedInitialEndpoint = useRef(initialBound !== null);
 
   const hubNames = useStore((s) => hubHas(s.features, "builtin_presets", true));
   const autoName = useStore((s) => hubHas(s.features, "launcher_auto_name"));
@@ -121,7 +137,7 @@ function ProviderWizardEditor({
   const manager = pickedManager ?? knownDefault ?? "";
   const [nodeCatalog, setNodeCatalog] = useState<{ key: string; models: readonly AgentModel[] } | null>(null);
 
-  const form = useProviderWizardForm(old, draft, autoAuth, opening);
+  const form = useProviderWizardForm(old, draft, autoAuth, opening, descriptors, initialBound);
   const { f, setF, scope, setScope, clearLegacyChat, setClearLegacyChat } = form;
   const { presets, choice, preset, pf, setPf, pasting, setPasting, paste, setPaste, pasted, pick, pickEndpoint, continuePaste } =
     useProviderWizardSelection(open, isNew, link, setF, onEditWith, initialEndpointId ? CUSTOM : "");
@@ -130,16 +146,17 @@ function ProviderWizardEditor({
 
   const activeDescriptor = resolveDescriptor(descriptors, f);
   const boundEndpoint: EndpointSpec | null = f.endpoint_id ? endpoints.find((ep) => ep.id === f.endpoint_id) ?? null : null;
+  const waitingForInitialEndpoint = open && isNew && Boolean(initialEndpointId) && !boundEndpoint && !endpointsLoaded;
 
-  // Apply initialEndpointId once the saved endpoint list loads.
+  // Apply initialEndpointId once endpoints finish loading if it wasn't passed preloaded (never clobbers user edits).
   useEffect(() => {
-    if (!open || !isNew || !initialEndpointId || appliedInitialEndpoint.current) return;
+    if (!open || !isNew || !initialEndpointId || appliedInitialEndpoint.current || edited) return;
     const foundEp = endpoints.find((ep) => ep.id === initialEndpointId);
     if (!foundEp) return;
     appliedInitialEndpoint.current = true;
     const preferred = descriptors.find((d) => d.kind === "cli") ?? activeDescriptor;
     pickEndpoint(foundEp, preferred);
-  }, [open, isNew, initialEndpointId, endpoints, descriptors, activeDescriptor, pickEndpoint]);
+  }, [open, isNew, initialEndpointId, edited, endpoints, descriptors, activeDescriptor, pickEndpoint]);
 
   const launcherName = open && old?.name && f.kind === "launcher" ? old.name : "";
   const catalogKey = launcherName ? `${manager}\0${launcherName}` : "";
@@ -163,7 +180,7 @@ function ProviderWizardEditor({
 
   const hasLegacyChat = Object.keys(legacyChatClears(old)).length > 0;
   const problems = formProblems(f, isNew, !!old?.has_key, autoName, !!old?.has_headers, nodeModels, old, activeDescriptor);
-  const probes = useGatewayProbes({ open, active: step === "connect", choice, f, old, blocked: hasLegacyChat || !!problems.reach, setF, descriptor: activeDescriptor });
+  const probes = useGatewayProbes({ open, active: step === "connect" && !waitingForInitialEndpoint, choice, f, old, blocked: hasLegacyChat || !!problems.reach, setF, descriptor: activeDescriptor });
   const foundModels = !!probes.found && !probes.found.error && probes.found.n > 0;
   const fieldProblems = connectProblems(f, isNew, !!old?.has_key, autoName, activeDescriptor);
 
@@ -173,9 +190,55 @@ function ProviderWizardEditor({
     return hit.hint ? `${hit.message} ${hit.hint}` : hit.message;
   };
   const shownProblem = (field: ConnectField) => serverFieldError(field) ?? (flagged ? fieldProblems[field] || undefined : undefined);
-  const generalIssues: readonly ValidationIssue[] = saveIssues.filter(
-    (iss) => !iss.field || !INLINE_MAPPED_FIELDS.has(iss.field.replace(/^value\./, "")),
-  );
+
+  // Only suppress an issue from the top-level Notice when its matching inline field is currently mounted AND visible!
+  const visibleInlineFields = useMemo(() => {
+    const visible = new Set<string>();
+    if (step === "connect" && !waitingForInitialEndpoint) {
+      const idInMore = autoName || !isNew;
+      const reusing = boundEndpoint !== null;
+      const showProtocolPicker = activeDescriptor.supported_protocols.length > 1 && (isNew || activeDescriptor.kind === "cli");
+      visible.add("display_name");
+      if (!idInMore || more) visible.add("name");
+      if (isNew) visible.add("harness");
+      if (showProtocolPicker) visible.add("protocol");
+      if (reusing) {
+        if (f.models.some((m) => m.id.trim())) visible.add("model");
+      } else {
+        visible.add("base_url");
+        visible.add("api_key");
+        visible.add("headers");
+        if (f.kind === "api") visible.add("via_machine");
+      }
+    } else if (step === "models") {
+      const extra = harnessExtraOptionFields(activeDescriptor);
+      for (const opt of extra) {
+        const shown = opt.section === "models" || (!hasTiers(f) && opt.section === "tiers") || modelFolds.advanced;
+        if (shown) {
+          visible.add(opt.key);
+          visible.add(`harness_options.${opt.key}`);
+        }
+      }
+      if (modelFolds.advanced) {
+        const chat = f.kind === "api" && f.api === "chat";
+        if (!chat) {
+          if (!f.endpoint_id.trim()) {
+            visible.add("env");
+            if (activeDescriptor.supports_proxy || (f.kind === "api" && f.api === "messages")) visible.add("proxy");
+            visible.add("timeout_ms");
+          }
+          visible.add("effort");
+          if (activeDescriptor.supports_cli_args) visible.add("args");
+        }
+      }
+    }
+    return visible;
+  }, [step, waitingForInitialEndpoint, autoName, isNew, more, boundEndpoint, activeDescriptor, f, modelFolds.advanced]);
+
+  const generalIssues: readonly ValidationIssue[] = saveIssues.filter((iss) => {
+    const field = iss.field.replace(/^value\./, "");
+    return !field || !visibleInlineFields.has(field);
+  });
 
   const presetReady = !!preset && (hubNames || !!pf.name.trim()) && !launcherNameProblem(pf.name) && !displayNameProblem(pf.display_name) && !!pf.api_key.trim() && !keyTest?.running;
   const devicesProblem = scopeOn ? scopeProblem(scope) : "";
@@ -238,14 +301,14 @@ function ProviderWizardEditor({
       for (const [k, v] of Object.entries(x.harness_options)) {
         if (allowedOptKeys.has(k)) keptOpts[k] = v;
       }
-      return {
+      return sanitizeFormEfforts({
         ...x,
         kind: isDirect ? "api" : "launcher",
         agent: isDirect ? "" : next.id,
         api: nextApi,
         harness_options: keptOpts,
         catalog_only: next.supports_catalog_only ? x.catalog_only : false,
-      };
+      }, next);
     });
   }
 
@@ -396,7 +459,7 @@ function ProviderWizardEditor({
 
         {step === "done" && added && <DoneStep added={added} />}
 
-        {step === "connect" && (
+        {step === "connect" && (waitingForInitialEndpoint ? <Loading /> : (
           <ProviderWizardConnect
             f={f}
             setF={setF}
@@ -458,7 +521,7 @@ function ProviderWizardEditor({
               </Labelled>
             )}
           />
-        )}
+        ))}
 
         {step === "devices" && <ProviderScope scope={scope} setScope={setScope} old={old} kind={f.kind} agent={f.agent} descriptor={activeDescriptor} />}
 

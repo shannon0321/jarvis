@@ -1,16 +1,41 @@
 import { useCallback, useLayoutEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { defaultProtocolFor, FALLBACK_DESCRIPTORS, legacyApiFromProtocol, type EndpointSpec, type HarnessDescriptor } from "../../lib/harness-descriptors";
 import { withEditDraft, type EditDraft } from "../../lib/provider-paste";
 import { newScope, scopeFromView } from "../../lib/provider-scope";
 import { withAutoTiers } from "../../lib/provider-tiers";
 import { lookupProviderModel } from "../../lib/provider-wizard-api";
-import { fillFromCatalog, formFromView, formModel, newForm, withoutAutoAuth, type FormModel, type ProviderForm, type ProviderView } from "../../lib/providers";
+import { fillFromCatalog, filterModelsForHarness, formFromView, formModel, newForm, withoutAutoAuth, type FormModel, type ProviderForm, type ProviderView } from "../../lib/providers";
 
 export type SetProviderForm = Dispatch<SetStateAction<ProviderForm>>;
 
-export function useProviderWizardForm(old: ProviderView | null, draft: EditDraft | null, autoAuth: boolean, opening: RefObject<AbortSignal | null>) {
+export function endpointBoundForm(ep: EndpointSpec, preferredHarness: HarnessDescriptor): ProviderForm {
+  const isDirect = preferredHarness.kind === "direct_api";
+  const proto = defaultProtocolFor(preferredHarness, ep.base_url);
+  const models = filterModelsForHarness((ep.models ?? []).map((m) => formModel(m, true)), preferredHarness);
+  return {
+    ...newForm(),
+    endpoint_id: ep.id,
+    kind: isDirect ? "api" : "launcher",
+    agent: isDirect ? "" : preferredHarness.id,
+    api: legacyApiFromProtocol(proto),
+    models,
+    model: models[0]?.id ?? "",
+  };
+}
+
+export function useProviderWizardForm(
+  old: ProviderView | null,
+  draft: EditDraft | null,
+  autoAuth: boolean,
+  opening: RefObject<AbortSignal | null>,
+  descriptors: readonly HarnessDescriptor[] = FALLBACK_DESCRIPTORS,
+  initialBound?: { ep: EndpointSpec; harness: HarnessDescriptor } | null,
+) {
   const [form, setForm] = useState(() => {
-    if (!old) return newForm();
-    const stored = formFromView(old);
+    if (!old) {
+      return initialBound ? withAutoTiers(endpointBoundForm(initialBound.ep, initialBound.harness)) : newForm();
+    }
+    const stored = formFromView(old, descriptors);
     return withAutoTiers(draft ? withEditDraft(stored, draft) : stored);
   });
   const [scope, setScope] = useState(() => scopeFromView(old) ?? newScope());

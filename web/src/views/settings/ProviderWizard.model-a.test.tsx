@@ -3,8 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import type { EndpointSpec, HarnessDescriptor } from "../../lib/harness-descriptors";
+import { FALLBACK_DESCRIPTORS, FALLBACK_PROTOCOLS, type EndpointSpec, type HarnessDescriptor } from "../../lib/harness-descriptors";
+import type { ProviderView } from "../../lib/providers";
 import { getState } from "../../lib/store";
+import { chooseOption, selectOptions } from "../../test-support/select";
 import { Toasts } from "../../ui/atoms";
 import { ProviderEndpointDialog } from "./ProviderEndpointDialog";
 import { ProviderWizard } from "./ProviderWizard";
@@ -212,6 +214,266 @@ describe("Model A registry-driven wizard and reusable ProviderEndpoints", () => 
     });
     expect(saveCall?.body).not.toHaveProperty("base_url");
     expect(saveCall?.body).not.toHaveProperty("api_key");
+    expect(saveCall?.body).not.toHaveProperty("auth");
+  });
+
+  it("surfaces Connect-field ValidationError issues in Notice when saving from Step 3 (P0-1)", async () => {
+    getState().features = ["launcher_auto_name", "launcher_auth_auto"];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0]!;
+      const method = init?.method ?? "GET";
+      if (path.endsWith("/launchers/presets")) return Promise.resolve(json({ presets: [] }));
+      if (path.endsWith("/provider-endpoints")) return Promise.resolve(json({ endpoints: [sharedEndpoint] }));
+      if (path.endsWith("/launchers") && method === "POST") {
+        return Promise.resolve(json({
+          code: "validation_failed",
+          error: "name: reserved name",
+          issues: [
+            { field: "name", code: "invalid_name", message: "Startup ID is reserved.", hint: "Choose another name." },
+            { field: "base_url", code: "invalid_base_url", message: "Endpoint host is blocked." },
+          ],
+        }, 400));
+      }
+      return Promise.resolve(json({}));
+    }));
+
+    act(() => root.render(
+      <><ProviderWizard existing="new" initialEndpointId={sharedEndpoint.id} descriptors={FALLBACK_DESCRIPTORS} protocols={FALLBACK_PROTOCOLS} endpoints={[sharedEndpoint]} onClose={() => {}} onSaved={() => {}} /><Toasts /></>,
+    ));
+    await flush();
+
+    // Advance to Step 3 (Choose models) and click Save -> Connect-step issues MUST remain visible in the Notice!
+    clickButton(t("settings-providerwizard.next"));
+    await flush();
+    clickButton(t("common.save"));
+    await flush();
+
+    const alertText = [...document.body.querySelectorAll('[role="alert"]')].map((el) => el.textContent).join(" ");
+    expect(alertText).toContain("Startup ID is reserved.");
+    expect(alertText).toContain("Choose another name.");
+    expect(alertText).toContain("Endpoint host is blocked.");
+  });
+
+  it("filters Codex-only effort values when reusing a Codex endpoint for Claude Code or Antigravity (P0-2)", async () => {
+    const codexEndpoint: EndpointSpec = {
+      ...sharedEndpoint,
+      id: "ep_codex_efforts",
+      models: [{ id: "model-codex", efforts: ["minimal", "low", "high"], default_effort: "minimal" }],
+    };
+    const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+    getState().features = ["launcher_auto_name", "launcher_auth_auto"];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0]!;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ method, path, body });
+      if (path.endsWith("/launchers") && method === "POST") return Promise.resolve(json({ launcher: { name: "agy-clean" } }));
+      return Promise.resolve(json({}));
+    }));
+
+    act(() => root.render(
+      <><ProviderWizard existing="new" initialEndpointId={codexEndpoint.id} descriptors={FALLBACK_DESCRIPTORS} protocols={FALLBACK_PROTOCOLS} endpoints={[codexEndpoint]} onClose={() => {}} onSaved={() => {}} /><Toasts /></>,
+    ));
+    await flush();
+
+    // Immediately bound with zero manual URL/key flash (P1-4)
+    expect(document.body.querySelector('[data-bound-endpoint="ep_codex_efforts"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-provider-field="base_url"]')).toBeNull();
+
+    // Switch to Antigravity and Save -> "minimal" must be stripped from models[*].efforts & default_effort
+    clickButton("Antigravity");
+    await flush();
+    clickButton(t("common.save"));
+    await flush();
+
+    const saveCall = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
+    expect(saveCall?.body?.models).toEqual([{ id: "model-codex", efforts: ["low", "high"], no_effort: false }]);
+    expect(saveCall?.body).not.toHaveProperty("auth");
+  });
+
+  it("preserves a saved 5th CLI launcher on Edit instead of overwriting it to Claude Code (P1-1)", async () => {
+    const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+    const savedFifth: ProviderView = {
+      name: "oc-prod",
+      display_name: "OpenCode Prod",
+      kind: "launcher",
+      agent: "opencode",
+      harness: "opencode",
+      protocol: "openai_chat",
+      api: "chat",
+      base_url: "https://gw.example.com/v1",
+      model: "oc-1",
+      has_key: true,
+      models: [{ id: "oc-1" }],
+      harness_options: { strict_tools: true },
+    };
+    getState().features = ["launcher_auto_name", "launcher_auth_auto"];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0]!;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ method, path, body });
+      if (path.endsWith("/launchers/oc-prod") && method === "PUT") return Promise.resolve(json({ launcher: savedFifth }));
+      return Promise.resolve(json({}));
+    }));
+
+    act(() => root.render(
+      <><ProviderWizard existing={savedFifth} descriptors={[...FALLBACK_DESCRIPTORS, customBrandDescriptor]} protocols={FALLBACK_PROTOCOLS} endpoints={[]} onClose={() => {}} onSaved={() => {}} /><Toasts /></>,
+    ));
+    await flush();
+
+    clickButton(t("common.save"));
+    await flush();
+
+    const putCall = calls.find((c) => c.method === "PUT" && c.path.endsWith("/launchers/oc-prod"));
+    expect(putCall?.body).toMatchObject({ harness: "opencode", agent: "opencode", protocol: "openai_chat", api: "chat", harness_options: { strict_tools: true } });
+  });
+
+  it("keeps Step 2 reused-endpoint Default model in sync with Step 3 checked models (P1-5)", async () => {
+    const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+    getState().features = ["launcher_auto_name", "launcher_auth_auto"];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0]!;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ method, path, body });
+      if (path.endsWith("/launchers") && method === "POST") return Promise.resolve(json({ launcher: { name: "sync-gw" } }));
+      return Promise.resolve(json({}));
+    }));
+
+    act(() => root.render(
+      <><ProviderWizard existing="new" initialEndpointId={sharedEndpoint.id} descriptors={FALLBACK_DESCRIPTORS} protocols={FALLBACK_PROTOCOLS} endpoints={[sharedEndpoint]} onClose={() => {}} onSaved={() => {}} /><Toasts /></>,
+    ));
+    await flush();
+
+    // Go to Step 3 and uncheck model-beta, then go Back to Step 2 and pick model-beta as Default model
+    clickButton(t("settings-providerwizard.next"));
+    await flush();
+    const betaCheck = document.body.querySelector<HTMLButtonElement>(`button[role="checkbox"][aria-label="${t("settings-providerwizard.use_model", { id: "model-beta" })}"]`)!;
+    act(() => betaCheck.click());
+    clickButton(t("settings-providerwizard.back"));
+    await flush();
+
+    const modelTrigger = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-providerwizard.default_model")}"]`)!;
+    chooseOption(modelTrigger, "model-beta");
+    await flush();
+
+    // Save button stays enabled and submits model-beta as checked & default!
+    const saveBtn = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("common.save"))!;
+    expect(saveBtn.disabled).toBe(false);
+    act(() => saveBtn.click());
+    await flush();
+
+    const saveCall = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
+    expect(saveCall?.body).toMatchObject({ endpoint_id: "ep_team_gw", model: "model-beta" });
+  });
+
+  it("supports auth selector, strict timeout_ms validation, and protocol error reset in ProviderEndpointDialog (P1-3, P2)", async () => {
+    const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0]!;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ method, path, body });
+      return Promise.resolve(json({ endpoint: { id: "ep_new", base_url: "https://gw.example.com", protocol: "anthropic_messages", auth: "api_key" } }));
+    }));
+
+    act(() => root.render(<><ProviderEndpointDialog open endpoint="new" protocols={FALLBACK_PROTOCOLS} onClose={() => {}} onSaved={() => {}} /><Toasts /></>));
+    await flush();
+
+    // Default openai_responses is Bearer-only -> auth selector hidden
+    expect(document.body.querySelector(`[role="radiogroup"][aria-label="${t("settings-providerwizard.auth")}"]`)).toBeNull();
+
+    // Switch to Anthropic Messages -> auth selector appears with Bearer / x-api-key
+    clickButton("Anthropic Messages");
+    await flush();
+    expect(document.body.querySelector(`[role="radiogroup"][aria-label="${t("settings-providerwizard.auth")}"]`)).not.toBeNull();
+    clickButton("x-api-key");
+
+    const urlEl = document.body.querySelector<HTMLInputElement>('[data-provider-field="base_url"] input')!;
+    typeInto(urlEl, "https://gw.example.com");
+
+    // Non-numeric timeout_ms shows inline error and disables Save
+    clickButton(t("settings-providerwizard.advanced"));
+    await flush();
+    const timeoutEl = document.body.querySelector<HTMLInputElement>('input[placeholder="3000000"]')!;
+    typeInto(timeoutEl, "10abc");
+    expect(document.body.textContent).toContain(t("lib-providers.timeout_int"));
+    const saveBtn = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("common.save"))!;
+    expect(saveBtn.disabled).toBe(true);
+
+    // Fix timeout_ms -> Save sends auth:"api_key" and numeric timeout_ms
+    typeInto(timeoutEl, "5000");
+    expect(saveBtn.disabled).toBe(false);
+    act(() => saveBtn.click());
+    await flush();
+
+    const postCall = calls.find((c) => c.method === "POST" && c.path.endsWith("/provider-endpoints"));
+    expect(postCall?.body).toMatchObject({ protocol: "anthropic_messages", auth: "api_key", timeout_ms: 5000 });
+  });
+
+  it("renders distinct Unspecified and Off labels for direct_api efforts and supports string_list options (P2)", async () => {
+    const noProbeBrand: HarnessDescriptor = {
+      ...customBrandDescriptor,
+      id: "custom_cli",
+      display_name: "Custom CLI",
+      supports_proxy: false,
+      supports_model_probe: false,
+      option_fields: [
+        { key: "extra_tags", type: "string_list", section: "advanced", description: "Comma-separated tags." },
+      ],
+    };
+    const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+    getState().features = ["launcher_auto_name", "launcher_auth_auto"];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0]!;
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ method, path, body });
+      if (path.endsWith("/launchers") && method === "POST") return Promise.resolve(json({ launcher: { name: "custom-1" } }));
+      return Promise.resolve(json({}));
+    }));
+
+    // 1. Verify direct_api default effort select has distinct labels for "" and "none"
+    const directView: ProviderView = { name: "d1", kind: "api", api: "responses", base_url: "https://gw.example.com/v1", model: "m1", has_key: true, models: [{ id: "m1" }] };
+    act(() => root.render(
+      <><ProviderWizard existing={directView} descriptors={FALLBACK_DESCRIPTORS} protocols={FALLBACK_PROTOCOLS} endpoints={[]} onClose={() => {}} onSaved={() => {}} /><Toasts /></>,
+    ));
+    await flush();
+    clickButton(t("settings-providerwizard.next"));
+    await flush();
+    const effortTrigger = document.body.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-providerwizard.model_default_effort", { id: "m1" })}"]`)!;
+    const options = selectOptions(effortTrigger);
+    expect(options[0]?.textContent).toBe(t("settings-providerwizard.unspecified"));
+    expect(options[1]?.textContent).toBe(t("settings-providerwizard.effort_off"));
+    expect(options[0]?.textContent).not.toBe(options[1]?.textContent);
+
+    // 2. Verify supports_model_probe:false hides probe controls, supports_proxy:false hides Proxy, and string_list submits string[]
+    act(() => root.render(
+      <><ProviderWizard existing="new" descriptors={[noProbeBrand]} protocols={FALLBACK_PROTOCOLS} endpoints={[]} onClose={() => {}} onSaved={() => {}} /><Toasts /></>,
+    ));
+    await flush();
+    clickButton(t("settings-providerwizard.custom"));
+    await flush();
+    expect([...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("settings-providerwizard.test"))).toBeUndefined();
+
+    typeInto(document.body.querySelector<HTMLInputElement>('[data-provider-field="base_url"] input')!, "https://gw.example.com/v1");
+    typeInto(document.body.querySelector<HTMLInputElement>('input[type="password"]')!, "sk-test-custom");
+    clickButton(t("settings-providerwizard.next"));
+    await flush();
+    typeInto(document.body.querySelector<HTMLInputElement>(`input[aria-label="${t("settings-providerwizard.add_model_id")}"]`)!, "m1");
+    clickButton(t("settings-providerwizard.add"));
+    await flush();
+    clickButton(t("settings-providerwizard.advanced"));
+    await flush();
+    expect(document.body.querySelector('input[placeholder="http://127.0.0.1:7890"]')).toBeNull();
+    const tagsInput = [...document.body.querySelectorAll<HTMLInputElement>("input")].find((i) => i.closest("div")?.textContent?.includes("extra tags"))!;
+    typeInto(tagsInput, "alpha, beta");
+    clickButton(t("common.save"));
+    await flush();
+
+    const saveCall = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
+    expect(saveCall?.body?.harness_options).toEqual({ extra_tags: ["alpha", "beta"] });
   });
 
   it("renders structured field-level ValidationError issues inline in ProviderEndpointDialog", async () => {

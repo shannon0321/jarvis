@@ -29,7 +29,7 @@ import { t } from "../../i18n";
 
 type ModelActions = Pick<ReturnType<typeof useProviderWizardForm>, "updateModel" | "makeDefault" | "addModel">;
 
-const formatEffort = (e: string) => (e === "none" ? t("settings-providerwizard.unspecified") : effortTitle(e));
+const formatEffort = (e: string) => (e === "none" ? t("settings-providerwizard.effort_off") : effortTitle(e));
 
 export function ProviderWizardModels({ f, setF, set, descriptor, old, nodeModels = [], folds, setFolds, serverFieldError, ...actions }: ModelActions &
   Pick<ReturnType<typeof useProviderWizardForm>, "f" | "setF" | "set"> & {
@@ -150,6 +150,24 @@ function HarnessOptionSection({ fields, f, setF, modelIds, serverFieldError }: {
               onChange={(v) => writeVal(field, v.trim() === "" ? 0 : parseInt(v.trim(), 10) || 0)}
               mono
               inputMode="numeric"
+              hint={hint}
+              error={err}
+            />
+          );
+        }
+        if (field.type === "string_list") {
+          const str = Array.isArray(current)
+            ? current.filter((x): x is string => typeof x === "string").join(", ")
+            : typeof current === "string"
+              ? current
+              : "";
+          return (
+            <TextField
+              key={field.key}
+              label={label}
+              value={str}
+              onChange={(v) => writeVal(field, v.split(",").map((s) => s.trim()).filter(Boolean))}
+              mono
               hint={hint}
               error={err}
             />
@@ -365,12 +383,14 @@ function Advanced({ f, setF, set, descriptor, efforts, extraOptions, hadEnv, ser
         />
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        {!reusingEndpoint && (
+        {!reusingEndpoint && (descriptor.supports_proxy || (f.kind === "api" && f.api === "messages")) && (
           <>
             <TextField label={t("settings-providerwizard.proxy")} value={f.proxy} onChange={set("proxy")} mono placeholder="http://127.0.0.1:7890" hint="HTTP_PROXY / HTTPS_PROXY" error={serverFieldError?.("proxy")} />
             <TextField label="NO_PROXY" value={f.no_proxy} onChange={set("no_proxy")} mono placeholder="localhost,127.0.0.1" />
-            <TextField label={t("settings-providerwizard.timeout")} value={f.timeout_ms} onChange={set("timeout_ms")} mono inputMode="numeric" placeholder="3000000" error={serverFieldError?.("timeout_ms")} />
           </>
+        )}
+        {!reusingEndpoint && (
+          <TextField label={t("settings-providerwizard.timeout")} value={f.timeout_ms} onChange={set("timeout_ms")} mono inputMode="numeric" placeholder="3000000" error={serverFieldError?.("timeout_ms")} />
         )}
         {hasCompactControls && (
           <>

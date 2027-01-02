@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { errorText } from "../../lib/api";
-import { defaultProtocolFor, legacyApiFromProtocol, type EndpointSpec, type HarnessDescriptor } from "../../lib/harness-descriptors";
+import { FALLBACK_DESCRIPTORS, resolveDescriptor, type EndpointSpec, type HarnessDescriptor } from "../../lib/harness-descriptors";
 import { loadPresets, presetDefaultModel, type LauncherPreset, type PresetForm } from "../../lib/launcher-presets";
 import { draftForm, editDraft, newPaste, pasteChoice, type EditDraft } from "../../lib/provider-paste";
-import { formModel, newForm } from "../../lib/providers";
-import type { SetProviderForm } from "./use-provider-wizard-form";
+import { newForm } from "../../lib/providers";
+import { endpointBoundForm, type SetProviderForm } from "./use-provider-wizard-form";
 
 export const CUSTOM = "custom";
 const NO_PRESET_FORM: PresetForm = { name: "", display_name: "", api_key: "", model: "" };
@@ -57,20 +57,9 @@ export function useProviderWizardSelection(
   function pickEndpoint(ep: EndpointSpec, preferredHarness?: HarnessDescriptor) {
     pasteFilled.current = false;
     setChoice(CUSTOM);
-    const models = (ep.models ?? []).map((m) => formModel(m, true));
     setF((cur) => {
-      const kind = preferredHarness ? (preferredHarness.kind === "direct_api" ? "api" : "launcher") : cur.kind;
-      const agent = preferredHarness ? (preferredHarness.kind === "direct_api" ? "claude" : preferredHarness.id) : cur.agent;
-      const proto = preferredHarness ? defaultProtocolFor(preferredHarness, ep.base_url) : ep.protocol;
-      return {
-        ...newForm(),
-        endpoint_id: ep.id,
-        kind,
-        agent,
-        api: legacyApiFromProtocol(proto),
-        models,
-        model: models[0]?.id ?? "",
-      };
+      const target = preferredHarness ?? resolveDescriptor(FALLBACK_DESCRIPTORS, cur);
+      return endpointBoundForm(ep, target);
     });
   }
 

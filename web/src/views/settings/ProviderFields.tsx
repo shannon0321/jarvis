@@ -191,9 +191,9 @@ export function BusyLine({ children }: { children: React.ReactNode }) {
 }
 
 /** The one action at the end of a check's failed line (Retry, Test again, Use another), in the line's color. */
-export function LineAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+export function LineAction({ onClick, children, className }: { onClick: () => void; children: React.ReactNode; className?: string }) {
   return (
-    <button type="button" onClick={onClick} className="touch-hit shrink-0 whitespace-nowrap font-medium hover:underline">
+    <button type="button" onClick={onClick} className={cx("touch-hit shrink-0 whitespace-nowrap font-medium hover:underline", className)}>
       {children}
     </button>
   );

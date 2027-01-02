@@ -1,4 +1,4 @@
-// Reusable ProviderEndpoint editor: create or update Base URL, protocol, API key, headers, transport, and models
+// Reusable ProviderEndpoint editor: create or update Base URL, protocol, auth, API key, headers, transport, and models
 // once for every CLI binding that shares the endpoint.
 import { useState } from "react";
 import { t } from "../../i18n";
@@ -6,7 +6,9 @@ import { errorText } from "../../lib/api";
 import {
   createProviderEndpoint,
   FALLBACK_PROTOCOLS,
+  normalizeProtocolId,
   parseValidationIssues,
+  protocolAuthSchemes,
   protocolLabel,
   updateProviderEndpoint,
   type EndpointSpec,
@@ -15,13 +17,13 @@ import {
   type ProtocolSummary,
   type ValidationIssue,
 } from "../../lib/harness-descriptors";
-import { headersProblem, hostOf, names } from "../../lib/providers";
+import { authLabel, headersProblem, hostOf, names, type AuthMethod } from "../../lib/providers";
 import { Button, Dialog, toast } from "../../ui/atoms";
 import { Notice } from "../../ui/ErrorNotice";
 import { Segmented } from "../assistant/parts";
 import { Disclosure, Labelled, SecretField, TextField } from "./ProviderFields";
 
-const INLINE_FIELDS = new Set(["display_name", "base_url", "protocol", "api_key", "headers", "proxy", "timeout_ms", "models"]);
+const NON_NEG_INT = /^\d+$/;
 
 interface ProviderEndpointDialogProps {
   open: boolean;
@@ -48,6 +50,7 @@ function ProviderEndpointEditor({ open: isOpen, endpoint, protocols = FALLBACK_P
   const [displayName, setDisplayName] = useState(old?.display_name ?? "");
   const [baseUrl, setBaseUrl] = useState(old?.base_url ?? "");
   const [protocol, setProtocol] = useState<ProtocolID>(old?.protocol || "openai_responses");
+  const [auth, setAuth] = useState<AuthMethod>(() => (old?.auth === "api_key" || old?.auth === "bearer" ? old.auth : "bearer"));
   const [apiKey, setApiKey] = useState("");
   const [headers, setHeaders] = useState("");
   const [headersTouched, setHeadersTouched] = useState(false);
@@ -61,14 +64,25 @@ function ProviderEndpointEditor({ open: isOpen, endpoint, protocols = FALLBACK_P
   const [error, setError] = useState("");
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
 
+  const authSchemes = protocolAuthSchemes(protocol, protocols);
+  const showAuth = authSchemes.length > 1;
+  const normProtocol = normalizeProtocolId(protocol);
+
   const fieldError = (field: string): string | undefined => {
     const hit = issues.find((iss) => iss.field === field || iss.field.startsWith(`${field}[`));
     if (!hit) return undefined;
     return hit.hint ? `${hit.message} ${hit.hint}` : hit.message;
   };
-  const generalIssues = issues.filter((iss) => !iss.field || !INLINE_FIELDS.has(iss.field.replace(/\[\d+\].*$/, "")));
+  const visibleInline = new Set(["display_name", "base_url", "protocol", "api_key", "headers", "models"]);
+  if (showAuth) visibleInline.add("auth");
+  if (advancedOpen) {
+    visibleInline.add("proxy");
+    visibleInline.add("timeout_ms");
+  }
+  const generalIssues = issues.filter((iss) => !iss.field || !visibleInline.has(iss.field.replace(/\[\d+\].*$/, "")));
   const localHeaderErr = headersTouched ? headersProblem(headers) : "";
-  const canSave = !busy && !!baseUrl.trim() && !localHeaderErr;
+  const localTimeoutErr = timeoutMs.trim() && !NON_NEG_INT.test(timeoutMs.trim()) ? t("lib-providers.timeout_int") : "";
+  const canSave = !busy && !!baseUrl.trim() && !localHeaderErr && !localTimeoutErr;
 
   async function save() {
     if (!canSave) return;
@@ -85,12 +99,13 @@ function ProviderEndpointEditor({ open: isOpen, endpoint, protocols = FALLBACK_P
         protocol,
         models,
       };
+      if (showAuth) body.auth = auth;
       if (apiKey.trim()) body.api_key = apiKey.trim();
       if (headersTouched) body.headers = headers.trim();
       if (proxy.trim() !== (old?.proxy ?? "")) body.proxy = proxy.trim();
       if (noProxy.trim() !== (old?.no_proxy ?? "")) body.no_proxy = noProxy.trim();
       if (timeoutMs.trim() !== (old?.timeout_ms ? String(old.timeout_ms) : "")) {
-        body.timeout_ms = timeoutMs.trim() ? parseInt(timeoutMs.trim(), 10) : 0;
+        body.timeout_ms = timeoutMs.trim() ? Number(timeoutMs.trim()) : 0;
       }
 
       const saved = old
@@ -157,10 +172,29 @@ function ProviderEndpointEditor({ open: isOpen, endpoint, protocols = FALLBACK_P
             wrap
             label={t("settings-providerwizard.api_protocol")}
             value={protocol}
-            onChange={(p) => { setEdited(true); setProtocol(p); }}
+            onChange={(p) => { setEdited(true); setError(""); setIssues([]); setProtocol(p); }}
             options={protocols.map((p) => ({ v: p.id, label: protocolLabel(p.id, protocols) }))}
           />
         </Labelled>
+
+        {showAuth && (
+          <Labelled
+            label={t("settings-providerwizard.auth")}
+            error={fieldError("auth")}
+            hint={auth === "bearer"
+              ? t("settings-providerwizard.auth_bearer_hint")
+              : normProtocol === "google_genai"
+                ? t("settings-providerwizard.auth_key_hint_genai")
+                : t("settings-providerwizard.auth_key_hint")}
+          >
+            <Segmented<AuthMethod>
+              label={t("settings-providerwizard.auth")}
+              value={auth}
+              onChange={(a) => { setEdited(true); setError(""); setIssues([]); setAuth(a); }}
+              options={authSchemes.map((s) => ({ v: s, label: authLabel(s) }))}
+            />
+          </Labelled>
+        )}
 
         <TextField
           field="base_url"
@@ -221,7 +255,7 @@ function ProviderEndpointEditor({ open: isOpen, endpoint, protocols = FALLBACK_P
           <div className="grid gap-3 sm:grid-cols-2">
             <TextField label={t("settings-providerwizard.proxy")} value={proxy} onChange={setProxy} mono placeholder="http://127.0.0.1:7890" error={fieldError("proxy")} />
             <TextField label="NO_PROXY" value={noProxy} onChange={setNoProxy} mono placeholder="localhost,127.0.0.1" />
-            <TextField label={t("settings-providerwizard.timeout")} value={timeoutMs} onChange={setTimeoutMs} mono inputMode="numeric" placeholder="3000000" error={fieldError("timeout_ms")} />
+            <TextField label={t("settings-providerwizard.timeout")} value={timeoutMs} onChange={setTimeoutMs} mono inputMode="numeric" placeholder="3000000" error={fieldError("timeout_ms") ?? (localTimeoutErr || undefined)} />
           </div>
         </Disclosure>
 

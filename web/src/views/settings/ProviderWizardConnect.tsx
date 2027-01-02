@@ -103,7 +103,13 @@ export function ProviderWizardConnect({
   const authInMore = autoAuth && authSelectable;
   const authField = (
     <Labelled label={t("settings-providerwizard.auth")}
-      hint={f.auth === "auto" ? t("settings-providerwizard.auth_auto_hint") : f.auth === "bearer" ? t("settings-providerwizard.auth_bearer_hint") : t("settings-providerwizard.auth_key_hint")}>
+      hint={f.auth === "auto"
+        ? t("settings-providerwizard.auth_auto_hint")
+        : f.auth === "bearer"
+          ? t("settings-providerwizard.auth_bearer_hint")
+          : activeProtocol === "google_genai"
+            ? t("settings-providerwizard.auth_key_hint_genai")
+            : t("settings-providerwizard.auth_key_hint")}>
       <Segmented<ProviderForm["auth"]> label={t("settings-providerwizard.auth")} value={f.auth} onChange={set("auth")}
         options={[...(autoAuth ? [{ v: "auto" as const, label: t("settings-providerwizard.auth_auto") }] : []), { v: "bearer", label: authLabel("bearer") }, { v: "api_key", label: authLabel("api_key") }]} />
     </Labelled>
@@ -114,7 +120,8 @@ export function ProviderWizardConnect({
       error={shownProblem("name") ?? (isNew ? launcherNameProblem(f.name) : undefined)} hint={isNew ? t("settings-providerwizard.startup_id_hint") : t("settings-providerwizard.startup_id_fixed")} />
   );
 
-  const boundModels = boundEndpoint?.models ?? [];
+  const selectableModels = f.models.filter((m) => m.id.trim());
+  const checkedModelCount = f.models.filter((m) => m.checked && m.id.trim()).length;
 
   return (
     <div ref={fieldsRef} className="flex flex-col gap-3">
@@ -147,25 +154,31 @@ export function ProviderWizardConnect({
                   {endpointUrlForProtocol(boundEndpoint, activeProtocol)}
                 </span>
               </span>
-              <LineAction onClick={onDetachEndpoint}>{t("settings-providerwizard.endpoint_detach")}</LineAction>
+              <LineAction className="text-accent-ink" onClick={onDetachEndpoint}>{t("settings-providerwizard.endpoint_detach")}</LineAction>
             </div>
             <p className="text-label text-ink-3">
               {[
                 boundEndpoint.has_key ? t("settings-providerwizard.endpoint_reuses_key") : "",
                 boundEndpoint.has_headers ? t("settings-providerwizard.endpoint_reuses_headers") : "",
-                boundModels.length ? t("lib-providers.model_count", { count: boundModels.length }) : "",
+                checkedModelCount ? t("lib-providers.model_count", { count: checkedModelCount }) : "",
               ].filter(Boolean).join(" · ")}
             </p>
           </div>
-          {boundModels.length > 0 && (
+          {selectableModels.length > 0 && (
             <Labelled htmlFor={modelSelectId} label={t("settings-providerwizard.default_model")} error={serverFieldError("model")}>
               <Select
                 id={modelSelectId}
                 aria-label={t("settings-providerwizard.default_model")}
                 className="w-full font-mono"
                 value={f.model}
-                onChange={(m) => set("model")(m)}
-                options={boundModels.map((m) => ({ value: m.id, label: m.name ? `${m.id} (${m.name})` : m.id }))}
+                onChange={(id) =>
+                  setF((cur) => ({
+                    ...cur,
+                    model: id,
+                    models: cur.models.map((m) => (m.id === id ? { ...m, checked: true } : m)),
+                  }))
+                }
+                options={selectableModels.map((m) => ({ value: m.id, label: m.name ? `${m.id} (${m.name})` : m.id }))}
               />
             </Labelled>
           )}
@@ -212,32 +225,34 @@ export function ProviderWizardConnect({
             savedNames={old?.header_names}
             error={serverFieldError("headers") ?? (f.headers_touched ? headersProblem(f.headers) : "")}
           />
-          <div className="flex flex-col gap-2 rounded-card bg-inset p-3 shadow-hairline">
-            <div className="flex flex-wrap items-center gap-2">
-              <input value={probeModel} onChange={(e) => setProbeModel(e.target.value)} placeholder={model || t("settings-providerwizard.test_model")} aria-label={t("settings-providerwizard.test_model")} autoComplete="off" spellCheck={false}
-                className={cx(FIELD, "h-8 w-full min-w-0 px-2.5 font-mono text-[12.5px] sm:w-auto sm:flex-1")} />
-              <Button tone="secondary" icon="run" busy={testing} disabled={!canProbe} onClick={testByHand}>
-                {t("settings-providerwizard.test")}
-              </Button>
-              <Button tone="secondary" icon="download" busy={discovering} disabled={!canProbe} onClick={() => void runDiscover()}>
-                {t("settings-providerwizard.discover")}
-              </Button>
+          {descriptor.supports_model_probe !== false && (
+            <div className="flex flex-col gap-2 rounded-card bg-inset p-3 shadow-hairline">
+              <div className="flex flex-wrap items-center gap-2">
+                <input value={probeModel} onChange={(e) => setProbeModel(e.target.value)} placeholder={model || t("settings-providerwizard.test_model")} aria-label={t("settings-providerwizard.test_model")} autoComplete="off" spellCheck={false}
+                  className={cx(FIELD, "h-8 w-full min-w-0 px-2.5 font-mono text-[12.5px] sm:w-auto sm:flex-1")} />
+                <Button tone="secondary" icon="run" busy={testing} disabled={!canProbe} onClick={testByHand}>
+                  {t("settings-providerwizard.test")}
+                </Button>
+                <Button tone="secondary" icon="download" busy={discovering} disabled={!canProbe} onClick={() => void runDiscover()}>
+                  {t("settings-providerwizard.discover")}
+                </Button>
+              </div>
+              <p className="text-[11px] text-ink-3">{hasLegacyChat ? t("settings-providerwizard.chat_probe_legacy") : referencePending(f) ? t("settings-providerfields.reference_saved") : model ? t("settings-providerwizard.test_cost_current", { model }) : t("settings-providerwizard.test_cost")}</p>
+              {!hasLegacyChat && (
+                <ConnectStatus
+                  discovering={discovering}
+                  found={found}
+                  testing={testing}
+                  test={test}
+                  waiting={waiting}
+                  onRetryFetch={() => void runDiscover(found?.check)}
+                  onRetryTest={testByHand}
+                  onChooseModels={next}
+                  auth={authInMore && <AuthLine f={f} onChange={more ? undefined : () => ((revealAuth.current = true), setMore(true))} />}
+                />
+              )}
             </div>
-            <p className="text-[11px] text-ink-3">{hasLegacyChat ? t("settings-providerwizard.chat_probe_legacy") : referencePending(f) ? t("settings-providerfields.reference_saved") : model ? t("settings-providerwizard.test_cost_current", { model }) : t("settings-providerwizard.test_cost")}</p>
-            {!hasLegacyChat && (
-              <ConnectStatus
-                discovering={discovering}
-                found={found}
-                testing={testing}
-                test={test}
-                waiting={waiting}
-                onRetryFetch={() => void runDiscover(found?.check)}
-                onRetryTest={testByHand}
-                onChooseModels={next}
-                auth={authInMore && <AuthLine f={f} onChange={more ? undefined : () => ((revealAuth.current = true), setMore(true))} />}
-              />
-            )}
-          </div>
+          )}
         </>
       )}
       {(idInMore || authInMore) && (

@@ -8,10 +8,13 @@ import type { SecretReference } from "./secret-reference";
 import {
   effectiveProtocolFor,
   FALLBACK_DESCRIPTORS,
+  findDescriptor,
+  harnessEfforts,
   harnessHeadersRuntimeKey,
   harnessHeadersRuntimeText,
   harnessSupportsAuthChoice,
   legacyApiFromProtocol,
+  normalizeProtocolId,
   resolveDescriptor,
   type HarnessDescriptor,
   type ProtocolID,
@@ -261,18 +264,47 @@ export function asksAuth(f: Pick<ProviderForm, "kind" | "agent" | "api">, desc?:
   return harnessSupportsAuthChoice(d, f.api);
 }
 
+/** Filters each model row's efforts and default_effort against the target harness's accepted effort vocabulary. */
+export function filterModelsForHarness(models: readonly FormModel[], desc: HarnessDescriptor): FormModel[] {
+  const allowed = new Set(harnessEfforts(desc));
+  let changed = false;
+  const next = models.map((m) => {
+    const efforts = m.efforts.filter((e) => allowed.has(e));
+    const default_effort = m.default_effort && allowed.has(m.default_effort) && (efforts.length === 0 || efforts.includes(m.default_effort))
+      ? m.default_effort
+      : "";
+    if (efforts.length === m.efforts.length && default_effort === m.default_effort) return m;
+    changed = true;
+    return { ...m, efforts, default_effort };
+  });
+  return changed ? next : [...models];
+}
+
+/** Filters form-level and per-model effort selections against targetDesc so switching harnesses or reusing a
+ *  cross-CLI endpoint never leaks unsupported effort words (e.g. minimal/none/ultra) to the server. */
+export function sanitizeFormEfforts(f: ProviderForm, desc: HarnessDescriptor): ProviderForm {
+  const allowed = new Set(harnessEfforts(desc));
+  const effort = f.effort && allowed.has(f.effort) ? f.effort : "";
+  const models = filterModelsForHarness(f.models, desc);
+  const sameModels = models.length === f.models.length && models.every((m, i) => m === f.models[i]);
+  return effort === f.effort && sameModels ? f : { ...f, effort, models };
+}
+
 /** The form an existing provider opens with: its models checked, the default among them even when not listed. */
 export function formFromView(v: ProviderView, descriptors: readonly HarnessDescriptor[] = FALLBACK_DESCRIPTORS): ProviderForm {
   const models = (v.models ?? []).map((m) => formModel(m));
   if (v.model && !models.some((m) => m.id === v.model)) models.unshift(formModel({ id: v.model }));
-  const desc = resolveDescriptor(descriptors, { kind: v.kind, agent: v.agent, harness: v.harness });
+  const explicitHarness = (v.harness ?? v.agent ?? "").trim();
+  const isDirect = v.kind === "api" || explicitHarness.toLowerCase() === "direct_api";
+  const matched = findDescriptor(descriptors, { kind: v.kind, agent: v.agent, harness: v.harness });
+  const desc = matched ?? resolveDescriptor(descriptors, { kind: v.kind, agent: v.agent, harness: v.harness });
   const api = v.protocol ? legacyApiFromProtocol(v.protocol) : v.api ?? legacyApiFromProtocol(desc.default_protocol);
   return {
     ...newForm(),
     contextModels: v.context_models,
     endpoint_id: "",
-    kind: v.kind ?? (desc.kind === "direct_api" ? "api" : "launcher"),
-    agent: desc.kind === "direct_api" ? "claude" : desc.id,
+    kind: v.kind ?? (isDirect ? "api" : "launcher"),
+    agent: isDirect ? "" : (matched ? matched.id : explicitHarness || desc.id),
     api,
     harness_options: { ...(v.harness_options ?? {}) },
     catalog_only: Boolean(v.catalog_only || v.harness_options?.catalog_only),
@@ -556,15 +588,17 @@ export function autoCheckable(f: ProviderForm, old: ProviderView | null, desc?: 
 
 const int = (s: string) => (s.trim() ? parseInt(s.trim(), 10) : 0);
 
-function modelsOf(f: ProviderForm): ProviderModel[] {
+function modelsOf(f: ProviderForm, allowedEfforts?: ReadonlySet<string>): ProviderModel[] {
   return f.models
     .filter((m) => m.checked && m.id.trim())
     .map((m) => {
       const out: ProviderModel = { id: m.id.trim() };
       if (m.name.trim()) out.name = m.name.trim();
       if (int(m.context_window)) out.context_window = int(m.context_window);
-      if (m.efforts.length) out.efforts = [...m.efforts];
-      if (m.default_effort) out.default_effort = m.default_effort;
+      const efforts = allowedEfforts ? m.efforts.filter((e) => allowedEfforts.has(e)) : [...m.efforts];
+      if (efforts.length) out.efforts = efforts;
+      const defEffort = allowedEfforts ? (allowedEfforts.has(m.default_effort) ? m.default_effort : "") : m.default_effort;
+      if (defEffort) out.default_effort = defEffort;
       return { ...out, ...metaOf(m.meta), no_effort: !!m.meta.no_effort };
     });
 }
@@ -602,9 +636,11 @@ export function providerContextOptions(
 }
 
 /** #2455's fields as the hub takes them (the pointer ones: left out keeps what is stored). */
-function extraFields(f: ProviderForm): Record<string, unknown> {
+function extraFields(f: ProviderForm, desc?: HarnessDescriptor): Record<string, unknown> {
+  const allowedEfforts = desc ? new Set(harnessEfforts(desc)) : undefined;
+  const effort = allowedEfforts ? (allowedEfforts.has(f.effort) ? f.effort : "") : f.effort;
   return {
-    models: modelsOf(f),
+    models: modelsOf(f, allowedEfforts),
     opus_model: f.opus_model.trim(),
     sonnet_model: f.sonnet_model.trim(),
     haiku_model: f.haiku_model.trim(),
@@ -615,7 +651,7 @@ function extraFields(f: ProviderForm): Record<string, unknown> {
     timeout_ms: int(f.timeout_ms),
     compact_window: int(f.compact_window),
     max_context: int(f.max_context),
-    effort: f.effort,
+    effort,
   };
 }
 
@@ -634,6 +670,11 @@ export function legacyChatClears(v: ProviderView | null): Record<string, string 
   return clears;
 }
 
+function defaultNewAuth(resolved: HarnessDescriptor): AuthMethod {
+  if ((resolved.auth_schemes ?? []).includes("auto")) return "bearer";
+  return resolved.default_auth === "api_key" || resolved.default_auth === "bearer" ? resolved.default_auth : "bearer";
+}
+
 /** POST / PUT /api/v1/launchers' body. Emits canonical Model A fields (`harness`, `protocol`, `endpoint_id`,
  *  `harness_options`) alongside accurate legacy fields so both new and older hubs work cleanly. */
 export function providerBody(
@@ -642,9 +683,11 @@ export function providerBody(
   clearLegacyChat = false,
   desc?: HarnessDescriptor,
 ): Record<string, unknown> {
-  const resolved = desc ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
+  const matched = desc ?? findDescriptor(FALLBACK_DESCRIPTORS, f);
+  const resolved = matched ?? resolveDescriptor(FALLBACK_DESCRIPTORS, f);
   const api = f.kind === "api" || resolved.kind === "direct_api";
-  const protocol = effectiveProtocolFor(resolved, f.api, f.base_url);
+  const harnessId = api ? resolved.id : (matched ? matched.id : f.agent.trim() || resolved.id);
+  const protocol = matched ? effectiveProtocolFor(resolved, f.api, f.base_url) : (normalizeProtocolId(f.api) || effectiveProtocolFor(resolved, f.api, f.base_url));
   const legacyApi = legacyApiFromProtocol(protocol);
   const chat = api && protocol === "openai_chat";
   const bearerOnly = protocol === "openai_responses" || protocol === "openai_chat";
@@ -655,9 +698,9 @@ export function providerBody(
     name: f.name.trim(),
     display_name: f.display_name.trim(),
     kind: api ? "api" : "launcher",
-    harness: resolved.id,
+    harness: harnessId,
     protocol,
-    ...(!api && resolved.id && resolved.id !== "claude" ? { agent: resolved.id } : {}),
+    ...(!api && harnessId && harnessId !== "claude" ? { agent: harnessId } : {}),
     api: legacyApi,
     ...(reusingEndpoint || rebindingEndpoint ? { endpoint_id: f.endpoint_id.trim() } : { base_url: f.base_url.trim() }),
     model: f.model.trim(),
@@ -667,8 +710,10 @@ export function providerBody(
     custom_model_name: api ? "" : f.custom_model_name.trim(),
     custom_model_description: api ? "" : f.custom_model_description.trim(),
     args: api ? [] : f.args.split(/\s+/).filter(Boolean),
-    // never "auto": what the check found, else Bearer for a new gateway (the old default) or what is stored
-    auth: bearerOnly ? "api_key" : chosenAuth(f) || (old ? storedAuth(old) : "bearer"),
+    // Omit auth when reusing/rebinding an endpoint so the hub inherits ep.Auth cleanly.
+    ...(!reusingEndpoint && !rebindingEndpoint ? {
+      auth: bearerOnly ? "api_key" : chosenAuth(f) || (old ? storedAuth(old) : defaultNewAuth(resolved)),
+    } : {}),
   };
   if (resolved.supports_catalog_only && (f.catalog_only || old?.catalog_only)) {
     body.catalog_only = f.catalog_only;
@@ -676,8 +721,13 @@ export function providerBody(
   const cleanOpts: Record<string, unknown> = {};
   const allowedOptKeys = new Set((resolved.option_fields ?? []).map((o) => o.key));
   for (const [k, v] of Object.entries(f.harness_options ?? {})) {
-    if (allowedOptKeys.size > 0 && !allowedOptKeys.has(k)) continue;
+    if (matched && allowedOptKeys.size > 0 && !allowedOptKeys.has(k)) continue;
     if (v === undefined || v === null) continue;
+    if (Array.isArray(v)) {
+      const items = v.filter((x): x is string => typeof x === "string").map((s) => s.trim()).filter(Boolean);
+      if (items.length > 0 || (old?.harness_options && k in old.harness_options)) cleanOpts[k] = items;
+      continue;
+    }
     if (typeof v === "string" && !v.trim()) {
       if (old?.harness_options && k in old.harness_options) cleanOpts[k] = "";
       continue;
@@ -688,8 +738,8 @@ export function providerBody(
   if (!reusingEndpoint && !rebindingEndpoint && f.api_key.trim()) {
     body[f.key_by_reference ? "api_key_reference" : "api_key"] = f.api_key.trim();
   }
-  const extra = extraFields(f);
-  const before = old && extraFields(formFromView(old));
+  const extra = extraFields(f, resolved);
+  const before = old && extraFields(formFromView(old), resolved);
   for (const [k, v] of Object.entries(extra)) {
     if (chat && ["proxy", "no_proxy", "timeout_ms", "compact_window", "max_context", "opus_model", "sonnet_model", "haiku_model", "fable_model", "subagent_force"].includes(k)) continue;
     if (reusingEndpoint && ["proxy", "no_proxy", "timeout_ms"].includes(k)) continue;

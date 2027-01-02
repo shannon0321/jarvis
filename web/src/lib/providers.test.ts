@@ -370,13 +370,47 @@ describe("Model A descriptors and reusable endpoints", () => {
     expect(asksAuth(ready({ agent: "agy", api: "genai" }))).toBe(true);
   });
 
-  it("omits base_url and api_key when binding a reusable endpoint_id", () => {
-    const f = { ...newForm(), endpoint_id: "ep_shared", agent: "codex", api: "responses" as const, model: "m1", models: [formModel({ id: "m1" })] };
+  it("omits base_url, api_key, and auth when binding a reusable endpoint_id", () => {
+    const f = { ...newForm(), endpoint_id: "ep_shared", agent: "claude", api: "messages" as const, model: "m1", models: [formModel({ id: "m1" })] };
     expect(formProblems(f, true, false, true)).toEqual({ connect: "", reach: "", models: "", advanced: "" });
     const body = providerBody(f, null);
-    expect(body).toMatchObject({ endpoint_id: "ep_shared", harness: "codex", protocol: "openai_responses", api: "responses", model: "m1" });
+    expect(body).toMatchObject({ endpoint_id: "ep_shared", harness: "claude", protocol: "anthropic_messages", api: "messages", model: "m1" });
     expect(body).not.toHaveProperty("base_url");
     expect(body).not.toHaveProperty("api_key");
+    expect(body).not.toHaveProperty("auth");
+  });
+
+  it("strips unsupported effort words when projecting to another harness (P0-2)", () => {
+    const f = ready({
+      agent: "agy",
+      api: "chat",
+      effort: "minimal",
+      models: [formModel({ id: "m1", efforts: ["minimal", "low", "high", "ultra"], default_effort: "minimal" })],
+    });
+    const body = providerBody(f, null);
+    expect(body).not.toHaveProperty("effort");
+    expect(body.models).toEqual([{ id: "m1", efforts: ["low", "high"], no_effort: false }]);
+  });
+
+  it("preserves unknown 5th-CLI harness identity in formFromView and providerBody (P1-1)", () => {
+    const saved: ProviderView = {
+      name: "oc-team",
+      kind: "launcher",
+      agent: "opencode",
+      harness: "opencode",
+      protocol: "openai_chat",
+      api: "chat",
+      base_url: "https://gw.example.com/v1",
+      model: "m1",
+      has_key: true,
+      models: [{ id: "m1" }],
+      harness_options: { extra_tags: ["fast", "dev"] },
+    };
+    const opened = formFromView(saved);
+    expect(opened.agent).toBe("opencode");
+    expect(opened.api).toBe("chat");
+    const body = providerBody(opened, saved);
+    expect(body).toMatchObject({ harness: "opencode", agent: "opencode", protocol: "openai_chat", api: "chat", harness_options: { extra_tags: ["fast", "dev"] } });
   });
 });
 

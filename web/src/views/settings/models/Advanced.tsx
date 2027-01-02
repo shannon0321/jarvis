@@ -90,66 +90,59 @@ export function Advanced({
       </section>
 
       {(endpoints.length > 0 || onAddEndpoint) && (
-        <section>
-          <div className="mb-2 flex items-center justify-between gap-2 px-1">
-            <h3 className="text-label font-medium text-ink-3">{t("settings-models.shared_endpoints")}</h3>
-            {onAddEndpoint && (
-              <Button size="sm" tone="quiet" icon="plus" onClick={onAddEndpoint}>{t("settings-models.add_endpoint")}</Button>
-            )}
-          </div>
-          {endpoints.length > 0 ? (
-            <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-              {endpoints.map((ep) => {
-                const title = ep.display_name || hostOf(ep.base_url) || ep.id;
-                const inUse = (ep.bindings?.length ?? 0) > 0;
-                const detail = [
-                  hostOf(ep.base_url),
-                  ep.protocol ? protocolLabel(ep.protocol, protocols) : "",
-                  ep.models?.length ? t("lib-providers.model_count", { count: ep.models.length }) : "",
-                ].filter(Boolean).join(" · ");
-                const usage = inUse
-                  ? t("settings-providerwizard.endpoint_used_by", { names: names(ep.bindings!) })
-                  : t("settings-providerwizard.endpoint_unused");
-                return (
-                  <div key={ep.id} data-endpoint={ep.id} className="flex flex-col gap-2 px-3 py-2.5 text-label sm:flex-row sm:items-center sm:gap-3">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-meta text-ink">{title}</span>
-                      {detail && <span className="mt-0.5 block break-words text-label text-ink-3">{detail}</span>}
-                      <span className="mt-0.5 block break-words text-label text-ink-3">{usage}</span>
-                    </span>
-                    <div className="flex shrink-0 flex-wrap items-center gap-1">
-                      {actions.onBindEndpoint && (
-                        <Button size="sm" tone="secondary" onClick={() => actions.onBindEndpoint!(ep.id)}>{t("settings-models.bind_cli")}</Button>
-                      )}
-                      {onEditEndpoint && (
-                        <Button size="sm" tone="quiet" onClick={() => onEditEndpoint(ep)}>{t("settings.edit")}</Button>
-                      )}
-                      {!inUse ? (
-                        <RowConfirm
-                          open={confirmDeleteEp === ep.id}
-                          confirm={t("settings-models.confirm_delete_endpoint")}
-                          onCancel={() => setConfirmDeleteEp("")}
-                          onConfirm={() => void removeEndpoint(ep)}
-                          trigger={
-                            <Button size="sm" tone="quiet" className="text-red enabled:hover:text-red" onClick={() => setConfirmDeleteEp(ep.id)}>
-                              {t("settings-models.delete_endpoint")}
-                            </Button>
-                          }
-                        />
-                      ) : (
-                        <Button size="sm" tone="quiet" disabled title={t("settings-models.endpoint_in_use_delete")}>
+        <Group
+          title={t("settings-models.shared_endpoints")}
+          right={onAddEndpoint && <Button size="sm" tone="quiet" icon="plus" onClick={onAddEndpoint}>{t("settings-models.add_endpoint")}</Button>}
+        >
+          {endpoints.length > 0 ? endpoints.map((ep) => {
+            const title = ep.display_name || hostOf(ep.base_url) || ep.id;
+            const inUse = (ep.bindings?.length ?? 0) > 0;
+            const detail = [
+              hostOf(ep.base_url),
+              ep.protocol ? protocolLabel(ep.protocol, protocols) : "",
+              ep.models?.length ? t("lib-providers.model_count", { count: ep.models.length }) : "",
+            ].filter(Boolean).join(" · ");
+            const usage = inUse
+              ? t("settings-providerwizard.endpoint_used_by", { names: names(ep.bindings!) })
+              : t("settings-providerwizard.endpoint_unused");
+            return (
+              <div key={ep.id} data-endpoint={ep.id} className="flex flex-col gap-2 px-4 py-2.5 text-label sm:flex-row sm:items-center sm:gap-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-meta text-ink">{title}</span>
+                  {detail && <span className="mt-0.5 block break-words text-label text-ink-3">{detail}</span>}
+                  <span className="mt-0.5 block break-words text-label text-ink-3">{usage}</span>
+                </span>
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  {actions.onBindEndpoint && (
+                    <Button size="sm" tone="secondary" onClick={() => actions.onBindEndpoint!(ep.id)}>{t("settings-models.bind_cli")}</Button>
+                  )}
+                  {onEditEndpoint && (
+                    <Button size="sm" tone="quiet" onClick={() => onEditEndpoint(ep)}>{t("settings.edit")}</Button>
+                  )}
+                  {!inUse ? (
+                    <RowConfirm
+                      open={confirmDeleteEp === ep.id}
+                      confirm={t("settings-models.confirm_delete_endpoint")}
+                      onCancel={() => setConfirmDeleteEp("")}
+                      onConfirm={() => void removeEndpoint(ep)}
+                      trigger={
+                        <Button size="sm" tone="quiet" className="text-red enabled:hover:text-red" onClick={() => setConfirmDeleteEp(ep.id)}>
                           {t("settings-models.delete_endpoint")}
                         </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="rounded-card bg-surface px-4 py-3 text-label text-ink-3 shadow-card">{t("settings-models.endpoint_empty")}</p>
+                      }
+                    />
+                  ) : (
+                    <Button size="sm" tone="quiet" disabled title={t("settings-models.endpoint_in_use_delete")}>
+                      {t("settings-models.delete_endpoint")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          }) : (
+            <p className="px-4 py-3 text-label text-ink-3">{t("settings-models.endpoint_empty")}</p>
           )}
-        </section>
+        </Group>
       )}
 
       {sync.length > 0 && (

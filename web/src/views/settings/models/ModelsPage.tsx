@@ -179,7 +179,7 @@ export function ModelsPage({ purpose, onPurpose }: { purpose: string | null; onP
             onAddEndpoint={() => setEditingEndpoint("new")} onEditEndpoint={(ep) => setEditingEndpoint(ep)} {...actions} />
         </Collapse>
       </section>
-      {wizardOpened && <ProviderWizard open={editing !== null} existing={editing} initialEndpointId={bindEndpointId} draft={editDraft} link={link} found={found} onClose={closeWizard} onSaved={changed}
+      {wizardOpened && <ProviderWizard open={editing !== null} existing={editing} initialEndpointId={bindEndpointId} descriptors={descriptors} protocols={protocols} endpoints={endpoints} draft={editDraft} link={link} found={found} onClose={closeWizard} onSaved={changed}
         onImportAlias={(a) => (closeWizard(), setImportAlias(a), setImporting(true))} onEditWith={(name, draft) => void editWith(name, draft)} />}
       <ProviderEndpointDialog open={editingEndpoint !== null} endpoint={editingEndpoint} protocols={protocols} onClose={() => setEditingEndpoint(null)} onSaved={changed} />
       <ProviderImport open={importing} machine={importAlias?.machine} alias={importAlias?.name} onClose={() => setImporting(false)} onImported={changed} />
